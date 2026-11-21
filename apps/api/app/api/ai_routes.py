@@ -10,6 +10,9 @@ import zipfile
 import hashlib
 import hmac
 import uuid
+import base64
+import io
+import wave
 import httpx
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile
 from fastapi.responses import Response
@@ -295,9 +298,81 @@ def _voice_provider_config():
         raise HTTPException(503, "Voice provider configuration is incomplete. Configure AI_STT_MODEL and AI_TTS_MODEL.")
     return providers
 
+
 def _assert_voice_branch(membership, branch_id: str | None):
     if branch_id and not can_access_branch(membership, branch_id):
         raise HTTPException(403, "You do not have access to the selected branch")
+
+
+def _is_gemini_provider(provider) -> bool:
+    return (str(provider.get("name", "")).strip().lower() == "gemini"
+            or "generativelanguage.googleapis.com" in str(provider.get("base_url", "")).lower())
+
+
+def _gemini_generate_content(provider, model: str, parts: list[dict], generation_config: dict | None = None):
+    """Call Gemini's native generateContent API using the existing server-side Gemini key."""
+    root = provider["base_url"].rstrip("/")
+    if root.endswith("/openai"):
+        root = root[:-7]
+    if root.endswith("/v1"):
+        root = root[:-3] + "/v1beta"
+    elif not root.endswith("/v1beta"):
+        root += "/v1beta"
+    body = {"contents": [{"role": "user", "parts": parts}]}
+    if generation_config:
+        body["generationConfig"] = generation_config
+    response = httpx.post(
+        f"{root}/models/{model}:generateContent",
+        headers={"x-goog-api-key": provider["api_key"], "Content-Type": "application/json"},
+        json=body,
+        timeout=httpx.Timeout(90.0, connect=10.0),
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+def _gemini_response_text(payload) -> str:
+    candidates = payload.get("candidates") or []
+    for candidate in candidates:
+        content = candidate.get("content") or {}
+        for part in content.get("parts") or []:
+            text_value = part.get("text")
+            if isinstance(text_value, str) and text_value.strip():
+                return text_value.strip()
+            transcription = part.get("audioTranscription") or part.get("audio_transcription") or {}
+            text_value = transcription.get("text") if isinstance(transcription, dict) else None
+            if isinstance(text_value, str) and text_value.strip():
+                return text_value.strip()
+    raise ValueError("Gemini returned no transcription text")
+
+
+def _gemini_audio_response(payload) -> tuple[bytes, str]:
+    candidates = payload.get("candidates") or []
+    for candidate in candidates:
+        content = candidate.get("content") or {}
+        for part in content.get("parts") or []:
+            inline = part.get("inlineData") or part.get("inline_data") or {}
+            encoded = inline.get("data")
+            if not isinstance(encoded, str) or not encoded:
+                continue
+            audio = base64.b64decode(encoded, validate=True)
+            mime = str(inline.get("mimeType") or inline.get("mime_type") or "").lower()
+            if audio.startswith(b"RIFF"):
+                return audio, "audio/wav"
+            if audio.startswith(b"ID3") or mime.startswith("audio/mpeg"):
+                return audio, "audio/mpeg"
+            if mime.startswith("audio/ogg"):
+                return audio, "audio/ogg"
+            # Gemini TTS commonly returns raw 24 kHz, 16-bit mono PCM (audio/L16).
+            wav_buffer = io.BytesIO()
+            with wave.open(wav_buffer, "wb") as wav_file:
+                wav_file.setnchannels(1)
+                wav_file.setsampwidth(2)
+                wav_file.setframerate(24000)
+                wav_file.writeframes(audio)
+            return wav_buffer.getvalue(), "audio/wav"
+    raise ValueError("Gemini returned no speech audio")
+
 
 @router.post("/voice/transcribe")
 def transcribe_voice(file: UploadFile = File(...), language: str = "en",
@@ -320,17 +395,26 @@ def transcribe_voice(file: UploadFile = File(...), language: str = "en",
     last_error = None
     for provider in providers:
         try:
-            response = httpx.post(provider["base_url"] + "/audio/transcriptions",
-                headers={"Authorization": f"Bearer {provider['api_key']}"},
-                data={"model": settings.ai_stt_model, "language": language},
-                files={"file": (filename, raw, content_type)},
-                timeout=httpx.Timeout(90.0, connect=10.0))
-            response.raise_for_status()
-            payload = response.json()
-            transcript = payload.get("text") if isinstance(payload, dict) else None
-            if not isinstance(transcript, str) or not transcript.strip():
-                raise ValueError("Speech provider returned no transcript")
-            transcript = transcript.strip()[:MAX_PROMPT_CHARS]
+            if _is_gemini_provider(provider):
+                language_name = "Kiswahili" if language == "sw" else "English" if language == "en" else language
+                payload = _gemini_generate_content(provider, settings.ai_stt_model, [
+                    {"text": f"Transcribe the speech in this audio. The expected language is {language_name}. Return only the spoken words as text; do not summarize or answer the speaker."},
+                    {"inlineData": {"mimeType": content_type, "data": base64.b64encode(raw).decode("ascii")}},
+                ])
+                transcript = _gemini_response_text(payload)
+            else:
+                response = httpx.post(provider["base_url"] + "/audio/transcriptions",
+                    headers={"Authorization": f"Bearer {provider['api_key']}"},
+                    data={"model": settings.ai_stt_model, "language": language},
+                    files={"file": (filename, raw, content_type)},
+                    timeout=httpx.Timeout(90.0, connect=10.0))
+                response.raise_for_status()
+                payload = response.json()
+                transcript = payload.get("text") if isinstance(payload, dict) else None
+                if not isinstance(transcript, str) or not transcript.strip():
+                    raise ValueError("Speech provider returned no transcript")
+                transcript = transcript.strip()
+            transcript = transcript[:MAX_PROMPT_CHARS]
             _audit(db, membership, user, "onecore_ai.voice.transcribed", "audio",
                 f"language={language}; bytes={len(raw)}; provider={provider['name']}; chars={len(transcript)}")
             db.add(Record(organization_id=membership.organization_id, module_key=MODULE, record_type="ai_usage", created_by=user.id,
@@ -344,9 +428,11 @@ def transcribe_voice(file: UploadFile = File(...), language: str = "en",
             log.warning("Voice transcription provider %s failed (%s)", provider["name"], type(exc).__name__)
     raise HTTPException(502, "Speech recognition is temporarily unavailable. No transcript was saved.") from last_error
 
+
 class VoiceSpeakIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     language: str = Field(default="en", min_length=2, max_length=8)
+
 
 @router.post("/voice/speak")
 def speak_voice(payload: VoiceSpeakIn,
@@ -358,25 +444,36 @@ def speak_voice(payload: VoiceSpeakIn,
     _enforce_org_ai_budget(db, membership)
     providers = _voice_provider_config()
     language = payload.language if payload.language in SUPPORTED_LANGUAGES else "en"
-    voice = (settings.ai_tts_voice_sw.strip() if language == "sw" and settings.ai_tts_voice_sw.strip() else settings.ai_tts_voice.strip()) or "alloy"
+    voice = (settings.ai_tts_voice_sw.strip() if language == "sw" and settings.ai_tts_voice_sw.strip() else settings.ai_tts_voice.strip()) or "Kore"
     last_error = None
     for provider in providers:
         try:
-            response = httpx.post(provider["base_url"] + "/audio/speech",
-                headers={"Authorization": f"Bearer {provider['api_key']}", "Content-Type": "application/json"},
-                json={"model": settings.ai_tts_model, "voice": voice, "input": payload.text, "response_format": "mp3"},
-                timeout=httpx.Timeout(90.0, connect=10.0))
-            response.raise_for_status()
-            if not response.content or len(response.content) > 15 * 1024 * 1024:
+            if _is_gemini_provider(provider):
+                language_code = "sw-KE" if language == "sw" else "en-US" if language == "en" else None
+                speech_config = {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}
+                if language_code:
+                    speech_config["languageCode"] = language_code
+                result = _gemini_generate_content(provider, settings.ai_tts_model,
+                    [{"text": payload.text}],
+                    {"responseModalities": ["AUDIO"], "speechConfig": speech_config})
+                audio_bytes, audio_type = _gemini_audio_response(result)
+            else:
+                response = httpx.post(provider["base_url"] + "/audio/speech",
+                    headers={"Authorization": f"Bearer {provider['api_key']}", "Content-Type": "application/json"},
+                    json={"model": settings.ai_tts_model, "voice": voice, "input": payload.text, "response_format": "mp3"},
+                    timeout=httpx.Timeout(90.0, connect=10.0))
+                response.raise_for_status()
+                audio_bytes, audio_type = response.content, "audio/mpeg"
+            if not audio_bytes or len(audio_bytes) > 15 * 1024 * 1024:
                 raise ValueError("Speech provider returned empty or oversized audio")
             _audit(db, membership, user, "onecore_ai.voice.generated", "speech",
-                f"language={language}; chars={len(payload.text)}; bytes={len(response.content)}; provider={provider['name']}")
+                f"language={language}; chars={len(payload.text)}; bytes={len(audio_bytes)}; provider={provider['name']}")
             db.add(Record(organization_id=membership.organization_id, module_key=MODULE, record_type="ai_usage", created_by=user.id,
                 data={"user_id": user.id, "provider": provider["name"], "model": settings.ai_tts_model,
                       "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
-                      "voice_request": "synthesis", "audio_bytes": len(response.content), "created_at": datetime.now(timezone.utc).isoformat()}))
+                      "voice_request": "synthesis", "audio_bytes": len(audio_bytes), "created_at": datetime.now(timezone.utc).isoformat()}))
             db.commit()
-            return Response(content=response.content, media_type="audio/mpeg",
+            return Response(content=audio_bytes, media_type=audio_type,
                 headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             last_error = exc
