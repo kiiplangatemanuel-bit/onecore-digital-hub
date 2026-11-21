@@ -7,6 +7,7 @@ import { getAccessToken, getActiveOrganizationId, api } from "@/lib/api";
 import { SiteHeader } from "./SiteHeader";
 import { SiteFooter } from "./SiteFooter";
 import { PublicSiteContentSlot } from "./PublicSiteContentSlot";
+import { MaintenanceNoticeBanner } from "./MaintenanceNoticeBanner";
 
 const moduleLabels: Record<string,string> = {
   crm:"CRM & Sales", billing:"Billing & Invoices", finance:"Finance & Accounting", hr:"HR & Payroll",
@@ -104,6 +105,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
             <div className="hidden items-center gap-2 rounded-full border border-slate-200 px-3 py-2 text-xs text-slate-600 sm:flex"><span className="grid size-7 place-items-center rounded-full bg-rose-50 font-bold text-[#d92332]">{displayName.slice(0,1).toUpperCase()}</span><span className="max-w-32 truncate">{displayName}</span></div><button type="button" onClick={()=>{api.logout();window.location.assign(inSuperadmin?"/":"/login");}} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-[#b91c2b] transition hover:bg-rose-50" aria-label="Log out"><LogOut className="size-4"/>Log out</button>
           </header>
           <main id="main" className="min-w-0 px-3 py-5 sm:px-5 lg:px-7">{children}</main>
+          {inWorkspace && <div data-testid="maintenance-notice-floating-host" className="pointer-events-none fixed right-3 top-20 z-40 w-[min(92vw,30rem)] sm:right-5"><div className="pointer-events-auto"><MaintenanceNoticeBanner /></div></div>}
         </div>
       </div> : <main id="main" className="flex-1">{children}<PublicSiteContentSlot /></main>}
       {!inControlWorkspace&&<SiteFooter minimal={authenticated}/>}
