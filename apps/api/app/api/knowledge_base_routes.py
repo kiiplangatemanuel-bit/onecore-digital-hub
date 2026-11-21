@@ -97,7 +97,7 @@ def _role_visible(article, membership):
     Untagged organization articles are shared with all active members of the
     article's tenant. Public and developer audiences retain their own gates.
     """
-    if article.audience != "organization":
+    if article.audience != "organization" or membership is None:
         return True
     required = {
         str(tag).split(":", 1)[1].strip().lower()
