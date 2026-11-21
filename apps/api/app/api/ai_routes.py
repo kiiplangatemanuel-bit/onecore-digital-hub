@@ -478,7 +478,13 @@ def speak_voice(payload: VoiceSpeakIn,
                 headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             last_error = exc
-            log.warning("Voice synthesis provider %s failed (%s)", provider["name"], type(exc).__name__)
+            if isinstance(exc, httpx.HTTPStatusError):
+                # Log provider diagnostics without credentials or request payloads.
+                detail = re.sub(r"(?i)(key|token|authorization)\\s*[:=]\\s*[^,;\\s]+", r"\\1=[redacted]", exc.response.text[:400])
+                log.warning("Voice synthesis provider %s rejected request: status=%s detail=%s",
+                    provider["name"], exc.response.status_code, detail)
+            else:
+                log.warning("Voice synthesis provider %s failed (%s)", provider["name"], type(exc).__name__)
     raise HTTPException(502, "Speech generation is temporarily unavailable.") from last_error
 
 @router.get("/sessions")
