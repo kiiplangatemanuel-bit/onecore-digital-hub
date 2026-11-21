@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { SiteLayout } from "@/components/site/SiteLayout";
 import { apiRequest, describeApiError, getAccessToken } from "@/lib/api";
 
 export const Route = createFileRoute("/superadmin-api-management")({ component: PlatformApiManagement });
@@ -36,10 +37,10 @@ function PlatformApiManagement() {
     onSuccess:()=>{setNotice("API key revoked and audit event recorded.");setReason("");void qc.invalidateQueries({queryKey:["platform-api-management-overview"]});},
     onError:error=>setNotice(describeApiError(error)),
   });
-  if(!token)return <main className="mx-auto max-w-7xl p-6"><h1 className="text-2xl font-semibold">Platform API management</h1><p className="mt-2">Sign in to the authorized Superadmin workspace.</p></main>;
-  if(permissions.isPending)return <main className="mx-auto max-w-7xl p-6">Checking platform permissions…</main>;
-  if(permissions.isError||!canRead)return <main className="mx-auto max-w-7xl p-6"><h1 className="text-2xl font-semibold">Platform API management</h1><p role="alert" className="mt-3 text-destructive">The developers.read permission is required.</p></main>;
-  return <main className="mx-auto max-w-7xl space-y-6 p-6">
+  if(!token)return <SiteLayout><main className="mx-auto max-w-7xl p-6"><h1 className="text-2xl font-semibold">Platform API management</h1><p className="mt-2">Sign in to the authorized Superadmin workspace.</p></main></SiteLayout>;
+  if(permissions.isPending)return <SiteLayout><main className="mx-auto max-w-7xl p-6">Checking platform permissions…</main></SiteLayout>;
+  if(permissions.isError||!canRead)return <SiteLayout><main className="mx-auto max-w-7xl p-6"><h1 className="text-2xl font-semibold">Platform API management</h1><p role="alert" className="mt-3 text-destructive">The developers.read permission is required.</p></main></SiteLayout>;
+  return <SiteLayout><main className="mx-auto max-w-7xl space-y-6 p-6">
     <div><a href="/superadmin" className="text-sm text-primary underline">← Superadmin</a><h1 className="mt-3 text-2xl font-semibold">Platform API management</h1><p className="text-sm text-muted-foreground">Platform API inventory, organization API credentials, access scopes and observed usage. Secret values are never displayed.</p></div>
     {overview.isPending?<p>Loading API inventory…</p>:overview.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(overview.error)}</p>:overview.data&&<>
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -53,5 +54,5 @@ function PlatformApiManagement() {
       {canManage&&<section className="max-w-2xl space-y-2 rounded-xl border p-4"><h2 className="font-semibold">Emergency revocation</h2><label className="block text-sm">Reason required before selecting Revoke<textarea value={reason} onChange={e=>setReason(e.target.value)} minLength={5} maxLength={500} rows={2} className="mt-1 w-full rounded-md border bg-background p-2"/></label><p className="text-xs text-muted-foreground">Revocation immediately invalidates the selected key. The action is recorded in the platform audit log.</p></section>}
       <section className="space-y-3 rounded-xl border p-4"><div className="flex items-center justify-between gap-3"><h2 className="font-semibold">Platform API inventory</h2><Button size="sm" variant="outline" onClick={()=>setShowInventory(v=>!v)}>{showInventory?"Hide routes":"Show routes"}</Button></div>{showInventory&&<div className="max-h-[520px] overflow-auto"><table className="w-full text-left text-xs"><thead><tr><th className="p-2">Method</th><th className="p-2">Path</th><th className="p-2">Group</th></tr></thead><tbody>{overview.data.inventory.routes.map((route,i)=><tr key={route.path+"-"+i} className="border-t"><td className="p-2">{route.methods.join(", ")}</td><td className="break-all p-2 font-mono">{route.path}</td><td className="p-2">{route.tags.join(", ")||route.name}</td></tr>)}</tbody></table></div>}</section>
     </>}
-  </main>;
+  </main></SiteLayout>;
 }
