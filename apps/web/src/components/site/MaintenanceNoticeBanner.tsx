@@ -34,13 +34,14 @@ export function MaintenanceNoticeBanner() {
   const [acknowledged, setAcknowledged] = useState<Set<string>>(() => new Set());
   const [storageReady, setStorageReady] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   const notices = useQuery({
     queryKey: ["public-maintenance-notices"],
     queryFn: ({ signal }) => api.listPublicMaintenanceNotices(signal),
     staleTime: 0,
     refetchInterval: 15_000,
     refetchIntervalInBackground: true,
-    retry: 5,
+    retry: 2,
     refetchOnMount: "always",
     refetchOnWindowFocus: true,
   });
@@ -50,9 +51,24 @@ export function MaintenanceNoticeBanner() {
     setStorageReady(true);
   }, []);
 
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (notices.error) console.error("OneCore maintenance notices request failed", notices.error);
+  }, [notices.error]);
+
   const visibleNotices = useMemo(
-    () => (notices.data ?? []).filter((notice) => !acknowledged.has(`${notice.id}:${notice.updated_at}`)),
-    [notices.data, acknowledged],
+    () => (notices.data ?? []).filter((notice) => {
+      const startsAt = Date.parse(notice.starts_at);
+      const endsAt = Date.parse(notice.ends_at);
+      return (notice.status === "active" || startsAt <= now)
+        && endsAt > now
+        && acknowledged.has(`${notice.id}:${notice.updated_at}`) === false;
+    }),
+    [notices.data, acknowledged, now],
   );
 
   function acknowledge(noticeKey: string) {
@@ -67,10 +83,18 @@ export function MaintenanceNoticeBanner() {
     }
   }
 
-  if (!storageReady || notices.isError || visibleNotices.length === 0) return null;
+  if (!storageReady) return null;
+  const requestError = notices.isError && (
+    <div className="fixed bottom-4 right-4 z-[100] flex max-w-sm items-center gap-3 rounded-lg border border-amber-500/40 bg-background p-3 text-sm text-foreground shadow-xl" role="status">
+      <span className="min-w-0">OneCore service announcements could not be loaded.</span>
+      <button type="button" onClick={() => void notices.refetch()} className="shrink-0 rounded-md bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground">
+        Retry
+      </button>
+    </div>
+  );
+  if (visibleNotices.length === 0) return requestError || null;
   const notice = visibleNotices[0];
   const noticeKey = `${notice.id}:${notice.updated_at}`;
-  const now = Date.now();
   const startsAt = new Date(notice.starts_at).getTime();
   const endsAt = new Date(notice.ends_at).getTime();
   const isInProgress = Number.isFinite(startsAt) && Number.isFinite(endsAt) && startsAt <= now && now < endsAt;
@@ -78,6 +102,8 @@ export function MaintenanceNoticeBanner() {
   const services = notice.services?.length ? notice.services.join(", ") : "All Services";
 
   return (
+    <>
+      {requestError}
     <section aria-label="Scheduled maintenance announcement" className="relative z-30 w-full border-y border-amber-500/70 bg-[#ffe18a] text-slate-950 shadow-sm">
       <div className="mx-auto flex w-full max-w-[1600px] items-center gap-3 px-4 py-3 sm:gap-5 sm:px-6 lg:px-8">
         <div className="hidden shrink-0 border-r-2 border-amber-600/60 pr-5 sm:block">
@@ -111,5 +137,6 @@ export function MaintenanceNoticeBanner() {
         </div>
       </div>
     </section>
+    </>
   );
 }

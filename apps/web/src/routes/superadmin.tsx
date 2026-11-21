@@ -430,7 +430,7 @@ export function Superadmin() {
       if(end<=start){toast.error("Maintenance end time must be later than its start time");return;}
       if(maintenance.mode!=="announcement_only"&&!Object.values(scope).some(values=>Array.isArray(values)&&values.length>0)){toast.error("Restrictive maintenance requires at least one affected service, module, tenant, branch, environment or user group");return;}
       const editingId=maintenanceEditId;
-      await apiRequest(editingId?`/admin/platform/maintenance-windows/${editingId}`:"/admin/platform/maintenance-windows",{method:editingId?"PATCH":"POST",body:{title,description:maintenance.description,mode:maintenance.mode,scope,timezone:maintenance.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC",starts_at:start.toISOString(),ends_at:end.toISOString(),reason:reasonText}});
+      await apiRequest(editingId?`/admin/platform/maintenance-windows/${editingId}`:"/admin/platform/maintenance-windows",{method:editingId?"PATCH":"POST",body:{title,description:maintenance.description,mode:maintenance.mode,scope,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC",starts_at:start.toISOString(),ends_at:end.toISOString(),reason:reasonText}});
       setMaintenanceEditId(null);
       setMaintenanceScope({});
       setMaintenance({title:"",description:"",mode:"announcement_only",services:"",starts_at:"",ends_at:"",timezone:"Africa/Nairobi",reason:"Scheduled maintenance window"});

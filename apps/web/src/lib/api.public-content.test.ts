@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api, describeApiError, type PublicPortalRecord } from "./api";
+import { ApiError, api, describeApiError, type PublicMaintenanceNotice, type PublicPortalRecord } from "./api";
 
 describe("public API content client", () => {
   beforeEach(() => {
@@ -81,6 +81,41 @@ describe("public API content client", () => {
     await api.listPublicPortalContent("docs", "guide", controller.signal);
     expect((vi.mocked(fetch).mock.calls[0]?.[1] as RequestInit).signal).toBe(controller.signal);
   });
+
+  it("retrieves public maintenance notices without credentials and validates their shape", async () => {
+    const notice: PublicMaintenanceNotice = {
+      id: 8,
+      title: "Platform maintenance",
+      description: "Scheduled maintenance.",
+      mode: "announcement_only",
+      status: "active",
+      services: ["Portal"],
+      timezone: "Africa/Nairobi",
+      starts_at: "2026-11-20T08:00:00Z",
+      ends_at: "2026-11-20T09:00:00Z",
+      updated_at: "2026-11-19T10:00:00Z",
+    };
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify([notice]), { status: 200 }));
+    await expect(api.listPublicMaintenanceNotices()).resolves.toEqual([notice]);
+    const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://api.onecore.test/api/v1/admin/platform/public-maintenance-notices");
+    expect(init.credentials).toBe("omit");
+    expect(new Headers(init.headers).has("Authorization")).toBe(false);
+  });
+
+  it("rejects malformed maintenance responses instead of treating them as no notices", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify([{ id: 1, title: "Missing fields" }]), { status: 200 }));
+    await expect(api.listPublicMaintenanceNotices()).rejects.toMatchObject<ApiError>({
+      status: 502,
+      message: "The OneCore service returned an invalid maintenance notice response.",
+    });
+  });
+
+  it("surfaces public maintenance endpoint failures", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Unavailable" }), { status: 503 }));
+    await expect(api.listPublicMaintenanceNotices()).rejects.toMatchObject<ApiError>({ status: 503 });
+  });
+
   it("creates a guest support request without leaking signed-in tenant headers", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
       ticket_number: "OCS-123456789ABC", status: "open", access_token: "z".repeat(48),

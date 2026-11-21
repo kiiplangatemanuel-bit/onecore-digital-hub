@@ -9,6 +9,18 @@ export type AuthResponse = { access_token?: string; token_type?: string; mfa_req
 export type CurrentUser = { id: number; email: string; full_name: string; platform_role: string };
 export type Organization = { id: number; name: string; slug: string; role: string };
 export type PortalRecord = { id: number; status: string; payload: Record<string, unknown>; created_at?: string; updated_at?: string };
+export type PublicMaintenanceNotice = {
+  id: number;
+  title: string;
+  description: string;
+  mode: string;
+  status: "scheduled" | "active";
+  services: string[];
+  timezone: string;
+  starts_at: string;
+  ends_at: string;
+  updated_at: string;
+};
 export type WorkspaceDashboard = { organization_id: number; role: string; active_branch_id: string | null; subscription_status: string; modules: string[]; kpis: Array<{ key: string; module: string; label: string; value: number }>; pending_task_count: number; overdue_task_count: number; tasks: Array<{ id: number; title: string; module_key: string | null; due_at: string | null; branch_id: string | null; overdue: boolean }>; alerts: Array<{ key: string; severity: string; title: string; message: string; created_at: string | null; task_id?: number }>; generated_at: string };
 export type WorkspaceAccess = { organization_id: number; role: string; platform_role: string; subscription: { status: string; plan_code: string | null; ends_at: string | null }; modules: string[]; module_count: number; branch_scope: string | string[]; branches: Array<{ id: string; code: string; name: string }>; actions: string[] };
 export function getApiBaseUrl(): string | null {
@@ -149,7 +161,7 @@ export async function apiUpload<T>(path: string, file: File, fields: Record<stri
 async function rootRequest<T>(path: string, signal?: AbortSignal): Promise<T> {
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
-  return parseResponse<T>(await fetch(`${base}${path}`, { headers: { Accept: "application/json" }, signal, cache: "no-store" }));
+  return parseResponse<T>(await fetch(`${base}${path}`, { headers: { Accept: "application/json" }, signal, cache: "no-store", credentials: "omit" }));
 }
 
 /** Wait for the existing Render API's database-aware readiness endpoint before sending credentials. */
@@ -256,7 +268,36 @@ export const api = {
   markMySupportNotificationRead: (id:number) => apiRequest<Record<string,unknown>>("/support/tickets/notifications/"+id+"/read",{method:"POST"}),
   reopenMySupportTicket: (ticket_number:string, reason:string) => apiRequest<Record<string,unknown>>("/support/tickets/"+encodeURIComponent(ticket_number)+"/reopen",{method:"POST",body:{reason}}),
   submitMySupportFeedback: (ticket_number:string, rating:number, comment:string) => apiRequest<Record<string,unknown>>("/support/tickets/"+encodeURIComponent(ticket_number)+"/feedback",{method:"POST",body:{rating,comment}}),
-  listPublicMaintenanceNotices: (signal?: AbortSignal) => rootRequest<Array<{id:number;title:string;description:string;mode:string;status:string;services:string[];timezone:string;starts_at:string;ends_at:string;updated_at:string}>>("/api/v1/admin/platform/public-maintenance-notices", signal),
+  listPublicMaintenanceNotices: async (signal?: AbortSignal): Promise<PublicMaintenanceNotice[]> => {
+    const result = await rootRequest<unknown>("/api/v1/admin/platform/public-maintenance-notices", signal);
+    const isNotice = (item: unknown): item is PublicMaintenanceNotice => {
+      if (!item || typeof item !== "object") return false;
+      const notice = item as Record<string, unknown>;
+      if (
+        typeof notice.id !== "number" || !Number.isInteger(notice.id)
+        || typeof notice.title !== "string"
+        || typeof notice.description !== "string"
+        || typeof notice.mode !== "string"
+        || (notice.status !== "scheduled" && notice.status !== "active")
+        || !Array.isArray(notice.services) || !notice.services.every((service) => typeof service === "string")
+        || typeof notice.timezone !== "string"
+        || typeof notice.starts_at !== "string" || !Number.isFinite(Date.parse(notice.starts_at))
+        || typeof notice.ends_at !== "string" || !Number.isFinite(Date.parse(notice.ends_at))
+        || Date.parse(notice.ends_at) <= Date.parse(notice.starts_at)
+        || typeof notice.updated_at !== "string" || !Number.isFinite(Date.parse(notice.updated_at))
+      ) return false;
+      try {
+        new Intl.DateTimeFormat("en", { timeZone: notice.timezone });
+      } catch {
+        return false;
+      }
+      return true;
+    };
+    if (!Array.isArray(result) || !result.every(isNotice)) {
+      throw new ApiError("The OneCore service returned an invalid maintenance notice response.", 502, result);
+    }
+    return result;
+  },
   createOrganization: (body: { name: string; slug: string }) => apiRequest<Organization>("/organizations", { method: "POST", body }),
   logout: () => { clearAccessToken(); setActiveOrganizationId(null); },
 };

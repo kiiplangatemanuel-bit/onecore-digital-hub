@@ -10,7 +10,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
-from sqlalchemy import func, or_, text
+from sqlalchemy import and_, func, or_, text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -2159,6 +2159,13 @@ def list_public_maintenance_notices(db: Session = Depends(get_db)):
         db.query(PlatformMaintenanceWindow)
         .filter(
             PlatformMaintenanceWindow.status.in_(["scheduled", "active"]),
+            or_(
+                PlatformMaintenanceWindow.status == "active",
+                and_(
+                    PlatformMaintenanceWindow.status == "scheduled",
+                    PlatformMaintenanceWindow.starts_at <= now,
+                ),
+            ),
             PlatformMaintenanceWindow.ends_at > now,
         )
         .order_by(PlatformMaintenanceWindow.starts_at.asc())
@@ -2174,7 +2181,7 @@ def list_public_maintenance_notices(db: Session = Depends(get_db)):
             "title": row.title,
             "description": row.description,
             "mode": row.mode,
-            "status": row.status,
+            "status": "active",
             "services": [str(value)[:120] for value in services[:30]] if isinstance(services, list) else [],
             "timezone": row.timezone,
             "starts_at": row.starts_at.isoformat(),

@@ -255,6 +255,18 @@ export function describeApiError(err: unknown): string {
 }
 export type PublicPortalRecord = { id: number; portal: string; record_type: string; payload: Record<string, unknown>; status: string; created_at: string; updated_at: string };
 export type PublicIncident = { id: number; payload: Record<string, unknown>; status: string; updated_at: string };
+export type PublicMaintenanceNotice = {
+  id: number;
+  title: string;
+  description: string;
+  mode: string;
+  status: "scheduled" | "active";
+  services: string[];
+  timezone: string;
+  starts_at: string;
+  ends_at: string;
+  updated_at: string;
+};
 export type PublicProduct = { slug: string; name: string; description: string; category: string; version: string; features: string[]; url: string };
 export type PublicSupportMessage = { id: number; author_name: string; body: string; is_staff: boolean; created_at: string };
 export type PublicSupportTicket = { ticket_number: string; subject: string; category: string; status: string; priority: string; contact_name: string; contact_email: string; created_at: string; updated_at: string; feedback_rating?:number|null; feedback_comment?:string|null; messages: PublicSupportMessage[]; attachments?:Array<{id:number;file_name:string;status:string}> };
@@ -329,7 +341,36 @@ export const api = {
   requestPasswordReset: (email: string) => apiRequest<{ status: string; message: string }>("/auth/password-reset/request", { method: "POST", body: { email } }),
   confirmPasswordReset: (token: string, newPassword: string) => apiRequest<{ status: string; message: string }>("/auth/password-reset/confirm", { method: "POST", body: { token, new_password: newPassword } }),
   listPublicIncidents: (signal?: AbortSignal) => rootRequest<PublicIncident[]>("/api/v1/portals/status/public/incident", signal),
-  listPublicMaintenanceNotices: (signal?: AbortSignal) => rootRequest<Array<{id:number;title:string;description:string;mode:string;status:string;services:string[];timezone:string;starts_at:string;ends_at:string;updated_at:string}>>("/api/v1/admin/platform/public-maintenance-notices", signal),
+  listPublicMaintenanceNotices: async (signal?: AbortSignal): Promise<PublicMaintenanceNotice[]> => {
+    const result = await rootRequest<unknown>("/api/v1/admin/platform/public-maintenance-notices", signal);
+    const isNotice = (item: unknown): item is PublicMaintenanceNotice => {
+      if (!item || typeof item !== "object") return false;
+      const notice = item as Record<string, unknown>;
+      if (
+        typeof notice.id !== "number" || !Number.isInteger(notice.id)
+        || typeof notice.title !== "string"
+        || typeof notice.description !== "string"
+        || typeof notice.mode !== "string"
+        || (notice.status !== "scheduled" && notice.status !== "active")
+        || !Array.isArray(notice.services) || !notice.services.every((service) => typeof service === "string")
+        || typeof notice.timezone !== "string"
+        || typeof notice.starts_at !== "string" || !Number.isFinite(Date.parse(notice.starts_at))
+        || typeof notice.ends_at !== "string" || !Number.isFinite(Date.parse(notice.ends_at))
+        || Date.parse(notice.ends_at) <= Date.parse(notice.starts_at)
+        || typeof notice.updated_at !== "string" || !Number.isFinite(Date.parse(notice.updated_at))
+      ) return false;
+      try {
+        new Intl.DateTimeFormat("en", { timeZone: notice.timezone });
+      } catch {
+        return false;
+      }
+      return true;
+    };
+    if (!Array.isArray(result) || !result.every(isNotice)) {
+      throw new ApiError("The OneCore service returned an invalid maintenance notice response.", 502, result);
+    }
+    return result;
+  },
   status: async (signal?: AbortSignal): Promise<PlatformStatus> => {
     const [health, ready] = await Promise.allSettled([rootRequest<Health>("/health", signal), rootRequest<Health>("/ready", signal)]);
     const ok = health.status === "fulfilled" && health.value.status === "ok";
