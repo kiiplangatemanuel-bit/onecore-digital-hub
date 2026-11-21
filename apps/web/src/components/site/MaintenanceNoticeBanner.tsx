@@ -216,7 +216,7 @@ export function MaintenanceNoticeBanner() {
   const isInProgress = startsAt <= now && now < endsAt;
 
   return (
-    <div className="pointer-events-none fixed inset-x-3 bottom-4 z-[60] mx-auto w-auto max-w-xl sm:inset-x-auto sm:right-6 sm:w-[min(92vw,34rem)]">
+    <div className="pointer-events-none fixed inset-x-3 top-4 z-[60] mx-auto w-auto max-w-xl sm:inset-x-auto sm:right-6 sm:w-[min(92vw,34rem)]">
     <section
       aria-label="Scheduled maintenance announcement"
       className="pointer-events-auto w-full rounded-xl border border-amber-500/60 bg-amber-50 text-slate-950 shadow-2xl ring-1 ring-black/5"
