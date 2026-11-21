@@ -2162,14 +2162,10 @@ def list_public_maintenance_notices(db: Session = Depends(get_db)):
     rows = (
         db.query(PlatformMaintenanceWindow)
         .filter(
+            # Publication is the visibility trigger, not the scheduled start.
+            # Both active and scheduled records are published notices; pending,
+            # draft, cancelled and completed records remain private/withdrawn.
             PlatformMaintenanceWindow.status.in_(["scheduled", "active"]),
-            or_(
-                PlatformMaintenanceWindow.status == "active",
-                and_(
-                    PlatformMaintenanceWindow.status == "scheduled",
-                    PlatformMaintenanceWindow.starts_at <= now,
-                ),
-            ),
             PlatformMaintenanceWindow.ends_at > now,
         )
         .order_by(PlatformMaintenanceWindow.starts_at.asc())
