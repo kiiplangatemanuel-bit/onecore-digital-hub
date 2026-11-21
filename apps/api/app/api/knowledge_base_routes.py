@@ -387,6 +387,8 @@ def create_platform_article(payload: ArticleIn,
                             db: Session = Depends(get_db)):
     if payload.status != "draft":
         raise HTTPException(422, "Root Superadmin saves platform articles as drafts and publishes directly; approval submission is not supported")
+    if audience != "organization" and any(str(tag).strip().lower().startswith("role:") for tag in payload.tags):
+        raise HTTPException(422, "Role targeting is available only for organization documentation; choose the organization audience")
     row = KnowledgeBaseArticle(
         organization_id=None, audience=audience, title=payload.title.strip(),
         summary=payload.summary.strip(), content=payload.content.strip(),
@@ -422,6 +424,8 @@ def update_platform_article(article_id: int, payload: ArticleIn,
         raise HTTPException(409, "This legacy review item must be published or returned to draft by Root Superadmin")
     if payload.status != "draft":
         raise HTTPException(422, "Root Superadmin saves platform articles as drafts and publishes directly; approval submission is not supported")
+    if audience != "organization" and any(str(tag).strip().lower().startswith("role:") for tag in payload.tags):
+        raise HTTPException(422, "Role targeting is available only for organization documentation; choose the organization audience")
     row.audience, row.title, row.summary, row.content = audience, payload.title.strip(), payload.summary.strip(), payload.content.strip()
     row.category = payload.category.strip().lower()
     row.tags = [str(x).strip()[:50] for x in payload.tags if str(x).strip()][:30]
