@@ -91,6 +91,26 @@ def _visible_query(db, membership=None, platform_admin=False):
     return q.filter(or_(*audiences))
 
 
+def _role_visible(article, membership):
+    """Role-tagged organization manuals are visible only to matching active roles.
+
+    Untagged organization articles are shared with all active members of the
+    article's tenant. Public and developer audiences retain their own gates.
+    """
+    if article.audience != "organization":
+        return True
+    required = {
+        str(tag).split(":", 1)[1].strip().lower()
+        for tag in (article.tags or [])
+        if isinstance(tag, str) and tag.lower().startswith("role:") and ":" in tag
+    }
+    return not required or str(membership.role).strip().lower() in required or "all" in required
+
+
+def _filter_role_articles(rows, membership):
+    return [row for row in rows if _role_visible(row, membership)]
+
+
 def _rank(rows, query):
     terms = _terms(query)
     ranked = []
@@ -159,7 +179,7 @@ def search_knowledge_base(
     query = _visible_query(db, membership=membership)
     if category:
         query = query.filter(KnowledgeBaseArticle.category == category)
-    rows = query.order_by(KnowledgeBaseArticle.updated_at.desc()).limit(1000).all()
+    rows = _filter_role_articles(query.order_by(KnowledgeBaseArticle.updated_at.desc()).limit(1000).all(), membership)
     ranked = _rank(rows, q)
     return {"query": q, "mode": "keyword", "results": [
         {**_article_dict(row), "relevance": score} for score, row in ranked[:limit]
@@ -176,7 +196,7 @@ def ai_search_knowledge_base(
     query = _visible_query(db, membership=membership)
     if payload.category:
         query = query.filter(KnowledgeBaseArticle.category == payload.category)
-    rows = query.order_by(KnowledgeBaseArticle.updated_at.desc()).limit(1000).all()
+    rows = _filter_role_articles(query.order_by(KnowledgeBaseArticle.updated_at.desc()).limit(1000).all(), membership)
     ranked = _rank(rows, payload.query)
     candidates = [{**_article_dict(row), "relevance": score} for score, row in ranked[:30]]
     ai_result = _ai_order(payload.query, candidates) if payload.ai_assist else None
@@ -198,7 +218,7 @@ def ai_search_knowledge_base(
 def get_knowledge_article(article_id: int, membership=Depends(active_membership),
                           user: User = Depends(current_user), db: Session = Depends(get_db)):
     if membership.role == "org_admin":
-        row = db.query(KnowledgeBaseArticle).filter(
+        candidates = db.query(KnowledgeBaseArticle).filter(
             KnowledgeBaseArticle.id == article_id,
             KnowledgeBaseArticle.audience == "organization",
             or_(
@@ -206,11 +226,13 @@ def get_knowledge_article(article_id: int, membership=Depends(active_membership)
                 (KnowledgeBaseArticle.organization_id.is_(None)) &
                 (KnowledgeBaseArticle.status == "published"),
             ),
-        ).first()
+        ).all()
+        row = next(iter(_filter_role_articles(candidates, membership)), None)
     else:
-        row = _visible_query(db, membership=membership).filter(
+        candidates = _visible_query(db, membership=membership).filter(
             KnowledgeBaseArticle.id == article_id
-        ).first()
+        ).all()
+        row = next(iter(_filter_role_articles(candidates, membership)), None)
     if not row:
         raise HTTPException(404, "Knowledge article not found")
     return _article_dict(row, include_content=True)
@@ -365,6 +387,8 @@ def create_platform_article(payload: ArticleIn,
                             db: Session = Depends(get_db)):
     if payload.status != "draft":
         raise HTTPException(422, "Root Superadmin saves platform articles as drafts and publishes directly; approval submission is not supported")
+    if audience != "organization" and any(str(tag).strip().lower().startswith("role:") for tag in payload.tags):
+        raise HTTPException(422, "Role targeting is available only for organization documentation; choose the organization audience")
     row = KnowledgeBaseArticle(
         organization_id=None, audience=audience, title=payload.title.strip(),
         summary=payload.summary.strip(), content=payload.content.strip(),
@@ -400,6 +424,8 @@ def update_platform_article(article_id: int, payload: ArticleIn,
         raise HTTPException(409, "This legacy review item must be published or returned to draft by Root Superadmin")
     if payload.status != "draft":
         raise HTTPException(422, "Root Superadmin saves platform articles as drafts and publishes directly; approval submission is not supported")
+    if audience != "organization" and any(str(tag).strip().lower().startswith("role:") for tag in payload.tags):
+        raise HTTPException(422, "Role targeting is available only for organization documentation; choose the organization audience")
     row.audience, row.title, row.summary, row.content = audience, payload.title.strip(), payload.summary.strip(), payload.content.strip()
     row.category = payload.category.strip().lower()
     row.tags = [str(x).strip()[:50] for x in payload.tags if str(x).strip()][:30]
@@ -451,13 +477,14 @@ def list_organization_articles(membership=Depends(active_membership),
         ))
     else:
         query = query.filter(KnowledgeBaseArticle.status == "published")
-    rows = query.order_by(KnowledgeBaseArticle.updated_at.desc()).limit(500).all()
+    rows = _filter_role_articles(query.order_by(KnowledgeBaseArticle.updated_at.desc()).limit(500).all(), membership)
     return [_article_dict(row, include_content=True) for row in rows]
 
 
 @router.get("/platform/articles")
 def list_platform_articles(user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
     rows = db.query(KnowledgeBaseArticle).filter(
+        KnowledgeBaseArticle.organization_id.is_(None),
         KnowledgeBaseArticle.audience.in_(["platform_internal", "platform_public", "developer", "organization"]),
     ).order_by(KnowledgeBaseArticle.updated_at.desc()).limit(500).all()
     return [_article_dict(row, include_content=True) for row in rows]
@@ -510,7 +537,7 @@ def search_all_knowledge(q: str = Query(min_length=1, max_length=500),
                          user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Search authorized articles plus repository modules and workflow dossiers."""
     query = _visible_query(db, membership=membership)
-    rows = query.order_by(KnowledgeBaseArticle.updated_at.desc()).limit(1000).all()
+    rows = _filter_role_articles(query.order_by(KnowledgeBaseArticle.updated_at.desc()).limit(1000).all(), membership)
     articles = [{**_article_dict(row), "result_type": "article", "relevance": score}
                 for score, row in _rank(rows, q)[:limit]]
     audience = _repository_audience(db, membership, user)
@@ -698,7 +725,7 @@ def _related_articles(db: Session, row: KnowledgeBaseArticle, membership=None, p
         )
     else:
         query = _visible_query(db, membership=membership)
-    candidates = query.filter(KnowledgeBaseArticle.id != row.id).limit(500).all()
+    candidates = _filter_role_articles(query.filter(KnowledgeBaseArticle.id != row.id).limit(500).all(), membership)
     source_tags = set(row.tags or [])
     ranked = []
     for candidate in candidates:
@@ -732,7 +759,7 @@ def knowledge_assistant(payload: KnowledgeAssistantIn,
                          user: User = Depends(current_user),
                          db: Session = Depends(get_db)):
     """Tenant/user assistant restricted to published docs visible to this membership."""
-    ranked = _rank(_visible_query(db, membership=membership).all(), payload.question)
+    ranked = _rank(_filter_role_articles(_visible_query(db, membership=membership).all(), membership), payload.question)
     answer = _answer_from_approved_articles(
         payload.question, payload.language, [row for _, row in ranked[:payload.limit]], payload.limit
     )
