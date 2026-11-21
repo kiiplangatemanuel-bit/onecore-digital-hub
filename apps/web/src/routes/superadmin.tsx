@@ -13,6 +13,7 @@ import { SupportInbox } from "@/components/superadmin/SupportInbox";
 import { IntegrationRegistryPanel } from "@/components/integrations/IntegrationRegistryPanels";
 import { KnowledgeBasePanel } from "@/components/knowledge/KnowledgeBasePanel";
 import { PublicWebsitePanel } from "@/components/superadmin/PublicWebsitePanel";
+import { MaintenanceNoticeBanner } from "@/components/site/MaintenanceNoticeBanner";
 
 type Tab = "overview"|"access"|"security"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit"|"featureFlags"|"maintenance"|"incidents"|"products"|"modules"|"globalConfig"|"entitlements"|"support"|"partners"|"integrations"|"operations"|"knowledge"|"website";
 type Row = Record<string,unknown>;
@@ -507,6 +508,7 @@ export function Superadmin() {
           <button type="button" aria-label="Open announcements" title="Announcements" onClick={()=>setTab("notices")} className="relative grid size-10 place-items-center rounded-full border border-slate-200 bg-white text-slate-600 hover:bg-rose-50"><Bell className="size-4"/><span className="absolute right-2 top-2 size-2 rounded-full bg-[#d92332]"/></button>
           <div className="hidden items-center gap-2 rounded-full border border-slate-200 px-3 py-2 text-xs text-slate-600 sm:flex"><span className="grid size-7 place-items-center rounded-full bg-rose-50 font-bold text-[#d92332]">{String(me.data?.full_name??"S").slice(0,1).toUpperCase()}</span><span className="max-w-28 truncate">{String(me.data?.full_name??"Superadmin")}</span></div><button type="button" onClick={()=>{api.logout();window.location.assign("/");}} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-[#b91c2b] transition hover:bg-rose-50" aria-label="Log out"><LogOut className="size-4"/>Log out</button>
         </header>
+        <MaintenanceNoticeBanner />
         <main className="min-w-0 px-3 py-5 sm:px-5 lg:px-7">
 
     {tab!=="overview"&&<>
