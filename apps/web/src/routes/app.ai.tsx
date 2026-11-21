@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { EmptyNotice, PageHero, Section } from "@/components/site/blocks";
-import { describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
+import { describeApiError, getAccessToken, getActiveBranchId, getActiveOrganizationId } from "@/lib/api";
 import { aiApiRequest, aiUpload, aiVoiceSpeak, aiVoiceTranscribe } from "@/lib/ai-api";
 import { pageHead } from "@/lib/site";
 
@@ -41,6 +41,8 @@ function AiWorkspace() {
   const [language, setLanguage] = useState("en");
   const [task, setTask] = useState<(typeof tasks)[number][0]>("chat");
   const [file, setFile] = useState<File | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [listening, setListening] = useState(false);
   const [voiceOutput, setVoiceOutput] = useState(() => {
     try { return window.localStorage.getItem("onecore-ai-auto-read") === "true"; }
@@ -207,10 +209,13 @@ function AiWorkspace() {
       form.append("file", file);
       const params = new URLSearchParams({ language });
       if (sessionId !== null) params.set("session_id", String(sessionId));
+      const branchId = getActiveBranchId();
+      if (branchId) params.set("branch_id", branchId);
       return aiUpload<AiResult>("/ai/analyze-file?" + params.toString(), form);
     },
     onSuccess: async (result) => {
       setFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
       setSessionId(result.session_id);
       await refreshAll();
       await client.invalidateQueries({ queryKey: ["ai-session", organizationId, result.session_id] });
@@ -320,15 +325,56 @@ function AiWorkspace() {
           </section>
         </div>
 
-        <section className="rounded-xl border bg-card p-5">
-          <div className="flex items-center gap-2"><FileText className="size-5 text-primary" /><h2 className="font-semibold">Document analysis</h2></div>
-          <p className="mt-1 text-sm text-muted-foreground">Upload a PDF, Excel workbook, CSV, text or Markdown file. The API validates and extracts bounded text before analysis (maximum 5 MB).</p>
-          <div className="mt-4 flex flex-wrap items-center gap-3">
-            <input aria-label="Choose document for AI analysis" type="file" accept=".pdf,.xlsx,.csv,.txt,.md,application/pdf,text/csv,text/plain" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
-            <Button variant="outline" disabled={!configured || !file || busy || file.size > 5 * 1024 * 1024} onClick={() => analyzeFile.mutate()}><Upload className="mr-2 size-4" /> Analyze file</Button>
-            {file && <span className="text-xs text-muted-foreground">{file.name} · {(file.size / 1024).toFixed(0)} KB</span>}
+        <section className="rounded-xl border bg-card p-5" aria-labelledby="ai-document-heading">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2"><FileText className="size-5 text-primary" /><h2 id="ai-document-heading" className="font-semibold">Upload and analyze documents</h2></div>
+              <p className="mt-1 max-w-2xl text-sm text-muted-foreground">Choose a document and OneCore AI will extract its readable content, analyze it and save the result in your current conversation.</p>
+            </div>
+            <span className="rounded-full border px-3 py-1 text-xs text-muted-foreground">Maximum 5 MB</span>
           </div>
-          {file && file.size > 5 * 1024 * 1024 && <p role="alert" className="mt-2 text-sm text-destructive">The selected file exceeds the 5 MB limit.</p>}
+          <input
+            ref={fileInputRef}
+            className="sr-only"
+            id="ai-document-file"
+            type="file"
+            accept=".pdf,.xlsx,.csv,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain,text/markdown"
+            disabled={!configured || busy}
+            onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+          />
+          <label
+            htmlFor="ai-document-file"
+            onDragOver={(event) => { event.preventDefault(); if (configured && !busy) setIsDraggingFile(true); }}
+            onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setIsDraggingFile(false); }}
+            onDrop={(event) => {
+              event.preventDefault();
+              setIsDraggingFile(false);
+              if (!configured || busy) return;
+              const dropped = event.dataTransfer.files?.[0];
+              if (dropped) setFile(dropped);
+            }}
+            className={"mt-5 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-5 py-8 text-center transition-colors " + (isDraggingFile ? "border-primary bg-primary/5" : "border-border hover:border-primary/60 hover:bg-muted/40") + ((!configured || busy) ? " cursor-not-allowed opacity-60" : "")}
+          >
+            <span className="rounded-xl bg-primary/10 p-3 text-primary"><Upload className="size-6" /></span>
+            <span className="mt-3 text-sm font-semibold">{isDraggingFile ? "Drop your document here" : "Choose a document or drag it here"}</span>
+            <span className="mt-1 text-xs text-muted-foreground">PDF, Excel (.xlsx), CSV, TXT or Markdown (.md)</span>
+            <span className="mt-2 text-xs text-muted-foreground">Your document is processed securely by the authenticated OneCore API; it is not stored as a public file.</span>
+          </label>
+          {file && <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 p-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <FileText className="size-5 shrink-0 text-primary" />
+              <div className="min-w-0"><p className="truncate text-sm font-medium">{file.name}</p><p className="text-xs text-muted-foreground">{(file.size / 1024).toFixed(1)} KB · {file.type || "File type detected by extension"}</p></div>
+            </div>
+            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => { setFile(null); if (fileInputRef.current) fileInputRef.current.value = ""; }}>Remove</Button>
+          </div>}
+          {file && file.size > 5 * 1024 * 1024 && <p role="alert" className="mt-2 text-sm text-destructive">This file exceeds the 5 MB limit. Choose a smaller document.</p>}
+          {analyzeFile.isError && <p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(analyzeFile.error)}</p>}
+          {analyzeFile.isPending && <div className="mt-4 rounded-lg bg-muted/50 p-3" role="status" aria-live="polite"><p className="text-sm font-medium">Uploading and analyzing {file?.name ?? "your document"}…</p><p className="mt-1 text-xs text-muted-foreground">The API is validating and extracting the document before requesting the AI analysis. Please keep this page open.</p><div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full w-2/3 animate-pulse rounded-full bg-primary" /></div></div>}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-muted-foreground">Supported limits: PDF up to 30 pages; spreadsheets up to 5 sheets and 1,000 rows per sheet; extracted text is bounded for safe analysis.</p>
+            <Button type="button" disabled={!configured || !file || busy || file.size === 0 || file.size > 5 * 1024 * 1024} onClick={() => analyzeFile.mutate()}><Upload className="mr-2 size-4" /> {analyzeFile.isPending ? "Analyzing…" : "Upload and analyze"}</Button>
+          </div>
+          {!configured && <p className="mt-2 text-xs text-muted-foreground">Document analysis becomes available when the OneCore AI provider is connected.</p>}
         </section>
 
         <section className="rounded-xl border bg-card p-5">
