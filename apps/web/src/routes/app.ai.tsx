@@ -42,12 +42,16 @@ function AiWorkspace() {
   const [task, setTask] = useState<(typeof tasks)[number][0]>("chat");
   const [file, setFile] = useState<File | null>(null);
   const [listening, setListening] = useState(false);
-  const [voiceOutput, setVoiceOutput] = useState(false);
+  const [voiceOutput, setVoiceOutput] = useState(() => {
+    try { return window.localStorage.getItem("onecore-ai-auto-read") === "true"; }
+    catch { return false; }
+  });
   const [isSpeaking, setIsSpeaking] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const playbackRef = useRef<HTMLAudioElement | null>(null);
+  const playbackRequestRef = useRef(0);
   const playbackUrlRef = useRef<string | null>(null);
   const speechRecognitionAvailable = typeof window !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined";
   const startVoiceInput = async () => {
@@ -86,6 +90,11 @@ function AiWorkspace() {
   };
   const stopVoiceInput = () => { if (recorderRef.current?.state === "recording") recorderRef.current.stop(); };
   const speakText = async (text: string) => {
+    const requestId = ++playbackRequestRef.current;
+    playbackRef.current?.pause();
+    playbackRef.current = null;
+    if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current);
+    playbackUrlRef.current = null;
     const chunks: string[] = [];
     let remaining = text.trim();
     while (remaining.length > 3500) {
@@ -99,15 +108,18 @@ function AiWorkspace() {
     if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current);
     const playChunk = async (index: number): Promise<void> => {
       const blob = await aiVoiceSpeak(chunks[index], language);
+      if (requestId !== playbackRequestRef.current) return;
       const url = URL.createObjectURL(blob);
       playbackUrlRef.current = url;
       const audio = new Audio(url);
       playbackRef.current = audio;
       audio.onended = () => {
         URL.revokeObjectURL(url);
+        if (requestId !== playbackRequestRef.current) return;
         if (playbackUrlRef.current === url) playbackUrlRef.current = null;
         if (index + 1 < chunks.length) {
           void playChunk(index + 1).catch((error) => {
+            if (requestId !== playbackRequestRef.current) return;
             playbackRef.current = null;
             setIsSpeaking(false);
             toast.error(describeApiError(error));
@@ -121,10 +133,11 @@ function AiWorkspace() {
     };
     setIsSpeaking(true);
     try { await playChunk(0); }
-    catch (error) { setIsSpeaking(false); toast.error(describeApiError(error)); }
+    catch (error) { if (requestId === playbackRequestRef.current) { setIsSpeaking(false); toast.error(describeApiError(error)); } }
   };
-  const stopVoicePlayback = () => { playbackRef.current?.pause(); playbackRef.current = null; if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current); playbackUrlRef.current = null; setIsSpeaking(false); };
-  useEffect(() => () => { if (recorderRef.current?.state === "recording") recorderRef.current.stop(); streamRef.current?.getTracks().forEach((track) => track.stop()); playbackRef.current?.pause(); if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current); }, []);
+  const stopVoicePlayback = () => { playbackRequestRef.current += 1; playbackRef.current?.pause(); playbackRef.current = null; if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current); playbackUrlRef.current = null; setIsSpeaking(false); };
+  useEffect(() => { try { window.localStorage.setItem("onecore-ai-auto-read", String(voiceOutput)); } catch { /* Voice preference is optional when storage is unavailable. */ } }, [voiceOutput]);
+  useEffect(() => () => { playbackRequestRef.current += 1; if (recorderRef.current?.state === "recording") recorderRef.current.stop(); streamRef.current?.getTracks().forEach((track) => track.stop()); playbackRef.current?.pause(); if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current); }, []);
   const status = useQuery({ queryKey: ["ai-status", organizationId], queryFn: () => aiApiRequest<AiStatus>("/ai/status"), enabled: !!token && !!organizationId, retry: false });
   const sessions = useQuery({ queryKey: ["ai-sessions", organizationId], queryFn: () => aiApiRequest<AiSession[]>("/ai/sessions"), enabled: !!token && !!organizationId, retry: false });
   const usage = useQuery({ queryKey: ["ai-usage", organizationId], queryFn: () => aiApiRequest<AiUsage>("/ai/usage"), enabled: !!token && !!organizationId, retry: false });
@@ -259,7 +272,7 @@ function AiWorkspace() {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Button type="button" variant="outline" disabled={!speechRecognitionAvailable || !voiceConfigured || listening} onClick={startVoiceInput}><Mic className="mr-2 size-4" /> {listening ? "Listening…" : "Speak to OneCore"}</Button>
-                {listening && <Button type="button" variant="outline" onClick={stopVoiceInput}><MicOff className="mr-2 size-4" /> Stop listening</Button>}
+                {listening && <><span role="status" aria-live="polite" className="inline-flex items-center gap-2 text-xs font-medium text-destructive"><span className="size-2 animate-pulse rounded-full bg-destructive" /> Recording · tap Stop listening when finished</span><Button type="button" variant="outline" onClick={stopVoiceInput}><MicOff className="mr-2 size-4" /> Stop listening</Button></>}
                 <Button type="button" variant="outline" disabled={!voiceConfigured} onClick={() => setVoiceOutput((value) => !value)}><Volume2 className="mr-2 size-4" /> {voiceOutput ? "Auto-read replies on" : "Auto-read replies off"}</Button>
                 {isSpeaking && <Button type="button" variant="outline" onClick={stopVoicePlayback}><VolumeX className="mr-2 size-4" /> Stop reading</Button>}
                 {!speechRecognitionAvailable && <span className="text-xs text-muted-foreground">This browser does not support microphone recording.</span>}
