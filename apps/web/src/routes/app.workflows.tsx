@@ -1,9 +1,10 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bell, BookOpen, Building2, CheckCircle2, Clock3, GitBranch, Headset, Home, LogOut, RefreshCw, Search, ShieldCheck, Workflow, XCircle } from "lucide-react";
+import { CheckCircle2, Clock3, GitBranch, RefreshCw, ShieldCheck, Workflow, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyNotice } from "@/components/site/blocks";
+import { SiteLayout } from "@/components/site/SiteLayout";
 import { api, apiRequest, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
@@ -222,29 +223,7 @@ function WorkflowWorkspace() {
   const submitDefinition = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); createDefinition.mutate(); };
   const submitRequest = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); startWorkflow.mutate(); };
 
-  return <div className="min-h-screen bg-white text-slate-900">
-    <div className="flex min-h-screen">
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-white text-slate-900 lg:flex">
-        <a href="/app" className="flex items-center gap-3 border-b border-slate-200 px-5 py-5"><span className="grid size-10 place-items-center rounded-xl bg-[#d92332] font-black">O</span><span><strong className="block text-lg">OneCore</strong><span className="text-xs text-slate-500">Digital Hub</span></span></a>
-        <nav aria-label="Workspace navigation" className="flex-1 space-y-1 overflow-y-auto px-3 py-5 text-sm">
-          <a href="/app" className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-slate-100"><Home className="size-5"/>Home</a>
-          <p className="px-3 pb-1 pt-5 text-[10px] font-bold uppercase tracking-widest text-slate-500">My workspace</p>
-          <a href="/app/workflows" aria-current="page" className="flex items-center gap-3 rounded-lg bg-[#d92332] px-3 py-2.5 font-semibold shadow"><Workflow className="size-5"/>Tasks & Approvals</a>
-          <a href="/app/customer-admin" className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-slate-100"><Building2 className="size-5"/>Organization</a>
-          <a href="/app/knowledge-base" className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-slate-100"><BookOpen className="size-5"/>Knowledge Base</a>
-          <a href="/app/support" className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-slate-100"><Headset className="size-5"/>Help & Support</a>
-          <p className="px-3 pb-1 pt-5 text-[10px] font-bold uppercase tracking-widest text-slate-500">Enabled modules</p>
-          {(workspaceAccess.data?.modules ?? []).slice(0,10).map(module => <a key={module} href={"/app/"+module} className="block rounded-lg px-3 py-2 capitalize text-slate-700 hover:bg-slate-100">{module.replaceAll("_"," ").replaceAll("-"," ")}</a>)}
-        </nav>
-        <div className="m-3 rounded-xl bg-slate-50 p-4"><p className="flex items-center gap-2 font-semibold"><Headset className="size-5"/>Need Help?</p><a href="/app/support" className="mt-1 block text-sm text-slate-600 underline">Contact Support</a></div>
-        <p className="px-5 pb-5 text-center text-xs text-slate-500">OneCore Digital Hub</p>
-      </aside>
-      <main className="min-w-0 flex-1">
-        <header className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b bg-white/95 px-4 py-3 backdrop-blur md:px-7">
-          <div className="flex min-w-0 items-center gap-3"><a href="/app" className="rounded-lg p-2 hover:bg-slate-100 lg:hidden" aria-label="Back to workspace"><Home className="size-5"/></a><div><p className="text-sm font-bold text-slate-900">OneCore Workspace</p><p className="text-xs capitalize text-slate-500">{role.replaceAll("_"," ") || "Member"}</p></div></div>
-          <div className="hidden min-w-0 max-w-md flex-1 items-center gap-2 rounded-full border bg-slate-50 px-4 py-2 sm:flex"><Search className="size-4 text-slate-500"/><span className="truncate text-sm text-slate-500">Workflow & approvals</span></div>
-          <div className="flex items-center gap-2"><a href="/app/workflows" aria-label="Workflow notifications" className="rounded-full border border-slate-200 p-2 text-slate-700 hover:bg-rose-50"><Bell className="size-5"/></a><button type="button" onClick={()=>{api.logout();window.location.assign("/login");}} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-[#b91c2b] transition hover:bg-rose-50" aria-label="Log out"><LogOut className="size-4"/>Log out</button></div>
-        </header>
+  return <SiteLayout>
         <div className="mx-auto max-w-[1500px] space-y-6 p-4 md:p-7">
           <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-[#0b0d10] text-white p-5 shadow-sm md:p-6">
             <div><p className="text-xs font-bold uppercase tracking-widest text-[#d92332]">Workspace operations</p><h1 className="mt-2 text-2xl font-extrabold tracking-tight md:text-3xl">Tasks & Approvals</h1><p className="mt-2 max-w-2xl text-sm text-slate-600">Manage assigned work, approval requests, department tasks and notifications with organization and branch-level access controls.</p></div>
@@ -366,7 +345,5 @@ function WorkflowWorkspace() {
         </div>
       </div>
         </div>
-      </main>
-    </div>
-  </div>;
+  </SiteLayout>;
 }
