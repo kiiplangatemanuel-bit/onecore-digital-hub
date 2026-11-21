@@ -91,6 +91,10 @@ function AiWorkspace() {
   const stopVoiceInput = () => { if (recorderRef.current?.state === "recording") recorderRef.current.stop(); };
   const speakText = async (text: string) => {
     const requestId = ++playbackRequestRef.current;
+    playbackRef.current?.pause();
+    playbackRef.current = null;
+    if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current);
+    playbackUrlRef.current = null;
     const chunks: string[] = [];
     let remaining = text.trim();
     while (remaining.length > 3500) {
