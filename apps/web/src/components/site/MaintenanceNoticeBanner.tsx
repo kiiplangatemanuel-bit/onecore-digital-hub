@@ -67,7 +67,7 @@ export function MaintenanceNoticeBanner() {
     queryKey: ["public-maintenance-notices"],
     queryFn: ({ signal }) => api.listPublicMaintenanceNotices(signal),
     staleTime: 15_000,
-    refetchInterval: 15_000,
+    refetchInterval: 3_000,
     retry: 2,
     refetchOnWindowFocus: true,
   });
@@ -124,7 +124,7 @@ export function MaintenanceNoticeBanner() {
           ? acknowledgedVersions.get(notice.id)
           : guestAcknowledgements.get(notice.id);
         return (
-          (notice.status === "active" || startsAt <= now) &&
+          notice.status === "active" && startsAt <= now &&
           endsAt > now &&
           savedVersion !== notice.version &&
           !optimisticAcknowledgements.has(`${notice.id}:${notice.version}`)
