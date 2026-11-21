@@ -86,7 +86,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
   return (
     <div className={inControlWorkspace?"min-h-screen bg-white text-slate-900":"flex min-h-screen flex-col"}>
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-primary-foreground">Skip to content</a>
-      {!inWorkspace&&<SiteHeader/>}
+      {!inControlWorkspace&&<SiteHeader/>}
       {inControlWorkspace ? <div className="flex min-h-screen">
         <aside className={`fixed inset-y-0 left-0 z-50 flex w-72 max-w-[88vw] shrink-0 flex-col border-r border-slate-200 bg-white text-slate-900 shadow-2xl transition-transform duration-200 ${sidebarOpen?"translate-x-0":"-translate-x-full"}`}>
           <div className="flex h-[76px] items-center gap-3 border-b border-slate-200 px-5"><div className="grid size-10 place-items-center rounded-xl bg-[#d92332] shadow-sm"><Boxes className="size-6 text-white"/></div><div><p className="text-lg font-bold leading-tight text-slate-900">OneCore</p><p className="text-[11px] text-slate-500">Digital Hub</p></div><button type="button" aria-label="Close navigation" onClick={()=>setSidebarOpen(false)} className="ml-auto rounded-md p-2 text-slate-500 hover:bg-slate-100"><X className="size-4"/></button></div>
@@ -100,13 +100,13 @@ export function SiteLayout({ children }: { children: ReactNode }) {
             <button type="button" aria-label="Open navigation" onClick={()=>setSidebarOpen(true)} className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50"><LayoutDashboard className="size-4"/></button>
             <div className="min-w-0 flex-1"><p className="text-[10px] font-semibold uppercase tracking-[.14em] text-[#d92332]">OneCore Digital Hub</p><h1 className="truncate text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">{inSuperadmin?(pathname==="/superadmin"?"Superadmin Dashboard":pathname.split("/").filter(Boolean).slice(-1)[0]?.replaceAll("-"," ").replace(/\b\w/g,c=>c.toUpperCase())??"Superadmin"):(pathname==="/app"?"Workspace Dashboard":pathname.split("/").filter(Boolean).slice(-1)[0]?.replaceAll("-"," ").replace(/\b\w/g,c=>c.toUpperCase())??"Workspace")}</h1><p className="hidden text-xs text-slate-500 sm:block">{inSuperadmin?"Privileged platform administration. All actions remain permission-checked and audited.":"Secure workspace for your organization and assigned responsibilities."}</p></div>
             <span className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700"><span className="size-2 rounded-full bg-emerald-500"/>{me.isSuccess?"Connected":"Checking session"}</span>
-            <a href="/app/notifications" aria-label="Notifications" className="grid size-10 place-items-center rounded-full border border-slate-200 bg-white text-slate-600 hover:bg-blue-50"><Bell className="size-4"/></a>
+            <a href={inSuperadmin?"/superadmin":"/app/notifications"} aria-label={inSuperadmin?"Superadmin dashboard":"Notifications"} title={inSuperadmin?"Superadmin dashboard":"Notifications"} className="grid size-10 place-items-center rounded-full border border-slate-200 bg-white text-slate-600 hover:bg-rose-50"><Bell className="size-4"/></a>
             <div className="hidden items-center gap-2 rounded-full border border-slate-200 px-3 py-2 text-xs text-slate-600 sm:flex"><span className="grid size-7 place-items-center rounded-full bg-rose-50 font-bold text-[#d92332]">{displayName.slice(0,1).toUpperCase()}</span><span className="max-w-32 truncate">{displayName}</span></div><button type="button" onClick={()=>{api.logout();window.location.assign(inSuperadmin?"/":"/login");}} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-[#b91c2b] transition hover:bg-rose-50" aria-label="Log out"><LogOut className="size-4"/>Log out</button>
           </header>
           <main id="main" className="min-w-0 px-3 py-5 sm:px-5 lg:px-7">{children}</main>
         </div>
       </div> : <main id="main" className="flex-1">{children}<PublicSiteContentSlot /></main>}
-      {!inWorkspace&&<SiteFooter minimal={authenticated}/>}
+      {!inControlWorkspace&&<SiteFooter minimal={authenticated}/>}
     </div>
   );
 }
