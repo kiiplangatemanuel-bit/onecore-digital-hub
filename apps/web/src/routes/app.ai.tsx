@@ -106,8 +106,16 @@ function AiWorkspace() {
       audio.onended = () => {
         URL.revokeObjectURL(url);
         if (playbackUrlRef.current === url) playbackUrlRef.current = null;
-        if (index + 1 < chunks.length) void playChunk(index + 1).catch((error) => toast.error(describeApiError(error)));
-        else { playbackRef.current = null; setIsSpeaking(false); }
+        if (index + 1 < chunks.length) {
+          void playChunk(index + 1).catch((error) => {
+            playbackRef.current = null;
+            setIsSpeaking(false);
+            toast.error(describeApiError(error));
+          });
+        } else {
+          playbackRef.current = null;
+          setIsSpeaking(false);
+        }
       };
       await audio.play();
     };
