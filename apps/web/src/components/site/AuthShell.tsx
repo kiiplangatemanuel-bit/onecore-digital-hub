@@ -3,7 +3,6 @@ import { Link } from "@tanstack/react-router";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 import hero from "@/assets/hero-infrastructure.jpg";
-import { MaintenanceNoticeBanner } from "./MaintenanceNoticeBanner";
 
 export function AuthShell({ title, subtitle, children, footer, brand }: { title: string; subtitle: string; children: ReactNode; footer: ReactNode; brand?: { name: string; logo_url?: string; primary_color?: string } }) {
   return (
@@ -12,9 +11,6 @@ export function AuthShell({ title, subtitle, children, footer, brand }: { title:
         <div className="flex items-center justify-between">
           {brand?.logo_url && /^https?:\/\//i.test(brand.logo_url) ? <img src={brand.logo_url} alt={brand.name} className="max-h-12 max-w-40 object-contain"/> : brand ? <span className="text-lg font-semibold" style={{color:brand.primary_color||"#173b67"}}>{brand.name}</span> : <Logo />}
           <ThemeToggle />
-        </div>
-        <div className="mt-4 -mx-5 md:-mx-10">
-          <MaintenanceNoticeBanner />
         </div>
         <main id="main" className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center py-12">
           <h1 className="text-3xl font-semibold">{title}</h1>
