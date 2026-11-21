@@ -107,6 +107,38 @@ describe("MaintenanceNoticeBanner", () => {
     await waitFor(() => expect(screen.queryByText("Maintenance notice")).not.toBeInTheDocument());
   });
 
+
+  it("keeps an authenticated acknowledgement isolated when a different user signs in", async () => {
+    let activeToken: string | null = "user-one-token";
+    vi.mocked(getAccessToken).mockImplementation(() => activeToken);
+    vi.mocked(api.me)
+      .mockResolvedValueOnce({
+        id: 101,
+        email: "user-one@example.test",
+        full_name: "User One",
+        platform_role: "customer",
+      })
+      .mockResolvedValue({
+        id: 202,
+        email: "user-two@example.test",
+        full_name: "User Two",
+        platform_role: "customer",
+      });
+    const view = renderBanner();
+
+    fireEvent.click(await screen.findByRole("button", { name: "OK, Understood" }));
+    await waitFor(() => expect(api.acknowledgeMaintenanceNotice).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByText("Maintenance notice")).not.toBeInTheDocument());
+
+    activeToken = "user-two-token";
+    window.dispatchEvent(new Event("onecore:auth-changed"));
+
+    expect(await screen.findByText("Maintenance notice")).toBeInTheDocument();
+    expect(api.acknowledgeMaintenanceNotice).toHaveBeenCalledTimes(1);
+    expect(api.listMyMaintenanceNoticeAcknowledgements).toHaveBeenCalled();
+    view.unmount();
+  });
+
   it("hides future scheduled and expired notices", async () => {
     vi.mocked(api.listPublicMaintenanceNotices).mockResolvedValue([
       notice({
