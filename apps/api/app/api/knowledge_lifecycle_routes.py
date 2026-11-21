@@ -72,12 +72,20 @@ def _org_article(db, article_id, membership, include_draft=False):
     row = query.first()
     if not row:
         raise HTTPException(404, "Knowledge article not found")
+    required_roles = {
+        str(tag).split(":", 1)[1].strip().lower()
+        for tag in (row.tags or [])
+        if isinstance(tag, str) and tag.lower().startswith("role:") and ":" in tag
+    }
+    if required_roles and str(membership.role).strip().lower() not in required_roles and "all" not in required_roles:
+        raise HTTPException(404, "Knowledge article not found")
     return row
 
 
 def _platform_article(db, article_id):
     row = db.query(KnowledgeBaseArticle).filter(
         KnowledgeBaseArticle.id == article_id,
+        KnowledgeBaseArticle.organization_id.is_(None),
         KnowledgeBaseArticle.audience.in_(["platform_internal", "platform_public", "developer", "organization"]),
     ).first()
     if not row:
@@ -256,7 +264,7 @@ def publish_platform_article(article_id: int, payload: ReviewIn,
     article.updated_by, article.updated_at = user.id, now
     _version(db, article, user, "Published directly by Root Superadmin: " + payload.note)
     db.add(AuditEvent(organization_id=None, actor_user_id=user.id,
-        action="knowledge_base.platform_article.published", resource_type="knowledge_base_article",
+        action="knowledge_base.platform_article.approved_and_published", resource_type="knowledge_base_article",
         resource_id=str(article.id), detail=payload.note[:500]))
     db.commit()
     return {"id": article.id, "status": article.status, "decision": "approved"}
@@ -293,7 +301,7 @@ def bulk_approve_platform_articles(payload: BulkReviewIn,
         row.updated_by, row.updated_at = user.id, now
         _version(db, row, user, "Published directly by Root Superadmin: " + payload.note)
         db.add(AuditEvent(organization_id=None, actor_user_id=user.id,
-            action="knowledge_base.platform_article.published", resource_type="knowledge_base_article",
+            action="knowledge_base.platform_article.approved_and_published", resource_type="knowledge_base_article",
             resource_id=str(row.id), detail=payload.note[:500]))
     db.commit()
     return {"published_count": len(articles), "article_ids": ids, "status": "published"}
