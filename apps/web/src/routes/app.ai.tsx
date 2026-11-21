@@ -43,6 +43,7 @@ function AiWorkspace() {
   const [file, setFile] = useState<File | null>(null);
   const [listening, setListening] = useState(false);
   const [voiceOutput, setVoiceOutput] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -105,15 +106,24 @@ function AiWorkspace() {
       audio.onended = () => {
         URL.revokeObjectURL(url);
         if (playbackUrlRef.current === url) playbackUrlRef.current = null;
-        if (index + 1 < chunks.length) void playChunk(index + 1).catch((error) => toast.error(describeApiError(error)));
-        else playbackRef.current = null;
+        if (index + 1 < chunks.length) {
+          void playChunk(index + 1).catch((error) => {
+            playbackRef.current = null;
+            setIsSpeaking(false);
+            toast.error(describeApiError(error));
+          });
+        } else {
+          playbackRef.current = null;
+          setIsSpeaking(false);
+        }
       };
       await audio.play();
     };
+    setIsSpeaking(true);
     try { await playChunk(0); }
-    catch (error) { toast.error(describeApiError(error)); }
+    catch (error) { setIsSpeaking(false); toast.error(describeApiError(error)); }
   };
-  const stopVoicePlayback = () => { playbackRef.current?.pause(); playbackRef.current = null; if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current); playbackUrlRef.current = null; };
+  const stopVoicePlayback = () => { playbackRef.current?.pause(); playbackRef.current = null; if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current); playbackUrlRef.current = null; setIsSpeaking(false); };
   useEffect(() => () => { if (recorderRef.current?.state === "recording") recorderRef.current.stop(); streamRef.current?.getTracks().forEach((track) => track.stop()); playbackRef.current?.pause(); if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current); }, []);
   const status = useQuery({ queryKey: ["ai-status", organizationId], queryFn: () => aiApiRequest<AiStatus>("/ai/status"), enabled: !!token && !!organizationId, retry: false });
   const sessions = useQuery({ queryKey: ["ai-sessions", organizationId], queryFn: () => aiApiRequest<AiSession[]>("/ai/sessions"), enabled: !!token && !!organizationId, retry: false });
@@ -141,6 +151,7 @@ function AiWorkspace() {
       await refreshAll();
       await client.invalidateQueries({ queryKey: ["ai-session", organizationId, result.session_id] });
       toast.success("OneCore AI response received");
+      if (voiceOutput && voiceConfigured) void speakText(result.answer);
     },
     onError: (error) => toast.error(describeApiError(error)),
   });
@@ -227,7 +238,8 @@ function AiWorkspace() {
                 conversation.isError ? <p role="alert" className="text-sm text-destructive">{describeApiError(conversation.error)}</p> :
                 messages.length ? messages.map((message, index) => <article key={message.id ?? index} className={"max-w-[92%] whitespace-pre-wrap break-words rounded-xl p-4 text-sm leading-relaxed " + (message.role === "user" ? "ml-auto bg-primary/10" : "bg-muted/70")}>
                   <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{message.role === "user" ? "You" : "OneCore AI"}</p>
-                  {message.content}
+                  <div>{message.content}</div>
+                  {message.role === "assistant" && voiceConfigured && <div className="mt-3 flex items-center gap-2 border-t border-border/60 pt-2"><Button type="button" size="sm" variant="ghost" onClick={() => isSpeaking ? stopVoicePlayback() : void speakText(message.content)}><Volume2 className="mr-2 size-4" /> {isSpeaking ? "Stop reading" : "Read response aloud"}</Button></div>}
                   {message.model && <p className="mt-2 text-xs text-muted-foreground">{message.model} · {message.usage?.total_tokens ?? 0} tokens</p>}
                 </article>) :
                 <div className="mx-auto flex max-w-xl flex-col items-center py-12 text-center">
@@ -248,8 +260,8 @@ function AiWorkspace() {
               <div className="flex flex-wrap items-center gap-2">
                 <Button type="button" variant="outline" disabled={!speechRecognitionAvailable || !voiceConfigured || listening} onClick={startVoiceInput}><Mic className="mr-2 size-4" /> {listening ? "Listening…" : "Speak to OneCore"}</Button>
                 {listening && <Button type="button" variant="outline" onClick={stopVoiceInput}><MicOff className="mr-2 size-4" /> Stop listening</Button>}
-                <Button type="button" variant="outline" disabled={!voiceConfigured} onClick={() => setVoiceOutput((value) => !value)}><VolumeX className="mr-2 size-4" /> {voiceOutput ? "Voice replies on" : "Voice replies off"}</Button>
-                {playbackRef.current && <Button type="button" variant="outline" onClick={stopVoicePlayback}><VolumeX className="mr-2 size-4" /> Stop playback</Button>}
+                <Button type="button" variant="outline" disabled={!voiceConfigured} onClick={() => setVoiceOutput((value) => !value)}><Volume2 className="mr-2 size-4" /> {voiceOutput ? "Auto-read replies on" : "Auto-read replies off"}</Button>
+                {isSpeaking && <Button type="button" variant="outline" onClick={stopVoicePlayback}><VolumeX className="mr-2 size-4" /> Stop reading</Button>}
                 {!speechRecognitionAvailable && <span className="text-xs text-muted-foreground">This browser does not support microphone recording.</span>}
                 {!voiceConfigured && <span className="text-xs text-muted-foreground">Server voice services are not enabled by the administrator.</span>}
               </div>
