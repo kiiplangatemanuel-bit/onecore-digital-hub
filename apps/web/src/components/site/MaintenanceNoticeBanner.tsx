@@ -218,9 +218,9 @@ export function MaintenanceNoticeBanner() {
   return (
     <section
       aria-label="Scheduled maintenance announcement"
-      className="w-full border-y border-amber-500/60 bg-amber-50 text-slate-950"
+      className="w-full rounded-lg border border-amber-500/60 bg-amber-50 text-slate-950"
     >
-      <div className="mx-auto flex w-full max-w-[1600px] items-start gap-3 px-4 py-3 sm:items-center sm:px-6 lg:px-8">
+      <div className="flex w-full items-start gap-2 px-3 py-2 sm:items-center">
         <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-full bg-amber-100 text-amber-900 sm:mt-0">
           <Wrench className="size-4" aria-hidden="true" />
         </span>
