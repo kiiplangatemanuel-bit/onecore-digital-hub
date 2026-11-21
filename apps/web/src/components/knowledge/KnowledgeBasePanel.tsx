@@ -19,6 +19,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
   const [content,setContent] = useState("");
   const [category,setCategory] = useState("general");
   const [tags,setTags] = useState("");
+  const [targetRoles,setTargetRoles] = useState("");
   const [articleLanguage,setArticleLanguage] = useState<"en"|"sw">("en");
   const [translationOf,setTranslationOf] = useState("");
   const [status,setStatus] = useState("draft");
@@ -102,13 +103,14 @@ export function KnowledgeBasePanel({ audience }:Props) {
     event.preventDefault();
     setBusy(true);
     try {
-      const baseTags=tags.split(",").map(x=>x.trim()).filter(Boolean).filter(x=>!x.startsWith("lang:")&&!x.startsWith("translation-of:"));
-      const articleTags=[...baseTags,"lang:"+articleLanguage,...(translationOf.trim()?["translation-of:"+translationOf.trim()]:[])];
+      const baseTags=tags.split(",").map(x=>x.trim()).filter(Boolean).filter(x=>!x.startsWith("lang:")&&!x.startsWith("translation-of:")&&!x.toLowerCase().startsWith("role:"));
+      const roles=targetRoles.split(",").map(x=>x.trim().toLowerCase().replace(/^role:/,"")).filter(Boolean);
+      const articleTags=[...baseTags,...(platform&&visibility==="organization"?roles.map(role=>"role:"+role):[]),"lang:"+articleLanguage,...(translationOf.trim()?["translation-of:"+translationOf.trim()]:[])];
       const body={title,summary,content,category,tags:articleTags,status:platform?"draft":status};
       const target = platform ? base+"/articles"+(editingId?"/"+editingId:"")+("?audience="+encodeURIComponent(visibility)) : base+"/articles"+(editingId?"/"+editingId:"");
       await apiRequest(target,{method:editingId?"PATCH":"POST",body});
       toast.success(editingId?"Knowledge article updated":"Knowledge article saved");
-      setEditingId(null);setTitle("");setSummary("");setContent("");setTags("");setStatus("draft");setArticleLanguage("en");setTranslationOf("");
+      setEditingId(null);setTitle("");setSummary("");setContent("");setTags("");setTargetRoles("");setStatus("draft");setArticleLanguage("en");setTranslationOf("");
       await refresh();
     } catch(error) { toast.error(describeApiError(error)); }
     finally { setBusy(false); }
@@ -116,7 +118,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
   const editArticle = (item:Article) => {
     setEditingId(item.id);setTitle(item.title);setSummary(item.summary||"");
     setContent(item.content||"");setCategory(item.category||"general");
-    setTags((item.tags||[]).filter(tag=>!tag.startsWith("lang:")&&!tag.startsWith("translation-of:")).join(", "));setArticleLanguage((item.tags||[]).includes("lang:sw")?"sw":"en");setTranslationOf(((item.tags||[]).find(tag=>tag.startsWith("translation-of:"))||"").replace("translation-of:",""));setStatus(item.status==="pending_review"?"pending_review":"draft");
+    setTags((item.tags||[]).filter(tag=>!tag.startsWith("lang:")&&!tag.startsWith("translation-of:")&&!tag.toLowerCase().startsWith("role:")).join(", "));setTargetRoles((item.tags||[]).filter(tag=>tag.toLowerCase().startsWith("role:")).map(tag=>tag.slice(5)).join(", "));setArticleLanguage((item.tags||[]).includes("lang:sw")?"sw":"en");setTranslationOf(((item.tags||[]).find(tag=>tag.startsWith("translation-of:"))||"").replace("translation-of:",""));setStatus(item.status==="pending_review"?"pending_review":"draft");
     setVisibility(item.audience==="platform_public"?"platform_public":item.audience==="developer"?"developer":item.audience==="organization"?"organization":"platform_internal");
     setSelected(null);
     window.scrollTo({top:document.body.scrollHeight,behavior:"smooth"});
@@ -251,7 +253,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
           {["finance","hr","payroll","inventory","pos","school","healthcare","sacco","procurement","property","hotel","restaurant","services","billing","payments","developer","security","support","general"].map(x=><option key={x} value={x}>{x.toUpperCase()}</option>)}
         </select></div>
         <input value={summary} onChange={e=>setSummary(e.target.value)} placeholder="Short summary" className="h-10 w-full rounded-md border bg-background px-3"/>
-        <input value={tags} onChange={e=>setTags(e.target.value)} placeholder="Tags, comma separated" className="h-10 w-full rounded-md border bg-background px-3"/>{platform&&visibility==="organization"&&<p className="text-xs text-muted-foreground">Role targeting: add exact membership roles as tags, e.g. role:org_admin, role:employer, role:hr_manager, role:employee. Leave role tags empty to show the manual to all active members of the selected organisation (or all organisations for a shared manual).</p>}
+        <input value={tags} onChange={e=>setTags(e.target.value)} placeholder="Search tags, comma separated" className="h-10 w-full rounded-md border bg-background px-3"/>{platform&&visibility==="organization"&&<div className="space-y-1"><label className="text-sm font-medium">Visible to organization roles</label><input value={targetRoles} onChange={e=>setTargetRoles(e.target.value)} placeholder="e.g. employer, hr_manager, payroll_officer" className="h-10 w-full rounded-md border bg-background px-3"/><p className="text-xs text-muted-foreground">Enter exact membership roles, separated by commas. Leave blank to share with all active members. Use all to target every role.</p></div>}
         <div className="flex flex-wrap items-center justify-between gap-2"><label className="text-sm font-medium">Article content</label><Button type="button" size="sm" variant="outline" onClick={()=>setContent(current=>current.trim()?current+"\n\n"+tutorialTemplate:tutorialTemplate)}>Insert step-by-step tutorial structure</Button></div>
         <textarea required minLength={30} maxLength={50000} rows={5} value={content} onChange={e=>setContent(e.target.value)} placeholder="Write verified guidance, procedures, FAQs or instructions…" className="w-full rounded-md border bg-background p-3"/>
         <div className="grid gap-2 sm:grid-cols-2"><select value={articleLanguage} onChange={e=>setArticleLanguage(e.target.value as "en"|"sw")} className="h-10 rounded-md border bg-background px-3"><option value="en">English article</option><option value="sw">Kiswahili article</option></select><input value={translationOf} onChange={e=>setTranslationOf(e.target.value)} placeholder="Translation of article ID (optional)" className="h-10 rounded-md border bg-background px-3"/></div>
