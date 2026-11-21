@@ -1,3 +1,4 @@
+import base64
 from io import BytesIO
 from types import SimpleNamespace
 
@@ -228,3 +229,89 @@ def test_voice_transcription_requires_active_organization_ai_entitlement(monkeyp
         )
     assert error.value.status_code == 403
     assert calls == []
+
+
+
+@pytest.mark.parametrize(
+    ("language", "transcript"),
+    [("en", "Good morning"), ("sw", "Habari za asubuhi")],
+)
+def test_gemini_native_transcription_uses_generate_content_and_existing_api_key(
+    monkeypatch, language, transcript
+):
+    _voice_context(monkeypatch)
+    monkeypatch.setattr(routes.settings, "ai_provider", "gemini")
+    monkeypatch.setattr(routes.settings, "ai_stt_model", "gemini-3.5-transcribe")
+    monkeypatch.setattr(routes, "_configured_providers", lambda: [{
+        "name": "gemini",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "api_key": "existing-gemini-secret",
+        "model": "existing-chat-model",
+    }])
+    calls = []
+    monkeypatch.setattr(
+        routes.httpx, "post",
+        lambda *args, **kwargs: calls.append((args, kwargs))
+        or _FakeResponse(payload={"candidates": [{"content": {"parts": [{"text": transcript}]}}]}),
+    )
+    upload = UploadFile(
+        filename="voice-input.webm",
+        file=BytesIO(b"audio-bytes"),
+        headers=Headers({"content-type": "audio/webm"}),
+    )
+    result = routes.transcribe_voice(
+        file=upload, language=language, x_branch_id=None,
+        membership=SimpleNamespace(organization_id=10),
+        user=SimpleNamespace(id=20), db=_FakeDb(),
+    )
+    assert result["text"] == transcript
+    assert calls[0][0][0] == (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        "gemini-3.5-transcribe:generateContent"
+    )
+    assert calls[0][1]["headers"]["x-goog-api-key"] == "existing-gemini-secret"
+    parts = calls[0][1]["json"]["contents"][0]["parts"]
+    assert parts[1]["inlineData"]["mimeType"] == "audio/webm"
+    assert base64.b64decode(parts[1]["inlineData"]["data"]) == b"audio-bytes"
+    assert language == result["language"]
+
+
+@pytest.mark.parametrize("language", ["en", "sw"])
+def test_gemini_native_tts_uses_kore_and_returns_playable_wav(monkeypatch, language):
+    _voice_context(monkeypatch)
+    monkeypatch.setattr(routes.settings, "ai_provider", "gemini")
+    monkeypatch.setattr(routes.settings, "ai_tts_model", "gemini-3.8-flash-tts")
+    monkeypatch.setattr(routes.settings, "ai_tts_voice", "Kore")
+    monkeypatch.setattr(routes.settings, "ai_tts_voice_sw", "Kore")
+    monkeypatch.setattr(routes, "_configured_providers", lambda: [{
+        "name": "gemini",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "api_key": "existing-gemini-secret",
+        "model": "existing-chat-model",
+    }])
+    pcm = b"\x00\x00" * 24
+    calls = []
+    monkeypatch.setattr(
+        routes.httpx, "post",
+        lambda *args, **kwargs: calls.append((args, kwargs))
+        or _FakeResponse(payload={"candidates": [{"content": {"parts": [{
+            "inlineData": {"mimeType": "audio/L16;codec=pcm;rate=24000",
+                           "data": base64.b64encode(pcm).decode("ascii")}
+        }]}}]}),
+    )
+    response = routes.speak_voice(
+        payload=routes.VoiceSpeakIn(text="Habari za asubuhi", language=language),
+        x_branch_id=None, membership=SimpleNamespace(organization_id=10),
+        user=SimpleNamespace(id=20), db=_FakeDb(),
+    )
+    assert response.media_type == "audio/wav"
+    assert response.body.startswith(b"RIFF")
+    assert calls[0][0][0] == (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        "gemini-3.8-flash-tts:generateContent"
+    )
+    assert calls[0][1]["headers"]["x-goog-api-key"] == "existing-gemini-secret"
+    config = calls[0][1]["json"]["generationConfig"]
+    assert config["responseModalities"] == ["AUDIO"]
+    assert config["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Kore"
+    assert config["speechConfig"]["languageCode"] == ("sw-KE" if language == "sw" else "en-US")
