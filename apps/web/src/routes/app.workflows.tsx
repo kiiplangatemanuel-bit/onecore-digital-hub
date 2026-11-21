@@ -5,7 +5,7 @@ import { CheckCircle2, Clock3, GitBranch, RefreshCw, ShieldCheck, Workflow, XCir
 import { Button } from "@/components/ui/button";
 import { EmptyNotice } from "@/components/site/blocks";
 import { SiteLayout } from "@/components/site/SiteLayout";
-import { api, apiRequest, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
+import { apiRequest, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
@@ -226,7 +226,7 @@ function WorkflowWorkspace() {
   return <SiteLayout>
         <div className="mx-auto max-w-[1500px] space-y-6 p-4 md:p-7">
           <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-[#0b0d10] text-white p-5 shadow-sm md:p-6">
-            <div><p className="text-xs font-bold uppercase tracking-widest text-[#d92332]">Workspace operations</p><h1 className="mt-2 text-2xl font-extrabold tracking-tight md:text-3xl">Tasks & Approvals</h1><p className="mt-2 max-w-2xl text-sm text-slate-600">Manage assigned work, approval requests, department tasks and notifications with organization and branch-level access controls.</p></div>
+            <div><p className="text-xs font-bold uppercase tracking-widest text-[#d92332]">Workspace operations</p><h1 className="mt-2 text-2xl font-extrabold tracking-tight md:text-3xl">Tasks & Approvals</h1><p className="mt-2 max-w-2xl text-sm text-slate-300">Manage assigned work, approval requests, department tasks and notifications with organization and branch-level access controls.</p></div>
             <div className="flex items-center gap-2 rounded-xl border bg-white px-4 py-3 text-sm"><span className="size-2.5 rounded-full bg-emerald-500"/><span className="font-semibold capitalize">{role.replaceAll("_"," ") || "Workspace member"}</span></div>
           </section>
           <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
