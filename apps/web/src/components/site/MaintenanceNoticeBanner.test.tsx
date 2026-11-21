@@ -173,6 +173,16 @@ describe("MaintenanceNoticeBanner", () => {
     expect(screen.queryByText("Expired")).not.toBeInTheDocument();
   });
 
+  it("hides a notice as soon as the server marks it completed or deleted", async () => {
+    const view = renderBanner();
+    expect(await screen.findByText("Maintenance notice")).toBeInTheDocument();
+
+    await act(async () => {
+      view.queryClient.setQueryData(["public-maintenance-notices"], []);
+    });
+    await waitFor(() => expect(screen.queryByText("Maintenance notice")).not.toBeInTheDocument());
+  });
+
   it("surfaces API failures and allows retry", async () => {
     vi.mocked(api.listPublicMaintenanceNotices)
       .mockRejectedValueOnce(new Error("Service unavailable"))
