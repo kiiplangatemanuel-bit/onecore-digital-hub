@@ -2375,6 +2375,27 @@ def complete_platform_maintenance_window(
     return _maintenance(row)
 
 
+@router.delete("/maintenance-windows/{window_id}")
+def delete_platform_maintenance_window(
+    window_id: int,
+    reason: str = Query(default="Maintenance notice deleted by authorized administrator", min_length=3, max_length=500),
+    user: User = Depends(require_platform_permission("maintenance.manage")),
+    db: Session = Depends(get_db),
+):
+    """Withdraw a notice from all user feeds while retaining its audit history."""
+    row = db.query(PlatformMaintenanceWindow).filter_by(id=window_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Maintenance window not found")
+    if row.status in {"completed", "cancelled"}:
+        raise HTTPException(409, "Maintenance window is already closed")
+    row.status = "cancelled"
+    _audit(db, user, None, "platform.maintenance_window_deleted", "maintenance_window", row.id,
+           reason.strip())
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "status": row.status, "deleted": True}
+
+
 @router.get("/incidents")
 def list_platform_incidents(
     status: str = Query(default="all", pattern="^(all|open|investigating|mitigated|resolved|closed)$"),
