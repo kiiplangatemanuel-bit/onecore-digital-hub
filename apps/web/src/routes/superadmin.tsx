@@ -409,7 +409,9 @@ export function Superadmin() {
     try{
       await apiRequest(`/admin/platform/maintenance-windows/${id}/complete?reason=${encodeURIComponent(completionReason.trim())}`,{method:"POST"});
       toast.success("Maintenance window marked completed");
-      await qc.invalidateQueries({queryKey:["public-maintenance-notices"]});
+      await qc.cancelQueries({queryKey:["public-maintenance-notices"]});
+      qc.setQueryData<Row[]>(["public-maintenance-notices"], (current=[]) => current.filter(item=>Number(item.id)!==id));
+      await qc.invalidateQueries({queryKey:["public-maintenance-notices"],refetchType:"active"});
       await refresh();
     }catch(error){toast.error(describeApiError(error));}
   }
@@ -442,8 +444,20 @@ export function Superadmin() {
   }
   async function cancelMaintenanceWindow(id:number){
     if(!window.confirm("Cancel this maintenance window?"))return;
-    try{await apiRequest(`/admin/platform/maintenance-windows/${id}/cancel?reason=${encodeURIComponent(reason.trim()||"Maintenance cancelled by authorized administrator")}`,{method:"POST"});toast.success("Maintenance window cancelled");await qc.invalidateQueries({queryKey:["public-maintenance-notices"]});await refresh();}
+    try{await apiRequest(`/admin/platform/maintenance-windows/${id}/cancel?reason=${encodeURIComponent(reason.trim()||"Maintenance cancelled by authorized administrator")}`,{method:"POST"});toast.success("Maintenance window cancelled");await qc.cancelQueries({queryKey:["public-maintenance-notices"]});qc.setQueryData<Row[]>(["public-maintenance-notices"],(current=[])=>current.filter(item=>Number(item.id)!==id));await qc.invalidateQueries({queryKey:["public-maintenance-notices"],refetchType:"active"});await refresh();}
     catch(error){toast.error(describeApiError(error));}
+  }
+  async function deleteMaintenanceWindow(id:number){
+    const deletionReason=window.prompt("Reason for deleting this maintenance notice:");
+    if(!deletionReason||deletionReason.trim().length<3)return;
+    try{
+      await apiRequest(`/admin/platform/maintenance-windows/${id}?reason=${encodeURIComponent(deletionReason.trim())}`,{method:"DELETE"});
+      toast.success("Maintenance notice deleted and withdrawn from all users");
+      await qc.cancelQueries({queryKey:["public-maintenance-notices"]});
+      qc.setQueryData<Row[]>(["public-maintenance-notices"],(current=[])=>current.filter(item=>Number(item.id)!==id));
+      await qc.invalidateQueries({queryKey:["public-maintenance-notices"],refetchType:"active"});
+      await refresh();
+    }catch(error){toast.error(describeApiError(error));}
   }
   async function createIncident(event:React.FormEvent<HTMLFormElement>){
     event.preventDefault();
@@ -753,7 +767,7 @@ export function Superadmin() {
 
         {tab==="maintenance"&&<div className="space-y-5">
           <div className="flex justify-end"><Button size="sm" variant="outline" onClick={()=>{void maintenanceWindows.refetch();void qc.invalidateQueries({queryKey:["public-maintenance-notices"]});}}>Refresh maintenance notices</Button></div>
-          <DataPanel title="Maintenance notices" query={maintenanceWindows} columns={["id","title","description","mode","status","scope","timezone","starts_at","ends_at","reason","created_by_user_id"]} action={can("maintenance.manage")?(row)=><div className="flex flex-wrap gap-2">{role==="root_superadmin"&&!["completed","cancelled"].includes(String(row.status))&&<Button size="sm" variant="outline" onClick={()=>{const scope=row.scope&&typeof row.scope==="object"?row.scope as Record<string,unknown>:{};setMaintenanceEditId(Number(row.id));setMaintenanceScope(scope);setMaintenance({title:String(row.title??""),description:String(row.description??""),mode:String(row.mode??"announcement_only"),services:Array.isArray(scope.services)?scope.services.map(String).join(", "):"",starts_at:localDateTimeValue(row.starts_at),ends_at:localDateTimeValue(row.ends_at),timezone:String(row.timezone??"Africa/Nairobi"),reason:"Root Superadmin maintenance update"});}}>Edit / Extend</Button>}{["active","scheduled"].includes(String(row.status))&&new Date(String(row.starts_at))<=new Date()&&<Button size="sm" onClick={()=>completeMaintenanceWindow(Number(row.id))}>Mark completed</Button>}{!["completed","cancelled"].includes(String(row.status))&&<Button size="sm" variant="outline" onClick={()=>cancelMaintenanceWindow(Number(row.id))}>Cancel</Button>}</div>:undefined}/>
+          <DataPanel title="Maintenance notices" query={maintenanceWindows} columns={["id","title","description","mode","status","scope","timezone","starts_at","ends_at","reason","created_by_user_id"]} action={can("maintenance.manage")?(row)=><div className="flex flex-wrap gap-2">{role==="root_superadmin"&&!["completed","cancelled"].includes(String(row.status))&&<Button size="sm" variant="outline" onClick={()=>{const scope=row.scope&&typeof row.scope==="object"?row.scope as Record<string,unknown>:{};setMaintenanceEditId(Number(row.id));setMaintenanceScope(scope);setMaintenance({title:String(row.title??""),description:String(row.description??""),mode:String(row.mode??"announcement_only"),services:Array.isArray(scope.services)?scope.services.map(String).join(", "):"",starts_at:localDateTimeValue(row.starts_at),ends_at:localDateTimeValue(row.ends_at),timezone:String(row.timezone??"Africa/Nairobi"),reason:"Root Superadmin maintenance update"});}}>Edit / Extend</Button>}{["active","scheduled"].includes(String(row.status))&&new Date(String(row.starts_at))<=new Date()&&<Button size="sm" onClick={()=>completeMaintenanceWindow(Number(row.id))}>Mark completed</Button>}{!["completed","cancelled"].includes(String(row.status))&&<Button size="sm" variant="outline" onClick={()=>cancelMaintenanceWindow(Number(row.id))}>Cancel</Button>}{<Button size="sm" variant="destructive" onClick={()=>deleteMaintenanceWindow(Number(row.id))}>Delete</Button>}</div>:undefined}/>
           {can("maintenance.manage")&&<form onSubmit={createMaintenanceWindow} className="space-y-3 rounded-xl border bg-card p-5">
             <h2 className="font-semibold">{maintenanceEditId?"Edit maintenance notice":"Publish a maintenance notice"}</h2>
             <p className="text-sm text-muted-foreground">Publishing takes effect immediately without a second Superadmin approval. Notices appear automatically on the public site and in OneCore workspaces during the scheduled period. Publishing a notice does not itself disable services or stop workers.</p>
