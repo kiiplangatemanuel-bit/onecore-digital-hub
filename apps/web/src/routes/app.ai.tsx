@@ -91,10 +91,18 @@ function AiWorkspace() {
   const stopVoiceInput = () => { if (recorderRef.current?.state === "recording") recorderRef.current.stop(); };
   const speakText = async (text: string) => {
     const requestId = ++playbackRequestRef.current;
-    playbackRef.current?.pause();
+    const previousAudio = playbackRef.current;
+    if (previousAudio) {
+      previousAudio.onended = null;
+      previousAudio.onerror = null;
+      previousAudio.pause();
+      previousAudio.removeAttribute("src");
+      previousAudio.load();
+    }
     playbackRef.current = null;
     if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current);
     playbackUrlRef.current = null;
+
     const chunks: string[] = [];
     let remaining = text.trim();
     while (remaining.length > 3500) {
@@ -104,36 +112,59 @@ function AiWorkspace() {
       remaining = remaining.slice(splitAt).trimStart();
     }
     if (remaining) chunks.push(remaining);
-    if (!chunks.length) return;
-    if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current);
+    if (!chunks.length) { setIsSpeaking(false); return; }
+
+    setIsSpeaking(false);
     const playChunk = async (index: number): Promise<void> => {
       const blob = await aiVoiceSpeak(chunks[index], language);
       if (requestId !== playbackRequestRef.current) return;
+      if (!(blob instanceof Blob) || blob.size < 44) {
+        throw new Error("OneCore AI returned an empty speech recording. Please try reading this response again.");
+      }
       const url = URL.createObjectURL(blob);
       playbackUrlRef.current = url;
-      const audio = new Audio(url);
+      const audio = new Audio();
+      audio.preload = "auto";
+      audio.src = url;
       playbackRef.current = audio;
-      audio.onended = () => {
-        URL.revokeObjectURL(url);
-        if (requestId !== playbackRequestRef.current) return;
-        if (playbackUrlRef.current === url) playbackUrlRef.current = null;
-        if (index + 1 < chunks.length) {
-          void playChunk(index + 1).catch((error) => {
-            if (requestId !== playbackRequestRef.current) return;
-            playbackRef.current = null;
-            setIsSpeaking(false);
-            toast.error(describeApiError(error));
-          });
-        } else {
-          playbackRef.current = null;
-          setIsSpeaking(false);
-        }
-      };
-      await audio.play();
+
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        };
+        audio.onended = finish;
+        audio.onerror = () => reject(new Error("Audio playback failed. Tap Read aloud to retry."));
+        audio.load();
+        void audio.play().then(() => {
+          if (requestId === playbackRequestRef.current) setIsSpeaking(true);
+        }).catch(reject);
+      });
+
+      URL.revokeObjectURL(url);
+      if (requestId !== playbackRequestRef.current) return;
+      if (playbackUrlRef.current === url) playbackUrlRef.current = null;
+      if (index + 1 < chunks.length) {
+        await playChunk(index + 1);
+      } else {
+        playbackRef.current = null;
+        setIsSpeaking(false);
+      }
     };
-    setIsSpeaking(true);
-    try { await playChunk(0); }
-    catch (error) { if (requestId === playbackRequestRef.current) { setIsSpeaking(false); toast.error(describeApiError(error)); } }
+
+    try {
+      await playChunk(0);
+    } catch (error) {
+      if (requestId === playbackRequestRef.current) {
+        playbackRef.current = null;
+        if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current);
+        playbackUrlRef.current = null;
+        setIsSpeaking(false);
+        toast.error(describeApiError(error));
+      }
+    }
   };
   const stopVoicePlayback = () => { playbackRequestRef.current += 1; playbackRef.current?.pause(); playbackRef.current = null; if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current); playbackUrlRef.current = null; setIsSpeaking(false); };
   useEffect(() => { try { window.localStorage.setItem("onecore-ai-auto-read", String(voiceOutput)); } catch { /* Voice preference is optional when storage is unavailable. */ } }, [voiceOutput]);
