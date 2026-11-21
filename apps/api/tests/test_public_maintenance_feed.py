@@ -15,7 +15,7 @@ from app.core.models import AuditEvent, User
 from app.core.platform_operations_models import PlatformMaintenanceWindow
 
 
-def test_public_maintenance_feed_exposes_only_started_or_active_unexpired_windows():
+def test_public_maintenance_feed_shows_published_notices_immediately_until_expiry():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine, tables=[User.__table__, PlatformMaintenanceWindow.__table__])
     try:
@@ -81,9 +81,15 @@ def test_public_maintenance_feed_exposes_only_started_or_active_unexpired_window
 
             notices = list_public_maintenance_notices(db=db)
             assert {item["title"] for item in notices} == {
-                "Started scheduled maintenance", "Maintenance in progress", "Published immediately",
+                "Started scheduled maintenance",
+                "Maintenance in progress",
+                "Published immediately",
+                "Future scheduled restriction",
             }
             assert all(item["status"] == "active" for item in notices)
+            # A future scheduled window is visible as soon as Superadmin publishes it.
+            future_notice = next(item for item in notices if item["title"] == "Future scheduled restriction")
+            assert datetime.fromisoformat(future_notice["starts_at"]) > now
             assert all(set(item) == {
                 "id", "title", "description", "mode", "status", "services",
                 "timezone", "starts_at", "ends_at", "version", "updated_at",
