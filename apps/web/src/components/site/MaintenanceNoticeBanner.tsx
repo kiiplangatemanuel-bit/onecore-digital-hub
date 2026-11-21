@@ -124,7 +124,7 @@ export function MaintenanceNoticeBanner() {
           ? acknowledgedVersions.get(notice.id)
           : guestAcknowledgements.get(notice.id);
         return (
-          notice.status === "active" && startsAt <= now &&
+          notice.status === "active" &&
           endsAt > now &&
           savedVersion !== notice.version &&
           !optimisticAcknowledgements.has(`${notice.id}:${notice.version}`)
