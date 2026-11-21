@@ -85,6 +85,7 @@ def _org_article(db, article_id, membership, include_draft=False):
 def _platform_article(db, article_id):
     row = db.query(KnowledgeBaseArticle).filter(
         KnowledgeBaseArticle.id == article_id,
+        KnowledgeBaseArticle.organization_id.is_(None),
         KnowledgeBaseArticle.audience.in_(["platform_internal", "platform_public", "developer", "organization"]),
     ).first()
     if not row:
