@@ -40,7 +40,9 @@ function AiWorkspace() {
   const [prompt, setPrompt] = useState("");
   const [language, setLanguage] = useState("en");
   const [task, setTask] = useState<(typeof tasks)[number][0]>("chat");
-  const [file, setFile] = useState<File | null>(null);\n  const [isDraggingFile, setIsDraggingFile] = useState(false);\n  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [listening, setListening] = useState(false);
   const [voiceOutput, setVoiceOutput] = useState(() => {
     try { return window.localStorage.getItem("onecore-ai-auto-read") === "true"; }
@@ -207,10 +209,13 @@ function AiWorkspace() {
       form.append("file", file);
       const params = new URLSearchParams({ language });
       if (sessionId !== null) params.set("session_id", String(sessionId));
+      const branchId = getActiveBranchId();
+      if (branchId) params.set("branch_id", branchId);
       return aiUpload<AiResult>("/ai/analyze-file?" + params.toString(), form);
     },
     onSuccess: async (result) => {
       setFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
       setSessionId(result.session_id);
       await refreshAll();
       await client.invalidateQueries({ queryKey: ["ai-session", organizationId, result.session_id] });
