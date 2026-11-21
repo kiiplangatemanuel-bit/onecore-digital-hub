@@ -480,7 +480,7 @@ def speak_voice(payload: VoiceSpeakIn,
             last_error = exc
             if isinstance(exc, httpx.HTTPStatusError):
                 # Log provider diagnostics without credentials or request payloads.
-                detail = re.sub(r"(?i)(key|token|authorization)\\s*[:=]\\s*[^,;\\s]+", r"\\1=[redacted]", exc.response.text[:400])
+                detail = re.sub(r"(?i)(key|token|authorization)\s*[:=]\s*[^,;\s]+", r"\1=[redacted]", exc.response.text[:400])
                 log.warning("Voice synthesis provider %s rejected request: status=%s detail=%s",
                     provider["name"], exc.response.status_code, detail)
             else:
