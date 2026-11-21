@@ -1,4 +1,5 @@
 """Tenant-scoped OneCore AI gateway. Text chat with provider failover and tenant-persistent history."""
+import json
 from datetime import datetime, timezone
 from typing import Literal
 import csv
