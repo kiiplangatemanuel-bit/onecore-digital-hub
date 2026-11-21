@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, getAccessToken, type PublicMaintenanceNotice } from "@/lib/api";
 import { MaintenanceNoticeBanner } from "./MaintenanceNoticeBanner";
@@ -78,6 +78,15 @@ describe("MaintenanceNoticeBanner", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("keeps anonymous acknowledgement in session storage rather than shared local storage", async () => {
+    renderBanner();
+    fireEvent.click(await screen.findByRole("button", { name: "OK, Understood" }));
+    await waitFor(() => expect(screen.queryByText("Maintenance notice")).not.toBeInTheDocument());
+    expect(window.sessionStorage.getItem("onecore:maintenance-notice-acknowledged:v3")).toContain('"1"');
+    expect(window.localStorage.getItem("onecore:maintenance-notice-acknowledged:v3")).toBeNull();
+    expect(window.sessionStorage.getItem("onecore:maintenance-notice-acknowledged:v3")).toBeNull();
+  });
+
   it("persists anonymous acknowledgement across remounts and shows a changed version", async () => {
     const first = renderBanner();
     fireEvent.click(await screen.findByRole("button", { name: "OK, Understood" }));
@@ -105,6 +114,40 @@ describe("MaintenanceNoticeBanner", () => {
     });
     expect(window.localStorage.getItem("onecore:maintenance-notice-acknowledged:v3")).toBeNull();
     await waitFor(() => expect(screen.queryByText("Maintenance notice")).not.toBeInTheDocument());
+  });
+
+
+  it("keeps an authenticated acknowledgement isolated when a different user signs in", async () => {
+    let activeToken: string | null = "user-one-token";
+    vi.mocked(getAccessToken).mockImplementation(() => activeToken);
+    vi.mocked(api.me)
+      .mockResolvedValueOnce({
+        id: 101,
+        email: "user-one@example.test",
+        full_name: "User One",
+        platform_role: "customer",
+      })
+      .mockResolvedValue({
+        id: 202,
+        email: "user-two@example.test",
+        full_name: "User Two",
+        platform_role: "customer",
+      });
+    const view = renderBanner();
+
+    fireEvent.click(await screen.findByRole("button", { name: "OK, Understood" }));
+    await waitFor(() => expect(api.acknowledgeMaintenanceNotice).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByText("Maintenance notice")).not.toBeInTheDocument());
+
+    act(() => {
+      activeToken = "user-two-token";
+      window.dispatchEvent(new Event("onecore:auth-changed"));
+    });
+
+    expect(await screen.findByText("Maintenance notice")).toBeInTheDocument();
+    expect(api.acknowledgeMaintenanceNotice).toHaveBeenCalledTimes(1);
+    expect(api.listMyMaintenanceNoticeAcknowledgements).toHaveBeenCalled();
+    view.unmount();
   });
 
   it("hides future scheduled and expired notices", async () => {

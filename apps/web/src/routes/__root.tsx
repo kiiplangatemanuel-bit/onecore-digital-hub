@@ -16,6 +16,7 @@ import { themeInitScript } from "@/components/site/ThemeToggle";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { OneCoreAIFloatingAssistant } from "@/components/workspace/OneCoreAIFloatingAssistant";
 import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
+import { MaintenanceNoticeBanner } from "@/components/site/MaintenanceNoticeBanner";
 
 function NotFoundComponent() {
   return (
@@ -133,6 +134,8 @@ function RootComponent() {
 
   return (
     <QueryClientProvider client={queryClient}>
+      {/* One shared notice mount covers public, auth, workspace and Superadmin routes. */}
+      <MaintenanceNoticeBanner />
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <Outlet />
       <PublicSiteContentSlot />
