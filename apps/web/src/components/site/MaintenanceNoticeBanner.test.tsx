@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, getAccessToken, type PublicMaintenanceNotice } from "@/lib/api";
 import { MaintenanceNoticeBanner } from "./MaintenanceNoticeBanner";
@@ -130,8 +130,10 @@ describe("MaintenanceNoticeBanner", () => {
     await waitFor(() => expect(api.acknowledgeMaintenanceNotice).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.queryByText("Maintenance notice")).not.toBeInTheDocument());
 
-    activeToken = "user-two-token";
-    window.dispatchEvent(new Event("onecore:auth-changed"));
+    act(() => {
+      activeToken = "user-two-token";
+      window.dispatchEvent(new Event("onecore:auth-changed"));
+    });
 
     expect(await screen.findByText("Maintenance notice")).toBeInTheDocument();
     expect(api.acknowledgeMaintenanceNotice).toHaveBeenCalledTimes(1);
