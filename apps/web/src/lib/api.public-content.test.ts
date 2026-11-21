@@ -89,18 +89,16 @@ describe("public API content client", () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       new Response(JSON.stringify(acknowledgement), { status: 200 }),
     );
-    await expect(
-      api.acknowledgeMaintenanceNotice(8, acknowledgement.version),
-    ).resolves.toEqual(acknowledgement);
+    await expect(api.acknowledgeMaintenanceNotice(8, acknowledgement.version)).resolves.toEqual(
+      acknowledgement,
+    );
     const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit];
     expect(url).toBe(
       "https://api.onecore.test/api/v1/admin/platform/maintenance-windows/8/acknowledge",
     );
     expect(init.method).toBe("POST");
     expect(JSON.parse(String(init.body))).toEqual({ version: acknowledgement.version });
-    expect(new Headers(init.headers).get("Authorization")).toBe(
-      "Bearer signed-in-user-token",
-    );
+    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer signed-in-user-token");
   });
 
   it("loads only well-formed acknowledgement versions for the signed-in user", async () => {
@@ -109,14 +107,14 @@ describe("public API content client", () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       new Response(JSON.stringify(acknowledgements), { status: 200 }),
     );
-    await expect(api.listMyMaintenanceNoticeAcknowledgements()).resolves.toEqual(acknowledgements);
+    await expect(api.listMyMaintenanceNoticeAcknowledgements()).resolves.toEqual(
+      acknowledgements,
+    );
     const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit];
     expect(url).toBe(
       "https://api.onecore.test/api/v1/admin/platform/maintenance-notice-acknowledgements",
     );
-    expect(new Headers(init.headers).get("Authorization")).toBe(
-      "Bearer signed-in-user-token",
-    );
+    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer signed-in-user-token");
   });
 
   it("rejects malformed maintenance-feed response bodies rather than treating them as empty", async () => {

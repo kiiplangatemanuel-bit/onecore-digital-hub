@@ -21,21 +21,32 @@ export type PublicMaintenanceNotice = {
   ends_at: string;
   version: string;
 };
-export type MaintenanceNoticeAcknowledgement = { notice_id: number; version: string };
-function isMaintenanceNoticeAcknowledgement(value: unknown): value is MaintenanceNoticeAcknowledgement {
-  if (!value || typeof value !== "object") return false;
+export type MaintenanceNoticeAcknowledgement = {
+  notice_id: number;
+  version: string;
+};
+function isMaintenanceNoticeAcknowledgement(
+  value: unknown,
+): value is MaintenanceNoticeAcknowledgement {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
   const acknowledgement = value as Record<string, unknown>;
-  return typeof acknowledgement.notice_id === "number"
-    && Number.isInteger(acknowledgement.notice_id)
-    && typeof acknowledgement.version === "string"
-    && acknowledgement.version.length > 0;
+  return (
+    typeof acknowledgement.notice_id === "number" &&
+    Number.isInteger(acknowledgement.notice_id) &&
+    typeof acknowledgement.version === "string" &&
+    acknowledgement.version.length > 0
+  );
 }
 function isMaintenanceNoticeAcknowledgementResponse(
   value: unknown,
 ): value is MaintenanceNoticeAcknowledgement & { acknowledged: true } {
-  return isMaintenanceNoticeAcknowledgement(value)
-    && "acknowledged" in value
-    && value.acknowledged === true;
+  return (
+    isMaintenanceNoticeAcknowledgement(value) &&
+    "acknowledged" in value &&
+    value.acknowledged === true
+  );
 }
 export type WorkspaceDashboard = { organization_id: number; role: string; active_branch_id: string | null; subscription_status: string; modules: string[]; kpis: Array<{ key: string; module: string; label: string; value: number }>; pending_task_count: number; overdue_task_count: number; tasks: Array<{ id: number; title: string; module_key: string | null; due_at: string | null; branch_id: string | null; overdue: boolean }>; alerts: Array<{ key: string; severity: string; title: string; message: string; created_at: string | null; task_id?: number }>; generated_at: string };
 export type WorkspaceAccess = { organization_id: number; role: string; platform_role: string; subscription: { status: string; plan_code: string | null; ends_at: string | null }; modules: string[]; module_count: number; branch_scope: string | string[]; branches: Array<{ id: string; code: string; name: string }>; actions: string[] };
@@ -301,18 +312,26 @@ export const api = {
       if (!item || typeof item !== "object") return false;
       const notice = item as Record<string, unknown>;
       if (
-        typeof notice.id !== "number" || !Number.isInteger(notice.id)
-        || typeof notice.title !== "string"
-        || typeof notice.description !== "string"
-        || typeof notice.mode !== "string"
-        || (notice.status !== "scheduled" && notice.status !== "active")
-        || !Array.isArray(notice.services) || !notice.services.every((service) => typeof service === "string")
-        || typeof notice.timezone !== "string"
-        || typeof notice.starts_at !== "string" || !Number.isFinite(Date.parse(notice.starts_at))
-        || typeof notice.ends_at !== "string" || !Number.isFinite(Date.parse(notice.ends_at))
-        || Date.parse(notice.ends_at) <= Date.parse(notice.starts_at)
-        || typeof notice.version !== "string" || !notice.version || !Number.isFinite(Date.parse(notice.version))
-      ) return false;
+        typeof notice.id !== "number" ||
+        !Number.isInteger(notice.id) ||
+        typeof notice.title !== "string" ||
+        typeof notice.description !== "string" ||
+        typeof notice.mode !== "string" ||
+        (notice.status !== "scheduled" && notice.status !== "active") ||
+        !Array.isArray(notice.services) ||
+        !notice.services.every((service) => typeof service === "string") ||
+        typeof notice.timezone !== "string" ||
+        typeof notice.starts_at !== "string" ||
+        !Number.isFinite(Date.parse(notice.starts_at)) ||
+        typeof notice.ends_at !== "string" ||
+        !Number.isFinite(Date.parse(notice.ends_at)) ||
+        Date.parse(notice.ends_at) <= Date.parse(notice.starts_at) ||
+        typeof notice.version !== "string" ||
+        !notice.version ||
+        !Number.isFinite(Date.parse(notice.version))
+      ) {
+        return false;
+      }
       try {
         new Intl.DateTimeFormat("en", { timeZone: notice.timezone });
       } catch {
@@ -321,21 +340,33 @@ export const api = {
       return true;
     };
     if (!Array.isArray(result) || !result.every(isNotice)) {
-      throw new ApiError("The OneCore service returned an invalid maintenance notice response.", 502, result);
+      throw new ApiError(
+        "The OneCore service returned an invalid maintenance notice response.",
+        502,
+        result,
+      );
     }
     if (new Set(result.map((notice) => notice.id)).size !== result.length) {
-      throw new ApiError("The OneCore service returned an invalid maintenance notice response.", 502, result);
+      throw new ApiError(
+        "The OneCore service returned an invalid maintenance notice response.",
+        502,
+        result,
+      );
     }
     return result;
   },
   listMyMaintenanceNoticeAcknowledgements: async () => {
     const result = await apiRequest<unknown>("/admin/platform/maintenance-notice-acknowledgements");
     if (
-      !Array.isArray(result)
-      || !result.every(isMaintenanceNoticeAcknowledgement)
-      || new Set(result.map((item) => item.notice_id)).size !== result.length
+      !Array.isArray(result) ||
+      !result.every(isMaintenanceNoticeAcknowledgement) ||
+      new Set(result.map((item) => item.notice_id)).size !== result.length
     ) {
-      throw new ApiError("The OneCore service returned invalid maintenance acknowledgement data.", 502, result);
+      throw new ApiError(
+        "The OneCore service returned invalid maintenance acknowledgement data.",
+        502,
+        result,
+      );
     }
     return result;
   },
@@ -345,7 +376,11 @@ export const api = {
       { method: "POST", body: { version } },
     );
     if (!isMaintenanceNoticeAcknowledgementResponse(result)) {
-      throw new ApiError("The OneCore service returned an invalid maintenance acknowledgement response.", 502, result);
+      throw new ApiError(
+        "The OneCore service returned an invalid maintenance acknowledgement response.",
+        502,
+        result,
+      );
     }
     return result;
   },
