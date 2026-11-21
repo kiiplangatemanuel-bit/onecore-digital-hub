@@ -216,11 +216,12 @@ export function MaintenanceNoticeBanner() {
   const isInProgress = startsAt <= now && now < endsAt;
 
   return (
+    <div className="w-full">
     <section
       aria-label="Scheduled maintenance announcement"
-      className="w-full rounded-lg border border-amber-500/60 bg-amber-50 text-slate-950"
+      className="w-full rounded-lg border border-amber-300 bg-amber-50 text-slate-950 shadow-sm"
     >
-      <div className="flex w-full items-start gap-2 px-3 py-2 sm:items-center">
+      <div className="flex w-full items-start gap-2 px-3 py-3 sm:items-center">
         <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-full bg-amber-100 text-amber-900 sm:mt-0">
           <Wrench className="size-4" aria-hidden="true" />
         </span>
@@ -260,5 +261,6 @@ export function MaintenanceNoticeBanner() {
         </button>
       </div>
     </section>
+    </div>
   );
 }
