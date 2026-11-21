@@ -103,6 +103,22 @@ describe("public API content client", () => {
     );
   });
 
+  it("loads only well-formed acknowledgement versions for the signed-in user", async () => {
+    window.sessionStorage.setItem("onecore_access_token", "signed-in-user-token");
+    const acknowledgements = [{ notice_id: 8, version: "2026-11-20T07:59:00+00:00" }];
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify(acknowledgements), { status: 200 }),
+    );
+    await expect(api.listMyMaintenanceNoticeAcknowledgements()).resolves.toEqual(acknowledgements);
+    const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(
+      "https://api.onecore.test/api/v1/admin/platform/maintenance-notice-acknowledgements",
+    );
+    expect(new Headers(init.headers).get("Authorization")).toBe(
+      "Bearer signed-in-user-token",
+    );
+  });
+
   it("rejects malformed maintenance-feed response bodies rather than treating them as empty", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ notices: [] }), { status: 200 }));
     await expect(api.listPublicMaintenanceNotices()).rejects.toMatchObject<ApiError>({
@@ -171,7 +187,7 @@ describe("public API content client", () => {
       timezone: "Africa/Nairobi",
       starts_at: "2026-11-20T08:00:00Z",
       ends_at: "2026-11-20T09:00:00Z",
-      updated_at: "2026-11-19T10:00:00Z",
+      version: "2026-11-19T10:00:00Z",
     };
     vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify([notice]), { status: 200 }));
     await expect(api.listPublicMaintenanceNotices()).resolves.toEqual([notice]);

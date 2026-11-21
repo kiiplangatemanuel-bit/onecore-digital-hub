@@ -1,16 +1,22 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, type PublicMaintenanceNotice } from "@/lib/api";
+import { api, getAccessToken, type PublicMaintenanceNotice } from "@/lib/api";
 import { MaintenanceNoticeBanner } from "./MaintenanceNoticeBanner";
 
 vi.mock("@/lib/api", () => ({
-  api: { listPublicMaintenanceNotices: vi.fn() },
+  api: {
+    acknowledgeMaintenanceNotice: vi.fn(),
+    listMyMaintenanceNoticeAcknowledgements: vi.fn(),
+    listPublicMaintenanceNotices: vi.fn(),
+    me: vi.fn(),
+  },
+  getAccessToken: vi.fn(),
 }));
 
-const future = new Date(Date.now() + 60 * 60 * 1000).toISOString();
-const later = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
-const past = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+const start = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+const end = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+const version = "2026-11-20T08:00:00Z";
 
 function notice(overrides: Partial<PublicMaintenanceNotice> = {}): PublicMaintenanceNotice {
   return {
@@ -21,16 +27,16 @@ function notice(overrides: Partial<PublicMaintenanceNotice> = {}): PublicMainten
     status: "active",
     services: ["Portal"],
     timezone: "Africa/Nairobi",
-    starts_at: past,
-    ends_at: later,
-    updated_at: "2026-11-20T08:00:00Z",
+    starts_at: start,
+    ends_at: end,
+    version,
     ...overrides,
   };
 }
 
 function renderBanner() {
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { gcTime: 0 } },
+    defaultOptions: { queries: { gcTime: 0, retry: false } },
   });
   const result = render(
     <QueryClientProvider client={queryClient}>
@@ -42,38 +48,80 @@ function renderBanner() {
 
 describe("MaintenanceNoticeBanner", () => {
   beforeEach(() => {
-    sessionStorage.clear();
-    vi.mocked(api.listPublicMaintenanceNotices).mockReset();
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    vi.mocked(getAccessToken).mockReturnValue(null);
+    vi.mocked(api.listPublicMaintenanceNotices).mockResolvedValue([notice()]);
+    vi.mocked(api.listMyMaintenanceNoticeAcknowledgements).mockResolvedValue([]);
+    vi.mocked(api.acknowledgeMaintenanceNotice).mockResolvedValue({
+      notice_id: 1,
+      version,
+      acknowledged: true,
+    });
+    vi.mocked(api.me).mockResolvedValue({
+      id: 1,
+      email: "person@example.test",
+      full_name: "OneCore User",
+      platform_role: "customer",
+    });
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("shows a published active notice immediately and advances through multiple notices without duplicates", async () => {
-    vi.mocked(api.listPublicMaintenanceNotices).mockResolvedValue([
-      notice({ id: 1, title: "First notice" }),
-      notice({ id: 2, title: "Second notice" }),
-    ]);
+  it("shows a compact non-blocking notice with the acknowledgement button", async () => {
     renderBanner();
 
-    expect(await screen.findByText("First notice")).toBeInTheDocument();
-    expect(screen.getAllByLabelText("Scheduled maintenance announcement")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss maintenance announcement" }));
-    expect(await screen.findByText("Second notice")).toBeInTheDocument();
-    expect(screen.getAllByLabelText("Scheduled maintenance announcement")).toHaveLength(1);
+    expect(await screen.findByText("Maintenance notice")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "OK, Understood" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("persists anonymous acknowledgement across remounts and shows a changed version", async () => {
+    const first = renderBanner();
+    fireEvent.click(await screen.findByRole("button", { name: "OK, Understood" }));
+    await waitFor(() => expect(screen.queryByText("Maintenance notice")).not.toBeInTheDocument());
+    first.unmount();
+
+    const second = renderBanner();
+    await waitFor(() => expect(screen.queryByText("Maintenance notice")).not.toBeInTheDocument());
+
+    second.queryClient.setQueryData(
+      ["public-maintenance-notices"],
+      [notice({ version: "2026-11-20T09:00:00Z", title: "Updated maintenance notice" })],
+    );
+    expect(await screen.findByText("Updated maintenance notice")).toBeInTheDocument();
+  });
+
+  it("stores authenticated acknowledgement through the user-scoped API", async () => {
+    window.sessionStorage.setItem("onecore_access_token", "user-one-token");
+    vi.mocked(getAccessToken).mockReturnValue("user-one-token");
+    renderBanner();
+
+    fireEvent.click(await screen.findByRole("button", { name: "OK, Understood" }));
+    await waitFor(() => {
+      expect(api.acknowledgeMaintenanceNotice).toHaveBeenCalledWith(1, version);
+    });
+    expect(window.localStorage.getItem("onecore:maintenance-notice-acknowledged:v3")).toBeNull();
+    await waitFor(() => expect(screen.queryByText("Maintenance notice")).not.toBeInTheDocument());
   });
 
   it("hides future scheduled and expired notices", async () => {
     vi.mocked(api.listPublicMaintenanceNotices).mockResolvedValue([
       notice({
-        id: 1,
+        id: 2,
         title: "Future scheduled",
         status: "scheduled",
-        starts_at: future,
-        ends_at: later,
+        starts_at: end,
+        ends_at: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
       }),
-      notice({ id: 2, title: "Expired", starts_at: past, ends_at: past }),
+      notice({
+        id: 3,
+        title: "Expired",
+        starts_at: start,
+        ends_at: start,
+      }),
     ]);
     renderBanner();
 
@@ -82,21 +130,7 @@ describe("MaintenanceNoticeBanner", () => {
     expect(screen.queryByText("Expired")).not.toBeInTheDocument();
   });
 
-  it("shows an updated notice again after dismissal", async () => {
-    vi.mocked(api.listPublicMaintenanceNotices).mockResolvedValue([notice()]);
-    const { queryClient } = renderBanner();
-    expect(await screen.findByText("Maintenance notice")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss maintenance announcement" }));
-    expect(screen.queryByText("Maintenance notice")).not.toBeInTheDocument();
-
-    queryClient.setQueryData(
-      ["public-maintenance-notices"],
-      [notice({ title: "Updated maintenance notice", updated_at: "2026-11-20T09:00:00Z" })],
-    );
-    expect(await screen.findByText("Updated maintenance notice")).toBeInTheDocument();
-  });
-
-  it("surfaces a failed request and lets the user retry", async () => {
+  it("surfaces API failures and allows retry", async () => {
     vi.mocked(api.listPublicMaintenanceNotices)
       .mockRejectedValueOnce(new Error("Service unavailable"))
       .mockRejectedValueOnce(new Error("Service unavailable"))
@@ -104,8 +138,7 @@ describe("MaintenanceNoticeBanner", () => {
       .mockResolvedValueOnce([notice()]);
     renderBanner();
 
-    const retry = await screen.findByRole("button", { name: "Retry" }, { timeout: 5000 });
-    fireEvent.click(retry);
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }, { timeout: 5000 }));
     expect(await screen.findByText("Maintenance notice")).toBeInTheDocument();
   });
 });

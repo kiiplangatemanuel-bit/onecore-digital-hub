@@ -1,17 +1,18 @@
-import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, CalendarClock, ChevronDown, X } from "lucide-react";
-import { api } from "@/lib/api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { CalendarClock, Wrench } from "lucide-react";
+import { api, getAccessToken, type MaintenanceNoticeAcknowledgement } from "@/lib/api";
 
-const ACK_KEY = "onecore:maintenance-notice-acknowledged:v2";
+const ACK_KEY = "onecore:maintenance-notice-acknowledged:v3";
+const acknowledgementQueryKey = (userId: number) => ["maintenance-notice-acknowledgements", userId];
 
 function formatWindow(value: string, timezone: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   try {
-    return new Intl.DateTimeFormat("en-KE", {
-      month: "short", day: "numeric", year: "numeric",
-      hour: "numeric", minute: "2-digit", hour12: true,
+    return new Intl.DateTimeFormat(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
       timeZone: timezone || "Africa/Nairobi",
     }).format(date);
   } catch {
@@ -19,35 +20,76 @@ function formatWindow(value: string, timezone: string) {
   }
 }
 
-function readAcknowledgements(): Set<string> {
+function readAcknowledgements(): Map<number, string> {
   try {
-    const value = sessionStorage.getItem(ACK_KEY);
-    const parsed: unknown = value ? JSON.parse(value) : [];
-    return new Set(Array.isArray(parsed) ? parsed.filter((key): key is string => typeof key === "string") : []);
-  } catch {
-    return new Set();
+    const stored = window.localStorage.getItem(ACK_KEY);
+    const parsed: unknown = stored ? JSON.parse(stored) : {};
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return new Map();
+    const validEntries = Object.entries(parsed).filter(
+      (entry): entry is [string, string] => /^\d+$/.test(entry[0]) && typeof entry[1] === "string",
+    );
+    return new Map(validEntries.map(([id, version]) => [Number(id), version]));
+  } catch (error) {
+    console.error("OneCore maintenance notice acknowledgements could not be read", error);
+    return new Map();
   }
 }
 
-/** Published Superadmin maintenance notices are displayed as a site-wide announcement bar. */
 export function MaintenanceNoticeBanner() {
-  const [acknowledged, setAcknowledged] = useState<Set<string>>(() => new Set());
+  const [token, setToken] = useState(getAccessToken);
+  const [guestAcknowledgements, setGuestAcknowledgements] = useState<Map<number, string>>(
+    () => new Map(),
+  );
+  const [optimisticAcknowledgements, setOptimisticAcknowledgements] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [storageReady, setStorageReady] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const [acknowledgementError, setAcknowledgementError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const observedToken = useRef(token);
+  const queryClient = useQueryClient();
+  const user = useQuery({
+    queryKey: ["current-user"],
+    queryFn: api.me,
+    enabled: !!token,
+    retry: false,
+    staleTime: 30_000,
+  });
+  const userId = user.data?.id;
+  const acknowledgements = useQuery({
+    queryKey: userId ? acknowledgementQueryKey(userId) : ["maintenance-notice-acknowledgements"],
+    queryFn: api.listMyMaintenanceNoticeAcknowledgements,
+    enabled: !!token && !!userId,
+    retry: false,
+    staleTime: 15_000,
+  });
   const notices = useQuery({
     queryKey: ["public-maintenance-notices"],
     queryFn: ({ signal }) => api.listPublicMaintenanceNotices(signal),
-    staleTime: 0,
+    staleTime: 15_000,
     refetchInterval: 15_000,
-    refetchIntervalInBackground: true,
     retry: 2,
-    refetchOnMount: "always",
     refetchOnWindowFocus: true,
   });
 
   useEffect(() => {
-    setAcknowledged(readAcknowledgements());
+    const updateToken = () => {
+      const nextToken = getAccessToken();
+      if (nextToken !== observedToken.current) {
+        observedToken.current = nextToken;
+        void queryClient.removeQueries({ queryKey: ["current-user"] });
+        void queryClient.removeQueries({ queryKey: ["maintenance-notice-acknowledgements"] });
+        setOptimisticAcknowledgements(new Set());
+      }
+      setToken(nextToken);
+    };
+    updateToken();
+    window.addEventListener("onecore:auth-changed", updateToken);
+    return () => window.removeEventListener("onecore:auth-changed", updateToken);
+  }, [queryClient]);
+
+  useEffect(() => {
+    setGuestAcknowledgements(readAcknowledgements());
     setStorageReady(true);
   }, []);
 
@@ -60,83 +102,163 @@ export function MaintenanceNoticeBanner() {
     if (notices.error) console.error("OneCore maintenance notices request failed", notices.error);
   }, [notices.error]);
 
+  useEffect(() => {
+    if (acknowledgements.error) {
+      console.error(
+        "OneCore maintenance notice acknowledgements could not be loaded",
+        acknowledgements.error,
+      );
+    }
+  }, [acknowledgements.error]);
+
+  const acknowledgedVersions = useMemo(
+    () => new Map((acknowledgements.data ?? []).map((item) => [item.notice_id, item.version])),
+    [acknowledgements.data],
+  );
   const visibleNotices = useMemo(
-    () => (notices.data ?? []).filter((notice) => {
-      const startsAt = Date.parse(notice.starts_at);
-      const endsAt = Date.parse(notice.ends_at);
-      return (notice.status === "active" || startsAt <= now)
-        && endsAt > now
-        && acknowledged.has(`${notice.id}:${notice.updated_at}`) === false;
-    }),
-    [notices.data, acknowledged, now],
+    () =>
+      (notices.data ?? []).filter((notice) => {
+        const startsAt = Date.parse(notice.starts_at);
+        const endsAt = Date.parse(notice.ends_at);
+        const savedVersion = userId
+          ? acknowledgedVersions.get(notice.id)
+          : guestAcknowledgements.get(notice.id);
+        return (
+          (notice.status === "active" || startsAt <= now) &&
+          endsAt > now &&
+          savedVersion !== notice.version &&
+          !optimisticAcknowledgements.has(`${notice.id}:${notice.version}`)
+        );
+      }),
+    [
+      notices.data,
+      now,
+      userId,
+      acknowledgedVersions,
+      guestAcknowledgements,
+      optimisticAcknowledgements,
+    ],
   );
 
-  function acknowledge(noticeKey: string) {
-    const next = new Set(acknowledged);
-    next.add(noticeKey);
-    setAcknowledged(next);
-    setExpanded(false);
+  async function acknowledge(noticeId: number, version: string) {
+    const key = `${noticeId}:${version}`;
+    setAcknowledgementError(null);
+    setOptimisticAcknowledgements((previous) => new Set(previous).add(key));
+
+    if (!userId) {
+      const next = new Map(readAcknowledgements());
+      next.set(noticeId, version);
+      try {
+        window.localStorage.setItem(ACK_KEY, JSON.stringify(Object.fromEntries(next)));
+        setGuestAcknowledgements(next);
+      } catch (error) {
+        console.error("OneCore maintenance notice acknowledgement could not be saved", error);
+        setAcknowledgementError("This browser could not save your acknowledgement.");
+      }
+      return;
+    }
+
     try {
-      sessionStorage.setItem(ACK_KEY, JSON.stringify([...next]));
-    } catch {
-      // The notice remains dismissible for this mounted page if storage is unavailable.
+      await api.acknowledgeMaintenanceNotice(noticeId, version);
+      const queryKey = acknowledgementQueryKey(userId);
+      const existing = queryClient.getQueryData<MaintenanceNoticeAcknowledgement[]>(queryKey) ?? [];
+      queryClient.setQueryData(queryKey, [
+        ...existing.filter((item) => item.notice_id !== noticeId),
+        { notice_id: noticeId, version },
+      ]);
+    } catch (error) {
+      console.error("OneCore maintenance notice acknowledgement could not be saved", error);
+      setOptimisticAcknowledgements((previous) => {
+        const next = new Set(previous);
+        next.delete(key);
+        return next;
+      });
+      setAcknowledgementError("Your acknowledgement could not be saved. Please try again.");
     }
   }
 
-  if (!storageReady) return null;
-  const requestError = notices.isError && (
-    <div className="fixed bottom-4 right-4 z-[100] flex max-w-sm items-center gap-3 rounded-lg border border-amber-500/40 bg-background p-3 text-sm text-foreground shadow-xl" role="status">
-      <span className="min-w-0">OneCore service announcements could not be loaded.</span>
-      <button type="button" onClick={() => void notices.refetch()} className="shrink-0 rounded-md bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground">
-        Retry
-      </button>
-    </div>
-  );
-  if (visibleNotices.length === 0) return requestError || null;
+  if (
+    !storageReady ||
+    notices.isPending ||
+    (token && !user.isFetched) ||
+    (userId && !acknowledgements.isFetched)
+  )
+    return null;
+  if (visibleNotices.length === 0) {
+    if (acknowledgementError) {
+      return (
+        <p role="alert" className="border-b bg-muted/50 px-4 py-2 text-xs text-destructive">
+          {acknowledgementError}
+        </p>
+      );
+    }
+    return notices.isError ? (
+      <div
+        role="status"
+        className="flex items-center justify-between gap-3 border-b bg-muted/50 px-4 py-2 text-xs text-muted-foreground"
+      >
+        <span>OneCore service announcements could not be loaded.</span>
+        <button
+          type="button"
+          onClick={() => void notices.refetch()}
+          className="shrink-0 font-semibold text-foreground underline underline-offset-2"
+        >
+          Retry
+        </button>
+      </div>
+    ) : null;
+  }
+
   const notice = visibleNotices[0];
-  const noticeKey = `${notice.id}:${notice.updated_at}`;
-  const startsAt = new Date(notice.starts_at).getTime();
-  const endsAt = new Date(notice.ends_at).getTime();
-  const isInProgress = Number.isFinite(startsAt) && Number.isFinite(endsAt) && startsAt <= now && now < endsAt;
   const timezone = notice.timezone || "Africa/Nairobi";
-  const services = notice.services?.length ? notice.services.join(", ") : "All Services";
+  const startsAt = Date.parse(notice.starts_at);
+  const endsAt = Date.parse(notice.ends_at);
+  const isInProgress = startsAt <= now && now < endsAt;
 
   return (
-    <>
-      {requestError}
-    <section aria-label="Scheduled maintenance announcement" className="relative z-30 w-full border-y border-amber-500/70 bg-[#ffe18a] text-slate-950 shadow-sm">
-      <div className="mx-auto flex w-full max-w-[1600px] items-center gap-3 px-4 py-3 sm:gap-5 sm:px-6 lg:px-8">
-        <div className="hidden shrink-0 border-r-2 border-amber-600/60 pr-5 sm:block">
-          <AlertTriangle className="size-10 text-amber-950" strokeWidth={1.8} aria-hidden="true" />
-        </div>
+    <section
+      aria-label="Scheduled maintenance announcement"
+      className="w-full border-y border-amber-500/60 bg-amber-50 text-slate-950"
+    >
+      <div className="mx-auto flex w-full max-w-[1600px] items-start gap-3 px-4 py-3 sm:items-center sm:px-6 lg:px-8">
+        <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-full bg-amber-100 text-amber-900 sm:mt-0">
+          <Wrench className="size-4" aria-hidden="true" />
+        </span>
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <AlertTriangle className="size-5 shrink-0 text-amber-950 sm:hidden" aria-hidden="true" />
-            <h2 className="text-sm font-bold leading-5 sm:text-base">{notice.title || "Scheduled Maintenance"}</h2>
-            {isInProgress && <span className="rounded-full bg-amber-950/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide">In progress</span>}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h2 className="text-sm font-semibold leading-5">
+              {notice.title || "Scheduled maintenance"}
+            </h2>
+            <span className="rounded-full bg-amber-200/70 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide">
+              {isInProgress ? "In progress" : "Scheduled"}
+            </span>
           </div>
-          <p className="mt-0.5 text-xs leading-5 sm:text-sm">{notice.description || "We will be performing scheduled maintenance to improve system performance and reliability."}</p>
-          <p className="mt-0.5 text-[11px] font-semibold leading-4 sm:text-xs">
-            From: {formatWindow(notice.starts_at, timezone)} <span className="px-1">To:</span> {formatWindow(notice.ends_at, timezone)} (EAT) <span className="px-1">|</span> Affected Services: {services}
+          <p className="mt-0.5 whitespace-pre-wrap text-xs leading-5 text-slate-700 sm:text-sm">
+            {notice.description ||
+              "OneCore has scheduled a maintenance window. Services remain available unless noted."}
           </p>
-          {expanded && (
-            <div id={`maintenance-details-${notice.id}`} className="mt-3 flex flex-wrap items-start gap-x-8 gap-y-2 border-t border-amber-700/25 pt-3 text-xs">
-              <p><span className="font-bold">Time zone:</span> {timezone}</p>
-              <p><span className="font-bold">Status:</span> {isInProgress ? "Maintenance in progress" : "Scheduled"}</p>
-              <p><span className="font-bold">Notice:</span> {notice.description || "Scheduled service maintenance."}</p>
-            </div>
+          <p className="mt-1 flex items-center gap-1.5 text-[11px] leading-4 text-slate-600">
+            <CalendarClock className="size-3.5 shrink-0" aria-hidden="true" />
+            {formatWindow(notice.starts_at, timezone)} – {formatWindow(notice.ends_at, timezone)} (
+            {timezone})
+            {notice.services.length > 0 && (
+              <span className="hidden sm:inline"> · Affected: {notice.services.join(", ")}</span>
+            )}
+          </p>
+          {acknowledgementError && (
+            <p role="alert" className="mt-1 text-xs font-medium text-red-800">
+              {acknowledgementError}
+            </p>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-2 sm:gap-4">
-          <button type="button" aria-expanded={expanded} aria-controls={`maintenance-details-${notice.id}`} onClick={() => setExpanded(value => !value)} className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-amber-800/60 px-3 py-2 text-xs font-bold transition-colors hover:bg-amber-100 sm:px-5 sm:text-sm">
-            Learn More <ChevronDown className={`size-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} />
-          </button>
-          <button type="button" aria-label="Dismiss maintenance announcement" onClick={() => acknowledge(noticeKey)} className="grid size-9 shrink-0 place-items-center rounded-md text-slate-950 transition-colors hover:bg-amber-900/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-900">
-            <X className="size-5" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => void acknowledge(notice.id, notice.version)}
+          className="min-h-9 shrink-0 rounded-md bg-amber-900 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-amber-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-900 focus-visible:ring-offset-2 sm:px-4 sm:text-sm"
+        >
+          OK, Understood
+        </button>
       </div>
     </section>
-    </>
   );
 }

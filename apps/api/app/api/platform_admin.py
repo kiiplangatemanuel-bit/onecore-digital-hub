@@ -21,7 +21,7 @@ from app.core.platform_control_models import PlatformFeatureFlag
 from app.core.platform_operations_models import PlatformMaintenanceWindow, PlatformIncident
 from app.core.platform_catalog_models import PlatformProduct, PlatformModule, PlatformGlobalConfig, TenantEntitlement
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan, SubscriptionChangeRequest
-from app.core.security import (require_root_superadmin, require_platform_permission, require_any_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
+from app.core.security import (current_user, require_root_superadmin, require_platform_permission, require_any_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
 
 router = APIRouter(prefix="/api/v1/admin/platform", tags=["platform administration"])
 
@@ -2100,6 +2100,10 @@ class MaintenanceWindowIn(BaseModel):
         return self
 
 
+class MaintenanceNoticeAcknowledgementIn(BaseModel):
+    version: str = Field(min_length=1, max_length=80)
+
+
 class IncidentCreateIn(BaseModel):
     title: str = Field(min_length=3, max_length=180)
     summary: str = Field(min_length=3, max_length=10000)
@@ -2186,9 +2190,69 @@ def list_public_maintenance_notices(db: Session = Depends(get_db)):
             "timezone": row.timezone,
             "starts_at": row.starts_at.isoformat(),
             "ends_at": row.ends_at.isoformat(),
+            "version": row.updated_at.isoformat(),
             "updated_at": row.updated_at.isoformat(),
         })
     return notices
+
+
+@router.get("/maintenance-notice-acknowledgements")
+def list_my_maintenance_notice_acknowledgements(
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    notices = list_public_maintenance_notices(db=db)
+    notice_ids = [str(notice["id"]) for notice in notices]
+    if not notice_ids:
+        return []
+    events = db.query(AuditEvent).filter(
+        AuditEvent.actor_user_id == user.id,
+        AuditEvent.action == "platform.maintenance_notice_acknowledged",
+        AuditEvent.resource_type == "maintenance_window",
+        AuditEvent.resource_id.in_(notice_ids),
+    ).order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).all()
+    acknowledged = {}
+    for event in events:
+        acknowledged.setdefault(int(event.resource_id), event.detail)
+    return [
+        {"notice_id": notice["id"], "version": acknowledged[notice["id"]]}
+        for notice in notices
+        if notice["id"] in acknowledged
+    ]
+
+
+@router.post("/maintenance-windows/{window_id}/acknowledge")
+def acknowledge_public_maintenance_notice(
+    window_id: int,
+    payload: MaintenanceNoticeAcknowledgementIn,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    row = db.query(PlatformMaintenanceWindow).filter_by(id=window_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Maintenance notice not found")
+    if window_id not in {notice["id"] for notice in list_public_maintenance_notices(db=db)}:
+        raise HTTPException(404, "Maintenance notice not found")
+    version = row.updated_at.isoformat()
+    if payload.version != version:
+        raise HTTPException(409, "The maintenance notice changed; refresh before acknowledging it")
+    existing = db.query(AuditEvent.id).filter_by(
+        actor_user_id=user.id,
+        action="platform.maintenance_notice_acknowledged",
+        resource_type="maintenance_window",
+        resource_id=str(row.id),
+        detail=version,
+    ).first()
+    if not existing:
+        db.add(AuditEvent(
+            actor_user_id=user.id,
+            action="platform.maintenance_notice_acknowledged",
+            resource_type="maintenance_window",
+            resource_id=str(row.id),
+            detail=version,
+        ))
+        db.commit()
+    return {"notice_id": row.id, "version": version, "acknowledged": True}
 
 
 @router.get("/maintenance-windows")

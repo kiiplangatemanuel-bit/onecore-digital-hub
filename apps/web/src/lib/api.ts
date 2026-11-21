@@ -30,6 +30,11 @@ export function isApiConfigured() { return getApiBaseUrl() !== null; }
 export function getAccessToken(): string | null {
   return typeof window === "undefined" ? null : window.sessionStorage.getItem("onecore_access_token");
 }
+function notifyAuthenticationChanged() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("onecore:auth-changed"));
+  }
+}
 export function getActiveOrganizationId(): string | null {
   return typeof window === "undefined" ? null : window.sessionStorage.getItem("onecore_active_organization_id");
 }
@@ -51,10 +56,16 @@ export function setActiveOrganizationId(value: string | null) {
   else window.sessionStorage.removeItem("onecore_active_organization_id");
 }
 export function clearAccessToken() {
-  if (typeof window !== "undefined") window.sessionStorage.removeItem("onecore_access_token");
+  if (typeof window !== "undefined") {
+    window.sessionStorage.removeItem("onecore_access_token");
+    notifyAuthenticationChanged();
+  }
 }
 function persistAuth(result: AuthResponse) {
-  if (result.access_token && typeof window !== "undefined") window.sessionStorage.setItem("onecore_access_token", result.access_token);
+  if (result.access_token && typeof window !== "undefined") {
+    window.sessionStorage.setItem("onecore_access_token", result.access_token);
+    notifyAuthenticationChanged();
+  }
   return result;
 }
 async function parseResponse<T>(res: Response): Promise<T> {
@@ -265,8 +276,24 @@ export type PublicMaintenanceNotice = {
   timezone: string;
   starts_at: string;
   ends_at: string;
-  updated_at: string;
+  version: string;
 };
+export type MaintenanceNoticeAcknowledgement = { notice_id: number; version: string };
+function isMaintenanceNoticeAcknowledgement(value: unknown): value is MaintenanceNoticeAcknowledgement {
+  if (!value || typeof value !== "object") return false;
+  const acknowledgement = value as Record<string, unknown>;
+  return typeof acknowledgement.notice_id === "number"
+    && Number.isInteger(acknowledgement.notice_id)
+    && typeof acknowledgement.version === "string"
+    && acknowledgement.version.length > 0;
+}
+function isMaintenanceNoticeAcknowledgementResponse(
+  value: unknown,
+): value is MaintenanceNoticeAcknowledgement & { acknowledged: true } {
+  return isMaintenanceNoticeAcknowledgement(value)
+    && "acknowledged" in value
+    && value.acknowledged === true;
+}
 export type PublicProduct = { slug: string; name: string; description: string; category: string; version: string; features: string[]; url: string };
 export type PublicSupportMessage = { id: number; author_name: string; body: string; is_staff: boolean; created_at: string };
 export type PublicSupportTicket = { ticket_number: string; subject: string; category: string; status: string; priority: string; contact_name: string; contact_email: string; created_at: string; updated_at: string; feedback_rating?:number|null; feedback_comment?:string|null; messages: PublicSupportMessage[]; attachments?:Array<{id:number;file_name:string;status:string}> };
@@ -357,7 +384,7 @@ export const api = {
         || typeof notice.starts_at !== "string" || !Number.isFinite(Date.parse(notice.starts_at))
         || typeof notice.ends_at !== "string" || !Number.isFinite(Date.parse(notice.ends_at))
         || Date.parse(notice.ends_at) <= Date.parse(notice.starts_at)
-        || typeof notice.updated_at !== "string" || !Number.isFinite(Date.parse(notice.updated_at))
+        || typeof notice.version !== "string" || !notice.version || !Number.isFinite(Date.parse(notice.version))
       ) return false;
       try {
         new Intl.DateTimeFormat("en", { timeZone: notice.timezone });
@@ -368,6 +395,30 @@ export const api = {
     };
     if (!Array.isArray(result) || !result.every(isNotice)) {
       throw new ApiError("The OneCore service returned an invalid maintenance notice response.", 502, result);
+    }
+    if (new Set(result.map((notice) => notice.id)).size !== result.length) {
+      throw new ApiError("The OneCore service returned an invalid maintenance notice response.", 502, result);
+    }
+    return result;
+  },
+  listMyMaintenanceNoticeAcknowledgements: async () => {
+    const result = await apiRequest<unknown>("/admin/platform/maintenance-notice-acknowledgements");
+    if (
+      !Array.isArray(result)
+      || !result.every(isMaintenanceNoticeAcknowledgement)
+      || new Set(result.map((item) => item.notice_id)).size !== result.length
+    ) {
+      throw new ApiError("The OneCore service returned invalid maintenance acknowledgement data.", 502, result);
+    }
+    return result;
+  },
+  acknowledgeMaintenanceNotice: async (noticeId: number, version: string) => {
+    const result = await apiRequest<unknown>(
+      `/admin/platform/maintenance-windows/${noticeId}/acknowledge`,
+      { method: "POST", body: { version } },
+    );
+    if (!isMaintenanceNoticeAcknowledgementResponse(result)) {
+      throw new ApiError("The OneCore service returned an invalid maintenance acknowledgement response.", 502, result);
     }
     return result;
   },
