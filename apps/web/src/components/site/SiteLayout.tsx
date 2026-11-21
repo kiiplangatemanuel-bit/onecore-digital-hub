@@ -58,14 +58,14 @@ function OrganizationWorkspaceNavigation({ pathname, onNavigate }: { pathname:st
   ];
   const [search,setSearch]=useState("");
   return <nav aria-label="OneCore workspace navigation" className="min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-4">
-    <div><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.14em] text-blue-300">Main</p>
-      <a href="/app" onClick={onNavigate} aria-current={pathname==="/app"?"page":undefined} className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm ${pathname==="/app"?"bg-blue-600 font-semibold text-white shadow":"text-blue-100 hover:bg-white/10"}`}><LayoutDashboard className="size-4"/>Dashboard</a>
+    <div><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.14em] text-slate-400">Main</p>
+      <a href="/app" onClick={onNavigate} aria-current={pathname==="/app"?"page":undefined} className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm ${pathname==="/app"?"bg-[#d92332] font-semibold text-white shadow":"text-slate-700 hover:bg-slate-100"}`}><LayoutDashboard className="size-4"/>Dashboard</a>
     </div>
-    <label className="relative block"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-blue-200/60"/><input aria-label="Search workspace navigation" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search sections…" className="h-9 w-full rounded-full border border-white/10 bg-blue-950/60 pl-9 pr-3 text-xs text-white placeholder:text-blue-200/60 outline-none focus:border-blue-400"/></label>
+    <label className="relative block"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400"/><input aria-label="Search workspace navigation" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search sections…" className="h-9 w-full rounded-full border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#d92332]"/></label>
     {navGroups.filter(group=>group.visible).map(group=>{
       const items=group.items.filter(item=>!search.trim()||item.label.toLowerCase().includes(search.trim().toLowerCase()));
       if(!items.length)return null;
-      return <section key={group.title}><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.12em] text-blue-300">{group.title}</p><div className="space-y-1">{items.map(item=><a key={item.href+item.label} href={item.href} onClick={onNavigate} aria-current={pathname===item.href.split("#")[0]?"page":undefined} className={`flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] transition ${pathname===item.href.split("#")[0]?"bg-blue-600 font-semibold text-white":"text-blue-100 hover:bg-white/10"}`}><item.icon className="size-4 shrink-0"/><span className="min-w-0 flex-1 truncate">{item.label}</span></a>)}</div></section>;
+      return <section key={group.title}><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.12em] text-slate-400">{group.title}</p><div className="space-y-1">{items.map(item=><a key={item.href+item.label} href={item.href} onClick={onNavigate} aria-current={pathname===item.href.split("#")[0]?"page":undefined} className={`flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] transition ${pathname===item.href.split("#")[0]?"bg-[#d92332] font-semibold text-white":"text-slate-700 hover:bg-slate-100"}`}><item.icon className="size-4 shrink-0"/><span className="min-w-0 flex-1 truncate">{item.label}</span></a>)}</div></section>;
     })}
     {access.isError&&<p role="alert" className="px-2 text-xs text-amber-200">Workspace access could not be loaded. Your access controls remain enforced by the API.</p>}
   </nav>;
