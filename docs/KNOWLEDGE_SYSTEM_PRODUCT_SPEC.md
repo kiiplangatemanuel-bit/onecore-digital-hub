@@ -15,6 +15,30 @@ Turn the existing knowledge base into a governed corporate learning and operatin
 
 Tenant-specific organization articles keep their `organization_id`. Reusable organization manuals use audience `organization` with a null `organization_id`; the API returns these global templates alongside the active tenant's own articles. This does not make one tenant's private articles visible to another tenant.
 
+
+## Role-based documentation routing
+
+Audience is a hard security boundary; role tags further restrict organization manuals within that boundary.
+
+| Reader | What appears |
+|---|---|
+| Public visitor/customer | Only published platform_public company information, services, product guides, customer FAQs and approved public tutorials |
+| Organization administrator | Published shared manuals and the active organization's manuals, plus that organization's own drafts for authoring/review |
+| Employer | Only published organization manuals tagged role:employer (and shared manuals without role tags), plus any additional roles assigned to that membership |
+| HR/payroll roles | Manuals tagged for the exact active membership role, such as role:hr_manager, role:payroll_officer or role:hr_officer |
+| Finance/inventory/POS roles | Manuals tagged for the exact role, such as role:finance_officer, role:accountant, role:inventory_manager or role:cashier |
+| Ordinary employee | Published shared organization manuals and published manuals tagged role:employee |
+| Developer | Published developer references only when the active membership role is developer, in addition to public and otherwise authorized organization content |
+| Root Superadmin | All platform-owned documentation and publication controls; never gains access to tenant-owned organization manuals through the platform library |
+
+For organization articles, use tags such as role:employer, role:org_admin, role:hr_manager, role:payroll_officer, role:finance_officer, role:accountant, role:inventory_manager, role:cashier and role:employee. A role-tagged manual is returned only when the active membership role exactly matches one of its role tags. The special tag role:all means all active roles. An organization article with no role tags is shared with all active members of its own tenant; a global organization template with no role tags is shared with all active organizations. Role tags never broaden the audience key or tenant scope.
+
+The API must apply the same role check to article listing, detail, search, AI retrieval, assistant context, related articles, version/source/attachment metadata and file delivery. The frontend's hidden navigation is not an authorization control. Missing or mismatched role access should return not found or forbidden without leaking article contents, titles or attachment identifiers.
+
+## Root Superadmin publication authority
+
+Root Superadmin authors and edits platform-owned content as drafts, then uses Approve & publish or Approve & publish selected. This is a single authorized Root Superadmin decision: no submission to another approver, second-person approval or separate publish action is required. The transaction records the approving/publishing actor, timestamp, article version and audit event. Public, organization, developer and platform-internal audiences remain distinct after publication. Organization-owned manuals continue through their organization's own approval rules; Root Superadmin platform publication controls do not publish tenant-owned drafts.
+
 ## Article content standard
 
 Every article should carry:
@@ -56,10 +80,10 @@ Create a reviewed Kiswahili article as a separate versioned article, not an auto
 
 1. Author/import as draft.
 2. Attach source references and supporting media.
-3. Submit for review, creating an approval record and immutable snapshot.
-4. Reviewer checks accuracy, audience, tenant scope, screenshots, links, translation and security redactions.
-5. Approve or reject; approval records reviewer and time.
-6. Publish individually or through the existing atomic bulk-approval workflow.
+3. Root Superadmin reviews platform-owned content and uses Approve & publish, individually or in a selected batch; no second approver is required.
+4. Organization-owned manuals follow the organization's configured submission and approval workflow.
+5. Approval records the responsible actor, time, decision, version and audit evidence.
+6. Publish only into the article's explicitly selected audience and tenant scope.
 7. Schedule publication only through an explicit scheduled publishing workflow; do not treat a draft date as publication.
 8. Revisions create a new version and return to review where the change is material.
 9. Retire stale guidance and preserve its version/audit history.
