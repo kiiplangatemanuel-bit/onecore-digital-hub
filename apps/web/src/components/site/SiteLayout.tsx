@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { useState } from "react";
 import { useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Activity, Bell, BookOpen, Boxes, Building2, ChartNoAxesCombined, CheckSquare, ClipboardList, FileText, GitBranch, GraduationCap, HeartPulse, Headset, LayoutDashboard, Package, Plug, Search, Settings, ShieldCheck, ShoppingCart, Users, Workflow, X } from "lucide-react";
+import { Activity, Bell, BookOpen, Boxes, Building2, ChartNoAxesCombined, CheckSquare, ClipboardList, FileText, GitBranch, GraduationCap, HeartPulse, Headset, LayoutDashboard, LogOut, Package, Plug, Search, Settings, ShieldCheck, ShoppingCart, Users, Workflow, X } from "lucide-react";
 import { getAccessToken, getActiveOrganizationId, api } from "@/lib/api";
 import { SiteHeader } from "./SiteHeader";
 import { SiteFooter } from "./SiteFooter";
@@ -75,36 +75,38 @@ export function SiteLayout({ children }: { children: ReactNode }) {
   const authenticated = !!getAccessToken();
   const pathname = useRouterState({select:state=>state.location.pathname});
   const inWorkspace = authenticated && (pathname === "/app" || pathname.startsWith("/app/"));
+  const inSuperadmin = authenticated && pathname.startsWith("/superadmin");
+  const inControlWorkspace = inWorkspace || inSuperadmin;
   const [sidebarOpen,setSidebarOpen]=useState(false);
   const token=getAccessToken();
-  const me=useQuery({queryKey:["current-user"],queryFn:api.me,enabled:inWorkspace&&!!token,retry:false,staleTime:30_000});
+  const me=useQuery({queryKey:["current-user"],queryFn:api.me,enabled:inControlWorkspace&&!!token,retry:false,staleTime:30_000});
   const activeOrg=getActiveOrganizationId();
   const orgAccess=useQuery({queryKey:["workspace-access",activeOrg],queryFn:api.workspaceAccess,enabled:inWorkspace&&!!token&&!!activeOrg&&me.isSuccess,retry:false,staleTime:15_000});
   const displayName=String(me.data?.full_name??"Workspace user");
   return (
-    <div className={inWorkspace?"min-h-screen bg-[#f2f6fd] text-slate-900":"flex min-h-screen flex-col"}>
+    <div className={inControlWorkspace?"min-h-screen bg-white text-slate-900":"flex min-h-screen flex-col"}>
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-primary-foreground">Skip to content</a>
-      {!inWorkspace&&<SiteHeader/>}
-      {inWorkspace ? <div className="flex min-h-screen">
-        <aside className={`fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col bg-[#071d4b] text-white shadow-xl transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${sidebarOpen?"translate-x-0":"-translate-x-full"}`}>
-          <div className="flex h-[76px] items-center gap-3 border-b border-white/10 px-5"><div className="grid size-10 place-items-center rounded-xl bg-blue-500 shadow-lg"><Boxes className="size-6 text-white"/></div><div><p className="text-lg font-bold leading-tight">OneCore</p><p className="text-[11px] text-blue-200">Digital Hub</p></div><button type="button" aria-label="Close navigation" onClick={()=>setSidebarOpen(false)} className="ml-auto rounded-md p-2 text-blue-100 hover:bg-white/10 lg:hidden"><X className="size-4"/></button></div>
-          <div className="border-b border-white/10 p-3"><div className="flex items-center gap-2 rounded-lg bg-blue-950/70 px-3 py-2 text-xs text-blue-100"><ShieldCheck className="size-4 text-emerald-300"/>{orgAccess.data?.role?String(orgAccess.data.role).replaceAll("_"," "):"Secure workspace"}</div></div>
-          <OrganizationWorkspaceNavigation pathname={pathname} onNavigate={()=>setSidebarOpen(false)}/>
-          <div className="border-t border-white/10 px-4 py-3 text-[10px] text-blue-200">Secure · Scalable · Reliable</div>
+      {!inControlWorkspace&&<SiteHeader/>}
+      {inControlWorkspace ? <div className="flex min-h-screen">
+        <aside className={`fixed inset-y-0 left-0 z-50 flex w-72 max-w-[88vw] shrink-0 flex-col border-r border-slate-200 bg-white text-slate-900 shadow-2xl transition-transform duration-200 ${sidebarOpen?"translate-x-0":"-translate-x-full"}`}>
+          <div className="flex h-[76px] items-center gap-3 border-b border-slate-200 px-5"><div className="grid size-10 place-items-center rounded-xl bg-[#d92332] shadow-sm"><Boxes className="size-6 text-white"/></div><div><p className="text-lg font-bold leading-tight text-slate-900">OneCore</p><p className="text-[11px] text-slate-500">Digital Hub</p></div><button type="button" aria-label="Close navigation" onClick={()=>setSidebarOpen(false)} className="ml-auto rounded-md p-2 text-slate-500 hover:bg-slate-100"><X className="size-4"/></button></div>
+          <div className="border-b border-slate-200 p-3"><div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700"><ShieldCheck className="size-4 text-emerald-600"/>{inSuperadmin?"Restricted platform access":orgAccess.data?.role?String(orgAccess.data.role).replaceAll("_"," "):"Secure workspace"}</div></div>
+          {inSuperadmin ? <nav aria-label="Superadmin navigation" className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 py-4">{[{label:"Dashboard",href:"/superadmin"},{label:"Platform Knowledge Base",href:"/superadmin-knowledge-base"},{label:"OneCore AI Administration",href:"/superadmin-ai-usage"},{label:"Developer Access Reviews",href:"/superadmin-developer-access"},{label:"Platform API Management",href:"/superadmin-api-management"},{label:"Custom Domains & Branding",href:"/superadmin-white-label"}].map(item=><a key={item.href} href={item.href} onClick={()=>setSidebarOpen(false)} aria-current={pathname===item.href?"page":undefined} className={`flex items-center rounded-lg px-3 py-2.5 text-sm transition ${pathname===item.href?"bg-[#d92332] font-semibold text-white shadow-sm":"text-slate-700 hover:bg-slate-100"}`}>{item.label}</a>)}</nav> : <OrganizationWorkspaceNavigation pathname={pathname} onNavigate={()=>setSidebarOpen(false)}/>}
+          <div className="border-t border-slate-200 px-4 py-3 text-[10px] text-slate-500">Secure · Scalable · Reliable</div>
         </aside>
-        {sidebarOpen&&<button type="button" aria-label="Close navigation overlay" onClick={()=>setSidebarOpen(false)} className="fixed inset-0 z-30 bg-slate-950/50 lg:hidden"/>}
+        {sidebarOpen&&<button type="button" aria-label="Close navigation overlay" onClick={()=>setSidebarOpen(false)} className="fixed inset-0 z-40 bg-slate-950/55"/>}
         <div className="min-w-0 flex-1">
           <header className="sticky top-0 z-20 flex min-h-[76px] flex-wrap items-center gap-3 border-b border-slate-200 bg-white/95 px-4 py-3 shadow-sm backdrop-blur sm:px-6">
-            <button type="button" aria-label="Open navigation" onClick={()=>setSidebarOpen(true)} className="rounded-lg border p-2 text-slate-600 hover:bg-slate-50 lg:hidden"><LayoutDashboard className="size-4"/></button>
-            <div className="min-w-0 flex-1"><p className="text-[10px] font-semibold uppercase tracking-[.14em] text-blue-600">OneCore Digital Hub</p><h1 className="truncate text-xl font-bold tracking-tight text-[#0a2458] sm:text-2xl">{pathname==="/app"?"Workspace Dashboard":pathname.split("/").filter(Boolean).slice(-1)[0]?.replaceAll("-"," ").replace(/\b\w/g,c=>c.toUpperCase())??"Workspace"}</h1><p className="hidden text-xs text-slate-500 sm:block">Secure workspace for your organization and assigned responsibilities.</p></div>
+            <button type="button" aria-label="Open navigation" onClick={()=>setSidebarOpen(true)} className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50"><LayoutDashboard className="size-4"/></button>
+            <div className="min-w-0 flex-1"><p className="text-[10px] font-semibold uppercase tracking-[.14em] text-[#d92332]">OneCore Digital Hub</p><h1 className="truncate text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">{inSuperadmin?(pathname==="/superadmin"?"Superadmin Dashboard":pathname.split("/").filter(Boolean).slice(-1)[0]?.replaceAll("-"," ").replace(/\b\w/g,c=>c.toUpperCase())??"Superadmin"):(pathname==="/app"?"Workspace Dashboard":pathname.split("/").filter(Boolean).slice(-1)[0]?.replaceAll("-"," ").replace(/\b\w/g,c=>c.toUpperCase())??"Workspace")}</h1><p className="hidden text-xs text-slate-500 sm:block">{inSuperadmin?"Privileged platform administration. All actions remain permission-checked and audited.":"Secure workspace for your organization and assigned responsibilities."}</p></div>
             <span className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700"><span className="size-2 rounded-full bg-emerald-500"/>{me.isSuccess?"Connected":"Checking session"}</span>
-            <a href="/app/notifications" aria-label="Notifications" className="grid size-10 place-items-center rounded-full border border-slate-200 bg-white text-slate-600 hover:bg-blue-50"><Bell className="size-4"/></a>
-            <div className="hidden items-center gap-2 rounded-full border border-slate-200 px-3 py-2 text-xs text-slate-600 sm:flex"><span className="grid size-7 place-items-center rounded-full bg-blue-100 font-bold text-blue-800">{displayName.slice(0,1).toUpperCase()}</span><span className="max-w-32 truncate">{displayName}</span></div>
+            <a href={inSuperadmin?"/superadmin":"/app/notifications"} aria-label={inSuperadmin?"Superadmin dashboard":"Notifications"} title={inSuperadmin?"Superadmin dashboard":"Notifications"} className="grid size-10 place-items-center rounded-full border border-slate-200 bg-white text-slate-600 hover:bg-rose-50"><Bell className="size-4"/></a>
+            <div className="hidden items-center gap-2 rounded-full border border-slate-200 px-3 py-2 text-xs text-slate-600 sm:flex"><span className="grid size-7 place-items-center rounded-full bg-rose-50 font-bold text-[#d92332]">{displayName.slice(0,1).toUpperCase()}</span><span className="max-w-32 truncate">{displayName}</span></div><button type="button" onClick={()=>{api.logout();window.location.assign(inSuperadmin?"/":"/login");}} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-[#b91c2b] transition hover:bg-rose-50" aria-label="Log out"><LogOut className="size-4"/>Log out</button>
           </header>
           <main id="main" className="min-w-0 px-3 py-5 sm:px-5 lg:px-7">{children}</main>
         </div>
       </div> : <main id="main" className="flex-1">{children}<PublicSiteContentSlot /></main>}
-      {!inWorkspace&&<SiteFooter minimal={authenticated}/>}
+      {!inControlWorkspace&&<SiteFooter minimal={authenticated}/>}
     </div>
   );
 }
