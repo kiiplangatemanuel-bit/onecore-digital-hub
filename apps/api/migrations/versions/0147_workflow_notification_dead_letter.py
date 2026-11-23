@@ -41,6 +41,10 @@ def upgrade():
 
 
 def downgrade():
+    op.execute(
+        "UPDATE workflow_notification_deliveries SET status = 'failed' "
+        "WHERE status = 'dead_letter'"
+    )
     op.drop_index(
         "ix_workflow_delivery_dead_letter",
         table_name="workflow_notification_deliveries",
