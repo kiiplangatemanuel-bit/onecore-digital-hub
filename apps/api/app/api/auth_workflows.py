@@ -393,6 +393,97 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
         "amount": str(total), "currency": "KES", "billing_interval": payload.billing_interval}
 
 
+
+
+class OrganizationRegistrationRecoveryIn(BaseModel):
+    email: EmailStr
+    organization_slug: str = Field(min_length=2, max_length=120, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+
+@router.post("/registration/recover", status_code=202)
+def recover_organization_registration(payload: OrganizationRegistrationRecoveryIn, db: Session = Depends(get_db)):
+    """Resend safe verification/payment links for an existing incomplete signup; never create another tenant."""
+    generic = {
+        "status": "accepted",
+        "message": "If an incomplete registration matches those details, recovery instructions will be sent to its registered email.",
+    }
+    email = str(payload.email).strip().lower()
+    organization = db.query(Organization).filter_by(slug=payload.organization_slug).first()
+    if not organization or organization.is_active:
+        return generic
+    user = db.query(User).filter(
+        func.lower(User.email) == email,
+        User.id == organization.owner_user_id,
+        User.is_active.is_(False),
+    ).first()
+    if not user:
+        return generic
+    set_verified_user_context(db, user.id)
+    order = db.query(OrganizationRegistrationOrder).filter_by(
+        organization_id=organization.id, user_id=user.id
+    ).with_for_update().first()
+    if not order:
+        return generic
+    now = datetime.now(timezone.utc)
+    verification = db.query(EmailVerification).filter_by(
+        user_id=user.id
+    ).order_by(EmailVerification.id.desc()).first()
+    email_verified = bool(verification and verification.consumed_at is not None)
+    payment_token = None
+    verification_token = None
+    try:
+        if not email_verified:
+            verification_token = secrets.token_urlsafe(36)
+            verification_hash = _token_hash(verification_token)
+            db.query(EmailVerification).filter(
+                EmailVerification.user_id == user.id,
+                EmailVerification.consumed_at.is_(None),
+            ).update({"consumed_at": now}, synchronize_session=False)
+            db.add(EmailVerification(
+                user_id=user.id, token_hash=verification_hash,
+                expires_at=now + timedelta(hours=48),
+            ))
+            queue_verification_email(
+                db, user_id=user.id, email=email, full_name=user.full_name,
+                token=verification_token, token_hash=verification_hash,
+                expires_at=now + timedelta(hours=48), validity_hours=48,
+            )
+        if order.payment_status in {"pending", "failed", "expired"}:
+            payment_token = secrets.token_urlsafe(36)
+            order.payment_token_hash = _token_hash(payment_token)
+            order.payment_status = "pending"
+            order.result_description = "Registration payment link reissued."
+            order.expires_at = now + timedelta(hours=48)
+            order.checkout_request_id = None
+            order.merchant_request_id = ""
+            order.callback_token_hash = None
+            order.phone_number = ""
+            queue_organization_registration_email(
+                db, user_id=user.id, email=email, full_name=user.full_name,
+                payment_token=payment_token, amount=str(order.amount),
+                currency=order.currency, interval=order.billing_interval,
+                expires_at=order.expires_at,
+            )
+        elif order.payment_status in {"initiating", "pending_provider", "exception"}:
+            db.rollback()
+            return generic
+        elif order.payment_status != "paid":
+            db.rollback()
+            return generic
+        db.add(AuditEvent(
+            actor_user_id=user.id, organization_id=organization.id,
+            action="organization.registration.recovery_requested",
+            resource_type="organization_registration_order", resource_id=str(order.id),
+            detail=f"email_verification_resent={bool(verification_token)};payment_link_resent={bool(payment_token)}",
+        ))
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Organization registration recovery failed for organization_id=%s", organization.id)
+        raise HTTPException(503, "Registration recovery is temporarily unavailable. Please try again later.")
+    return generic
+
+
 @router.post("/verify-email")
 def verify_email(payload: EmailVerificationIn, db: Session = Depends(get_db)):
     verification = db.query(EmailVerification).filter_by(
