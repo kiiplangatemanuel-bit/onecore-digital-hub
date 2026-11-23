@@ -161,8 +161,8 @@ describe("business registration submission", () => {
   it("shows the Starter included modules and submits the selected Business or Enterprise plan code", async () => {
     renderRegistration();
     await completeDetails();
-    expect(await screen.findByText("Finance")).toBeInTheDocument();
-    expect(screen.getByText("Included modules (1)")).toBeInTheDocument();
+    expect((await screen.findAllByText("Finance")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Included modules (1)").length).toBe(3);
     fireEvent.click(screen.getByRole("button", { name: /Business/ }));
     fireEvent.click(screen.getByRole("button", { name: "Submit business account request" }));
     await waitFor(() => expect(api.register).toHaveBeenCalledWith(expect.objectContaining({ plan_code: "business" })));
