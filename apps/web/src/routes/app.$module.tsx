@@ -843,6 +843,7 @@ function ModulePage() {
   const [versionFile, setVersionFile] = useState<File | null>(null);
   const [versionTargetId, setVersionTargetId] = useState("");
   const [folderId, setFolderId] = useState("");
+  const [newFolderName, setNewFolderName] = useState("");
   const [classification, setClassification] = useState("internal");
   const [resultText, setResultText] = useState("");
   const [cashFlowStartDate, setCashFlowStartDate] = useState("2026-01-01");
@@ -984,6 +985,18 @@ function ModulePage() {
     printWindow.document.close();
   }
 
+  async function createDocumentFolder(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!newFolderName.trim()) return;
+    try {
+      const result = await apiRequest<unknown>("/files/folders", { method: "POST", body: { name: newFolderName.trim(), parent_id: folderId ? Number(folderId) : null } });
+      setResultText(json(result));
+      setNewFolderName("");
+      toast.success("Folder created");
+      await refresh();
+    } catch (error) { toast.error(describeApiError(error)); }
+  }
+
   async function uploadFile(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!file) return;
@@ -1042,7 +1055,7 @@ function ModulePage() {
               {query.isPending ? <p className="mt-5 text-sm text-muted-foreground">Loading live records…</p> :
                query.isError ? <div role="alert" className="mt-5 rounded-lg border border-destructive/30 p-4"><p className="font-semibold">The API request failed</p><p className="mt-2 text-sm text-muted-foreground">{describeApiError(query.error)}</p><p className="mt-2 text-xs text-muted-foreground">Check your organization role, module entitlement and API configuration. No sample records are substituted.</p></div> :
                rows.length===0 ? <p className="mt-5 rounded-lg bg-muted/40 p-5 text-sm text-muted-foreground">The OneCore API returned no records for this organization.</p> :
-               <div className="mt-5 overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm"><thead className="bg-muted/60"><tr>{columns.map(col=><th key={col} className="px-3 py-3 font-semibold capitalize">{col.replaceAll("_"," ")}</th>)}<th className="px-3 py-3 text-right font-semibold">Record</th></tr></thead><tbody>{rows.slice(0,250).map((row,i)=><tr key={String(row.id ?? i)} className="border-t">{columns.map(col=><td key={col} className="max-w-[260px] truncate px-3 py-3">{row[col]==null?"—":typeof row[col]==="object"?JSON.stringify(row[col]):String(row[col])}</td>)}<td className="px-3 py-3 text-right"><Button type="button" size="sm" variant="outline" onClick={()=>setViewRecord(row)}>View record</Button></td></tr>)}</tbody></table></div>}
+               <div className="mt-5 overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm"><thead className="bg-muted/60"><tr>{columns.map(col=><th key={col} className="px-3 py-3 font-semibold capitalize">{col.replaceAll("_"," ")}</th>)}<th className="px-3 py-3 text-right font-semibold">Record</th></tr></thead><tbody>{rows.slice(0,250).map((row,i)=><tr key={String(row.id ?? i)} className="border-t">{columns.map(col=><td key={col} className="max-w-[260px] truncate px-3 py-3">{row[col]==null?"—":typeof row[col]==="object"?JSON.stringify(row[col]):String(row[col])}</td>)}<td className="px-3 py-3 text-right"><div className="flex justify-end gap-2">{module === "documents" && current?.id === "files" && row.is_folder === true && <Button type="button" size="sm" variant="outline" onClick={() => { setFolderId(String(row.id)); setViewRecord(null); }}>Open folder</Button>}{module === "documents" && current?.id === "files" && row.is_folder === false && <Button type="button" size="sm" variant="outline" onClick={() => { setTargetId(String(row.id)); void apiRequest<{url:string}>(`/files/${encodeURIComponent(String(row.id))}/download`).then(result => window.open(result.url, "_blank", "noopener,noreferrer")).catch(error => toast.error(describeApiError(error))); }}>Download</Button>}<Button type="button" size="sm" variant="outline" onClick={()=>setViewRecord(row)}>View record</Button></div></td></tr>)}</tbody></table></div>}
             </div>
             {viewRecord && <div role="dialog" aria-modal="true" aria-label="Persisted record details" className="rounded-xl border-2 border-primary/30 bg-card p-5"><div className="flex items-center justify-between gap-3"><div><h3 className="font-semibold">Persisted record details</h3><p className="text-xs text-muted-foreground">Loaded from {endpoint}; changes are not made in this view.</p></div><Button type="button" size="sm" variant="outline" onClick={()=>setViewRecord(null)}>Close</Button></div><dl className="mt-4 grid gap-3 sm:grid-cols-2">{Object.entries(viewRecord).map(([key,value])=><div key={key} className="min-w-0 rounded-lg bg-muted/40 p-3"><dt className="text-xs font-medium capitalize text-muted-foreground">{key.replaceAll("_"," ")}</dt><dd className="mt-1 break-words text-sm">{value===null||value===undefined?"—":typeof value==="object"?<pre className="whitespace-pre-wrap break-words text-xs">{JSON.stringify(value,null,2)}</pre>:String(value)}</dd></div>)}</dl><p className="mt-4 text-xs text-muted-foreground">Edit and delete are intentionally unavailable here until this resource exposes a dedicated, permission-checked API operation. Financial and approval-controlled records must be changed through their domain workflow actions.</p></div>}{current?.createPath && <div className="rounded-xl border bg-card p-5">
               <div className="flex items-center gap-2"><Plus className="size-5 text-primary"/><h3 className="font-semibold">Create record</h3></div>
@@ -1059,7 +1072,7 @@ function ModulePage() {
                 <Button type="submit">Run workflow action</Button>
               </form>
             </div>}
-            {module==="documents" && current?.id==="files" && <div className="rounded-xl border bg-card p-5"><h3 className="font-semibold">Folder navigation</h3><div className="mt-3 flex gap-2"><input value={folderId} onChange={e=>setFolderId(e.target.value)} placeholder="Folder ID (blank for root)" className="h-10 min-w-0 flex-1 rounded-md border bg-background px-3"/><Button variant="outline" onClick={()=>query.refetch()}>Open folder</Button></div></div>}
+            {module==="documents" && current?.id==="files" && <div className="rounded-xl border bg-card p-5 space-y-4"><div><h3 className="font-semibold">Folder navigation</h3><p className="mt-1 text-xs text-muted-foreground">Open folders directly from the file list. Folder contents are loaded from the active organization through the authenticated API.</p></div><div className="flex flex-wrap gap-2"><Button type="button" variant="outline" onClick={()=>{setFolderId("");setViewRecord(null);}}>Root folder</Button><label className="flex min-w-0 flex-1 gap-2"><span className="sr-only">Current folder ID</span><input value={folderId} onChange={e=>setFolderId(e.target.value)} placeholder="Folder ID (optional)" className="h-10 min-w-0 flex-1 rounded-md border bg-background px-3"/></label><Button type="button" variant="outline" onClick={()=>query.refetch()}>Open folder</Button></div><form onSubmit={createDocumentFolder} className="flex flex-wrap gap-2 border-t pt-4"><label className="min-w-0 flex-1"><span className="sr-only">New folder name</span><input value={newFolderName} onChange={e=>setNewFolderName(e.target.value)} maxLength={255} required placeholder="New folder name" className="h-10 w-full rounded-md border bg-background px-3"/></label><Button type="submit" disabled={!newFolderName.trim()}>Create folder</Button></form></div>}
             {module==="documents" && <div className="rounded-xl border bg-card p-5">
               <div className="flex items-center gap-2"><Upload className="size-5 text-primary"/><h3 className="font-semibold">Upload a private document</h3></div>
               <p className="mt-1 text-xs text-muted-foreground">Uploads are rejected unless private object storage and the malware scanner are configured on the backend.</p>
