@@ -76,7 +76,7 @@ function Register() {
       {mutation.isSuccess ? (
         <div role="status" className="space-y-4 rounded-xl border bg-card p-6">
           <div className="flex items-center gap-3"><CheckCircle2 className="size-8 text-success" /><div><p className="font-semibold">Organisation application created</p><p className="text-sm text-muted-foreground">{mutation.data.message}</p></div></div>
-          <div className="rounded-lg bg-muted p-4 text-sm"><p className="font-medium">{mutation.data.organization.name}</p><p className="mt-1">Initial subscription: KES {mutation.data.amount} / {mutation.data.billing_interval}</p><p className="mt-1 text-muted-foreground">Your workspace remains inactive until the required payment and email verification are complete.</p></div>
+          <div className="rounded-lg bg-muted p-4 text-sm"><p className="font-medium">{mutation.data.organization.name}</p><p className="mt-1">Initial subscription: KES {mutation.data.amount} / {mutation.data.billing_interval}</p><p className="mt-1 text-muted-foreground">Your workspace remains inactive until email verification, company registration review and provider-confirmed subscription payment are complete.</p></div>
           <Button asChild className="w-full"><a href={mutation.data.payment_url}>Continue to secure payment <ArrowRight className="ml-2 size-4" /></a></Button>
         </div>
       ) : (
