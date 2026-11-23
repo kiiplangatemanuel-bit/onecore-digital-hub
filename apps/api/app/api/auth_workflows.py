@@ -19,7 +19,7 @@ from app.core.platform_commerce_models import OrganizationRegistrationOrder, Org
 from app.core.schemas import ApplicantRegistrationIn, EmailVerificationIn, OrganizationRegistrationIn, PasswordResetRequestIn, PasswordResetConfirmIn
 from app.core.security import hash_password, set_verified_user_context
 from app.services.identity_email import queue_password_reset_email, queue_verification_email, queue_organization_registration_email
-from app.services.registration_plans import _price, build_registration_plans
+from app.services.registration_plans import _price, build_registration_plans, build_bos_packages
 
 router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
 logger = logging.getLogger(__name__)
@@ -250,15 +250,23 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
                 continue
             deps = module.dependencies if isinstance(module.dependencies, list) else []
             eligible.append((module, product, monthly, annual, [str(value) for value in deps]))
-        selected_plan = next((item for item in build_registration_plans(eligible)
-                              if item["code"] == payload.plan_code), None)
+        if payload.plan_code in {"starter", "custom", "enterprise"}:
+            try:
+                package_options = build_bos_packages(eligible, selected_categories=payload.solution_categories)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+        else:
+            package_options = build_registration_plans(eligible)
+        selected_plan = next((item for item in package_options if item["code"] == payload.plan_code), None)
         if not selected_plan:
-            raise HTTPException(422, "This registration plan is not currently available. Refresh the plans or contact OneCore.")
+            raise HTTPException(422, "This package is not currently available for the selected solutions. Refresh the catalogue or contact OneCore.")
         requested_keys = list(selected_plan["module_keys"])
+        selected_categories = list(selected_plan.get("solution_categories", []))
         plan_discount = Decimal(str(selected_plan["discount_percent"])) / Decimal("100")
         plan_name = selected_plan["name"]
     else:
         requested_keys = list(dict.fromkeys(payload.module_keys))
+        selected_categories = list(payload.solution_categories)
         plan_name = "Custom OneCore module subscription"
     if not requested_keys:
         raise HTTPException(422, "Choose a registration plan to continue.")
@@ -328,7 +336,7 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
                 name=plan_name,
                 description=f"{plan_name} plan purchased during organization registration.",
                 amount=total, currency="KES", interval=payload.billing_interval,
-                entitlements={"modules": sorted(requested_keys)}, is_active=True)
+                entitlements={"modules": sorted(requested_keys), "solution_categories": sorted(selected_categories)}, is_active=True)
             db.add(plan)
             db.flush()
         subscription = OrganizationSubscription(organization_id=organization.id, plan_id=plan.id,
@@ -355,7 +363,7 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
         db.add(AuditEvent(actor_user_id=user.id, organization_id=organization.id,
             action="organization.registration.requested", resource_type="organization",
             resource_id=str(organization.id),
-            detail=f"modules={','.join(requested_keys)};interval={payload.billing_interval};amount={total};currency=KES"))
+            detail=f"solutions={','.join(selected_categories)};modules={','.join(requested_keys)};interval={payload.billing_interval};amount={total};currency=KES"))
         db.commit()
     except HTTPException:
         db.rollback()
