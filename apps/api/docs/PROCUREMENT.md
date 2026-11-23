@@ -79,18 +79,13 @@ Managers and organization administrators can cancel a draft or approved PO using
 The current mainline includes the requisition, PO approval, RFQ/quotation, supplier invoice matching, returns, AP integration, supplier settlement/remittance, supplier statement reconciliation, delegated approval, supplier portal and discrepancy/reconciliation workflows described below. Do not use the earlier "Remaining gaps" bullets as a current statement that those delivered features are absent.
 
 Still not evidenced as complete in the current repository:
-- Complete tax/freight/discount/landed-cost allocation across receipt and AP accounting.
+- Full tax/freight/discount jurisdiction handling and foreign-currency landed-cost treatment. Base-currency landed-cost bills, value/quantity/equal allocation, AP posting and independent batch capitalization are implemented below.
 - Automated supplier email/RFQ/remittance notifications and reliable delivery tracking beyond supplier-reported updates.
 - Full CSV bulk import/export and detailed on-time delivery analytics/dashboard exports.
+- Direct bank-provider payment initiation; bank statement import/matching and independently verified settlement recording exist separately.
+- PostgreSQL concurrency/locking tests for receipts, invoice allocation, landed-cost capitalization and settlements; end-to-end branch-isolation tests, accessibility audit and production UAT.
 
-Versioned PO amendments, supplier acknowledgement, scheduled delivery milestones, GRN evidence and supplier CSV workflows are implemented in this release; PostgreSQL concurrency and staging acceptance remain release gates.
-- Complete tax/freight/discount/landed-cost allocation across receipt and AP accounting.
-- Automated supplier email/RFQ/remittance notifications and reliable delivery tracking beyond supplier-reported updates.
-- Full CSV bulk import/export and detailed on-time delivery analytics/dashboard exports.
-- Direct bank-provider payment initiation; bank statement import/matching exists separately.
-- PostgreSQL concurrency/locking tests for receipts, invoice allocation and settlements; end-to-end branch-isolation tests, accessibility audit and production UAT.
-
-These are distinct implementation slices and must not be represented as completed merely because the advanced workflow APIs exist.
+Versioned PO amendments, supplier acknowledgement, scheduled delivery milestones, GRN evidence, supplier CSV workflows and base-currency landed-cost capitalization are implemented. Do not treat implementation presence as production acceptance; the remaining release gates require passing PostgreSQL and staging evidence.
 
 
 
@@ -307,7 +302,7 @@ When an inspected GRN belongs to a branch with exactly one active inventory ware
 
 The inspection response and audit detail report how many lines were batch-managed. To preserve existing GRN workflows, branches with zero or multiple active warehouses retain the legacy unbatched movement path rather than selecting a warehouse arbitrarily. Such receipts continue to use the existing product-cost fallback in inventory valuation and are not eligible for landed-cost capitalization until a warehouse is explicitly resolved.
 
-This is a valuation foundation only. Landed-cost allocation, capitalized-versus-consumed cost treatment, liability posting, reversals and PostgreSQL concurrency acceptance are still outstanding; no landed-cost journal is created by GRN inspection.
+This is the receipt-linked batch valuation foundation. The later landed-cost workflow below adds AP-backed allocation and independent capitalization into batch valuation. GRN inspection itself does not create a landed-cost journal; foreign-currency/tax treatment, consumed-cost accounting reconciliation, reversals and PostgreSQL concurrency acceptance remain release gates.
 
 
 ## Landed-cost capitalization workflow
