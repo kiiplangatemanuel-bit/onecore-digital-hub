@@ -393,3 +393,28 @@ def test_organization_registration_rejects_duplicate_email_and_slug_without_writ
         assert db.query(User).count() == 1
         assert db.query(Organization).count() == 1
     engine.dispose()
+
+
+def test_registration_plans_use_server_module_prices_and_bundle_discounts():
+    from types import SimpleNamespace
+    from app.services.registration_plans import build_registration_plans
+
+    product = SimpleNamespace(product_key="business", name="Business")
+    definitions = [
+        ("dashboard", "Dashboard & reports"),
+        ("crm", "CRM & customer management"),
+        ("billing", "Billing"),
+        ("invoices", "Invoicing"),
+        ("finance", "Finance & accounting"),
+    ]
+    eligible = []
+    for key, name in definitions:
+        module = SimpleNamespace(module_key=key, name=name, description="", metadata_json={}, dependencies=[])
+        eligible.append((module, product, Decimal("0"), Decimal("0"), []))
+
+    plans = {plan["code"]: plan for plan in build_registration_plans(eligible)}
+    assert set(plans) == {"starter", "business", "enterprise"}
+    assert plans["starter"]["module_keys"] == ["dashboard", "crm", "billing", "invoices"]
+    assert plans["starter"]["monthly_amount"] == "2700"
+    assert plans["business"]["monthly_amount"] == "3780"
+    assert plans["enterprise"]["monthly_amount"] == "3570"
