@@ -784,10 +784,11 @@ def test_invoice_to_payment_http_workflow_enforces_approval_tenant_permissions_a
             assert Decimal(invoice.amount_paid) == Decimal("1000.00")
             assert len(payment_rows) == 2
             assert sum((Decimal(row.amount) for row in payment_rows), Decimal("0.00")) == Decimal("1000.00")
+            assert {Decimal(row.amount) for row in payment_rows} == {Decimal("600.00"), Decimal("400.00")}
             assert len({row.idempotency_key for row in payment_rows}) == 2
-            assert payment_rows[0].journal_id != payment_rows[1].journal_id
-            assert payment_rows[0].journal_id == first_payment.json()["journal_id"]
-            assert payment_rows[1].journal_id == payment_journal.id
+            assert {row.journal_id for row in payment_rows} == {
+                first_payment.json()["journal_id"], payment_journal.id,
+            }
             assert payment_journal.status == "posted"
             assert sum((Decimal(line.debit) for line in payment_lines), Decimal("0.00")) == Decimal("1000.00")
             assert sum((Decimal(line.credit) for line in payment_lines), Decimal("0.00")) == Decimal("1000.00")
