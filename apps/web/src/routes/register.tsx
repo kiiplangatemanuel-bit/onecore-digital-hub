@@ -35,7 +35,7 @@ export function Register() {
     ? Number(billingInterval === "annual" ? starterPlan?.annual_amount ?? 0 : starterPlan?.monthly_amount ?? 0)
     : selectedRows.reduce((sum, module) => sum + Number(billingInterval === "annual" ? module.annual_amount : module.monthly_amount), 0);
   const money = (value: number) => new Intl.NumberFormat("en-KE", { style: "currency", currency: "KES", maximumFractionDigits: 0 }).format(value);
-  const money = (value: number) => new Intl.NumberFormat("en-KE", { style: "currency", currency: "KES", maximumFractionDigits: 0 }).format(value);\n  const mutation = useMutation({ mutationFn: api.register, onSettled: () => { submissionGuard.current = false; } });
+  const mutation = useMutation({ mutationFn: api.register, onSettled: () => { submissionGuard.current = false; } });
   useEffect(() => { if (mutation.isSuccess && mutation.data.payment_url) window.location.assign(mutation.data.payment_url); }, [mutation.isSuccess, mutation.data]);
 
   const submitRegistration = () => {
