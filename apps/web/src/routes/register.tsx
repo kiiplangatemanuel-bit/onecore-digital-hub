@@ -30,19 +30,16 @@ export function Register() {
   const catalogue = useQuery({ queryKey: ["registration-options"], queryFn: ({signal}) => api.listRegistrationOptions(signal), staleTime: 60_000 });
   const plans = catalogue.data?.plans ?? [];
   const selectedPlan = useMemo(() => plans.find(plan => plan.code === planMode), [plans, planMode]);
-  const allProducts = useMemo(() => {
-    const products = new Map<string, (typeof catalogue.data.products)[number]>();
-    for (const product of catalogue.data?.products ?? []) {
-      const existing = products.get(product.product_key);
-      if (!existing) {
-        products.set(product.product_key, { ...product, modules: [...product.modules] });
-        continue;
-      }
-      const moduleKeys = new Set(existing.modules.map(module => module.module_key));
-      existing.modules.push(...product.modules.filter(module => !moduleKeys.has(module.module_key)));
+  const allProducts = useMemo(() => (catalogue.data?.products ?? []).reduce((products, product) => {
+    const existing = products.find(item => item.product_key === product.product_key);
+    if (!existing) {
+      products.push({ ...product, modules: [...product.modules] });
+      return products;
     }
-    return [...products.values()];
-  }, [catalogue.data]);
+    const moduleKeys = new Set(existing.modules.map(module => module.module_key));
+    existing.modules.push(...product.modules.filter(module => !moduleKeys.has(module.module_key)));
+    return products;
+  }, [] as NonNullable<typeof catalogue.data>["products"]), [catalogue.data]);
   const allModules = useMemo(() => {
     const seen = new Set<string>();
     return allProducts.flatMap(product => product.modules).filter(module => {
