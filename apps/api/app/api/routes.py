@@ -3037,13 +3037,21 @@ def publish_school_assessment(assessment_id:int,membership=Depends(active_member
     if assessment.status!="draft": raise HTTPException(409,"Assessment is already published")
     cls=db.query(SchoolClass).filter_by(id=assessment.class_id,organization_id=membership.organization_id).first()
     if not cls or not can_access_branch(membership,cls.branch_id): raise HTTPException(404,"Assessment not found")
-    moderation = db.query(Record).filter_by(
+    marks = db.query(SchoolMark).filter_by(
+        organization_id=membership.organization_id, assessment_id=assessment.id
+    ).all()
+    mark_ids = {x.id for x in marks}
+    moderation_rows = db.query(Record).filter_by(
         organization_id=membership.organization_id, module_key="school_advanced",
         record_type="moderation_decision"
-    ).filter(Record.data["assessment_id"].as_integer() == assessment.id).order_by(Record.id.desc()).first()
-    if not moderation or moderation.data.get("decision") != "approve":
-        raise HTTPException(409, "Assessment requires an independent approved moderation decision before publication")
-    count=db.query(SchoolMark).filter_by(organization_id=membership.organization_id,assessment_id=assessment.id).count()
+    ).order_by(Record.id.desc()).all()
+    moderation = next((x for x in moderation_rows
+        if (x.data or {}).get("assessment_id") == assessment.id
+        and (x.data or {}).get("decision") == "approve"
+        and mark_ids.issubset(set((x.data or {}).get("mark_ids", [])))), None)
+    if not moderation:
+        raise HTTPException(409, "All assessment marks require an independent approved moderation decision before publication")
+    count=len(marks)
     if count==0: raise HTTPException(409,"An assessment without marks cannot be published")
     assessment.status="published";assessment.published_by=user.id;assessment.published_at=datetime.now(timezone.utc)
     db.commit();audit(db,user.id,membership.organization_id,"school.assessment.published","school_assessment",assessment.id)
@@ -4796,6 +4804,10 @@ def invoice_crm_sales_order(order_id: int, payload: CRMOrderInvoiceIn,
     ).order_by(CRMSalesOrderLine.id.asc()).all()
     if not lines:
         raise HTTPException(409, "Sales order has no invoiceable lines")
+    source_subtotal = sum((Decimal(x.subtotal) for x in lines), Decimal("0.00"))
+    source_tax = sum((Decimal(x.tax_amount) for x in lines), Decimal("0.00"))
+    if source_subtotal != Decimal(order.subtotal) or source_tax != Decimal(order.tax_total):
+        raise HTTPException(409, "Sales order line totals do not reconcile to the confirmed order header")
     invoice_lines = []
     for line in lines:
         if line.tax_rate > 0 and payload.tax_account_id is None:
