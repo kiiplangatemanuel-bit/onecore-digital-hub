@@ -439,7 +439,7 @@ def save_seating_plan(timetable_id:int,session_index:int,payload:list[dict[str,A
 def moderate_assessment(assessment_id:int,payload:ModerationIn,m=Depends(active_membership),
                         u:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(m,"manage")
-    assessment=db.query(SchoolAssessment).filter_by(id=assessment_id,organization_id=m.organization_id).first()
+    assessment=db.query(SchoolAssessment).filter_by(id=assessment_id,organization_id=m.organization_id).with_for_update().first()
     if not assessment: raise HTTPException(404,"Assessment not found")
     assessment_class=db.query(SchoolClass).filter_by(
         id=assessment.class_id,organization_id=m.organization_id).first()
@@ -449,7 +449,7 @@ def moderate_assessment(assessment_id:int,payload:ModerationIn,m=Depends(active_
         raise HTTPException(422,"A reason is required when returning marks")
     marks_q=db.query(SchoolMark).filter_by(assessment_id=assessment_id,organization_id=m.organization_id)
     if payload.mark_ids: marks_q=marks_q.filter(SchoolMark.id.in_(payload.mark_ids))
-    marks=marks_q.all()
+    marks=marks_q.with_for_update().all()
     if not marks: raise HTTPException(409,"No marks are available for moderation")
     if any(mark.entered_by == u.id for mark in marks):
         raise HTTPException(403, "A user who entered marks cannot independently moderate those marks")
