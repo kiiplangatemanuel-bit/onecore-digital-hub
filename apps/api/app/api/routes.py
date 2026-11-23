@@ -3010,13 +3010,37 @@ def enter_school_marks(assessment_id:int,payload:SchoolMarksIn,membership=Depend
     learner_map={x.id:x for x in learners}
     if set(learner_map)!=set(learner_ids): raise HTTPException(422,"All learners must be active members of this class")
     if any(x.score>assessment.maximum_score for x in payload.marks): raise HTTPException(422,"A mark exceeds the assessment maximum")
+    # A moderation decision is valid only for the exact mark set that was reviewed.
+    # Any subsequent mark edit invalidates earlier approvals in the same transaction.
     for item in payload.marks:
-        row=db.query(SchoolMark).filter_by(organization_id=membership.organization_id,assessment_id=assessment.id,learner_id=item.learner_id).first()
-        if row: row.score=item.score;row.entered_by=user.id
-        else: db.add(SchoolMark(organization_id=membership.organization_id,assessment_id=assessment.id,
-            learner_id=item.learner_id,score=item.score,entered_by=user.id))
-    db.commit();audit(db,user.id,membership.organization_id,"school.marks.saved","school_assessment",assessment.id,f"count:{len(payload.marks)}")
-    return {"assessment_id":assessment.id,"saved":len(payload.marks)}
+        row=db.query(SchoolMark).filter_by(organization_id=membership.organization_id,assessment_id=assessment.id,learner_id=item.learner_id).with_for_update().first()
+        if row:
+            row.score=item.score
+            row.entered_by=user.id
+        else:
+            db.add(SchoolMark(organization_id=membership.organization_id,assessment_id=assessment.id,
+                learner_id=item.learner_id,score=item.score,entered_by=user.id))
+    moderation_rows=db.query(Record).filter_by(
+        organization_id=membership.organization_id,module_key="school_advanced",
+        record_type="moderation_decision"
+    ).with_for_update().all()
+    invalidated=0
+    for decision in moderation_rows:
+        decision_data=dict(decision.data or {})
+        if decision_data.get("assessment_id")==assessment.id and decision_data.get("decision")=="approve":
+            decision_data.update({"decision":"superseded","superseded_at":datetime.now(timezone.utc).isoformat(),
+                                  "superseded_by":user.id,"superseded_reason":"Assessment marks changed after moderation"})
+            decision.data=decision_data
+            invalidated+=1
+    db.add(AuditEvent(actor_user_id=user.id,organization_id=membership.organization_id,
+        action="school.marks.saved",resource_type="school_assessment",resource_id=str(assessment.id),
+        detail=f"count:{len(payload.marks)};invalidated_moderation:{invalidated}"))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409,"Assessment marks changed concurrently; reload and retry")
+    return {"assessment_id":assessment.id,"saved":len(payload.marks),"invalidated_moderation":invalidated}
 
 
 @router.post("/school/grade-bands",status_code=201)
