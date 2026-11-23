@@ -436,6 +436,14 @@ def recover_organization_registration(payload: OrganizationRegistrationRecoveryI
     if not order:
         return generic
     now = datetime.now(timezone.utc)
+    recent_recoveries = db.query(AuditEvent).filter(
+        AuditEvent.actor_user_id == user.id,
+        AuditEvent.action == "organization.registration.recovery_requested",
+        AuditEvent.created_at >= now - timedelta(hours=1),
+    ).count()
+    if recent_recoveries >= 3:
+        db.rollback()
+        return generic
     verification = db.query(EmailVerification).filter_by(
         user_id=user.id
     ).order_by(EmailVerification.id.desc()).first()
