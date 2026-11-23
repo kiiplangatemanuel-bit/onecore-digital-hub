@@ -15,7 +15,7 @@ permissions:
 jobs:
   invoice-lifecycle-postgres:
     name: Invoice lifecycle (disposable PostgreSQL)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     services:
       postgres:
         image: postgres:17
