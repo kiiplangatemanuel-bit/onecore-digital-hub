@@ -33,6 +33,7 @@ def test_school_api_routes_are_registered():
     assert "/api/v1/school/classes" in paths
     assert "/api/v1/school/admissions" in paths
     assert "/api/v1/school/learners/{learner_id}/admit" in paths
+    assert "/api/v1/school/learners/{learner_id}/enrol" in paths
     assert "/api/v1/school/subjects" in paths
     assert "/api/v1/school/assessments" in paths
     assert "/api/v1/school/assessments/{assessment_id}/marks" in paths
@@ -167,6 +168,8 @@ def test_advanced_school_routes_are_registered():
         "/api/v1/school/fees/payments",
         "/api/v1/school/fees/payments/{payment_id}/allocate",
         "/api/v1/school/fees/payments/{payment_id}/post",
+        "/api/v1/school/fees/payments/{payment_id}/verify-bank",
+        "/api/v1/school/fees/payments/{payment_id}/verify-cash",
         "/api/v1/school/fees/learners/{learner_id}/accounting-reconciliation",
         "/api/v1/school/fees/learners/{learner_id}/statement",
         "/api/v1/school/guardian/portal",
@@ -198,3 +201,22 @@ def test_advanced_school_workspace_is_registered_and_linked():
     assert "/school/teacher/portal" in html
     assert "/school/fees/payments" in html
     assert "X-Transcript-Digest" in html
+
+
+
+def test_school_fee_verification_schemas_require_independent_evidence():
+    from app.api.school_advanced import FeePaymentVerifyBankIn, FeePaymentVerifyCashIn
+    assert FeePaymentVerifyBankIn(bank_statement_line_id=12).bank_statement_line_id == 12
+    assert FeePaymentVerifyCashIn(reason="Cash count independently witnessed").reason.startswith("Cash count")
+    with pytest.raises(ValidationError):
+        FeePaymentVerifyBankIn(bank_statement_line_id=0)
+    with pytest.raises(ValidationError):
+        FeePaymentVerifyCashIn(reason="bad")
+
+
+def test_sales_order_invoice_and_school_enrolment_routes_are_registered():
+    paths = app.openapi()["paths"]
+    assert "/api/v1/crm/orders/{order_id}/invoice" in paths
+    assert "post" in paths["/api/v1/crm/orders/{order_id}/invoice"]
+    assert "/api/v1/school/learners/{learner_id}/enrol" in paths
+    assert "post" in paths["/api/v1/school/learners/{learner_id}/enrol"]

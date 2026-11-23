@@ -28,6 +28,22 @@ from app.services.pos import money, calculate_pos_line, validate_payment_total, 
 from datetime import date, datetime, time, timezone, timedelta
 
 router = APIRouter(prefix="/api/v1")
+
+class CRMOrderInvoiceIn(BaseModel):
+    invoice_number: str = Field(min_length=2, max_length=60, pattern=r"^[A-Za-z0-9._/-]+$")
+    issue_date: date
+    due_date: date
+    control_account_id: int = Field(gt=0)
+    revenue_account_id: int = Field(gt=0)
+    tax_account_id: int | None = Field(default=None, gt=0)
+
+
+class SchoolEnrollmentIn(BaseModel):
+    class_id: int = Field(gt=0)
+    effective_date: date
+    reason: str = Field(min_length=5, max_length=500)
+
+
 CATALOG_PATH = Path(__file__).resolve().parents[1] / "modules" / "catalog.json"
 
 def audit(db, user_id, org_id, action, resource_type="", resource_id="", detail=""):
@@ -2907,6 +2923,44 @@ def admit_school_learner(learner_id:int,membership=Depends(active_membership),us
     return {"id":row.id,"status":row.status}
 
 
+@router.post("/school/learners/{learner_id}/enrol")
+def enrol_school_learner(learner_id: int, payload: SchoolEnrollmentIn,
+                         membership=Depends(active_membership), user: User=Depends(current_user),
+                         db: Session=Depends(get_db)):
+    """Place an admitted learner into an active class and retain an enrolment event."""
+    require_permission(membership, "manage")
+    learner = db.query(SchoolLearner).filter_by(
+        id=learner_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not learner or not can_access_branch(membership, learner.branch_id):
+        raise HTTPException(404, "Learner not found")
+    if learner.status != "active":
+        raise HTTPException(409, "Only admitted learners can be enrolled")
+    if learner.class_id is not None:
+        raise HTTPException(409, "Learner already has an active class placement")
+    target = db.query(SchoolClass).filter_by(
+        id=payload.class_id, organization_id=membership.organization_id, is_active=True
+    ).first()
+    if not target or not can_access_branch(membership, target.branch_id):
+        raise HTTPException(404, "Target class not found")
+    if learner.branch_id and target.branch_id != learner.branch_id:
+        raise HTTPException(422, "Initial enrolment must use a class in the learner's branch")
+    learner.class_id = target.id
+    learner.branch_id = target.branch_id
+    event = Record(organization_id=membership.organization_id, module_key="school_advanced",
+        record_type="enrolment", branch_id=target.branch_id, created_by=user.id,
+        data={"learner_id": learner.id, "class_id": target.id,
+              "academic_year": target.academic_year,
+              "effective_date": payload.effective_date.isoformat(),
+              "reason": payload.reason.strip(), "enrolled_by": user.id, "status": "active"})
+    db.add(event); db.flush()
+    audit(db, user.id, membership.organization_id, "school.learner.enrolled",
+          "school_learner", learner.id, f"class_id={target.id};enrolment_id={event.id}")
+    db.commit()
+    return {"learner_id": learner.id, "class_id": target.id,
+            "enrolment_id": event.id, "status": learner.status}
+
+
 @router.get("/school/subjects")
 def school_subjects(membership=Depends(active_membership),db:Session=Depends(get_db)):
     require_permission(membership,"read")
@@ -2992,7 +3046,21 @@ def publish_school_assessment(assessment_id:int,membership=Depends(active_member
     if assessment.status!="draft": raise HTTPException(409,"Assessment is already published")
     cls=db.query(SchoolClass).filter_by(id=assessment.class_id,organization_id=membership.organization_id).first()
     if not cls or not can_access_branch(membership,cls.branch_id): raise HTTPException(404,"Assessment not found")
-    count=db.query(SchoolMark).filter_by(organization_id=membership.organization_id,assessment_id=assessment.id).count()
+    marks = db.query(SchoolMark).filter_by(
+        organization_id=membership.organization_id, assessment_id=assessment.id
+    ).all()
+    mark_ids = {x.id for x in marks}
+    moderation_rows = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key="school_advanced",
+        record_type="moderation_decision"
+    ).order_by(Record.id.desc()).all()
+    moderation = next((x for x in moderation_rows
+        if (x.data or {}).get("assessment_id") == assessment.id
+        and (x.data or {}).get("decision") == "approve"
+        and mark_ids.issubset(set((x.data or {}).get("mark_ids", [])))), None)
+    if not moderation:
+        raise HTTPException(409, "All assessment marks require an independent approved moderation decision before publication")
+    count=len(marks)
     if count==0: raise HTTPException(409,"An assessment without marks cannot be published")
     assessment.status="published";assessment.published_by=user.id;assessment.published_at=datetime.now(timezone.utc)
     db.commit();audit(db,user.id,membership.organization_id,"school.assessment.published","school_assessment",assessment.id)
@@ -3657,6 +3725,8 @@ def record_accounting_invoice_payment(invoice_id:int,payload:AccountingInvoicePa
     if payload.amount>balance: raise HTTPException(422,"Payment exceeds outstanding invoice balance")
     payment_account=_accounting_get_accounts(db,membership.organization_id,[payload.payment_account_id])[payload.payment_account_id]
     if payment_account.account_type!="asset": raise HTTPException(422,"Payment account must be an asset account")
+    if payload.bank_statement_line_id is None:
+        raise HTTPException(409, "Customer invoice settlement requires imported bank-statement evidence. Provider-specific callback settlement is not enabled on this endpoint.")
     bank_evidence = _accounting_validate_payment_bank_evidence(
         db, membership, invoice, payment_account, payload)
     if invoice.invoice_type=="receivable":
@@ -4717,6 +4787,59 @@ def convert_crm_quote_to_order(quote_id: int, payload: CRMQuoteConvertIn,
             "already_converted":False}
 
 
+@router.post("/crm/orders/{order_id}/invoice", status_code=201)
+def invoice_crm_sales_order(order_id: int, payload: CRMOrderInvoiceIn,
+                            membership=Depends(active_membership),
+                            user: User=Depends(current_user), db: Session=Depends(get_db)):
+    """Create one full-value receivable invoice from a confirmed sales order."""
+    require_permission(membership, "create")
+    order = db.query(CRMSalesOrder).filter_by(
+        id=order_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not order or not can_access_branch(membership, order.branch_id):
+        raise HTTPException(404, "Sales order not found")
+    existing = db.query(AccountingInvoice).filter_by(
+        organization_id=membership.organization_id, crm_sales_order_id=order.id,
+        invoice_type="receivable"
+    ).filter(AccountingInvoice.status != "cancelled").first()
+    if existing:
+        return {"id": existing.id, "invoice_number": existing.invoice_number,
+                "status": existing.status, "total": str(existing.total),
+                "already_invoiced": True}
+    if order.status != "confirmed":
+        raise HTTPException(409, "Only confirmed sales orders can be invoiced")
+    lines = db.query(CRMSalesOrderLine).filter_by(
+        organization_id=membership.organization_id, sales_order_id=order.id
+    ).order_by(CRMSalesOrderLine.id.asc()).all()
+    if not lines:
+        raise HTTPException(409, "Sales order has no invoiceable lines")
+    source_subtotal = sum((Decimal(x.subtotal) for x in lines), Decimal("0.00"))
+    source_tax = sum((Decimal(x.tax_amount) for x in lines), Decimal("0.00"))
+    if source_subtotal != Decimal(order.subtotal) or source_tax != Decimal(order.tax_total):
+        raise HTTPException(409, "Sales order line totals do not reconcile to the confirmed order header")
+    invoice_lines = []
+    for line in lines:
+        if line.tax_rate > 0 and payload.tax_account_id is None:
+            raise HTTPException(422, "A tax liability account is required for taxed order lines")
+        invoice_lines.append({
+            "account_id": payload.revenue_account_id,
+            "tax_account_id": payload.tax_account_id if line.tax_rate > 0 else None,
+            "description": line.description, "quantity": line.quantity,
+            "unit_price": line.unit_price, "tax_rate": line.tax_rate,
+        })
+    invoice_payload = AccountingInvoiceIn.model_validate({
+        "invoice_type": "receivable", "contact_id": order.contact_id,
+        "branch_id": order.branch_id, "crm_sales_order_id": order.id,
+        "invoice_number": payload.invoice_number, "issue_date": payload.issue_date,
+        "due_date": payload.due_date, "currency": order.currency,
+        "control_account_id": payload.control_account_id, "lines": invoice_lines,
+    })
+    result = create_accounting_invoice(invoice_payload, membership, user, db)
+    audit(db, user.id, membership.organization_id, "crm.sales_order.invoiced",
+          "crm_sales_order", order.id, f"invoice_id={result['id']}")
+    return {**result, "sales_order_id": order.id, "already_invoiced": False}
+
+
 @router.get("/crm/orders")
 def list_crm_sales_orders(membership=Depends(active_membership), db: Session=Depends(get_db),
                           limit: int=Query(default=100, ge=1, le=500)):
@@ -5103,6 +5226,27 @@ def list_school_learner_placements(learner_id: int,
             "to_class": target.name, "to_academic_year": target.academic_year,
             "change_type": row.change_type, "effective_date": row.effective_date.date().isoformat(),
             "reason": row.reason, "changed_by": row.changed_by})
+    initial_events = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key="school_advanced",
+        record_type="enrolment"
+    ).order_by(Record.id.asc()).all()
+    for event in initial_events:
+        data = event.data or {}
+        if data.get("learner_id") != learner.id:
+            continue
+        if not can_access_branch(membership, event.branch_id):
+            raise HTTPException(404, "Enrolment history not found")
+        initial_class = db.query(SchoolClass).filter_by(
+            id=data.get("class_id"), organization_id=membership.organization_id
+        ).first()
+        if not initial_class or not can_access_branch(membership, initial_class.branch_id):
+            raise HTTPException(404, "Enrolment class not found")
+        results.append({"id": event.id, "from_class_id": None, "from_class": None,
+            "from_academic_year": None, "to_class_id": initial_class.id,
+            "to_class": initial_class.name, "to_academic_year": data.get("academic_year"),
+            "change_type": "initial_enrolment", "effective_date": data.get("effective_date"),
+            "reason": data.get("reason", ""), "changed_by": data.get("enrolled_by")})
+    results.sort(key=lambda item: (item.get("effective_date") or "", item.get("id") or 0))
     return {"learner_id": learner.id, "current_class_id": learner.class_id, "placements": results}
 
 

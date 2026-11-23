@@ -125,3 +125,12 @@ consent import evidence or delivery analytics is connected. A future dispatcher 
 re-check the latest consent immediately before every send; prepared recipient snapshots
 are not a permanent authorization to deliver. Review privacy and local legal obligations
 before enabling real campaigns.
+
+## Sales order → receivables invoice integration
+
+- `POST /api/v1/crm/orders/{order_id}/invoice` creates one full-value customer receivable invoice from a confirmed sales order.
+- The request supplies the organization's AR control account, revenue account, optional tax-liability account, invoice number and dates. The API snapshots immutable sales-order lines and verifies order header/line subtotal and tax totals before invoice creation.
+- The invoice retains `crm_sales_order_id`, customer, branch and currency links and enters the shared accounting invoice approval/posting lifecycle. Repeated requests return the existing linked invoice; order row locking serializes concurrent attempts.
+- Customer invoice payment posting now requires an imported, unmatched bank-statement line whose account, amount, date, reference and branch match the receipt. A client-entered reference alone is not payment evidence.
+- Provider-specific M-Pesa/card callback settlement into CRM-linked invoices is not enabled by this endpoint and remains a provider integration gate. The sales-order invoice action is exposed in the customer workspace.
+
