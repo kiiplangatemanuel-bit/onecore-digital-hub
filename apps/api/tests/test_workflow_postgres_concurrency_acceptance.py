@@ -63,6 +63,9 @@ def test_postgres_parallel_quorum_decisions_serialize_and_complete_once():
         ]
         db.add_all(members)
         db.flush()
+        set_verified_organization_context(db, org.id)
+        set_verified_branch_scope(db, "*")
+        set_verified_user_context(db, maker.id)
         instance = Record(
             organization_id=org.id, module_key="workflow_engine",
             record_type=INSTANCE_TYPE, branch_id=None, created_by=maker.id,
@@ -109,6 +112,9 @@ def test_postgres_parallel_quorum_decisions_serialize_and_complete_once():
             results = list(pool.map(submit_decision, state["approver_ids"]))
         assert len(results) == 2
         with Session(engine) as verify:
+            set_verified_organization_context(verify, state["org_id"])
+            set_verified_branch_scope(verify, "*")
+            set_verified_user_context(verify, state["maker_id"])
             row = verify.query(Record).filter_by(
                 id=state["instance_id"], organization_id=state["org_id"],
                 record_type=INSTANCE_TYPE,
@@ -127,6 +133,9 @@ def test_postgres_parallel_quorum_decisions_serialize_and_complete_once():
         try:
             db.rollback()
             if state.get("org_id"):
+                set_verified_organization_context(db, state["org_id"])
+                set_verified_branch_scope(db, "*")
+                set_verified_user_context(db, state["cleanup_root_id"])
                 db.query(Record).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
                 db.execute(text("SELECT set_config('app.user_id', :uid, true)"),
                            {"uid": str(state["cleanup_root_id"])})
