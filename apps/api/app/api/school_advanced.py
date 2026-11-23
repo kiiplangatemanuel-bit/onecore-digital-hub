@@ -605,21 +605,6 @@ def post_school_fee_charge(charge_id: int, payload: FeeChargePostIn,
         bank_line = db.query(AccountingBankStatementLine).filter_by(
             id=data["bank_statement_line_id"], organization_id=m.organization_id
         ).with_for_update().first()
-        if not bank_line or bank_line.matched_journal_line_id is not None:
-            raise HTTPException(409, "Verified bank evidence is no longer available")
-        cash_line = db.query(AccountingJournalLine).filter_by(
-            organization_id=m.organization_id, journal_id=journal.id,
-            account_id=payload.cash_account_id, debit=amount
-        ).first()
-        if not cash_line:
-            raise HTTPException(500, "Could not link fee receipt to its cash journal line")
-        bank_line.matched_journal_line_id = cash_line.id
-        bank_line.matched_by = u.id
-        bank_line.matched_at = datetime.now(timezone.utc)
-    if data.get("bank_statement_line_id"):
-        bank_line = db.query(AccountingBankStatementLine).filter_by(
-            id=data["bank_statement_line_id"], organization_id=m.organization_id
-        ).with_for_update().first()
         if (not bank_line or bank_line.matched_journal_line_id is not None
                 or bank_line.bank_account_id != payload.cash_account_id
                 or Decimal(bank_line.amount) != amount
@@ -759,8 +744,6 @@ def verify_school_fee_payment_bank(payment_id: int, payload: FeePaymentVerifyBan
     ).with_for_update().first()
     if not line or not statement or line.matched_journal_line_id is not None:
         raise HTTPException(409, "Unmatched imported bank-statement evidence is required")
-    if data.get("cash_account_id") and data.get("cash_account_id") != payload.cash_account_id:
-        raise HTTPException(409, "Cash/bank account must match the account used to verify the receipt")
     learner = _learner(db, m, int(data["learner_id"]))
     branch_id = payment.branch_id or learner.branch_id
     if statement.bank_account_id <= 0 or (branch_id and statement.branch_id not in (None, branch_id)):
@@ -853,6 +836,8 @@ def post_school_fee_payment(payment_id: int, payload: FeePaymentPostIn,
         raise HTTPException(422, "Student receivables account must be an asset account")
     if not accounts[payload.cash_account_id].allow_posting or not accounts[payload.receivable_account_id].allow_posting:
         raise HTTPException(422, "Both school-fee accounts must allow posting")
+    if data.get("cash_account_id") and data.get("cash_account_id") != payload.cash_account_id:
+        raise HTTPException(409, "Cash/bank account must match the account used to verify the receipt")
     learner = _learner(db, m, int(data["learner_id"]))
     branch_id = payment.branch_id or learner.branch_id
     if branch_id and not can_access_branch(m, branch_id):
