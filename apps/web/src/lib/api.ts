@@ -367,7 +367,7 @@ export const api = {
   myCareerApplications: () => apiRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/portals/careers/records?record_type=application"),
   applyForCareer: (body: { vacancy_id: number; cover_letter: string }) => apiRequest<{id:number;status:string}>("/portals/careers/records/application", {method:"POST",body:{organization_id:null,visibility:"private",payload:body}}),
 
-  register: (body: { name: string; organization: string; email: string; phone: string; password: string; module_keys:string[]; billing_interval:"monthly"|"annual" }) => apiRequest<{ status: string; message: string; organization: { name: string; slug: string }; amount:string; currency:string; billing_interval:string }>("/auth/register-organization", { method: "POST", body: {
+  register: (body: { name: string; organization: string; email: string; phone: string; password: string; module_keys:string[]; billing_interval:"monthly"|"annual" }) => apiRequest<{ status: string; message: string; payment_url: string; organization: { name: string; slug: string }; amount:string; currency:string; billing_interval:string }>("/auth/register-organization", { method: "POST", body: {
     organization_name: body.organization.trim(), organization_slug: slugify(body.organization), full_name: body.name.trim(),
     email: body.email.trim().toLowerCase(), password: body.password, phone: body.phone.trim(), industry: "general",
     country: "KE", currency: "KES", timezone: "Africa/Nairobi", module_keys:body.module_keys, billing_interval:body.billing_interval,
