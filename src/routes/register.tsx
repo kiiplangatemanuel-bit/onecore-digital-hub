@@ -66,7 +66,7 @@ function Register() {
 
   return (
     <AuthShell title="Register your organisation" subtitle="One organisation. One connected operating system."
-      footer={<>Already have an account? <Link to="/login" className="font-medium text-primary hover:underline">Organisation sign in</Link></>}>
+      footer={<>Already have an account? <Link to="/login" className="font-medium text-primary hover:underline">Organisation sign in</Link><span className="mx-2">·</span><Link to="/registration/recover" className="font-medium text-primary hover:underline">Recover an incomplete registration</Link></>}>
       {mutation.isSuccess ? (
         <div role="status" className="space-y-4 rounded-xl border bg-card p-6">
           <div className="flex items-center gap-3"><CheckCircle2 className="size-8 text-success" /><div><p className="font-semibold">Organisation application created</p><p className="text-sm text-muted-foreground">{mutation.data.message}</p></div></div>
