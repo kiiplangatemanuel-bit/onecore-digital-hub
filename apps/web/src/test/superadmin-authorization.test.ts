@@ -19,7 +19,7 @@ describe("Superadmin route role gating", () => {
   });
 });
 
-describe("SACCO specialist invitation and membership roles", () => {
+describe("Organization industry and specialist invitation roles", () => {
   it("matches the platform invitation role contract", () => {
     expect(ORGANIZATION_INVITATION_ROLES).toEqual([
       "org_admin", "branch_admin", "manager", "accountant", "staff", "viewer",
@@ -27,6 +27,9 @@ describe("SACCO specialist invitation and membership roles", () => {
       "payroll_payment", "payroll_accounting", "sacco_officer", "sacco_manager",
       "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
       "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier",
+      "hospital_clinician", "hospital_nurse", "hospital_receptionist", "pharmacist",
+      "laboratory_technician", "hotel_receptionist", "hotel_manager", "property_officer",
+      "property_manager", "finance_controller", "finance_approver",
     ]);
   });
 
@@ -37,6 +40,9 @@ describe("SACCO specialist invitation and membership roles", () => {
       "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting",
       "sacco_officer", "sacco_manager", "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
       "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier", "developer",
+      "hospital_clinician", "hospital_nurse", "hospital_receptionist", "pharmacist",
+      "laboratory_technician", "hotel_receptionist", "hotel_manager", "property_officer",
+      "property_manager", "finance_controller", "finance_approver",
     ]);
   });
 
@@ -46,6 +52,9 @@ describe("SACCO specialist invitation and membership roles", () => {
       "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting",
       "sacco_officer", "sacco_manager", "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
       "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier",
+      "hospital_clinician", "hospital_nurse", "hospital_receptionist", "pharmacist",
+      "laboratory_technician", "hotel_receptionist", "hotel_manager", "property_officer",
+      "property_manager", "finance_controller", "finance_approver",
     ]);
   });
 });
