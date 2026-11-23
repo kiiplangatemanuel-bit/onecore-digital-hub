@@ -31,17 +31,17 @@ export function Register() {
   const plans = catalogue.data?.plans ?? [];
   const selectedPlan = useMemo(() => plans.find(plan => plan.code === planMode), [plans, planMode]);
   const allProducts = useMemo(() => {
-    const seen = new Set<string>();
-    return (catalogue.data?.products ?? []).flatMap(product => {
-      if (seen.has(product.product_key)) return [];
-      seen.add(product.product_key);
-      const moduleKeys = new Set<string>();
-      return [{ ...product, modules: product.modules.filter(module => {
-        if (moduleKeys.has(module.module_key)) return false;
-        moduleKeys.add(module.module_key);
-        return true;
-      }) }];
-    });
+    const products = new Map<string, (typeof catalogue.data.products)[number]>();
+    for (const product of catalogue.data?.products ?? []) {
+      const existing = products.get(product.product_key);
+      if (!existing) {
+        products.set(product.product_key, { ...product, modules: [...product.modules] });
+        continue;
+      }
+      const moduleKeys = new Set(existing.modules.map(module => module.module_key));
+      existing.modules.push(...product.modules.filter(module => !moduleKeys.has(module.module_key)));
+    }
+    return [...products.values()];
   }, [catalogue.data]);
   const allModules = useMemo(() => {
     const seen = new Set<string>();
