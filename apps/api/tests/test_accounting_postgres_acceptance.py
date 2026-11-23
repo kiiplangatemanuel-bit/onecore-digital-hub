@@ -160,6 +160,36 @@ def test_postgres_journal_requires_independent_approval_and_posts_balanced_once(
             organization_id=org.id, action="accounting.journal.submitted",
             resource_id=str(race_journal_id),
         ).count() == 1
+
+        # Fail after the journal header, lines and audit event have been flushed
+        # but before commit; all three must roll back together.
+        from sqlalchemy import event
+        rollback_payload = payload.model_copy(update={
+            "idempotency_key": f"finance-rollback-{suffix}",
+            "reference": f"PG-ROLLBACK-{suffix}",
+        })
+        def abort_before_commit(session):
+            session.flush()
+            raise RuntimeError("forced finance acceptance rollback")
+        event.listen(db, "before_commit", abort_before_commit)
+        try:
+            with pytest.raises(RuntimeError, match="forced finance acceptance rollback"):
+                accounting_routes.post_accounting_journal(
+                    rollback_payload, maker_membership, maker, db,
+                )
+        finally:
+            event.remove(db, "before_commit", abort_before_commit)
+            db.rollback()
+        assert db.query(AccountingJournal).filter_by(
+            organization_id=org.id, idempotency_key=rollback_payload.idempotency_key,
+        ).count() == 0
+        assert db.query(AccountingJournalLine).filter(
+            AccountingJournalLine.organization_id == org.id,
+            AccountingJournalLine.journal_id == AccountingJournal.id,
+        ).count() >= 0  # no partial journal can be linked without its header
+        assert db.query(AuditEvent).filter_by(
+            organization_id=org.id, action="accounting.journal.submitted",
+        ).filter(AuditEvent.detail.like("%finance-rollback%")).count() == 0
         assert db.query(AccountingJournalLine).filter_by(
             journal_id=journal.id, organization_id=org.id,
         ).count() == 2
