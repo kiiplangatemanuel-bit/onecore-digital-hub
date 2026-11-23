@@ -36,6 +36,11 @@ function Register() {
     const parsed = registerSchema.safeParse({ name: fd.get("name"), organization: fd.get("organization"), email: fd.get("email"), password: fd.get("password") });
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     const phone = String(fd.get("phone") ?? "").trim();
+    const companyRegistrationNumber = String(fd.get("company_registration_number") ?? "").trim();
+    if (companyRegistrationNumber.length < 2 || companyRegistrationNumber.length > 100) {
+      setErrors({ company_registration_number: "Enter a valid company or business registration number." });
+      return;
+    }
     if (!/^\\+?[0-9]{9,15}$/.test(phone.replace(/[\\s()-]/g, ""))) {
       setErrors({ phone: "Enter a valid mobile number including country code, for example +254712345678." });
       return;
@@ -52,6 +57,7 @@ function Register() {
     mutation.mutate({
       ...parsed.data,
       phone,
+      companyRegistrationNumber,
       planCode,
       solutionCategories: planCode === "custom" ? solutionCategories : [],
       billingInterval,
@@ -116,6 +122,7 @@ function Register() {
             <h2 className="font-semibold">2. Organisation details</h2>
             <Field id="organization" label="Legal or trading name" autoComplete="organization" error={errors["organization"]} />
             <Field id="industry" label="Industry / business type" error={errors["industry"]} />
+            <Field id="company_registration_number" label="Company / business registration number" error={errors["company_registration_number"]} />
             <div className="grid gap-3 sm:grid-cols-2"><Field id="country" label="Country code" defaultValue="KE" error={errors["country"]} /><Field id="timezone" label="Timezone" defaultValue="Africa/Nairobi" error={errors["timezone"]} /></div>
           </section>
           <section className="space-y-3">
