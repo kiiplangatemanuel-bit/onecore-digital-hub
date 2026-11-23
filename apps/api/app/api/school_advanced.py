@@ -451,6 +451,8 @@ def moderate_assessment(assessment_id:int,payload:ModerationIn,m=Depends(active_
     if payload.mark_ids: marks_q=marks_q.filter(SchoolMark.id.in_(payload.mark_ids))
     marks=marks_q.all()
     if not marks: raise HTTPException(409,"No marks are available for moderation")
+    if any(mark.entered_by == u.id for mark in marks):
+        raise HTTPException(403, "A user who entered marks cannot independently moderate those marks")
     row=_create(db,m,u,"moderation_decision",{"assessment_id":assessment_id,"decision":payload.decision,
         "reason":payload.reason.strip(),"mark_ids":[x.id for x in marks],"moderator_id":u.id,
         "created_at":datetime.now(timezone.utc).isoformat()})
@@ -729,7 +731,7 @@ def verify_school_fee_payment_bank(payment_id: int, payload: FeePaymentVerifyBan
         raise HTTPException(409, "Receipt is already verified against different evidence")
     if data.get("status") != "pending_verification" or data.get("method") == "cash":
         raise HTTPException(409, "Only pending non-cash receipts can use bank evidence verification")
-    if int(data.get("created_by", u.id)) == u.id:
+    if payment.created_by == u.id:
         raise HTTPException(403, "The receipt creator cannot independently verify the receipt")
     line = db.query(AccountingBankStatementLine).filter_by(
         id=payload.bank_statement_line_id, organization_id=m.organization_id
