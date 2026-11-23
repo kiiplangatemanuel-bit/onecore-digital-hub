@@ -5227,9 +5227,14 @@ def list_school_learner_placements(learner_id: int,
             continue
         if not can_access_branch(membership, event.branch_id):
             raise HTTPException(404, "Enrolment history not found")
+        initial_class = db.query(SchoolClass).filter_by(
+            id=data.get("class_id"), organization_id=membership.organization_id
+        ).first()
+        if not initial_class or not can_access_branch(membership, initial_class.branch_id):
+            raise HTTPException(404, "Enrolment class not found")
         results.append({"id": event.id, "from_class_id": None, "from_class": None,
-            "from_academic_year": None, "to_class_id": data.get("class_id"),
-            "to_class": None, "to_academic_year": data.get("academic_year"),
+            "from_academic_year": None, "to_class_id": initial_class.id,
+            "to_class": initial_class.name, "to_academic_year": data.get("academic_year"),
             "change_type": "initial_enrolment", "effective_date": data.get("effective_date"),
             "reason": data.get("reason", ""), "changed_by": data.get("enrolled_by")})
     results.sort(key=lambda item: (item.get("effective_date") or "", item.get("id") or 0))
