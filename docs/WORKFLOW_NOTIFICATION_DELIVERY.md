@@ -91,3 +91,17 @@ Before enabling either provider in production:
 7. Keep delivery payloads free of sensitive clinical, financial or personal request details; the message only directs the user to the authenticated OneCore workspace.
 
 Until the worker is provisioned and real provider credentials are supplied, CI adapter tests prove request formatting and retry logic only. They do not prove a live SMS or WhatsApp provider delivered a message.
+
+
+## Dead-letter operations
+
+Transient failures are retried with bounded exponential backoff. After the eighth transient attempt, the delivery moves to the explicit `dead_letter` state and records `dead_letter_at`; permanent provider/configuration errors remain `failed`. Expired deliveries are cancelled and are not automatically replayed.
+
+Organization managers with the workflow `manage` permission can inspect sanitized dead-letter metadata at:
+
+- `GET /api/v1/workflows/notifications/dead-letter`
+- `POST /api/v1/workflows/notifications/dead-letter/{delivery_id}/retry`
+
+Both endpoints enforce the active organization and verified branch scope. Listing never returns encrypted payloads, recipient phone numbers, callback tokens or provider credentials. Manual replay is a single locked state transition from `dead_letter` to `pending`, resets the attempt counter and is audit logged. A repeated replay request cannot enqueue the same row again because the row is no longer in the dead-letter state.
+
+The additive migration `0147_workflow_notification_dead_letter` introduces the timestamp, state constraint and scoped index. Apply it only in disposable staging first; production migration remains a separate release approval.
