@@ -510,3 +510,25 @@ def test_parallel_any_all_and_quorum_decision_outcomes(mode, eligible, required,
     for user_id, decision in sequence:
         result = _record_parallel_decision(step, user_id, decision)
     assert result == expected
+
+def test_workflow_approver_directory_filters_to_active_selected_branch():
+    from app.api.workflow_engine import _workflow_approver_options
+
+    rows = [
+        (SimpleNamespace(is_active=True, role="manager", branch_scope="branch-a"),
+         SimpleNamespace(id=10, is_active=True, email="a@example.test", full_name="Branch A")),
+        (SimpleNamespace(is_active=True, role="manager", branch_scope="branch-b"),
+         SimpleNamespace(id=11, is_active=True, email="b@example.test", full_name="Branch B")),
+        (SimpleNamespace(is_active=True, role="org_admin", branch_scope="*"),
+         SimpleNamespace(id=12, is_active=True, email="admin@example.test", full_name="Org Admin")),
+        (SimpleNamespace(is_active=False, role="manager", branch_scope="branch-a"),
+         SimpleNamespace(id=13, is_active=True, email="inactive-membership@example.test", full_name="Inactive Membership")),
+        (SimpleNamespace(is_active=True, role="manager", branch_scope="branch-a"),
+         SimpleNamespace(id=14, is_active=False, email="disabled-user@example.test", full_name="Disabled User")),
+    ]
+
+    branch_a = _workflow_approver_options(rows, "branch-a")
+    assert [item["user_id"] for item in branch_a] == [10, 12]
+    organization_wide = _workflow_approver_options(rows, None)
+    assert [item["user_id"] for item in organization_wide] == [12]
+
