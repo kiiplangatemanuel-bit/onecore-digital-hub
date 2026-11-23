@@ -42,6 +42,39 @@ def list_public_products(db: Session, limit: int = 100):
     return public
 
 
+BOS_SOLUTION_DETAILS = {
+    "finance-accounting": ("Manage the organisation's financial position and accounting lifecycle.", "Invoice → receivable → payment → posting → bank reconciliation → financial statements", ["Finance", "Approvals", "Audit", "Reporting"]),
+    "people-workforce": ("Manage the employee lifecycle, attendance, payroll and workforce administration.", "Onboarding → attendance and leave → payroll → approval → payslip → payment → journal", ["Identity", "Approvals", "Documents", "Finance"]),
+    "inventory-supply-chain": ("Connect procurement, suppliers, warehouses, stock movements and valuation.", "Requisition → approval → purchase order → receipt → stock → invoice match → payable", ["Approvals", "Documents", "Finance", "Audit"]),
+    "sales-customer-operations": ("Connect customer relationships, orders, POS, payments and service delivery.", "Customer → quotation/order → stock check → sale → payment → inventory and accounting", ["Customer", "Products", "Payments", "Finance"]),
+    "education-management": ("Manage admissions, academic delivery, student services and school fees.", "Application → admission → class allocation → attendance → fees → collection → reconciliation", ["Identity", "Documents", "Finance", "Notifications"]),
+    "healthcare-management": ("Connect patient administration, clinical encounters, pharmacy, laboratory and billing.", "Patient → encounter → clinical orders → service fulfilment → billing → claims/payment", ["Identity", "Documents", "Inventory", "Finance"]),
+    "hospitality-property": ("Operate accommodation, restaurant services, property units, leases and maintenance.", "Booking/lease → allocation → service charges → invoice → payment → reconciliation", ["Customer", "Products", "Documents", "Finance"]),
+    "financial-institutions": ("Manage member identity, savings, shares, credit, loans and repayments.", "Member → savings/shares → loan application → approval → disbursement → repayment", ["Identity", "Approvals", "Finance", "Audit"]),
+    "platform-intelligence": ("Provide shared platform services, controlled AI, analytics and integrations.", "Authorised request → policy check → approval → execution job → audit → reporting", ["Identity", "Workflows", "Audit", "Integrations"]),
+}
+
+
+@router.get("/solutions")
+def list_bos_solution_categories(db: Session = Depends(get_db)):
+    rows = (db.query(PlatformModule, PlatformProduct)
+        .join(PlatformProduct, PlatformProduct.id == PlatformModule.product_id)
+        .filter(PlatformModule.status == "active", PlatformProduct.status == "active").all())
+    grouped = {key: [] for key in BOS_CATEGORY_NAMES}
+    for module, product in rows:
+        category = _bos_category(module)
+        if category in grouped:
+            grouped[category].append({"module_key": module.module_key, "name": module.name})
+    return [{
+        "key": key, "name": name,
+        "description": BOS_SOLUTION_DETAILS[key][0],
+        "workflow": BOS_SOLUTION_DETAILS[key][1],
+        "shared_engines": BOS_SOLUTION_DETAILS[key][2],
+        "availability": "configured" if grouped[key] else "not_configured",
+        "configured_capabilities": grouped[key],
+    } for key, name in BOS_CATEGORY_NAMES.items()]
+
+
 @router.get("/registration-options")
 def get_registration_options(solution_categories: str = Query(default="", max_length=500), db: Session = Depends(get_db)):
     """Public signup catalogue with only active, priced modules and satisfiable dependencies."""
