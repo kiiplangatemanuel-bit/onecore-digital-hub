@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
@@ -49,7 +49,12 @@ def test_postgres_journal_requires_independent_approval_and_posts_balanced_once(
             email=f"finance-foreign-{suffix}@example.test",
             full_name="Foreign tenant owner", password_hash="test-only",
         )
-        db.add_all([maker, checker, foreign_owner])
+        cleanup_root = User(
+            email=f"finance-cleanup-{suffix}@example.test",
+            full_name="Finance acceptance cleanup", password_hash="test-only",
+            platform_role="root_superadmin", is_active=True,
+        )
+        db.add_all([maker, checker, foreign_owner, cleanup_root])
         db.flush()
         org = Organization(
             name=f"Finance acceptance {suffix}", slug=f"finance-accept-{suffix}",
@@ -87,6 +92,7 @@ def test_postgres_journal_requires_independent_approval_and_posts_balanced_once(
             org_id=org.id, foreign_org_id=foreign_org.id,
             maker_id=maker.id, checker_id=checker.id,
             cash_id=cash.id, revenue_id=revenue.id, foreign_cash_id=foreign_cash.id,
+            cleanup_root_id=cleanup_root.id,
         )
 
         payload = AccountingJournalIn(
@@ -150,12 +156,17 @@ def test_postgres_journal_requires_independent_approval_and_posts_balanced_once(
             if state.get("org_id"):
                 db.query(AccountingJournalLine).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
                 db.query(AccountingJournal).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
+                db.execute(text("SELECT set_config('app.user_id', :user_id, true)"),
+                           {"user_id": str(state["cleanup_root_id"])})
+                db.execute(text("SELECT set_config('app.audit_admin_delete', 'on', true)"))
                 db.query(AuditEvent).filter(AuditEvent.organization_id.in_([state["org_id"], state["foreign_org_id"]])).delete(synchronize_session=False)
+                db.execute(text("SELECT set_config('app.audit_admin_delete', '', true)"))
                 db.query(AccountingAccount).filter(AccountingAccount.organization_id.in_([state["org_id"], state["foreign_org_id"]])).delete(synchronize_session=False)
                 db.query(Membership).filter(Membership.organization_id.in_([state["org_id"], state["foreign_org_id"]])).delete(synchronize_session=False)
                 db.query(Organization).filter(Organization.id.in_([state["org_id"], state["foreign_org_id"]])).delete(synchronize_session=False)
                 db.query(User).filter(User.id.in_([state["maker_id"], state["checker_id"]])).delete(synchronize_session=False)
                 db.query(User).filter(User.email.like(f"finance-foreign-{suffix}@example.test")).delete(synchronize_session=False)
+                db.query(User).filter(User.id == state["cleanup_root_id"]).delete(synchronize_session=False)
                 db.commit()
         except Exception:
             db.rollback()
