@@ -793,7 +793,7 @@ class OrganizationRegistrationIn(BaseModel):
     full_name: str = Field(min_length=2, max_length=180)
     email: EmailStr
     password: str = Field(min_length=12, max_length=128)
-    phone: str = Field(default="", max_length=32)
+    phone: str = Field(min_length=9, max_length=32)
     industry: str = Field(default="general", min_length=2, max_length=100)
     country: str = Field(default="KE", pattern=r"^[A-Z]{2}$")
     currency: str = Field(default="KES", pattern=r"^[A-Z]{3}$")
