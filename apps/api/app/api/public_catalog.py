@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.platform_catalog_models import PlatformProduct, PlatformModule
+from app.services.registration_plans import _price, build_registration_plans
 
 router = APIRouter(prefix="/api/v1/catalog", tags=["public catalogue"])
 
@@ -53,21 +54,27 @@ def get_registration_options(db: Session = Depends(get_db)):
     eligible = []
     for module, product in rows:
         metadata = module.metadata_json if isinstance(module.metadata_json, dict) else {}
-        pricing = metadata.get("registration_pricing")
-        if not isinstance(pricing, dict) or pricing.get("enabled") is not True:
+        configured_pricing = metadata.get("registration_pricing")
+        if isinstance(configured_pricing, dict) and configured_pricing.get("enabled") is False:
             continue
+        pricing = configured_pricing if isinstance(configured_pricing, dict) else {}
         try:
-            monthly = Decimal(str(pricing.get("monthly_amount")))
-            annual = Decimal(str(pricing.get("annual_amount")))
-            currency = str(pricing.get("currency") or "KES").upper()
-            if (not monthly.is_finite() or not annual.is_finite() or monthly <= 0 or annual <= 0
-                    or monthly != monthly.quantize(Decimal("1"))
-                    or annual != annual.quantize(Decimal("1")) or currency != "KES"):
+            monthly = _price(module, pricing, "monthly")
+            annual = _price(module, pricing, "annual")
+            if (monthly is None or annual is None or not monthly.is_finite() or not annual.is_finite()
+                    or monthly <= 0 or annual <= 0 or monthly != monthly.quantize(Decimal("1"))
+                    or annual != annual.quantize(Decimal("1"))):
                 continue
         except Exception:
             continue
         dependencies = module.dependencies if isinstance(module.dependencies, list) else []
         eligible.append((module, product, monthly, annual, [str(value) for value in dependencies]))
+    while True:
+        eligible_keys = {module.module_key for module, _product, _monthly, _annual, _dependencies in eligible}
+        valid_rows = [row for row in eligible if set(row[4]).issubset(eligible_keys)]
+        if len(valid_rows) == len(eligible):
+            break
+        eligible = valid_rows
     eligible_keys = {module.module_key for module, _product, _monthly, _annual, _dependencies in eligible}
     products = {}
     for module, product, monthly, annual, dependencies in eligible:
@@ -80,7 +87,7 @@ def get_registration_options(db: Session = Depends(get_db)):
                 "dependencies": dependencies}
         products.setdefault(product.product_key, {"product_key": product.product_key, "name": product.name,
             "description": product.description, "modules": []})["modules"].append(item)
-    return list(products.values())
+    return {"products": list(products.values()), "plans": build_registration_plans(eligible)}
 
 
 @router.get("/products")

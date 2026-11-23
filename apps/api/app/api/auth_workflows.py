@@ -2,7 +2,7 @@ import hashlib
 import logging
 import secrets
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr, Field
@@ -19,6 +19,7 @@ from app.core.platform_commerce_models import OrganizationRegistrationOrder, Org
 from app.core.schemas import ApplicantRegistrationIn, EmailVerificationIn, OrganizationRegistrationIn, PasswordResetRequestIn, PasswordResetConfirmIn
 from app.core.security import hash_password, set_verified_user_context
 from app.services.identity_email import queue_password_reset_email, queue_verification_email, queue_organization_registration_email
+from app.services.registration_plans import _price, build_registration_plans
 
 router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
 logger = logging.getLogger(__name__)
@@ -232,7 +233,35 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
         raise HTTPException(409, "An account with this email already exists. Sign in or contact support.")
     if db.query(Organization).filter(Organization.slug == payload.organization_slug).first():
         raise HTTPException(409, "Organization URL is already in use. Choose another slug.")
-    requested_keys = list(dict.fromkeys(payload.module_keys))
+    plan_discount = Decimal("0")
+    if payload.plan_code:
+        catalogue_rows = (db.query(PlatformModule, PlatformProduct)
+            .join(PlatformProduct, PlatformProduct.id == PlatformModule.product_id)
+            .filter(PlatformModule.status == "active", PlatformProduct.status == "active").all())
+        eligible = []
+        for module, product in catalogue_rows:
+            metadata = module.metadata_json if isinstance(module.metadata_json, dict) else {}
+            configured_pricing = metadata.get("registration_pricing")
+            if isinstance(configured_pricing, dict) and configured_pricing.get("enabled") is False:
+                continue
+            pricing = configured_pricing if isinstance(configured_pricing, dict) else {}
+            monthly, annual = _price(module, pricing, "monthly"), _price(module, pricing, "annual")
+            if monthly is None or annual is None or monthly <= 0 or annual <= 0:
+                continue
+            deps = module.dependencies if isinstance(module.dependencies, list) else []
+            eligible.append((module, product, monthly, annual, [str(value) for value in deps]))
+        selected_plan = next((item for item in build_registration_plans(eligible)
+                              if item["code"] == payload.plan_code), None)
+        if not selected_plan:
+            raise HTTPException(422, "This registration plan is not currently available. Refresh the plans or contact OneCore.")
+        requested_keys = list(selected_plan["module_keys"])
+        plan_discount = Decimal(str(selected_plan["discount_percent"])) / Decimal("100")
+        plan_name = selected_plan["name"]
+    else:
+        requested_keys = list(dict.fromkeys(payload.module_keys))
+        plan_name = "Custom OneCore module subscription"
+    if not requested_keys:
+        raise HTTPException(422, "Choose a registration plan to continue.")
     rows = (db.query(PlatformModule, PlatformProduct)
         .join(PlatformProduct, PlatformProduct.id == PlatformModule.product_id)
         .filter(PlatformModule.module_key.in_(requested_keys),
@@ -251,13 +280,14 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
     for key in requested_keys:
         module, product = by_key[key]
         metadata = module.metadata_json if isinstance(module.metadata_json, dict) else {}
-        pricing = metadata.get("registration_pricing")
-        if not isinstance(pricing, dict) or pricing.get("enabled") is not True:
+        configured_pricing = metadata.get("registration_pricing")
+        if isinstance(configured_pricing, dict) and configured_pricing.get("enabled") is False:
             raise HTTPException(422, f"{module.name} is not currently available for online registration.")
+        pricing = configured_pricing if isinstance(configured_pricing, dict) else {}
         try:
-            amount = Decimal(str(pricing.get("annual_amount" if payload.billing_interval == "annual" else "monthly_amount")))
+            amount = _price(module, pricing, payload.billing_interval)
             currency = str(pricing.get("currency") or "KES").upper()
-            if not amount.is_finite() or amount <= 0 or currency != "KES":
+            if amount is None or not amount.is_finite() or amount <= 0 or currency != "KES":
                 raise ValueError()
         except Exception:
             raise HTTPException(422, f"Pricing for {module.name} is incomplete. Contact OneCore.")
@@ -266,6 +296,7 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
         total += amount
         pricing_snapshot[key] = {"module_name": module.name, "product_key": product.product_key,
             "product_name": product.name, "amount": str(amount), "currency": currency}
+    total = (total * (Decimal("1") - plan_discount)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
     if total <= 0 or total != total.quantize(Decimal("1")):
         raise HTTPException(422, "The selected module total is invalid for M-Pesa.")
     now = datetime.now(timezone.utc)
@@ -289,13 +320,13 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
             role="org_admin", branch_scope="*", is_active=True))
         price_signature = "|".join(
             f"{key}:{pricing_snapshot[key]['amount']}" for key in sorted(requested_keys)
-        ) + f"|{payload.billing_interval}"
+        ) + f"|{payload.billing_interval}|{payload.plan_code or 'custom'}|discount:{plan_discount}"
         plan_code = f"signup-{payload.billing_interval}-{_token_hash(price_signature)[:24]}"
         plan = db.query(SubscriptionPlan).filter_by(code=plan_code).first()
         if not plan:
             plan = SubscriptionPlan(code=plan_code,
-                name="Custom OneCore module subscription",
-                description="Custom module selection purchased during organization registration.",
+                name=plan_name,
+                description=f"{plan_name} plan purchased during organization registration.",
                 amount=total, currency="KES", interval=payload.billing_interval,
                 entitlements={"modules": sorted(requested_keys)}, is_active=True)
             db.add(plan)
