@@ -1,5 +1,6 @@
 """PostgreSQL accounting posting acceptance on an explicitly disposable database."""
 import os
+import hashlib
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
@@ -183,13 +184,18 @@ def test_postgres_journal_requires_independent_approval_and_posts_balanced_once(
         assert db.query(AccountingJournal).filter_by(
             organization_id=org.id, idempotency_key=rollback_payload.idempotency_key,
         ).count() == 0
-        assert db.query(AccountingJournalLine).filter(
-            AccountingJournalLine.organization_id == org.id,
-            AccountingJournalLine.journal_id == AccountingJournal.id,
-        ).count() >= 0  # no partial journal can be linked without its header
+        assert db.query(AccountingJournalLine).join(
+            AccountingJournal, AccountingJournal.id == AccountingJournalLine.journal_id,
+        ).filter(
+            AccountingJournal.organization_id == org.id,
+            AccountingJournal.reference == rollback_payload.reference,
+        ).count() == 0
+        rollback_key_hash = hashlib.sha256(
+            rollback_payload.idempotency_key.encode("utf-8")
+        ).hexdigest()
         assert db.query(AuditEvent).filter_by(
             organization_id=org.id, action="accounting.journal.submitted",
-        ).filter(AuditEvent.detail.like("%finance-rollback%")).count() == 0
+        ).filter(AuditEvent.detail.like(f"%{rollback_key_hash}%")).count() == 0
         assert db.query(AccountingJournalLine).filter_by(
             journal_id=journal.id, organization_id=org.id,
         ).count() == 2
