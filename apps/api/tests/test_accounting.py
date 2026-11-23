@@ -379,3 +379,43 @@ def test_chart_of_accounts_update_schema_rejects_invalid_balance_and_parent():
         AccountingAccountUpdateIn(normal_balance="sideways")
     with pytest.raises(ValidationError):
         AccountingAccountUpdateIn(parent_account_id=0)
+
+
+
+def test_journal_post_rejects_forged_selected_branch_outside_membership_scope(monkeypatch):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(accounting_routes, "_accounting_assert_period_open", lambda *args, **kwargs: None)
+
+    try:
+        with Session(engine) as db:
+            org = Organization(name="Scoped Finance", slug="scoped-finance", currency="KES")
+            user = User(email="scoped-finance@example.test", full_name="Scoped Finance", password_hash="unused")
+            db.add_all([org, user])
+            db.flush()
+            branch_a = Branch(id="branch-a", organization_id=org.id, code="A", name="Branch A", is_active=True)
+            branch_b = Branch(id="branch-b", organization_id=org.id, code="B", name="Branch B", is_active=True)
+            cash = AccountingAccount(organization_id=org.id, code="1000", name="Cash", account_type="asset", created_by=user.id, is_active=True)
+            income = AccountingAccount(organization_id=org.id, code="4000", name="Income", account_type="income", created_by=user.id, is_active=True)
+            membership = Membership(
+                user_id=user.id, organization_id=org.id, role="org_admin",
+                is_active=True, branch_scope="branch-a",
+            )
+            membership._active_branch_id = "branch-b"
+            db.add_all([branch_a, branch_b, cash, income, membership])
+            db.commit()
+
+            payload = AccountingJournalIn(
+                entry_date=date(2026, 11, 23),
+                branch_id="branch-b",
+                lines=[
+                    {"account_id": cash.id, "branch_id": "branch-b", "debit": "40.00", "credit": "0.00"},
+                    {"account_id": income.id, "branch_id": "branch-b", "debit": "0.00", "credit": "40.00"},
+                ],
+            )
+            with pytest.raises(HTTPException) as denied:
+                accounting_routes.post_accounting_journal(payload, membership, user, db)
+            assert denied.value.status_code == 403
+            assert db.query(AccountingJournal).filter_by(organization_id=org.id).count() == 0
+    finally:
+        engine.dispose()
