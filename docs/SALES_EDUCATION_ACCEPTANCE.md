@@ -99,3 +99,15 @@ Run against a disposable PostgreSQL database using the actual non-owner runtime 
 - Save machine-readable test output, database assertions, browser artifacts and failure evidence.
 
 **Release decision:** Keep both categories in progress until the above evidence passes in CI and staging, with named business UAT sign-off. Do not run migrations or acceptance tests against the production database, do not enable live payment transactions for testing, and do not promote to production based on route presence or documentation alone.
+
+## Implementation increment — sales, school ledger, enrolment and exams
+
+The implementation branch adds:
+- Full-value invoice generation from confirmed CRM sales orders, preserving order/customer/branch/currency links and invoice line snapshots.
+- Bank-statement evidence requirement for customer invoice payment posting.
+- School initial enrolment for admitted learners with class/branch validation and an audited enrolment event.
+- School fee receipt verification by imported bank evidence or independent cash count; GL posting is blocked until verified, fully allocated and all related fee charges are posted.
+- Independent moderation of assessment marks and a requirement that all marks be covered by an approved moderation decision before publication.
+- Workspace actions for order invoicing, student enrolment, fee receipt verification/posting and exam workflow.
+
+**Evidence boundary:** These are source changes and contract tests. CI, disposable-PostgreSQL concurrency/RLS, browser-to-database acceptance and provider sandbox tests must still pass. M-Pesa/card callback-to-invoice/school-fee integration is not certified by this increment. No production database or live provider was used.
