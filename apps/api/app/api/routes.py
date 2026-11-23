@@ -807,7 +807,11 @@ def post_accounting_journal(payload: AccountingJournalIn,
         db.add(AuditEvent(
             actor_user_id=user.id, organization_id=membership.organization_id,
             action="accounting.journal.submitted", resource_type="accounting_journal",
-            resource_id=str(journal.id), detail=journal.journal_number,
+            resource_id=str(journal.id),
+            detail=(
+                f"{journal.journal_number};idempotency_sha256="
+                f"{hashlib.sha256(idempotency_key.encode('utf-8')).hexdigest() if idempotency_key else 'legacy'}"
+            ),
         ))
         db.commit()
     except IntegrityError:
