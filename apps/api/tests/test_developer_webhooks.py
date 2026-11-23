@@ -456,3 +456,68 @@ def test_webhook_delivery_unique_constraint_rejects_replayed_event_id():
             endpoint_id=endpoint.id, event_id="evt_replay_123"
         ).count() == 1
     engine.dispose()
+
+
+def test_webhook_worker_emits_verifiable_signature_for_exact_payload(monkeypatch):
+    engine = _db()
+    captured = {}
+    class Response:
+        status_code = 204
+    def post(url, *, content, headers):
+        captured.update(url=url, body=content, headers=headers)
+        return Response()
+    monkeypatch.setattr(webhooks, "_validate_endpoint", lambda _url: "hooks.example.com")
+    monkeypatch.setattr(webhooks, "safe_provider_post", post)
+    with Session(engine) as db:
+        org = Organization(name="Signed delivery tenant", slug="signed-delivery-tenant")
+        db.add(org)
+        db.flush()
+        user = _developer(db, org)
+        record = _webhook(db, org, user)
+        endpoint = _endpoint(db, record)
+        delivery = DeveloperWebhookDelivery(
+            endpoint_id=endpoint.id, organization_id=org.id,
+            event_id="evt_signed_delivery_123", event_type="organization.updated",
+            payload={"id": "evt_signed_delivery_123", "data": {"ok": True}},
+            status="pending", attempts=0,
+        )
+        db.add(delivery)
+        db.flush()
+        result = webhooks._deliver_one(db, delivery)
+        assert result["status"] == "delivered"
+        headers = captured["headers"]
+        assert headers["X-OneCore-Event-Id"] == delivery.event_id
+        assert headers["X-OneCore-Event"] == delivery.event_type
+        assert webhooks.verify_webhook_signature(
+            webhooks._decrypt(endpoint.secret_encrypted),
+            headers["X-OneCore-Timestamp"],
+            captured["body"],
+            headers["X-OneCore-Signature"],
+        )
+    engine.dispose()
+
+
+def test_webhook_event_enqueue_is_idempotent_per_endpoint_and_event_id():
+    engine = _db()
+    with Session(engine) as db:
+        org = Organization(name="Idempotent webhook tenant", slug="idempotent-webhook-tenant")
+        db.add(org)
+        db.flush()
+        user = _developer(db, org)
+        record = _webhook(db, org, user, events=["organization.updated"])
+        _endpoint(db, record, events=["organization.updated"])
+        db.commit()
+        first = webhooks.queue_organization_webhook_event(
+            db, org.id, "organization.updated", {"name": "OneCore"},
+            event_id="evt_idempotent_lifecycle_123",
+        )
+        second = webhooks.queue_organization_webhook_event(
+            db, org.id, "organization.updated", {"name": "OneCore"},
+            event_id="evt_idempotent_lifecycle_123",
+        )
+        assert first["queued_deliveries"] == 1
+        assert second["queued_deliveries"] == 0
+        assert db.query(DeveloperWebhookDelivery).filter_by(
+            organization_id=org.id, event_id="evt_idempotent_lifecycle_123"
+        ).count() == 1
+    engine.dispose()
