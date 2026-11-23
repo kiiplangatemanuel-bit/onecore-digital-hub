@@ -658,6 +658,13 @@ def get_workflow(instance_id: int, membership=Depends(active_membership),
     return _view(row)
 
 
+
+def _assert_maker_checker_separation(data: dict[str, Any], actor_user_id: int) -> None:
+    """Reject a workflow decision by its maker when independent approval is required."""
+    if data.get("maker_checker") and data.get("maker_user_id") == actor_user_id:
+        raise HTTPException(403, "Maker/checker policy prohibits approving your own submission")
+
+
 @router.post("/instances/{instance_id}/decision")
 def decide_workflow(instance_id: int, payload: dict[str, Any] = Body(...),
                     membership=Depends(active_membership), user: User = Depends(current_user),
@@ -676,8 +683,7 @@ def decide_workflow(instance_id: int, payload: dict[str, Any] = Body(...),
     step = steps[step_index]
     if not _assignee(step, user, membership):
         raise HTTPException(403, "You are not assigned to this approval step")
-    if data.get("maker_checker") and data.get("maker_user_id") == user.id:
-        raise HTTPException(403, "Maker/checker policy prohibits approving your own submission")
+    _assert_maker_checker_separation(data, user.id)
     decision = str(payload.get("decision", "")).lower()
     if decision not in {"approve", "reject"}:
         raise HTTPException(422, "decision must be approve or reject")
