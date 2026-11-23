@@ -86,3 +86,32 @@ def test_branch_assignment_and_selected_branch_are_enforced():
     assert can_access_branch(selected, "branch-a") is True
     assert can_access_branch(selected, "branch-b") is False
     assert can_access_branch(selected, None) is True
+
+
+def test_selected_branch_is_an_intersection_not_an_authorization_grant():
+    from app.core.authorization import branch_scope_ids
+
+    membership = SimpleNamespace(
+        branch_scope="branch-a,branch-b", _active_branch_id="branch-b"
+    )
+    assert branch_scope_ids(membership) == ["branch-b"]
+    membership._active_branch_id = "branch-c"
+    assert branch_scope_ids(membership) == []
+    assert can_access_branch(membership, "branch-c") is False
+
+
+def test_branch_limited_member_cannot_read_another_branch_or_unscoped_records():
+    membership = SimpleNamespace(
+        branch_scope="branch-a", _active_branch_id=None
+    )
+    assert can_access_branch(membership, "branch-a") is True
+    assert can_access_branch(membership, "branch-b") is False
+    assert can_access_branch(membership, None) is False
+
+
+def test_all_branch_membership_can_access_organization_wide_records():
+    membership = SimpleNamespace(
+        branch_scope="*", _active_branch_id=None
+    )
+    assert can_access_branch(membership, None) is True
+    assert can_access_branch(membership, "branch-a") is True
