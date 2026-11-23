@@ -3095,6 +3095,8 @@ def publish_school_assessment(assessment_id:int,membership=Depends(active_member
         and mark_ids.issubset(set((x.data or {}).get("mark_ids", [])))), None)
     if not moderation:
         raise HTTPException(409, "All assessment marks require an independent approved moderation decision before publication")
+    if (moderation.data or {}).get("moderator_id") == user.id:
+        raise HTTPException(403, "The marks moderator cannot publish the same assessment")
     count=len(marks)
     if count==0: raise HTTPException(409,"An assessment without marks cannot be published")
     assessment.status="published";assessment.published_by=user.id;assessment.published_at=datetime.now(timezone.utc)
