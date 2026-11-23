@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Clock3, GitBranch, RefreshCw, ShieldCheck, Workflow, XCircle } from "lucide-react";
@@ -33,6 +33,9 @@ type WorkflowRow = {
   branch_id?: string | null;
 };
 
+type WorkflowMember = { id: number; user_id: number; email: string; full_name: string; role: string; is_active: boolean; user_is_active: boolean; branch_scope: string };
+type NotificationPreferences = { email: boolean; sms: boolean; whatsapp: boolean; sms_available: boolean; whatsapp_available: boolean };
+type NotificationDelivery = { id: number; branch_id: string | null; recipient_user_id: number; channel: string; status: string; attempts: number; next_attempt_at: string; expires_at: string; provider_message_id: string | null; provider_status: string | null; provider_updated_at: string | null; delivered_at: string | null; last_error: string; created_at: string };
 type DepartmentRow = { id: number; name: string; code: string; description?: string; manager_user_ids?: number[]; branch_id?: string | null };
 type DepartmentMember = { user_id: number; full_name: string; email: string; role: string };
 type DepartmentTask = { id: number; department_id: number; title: string; description?: string; assignee_user_id: number; status: string; priority: string; due_at?: string | null; submissions?: Array<{ submission: string; submitted_at: string; evidence_urls?: string[] }>; review_history?: Array<{ decision: string; comment?: string; reviewed_at: string }> };
@@ -58,9 +61,13 @@ function WorkflowWorkspace() {
   const [definitionModules, setDefinitionModules] = useState("finance,accounting,procurement,hr");
   const [slaHours, setSlaHours] = useState("24");
   const [makerChecker, setMakerChecker] = useState(true);
+  const [approvalMode, setApprovalMode] = useState<"any" | "all" | "quorum">("any");
+  const [approverIds, setApproverIds] = useState<number[]>([]);
+  const [requiredApprovals, setRequiredApprovals] = useState("2");
+  const [notificationPrefs, setNotificationPrefs] = useState<{ email: boolean; sms: boolean; whatsapp: boolean } | null>(null);
   const [departmentName, setDepartmentName] = useState("");
   const [departmentCode, setDepartmentCode] = useState("");
-  const [departmentManagers, setDepartmentManagers] = useState("");
+  const [departmentManagerIds, setDepartmentManagerIds] = useState<number[]>([]);
   const [departmentBranchId, setDepartmentBranchId] = useState("");
   const [taskDepartmentId, setTaskDepartmentId] = useState("");
   const [taskTitle, setTaskTitle] = useState("");
@@ -74,7 +81,13 @@ function WorkflowWorkspace() {
 
   const workspaceAccess = useQuery({
     queryKey: ["workflow-workspace-access", organizationId],
-    queryFn: () => apiRequest<{ role: string }>("/workspace/access"),
+    queryFn: () => apiRequest<{ role: string; actions?: string[]; modules?: string[]; branches?: Array<{ id: string; code: string; name: string }> }>("/workspace/access"),
+    enabled: !!token && !!organizationId,
+    retry: false,
+  });
+  const organizationMembers = useQuery({
+    queryKey: ["workflow-approver-members", organizationId],
+    queryFn: () => apiRequest<WorkflowMember[]>("/members"),
     enabled: !!token && !!organizationId,
     retry: false,
   });
@@ -94,6 +107,18 @@ function WorkflowWorkspace() {
     queryKey: ["workflow-notifications", organizationId],
     queryFn: () => apiRequest<WorkflowRow[]>("/workflows/notifications"),
     enabled: !!token && !!organizationId,
+    retry: false,
+  });
+  const notificationPreferences = useQuery({
+    queryKey: ["workflow-notification-preferences", organizationId],
+    queryFn: () => apiRequest<NotificationPreferences>("/workflows/notifications/preferences"),
+    enabled: !!token && !!organizationId,
+    retry: false,
+  });
+  const notificationDeliveries = useQuery({
+    queryKey: ["workflow-notification-deliveries", organizationId],
+    queryFn: () => apiRequest<NotificationDelivery[]>("/workflows/notifications/deliveries?limit=50"),
+    enabled: !!token && !!organizationId && (workspaceAccess.data?.actions ?? []).includes("manage"),
     retry: false,
   });
   const escalations = useQuery({
@@ -145,6 +170,16 @@ function WorkflowWorkspace() {
     void queryClient.invalidateQueries({ queryKey: ["department-members", organizationId] });
     void queryClient.invalidateQueries({ queryKey: ["employee-dashboard", organizationId] });
   };
+  useEffect(() => {
+    if (notificationPreferences.data) setNotificationPrefs({ email: notificationPreferences.data.email, sms: notificationPreferences.data.sms, whatsapp: notificationPreferences.data.whatsapp });
+  }, [notificationPreferences.data]);
+
+  const saveNotificationPreferences = useMutation({
+    mutationFn: () => apiRequest("/workflows/notifications/preferences", { method: "PUT", body: notificationPrefs ?? {} }),
+    onSuccess: () => { toast.success("Notification preferences saved"); void queryClient.invalidateQueries({ queryKey: ["workflow-notification-preferences", organizationId] }); },
+    onError: error => toast.error(describeApiError(error)),
+  });
+
   const createDefinition = useMutation({
     mutationFn: () => apiRequest<WorkflowRow>("/workflows/definitions", {
       method: "POST",
@@ -153,7 +188,7 @@ function WorkflowWorkspace() {
         maker_checker: makerChecker,
         module_keys: definitionModules.split(",").map(value => value.trim()).filter(Boolean),
         branch_id: branchId.trim() || null,
-        steps: [{ name: "Approval", assignee_role: definitionRole.trim(), escalation_role: definitionEscalationRole.trim(), sla_hours: Number(slaHours) }],
+        steps: [{ name: "Approval", approval_mode: approvalMode, assignee_role: approvalMode === "any" ? definitionRole.trim() : "", assignee_user_ids: approvalMode === "any" ? [] : approverIds, required_approvals: approvalMode === "quorum" ? Number(requiredApprovals) : undefined, escalation_role: definitionEscalationRole.trim(), sla_hours: Number(slaHours) }],
       },
     }),
     onSuccess: () => { toast.success("Approval workflow created"); setDefinitionName(""); refresh(); },
@@ -184,10 +219,10 @@ function WorkflowWorkspace() {
   const createDepartment = useMutation({
     mutationFn: () => apiRequest<DepartmentRow>("/workflows/departments", { method: "POST", body: {
       name: departmentName.trim(), code: departmentCode.trim(),
-      manager_user_ids: departmentManagers.split(",").map(value => Number(value.trim())).filter(value => Number.isInteger(value) && value > 0),
+      manager_user_ids: departmentManagerIds,
       branch_id: departmentBranchId.trim() || null,
     }}),
-    onSuccess: () => { toast.success("Department created"); setDepartmentName(""); setDepartmentCode(""); setDepartmentManagers(""); refresh(); },
+    onSuccess: () => { toast.success("Department created"); setDepartmentName(""); setDepartmentCode(""); setDepartmentManagerIds([]); refresh(); },
     onError: error => toast.error(describeApiError(error)),
   });
   const createDepartmentTask = useMutation({
@@ -255,8 +290,8 @@ function WorkflowWorkspace() {
               <h3 className="font-semibold">Organization administrator · Create department</h3>
               <label className="block text-sm">Department name<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentName} onChange={event => setDepartmentName(event.target.value)} required minLength={2}/></label>
               <label className="block text-sm">Department code<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentCode} onChange={event => setDepartmentCode(event.target.value)} required/></label>
-              <label className="block text-sm">Manager user IDs (comma separated)<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentManagers} onChange={event => setDepartmentManagers(event.target.value)} placeholder="e.g. 14, 22"/></label>
-              <label className="block text-sm">Department branch ID<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentBranchId} onChange={event => setDepartmentBranchId(event.target.value)} placeholder="Required for branch-scoped organizations"/></label>
+              <fieldset className="space-y-2 rounded-lg border p-3"><legend className="px-1 text-sm">Department managers</legend>{organizationMembers.isPending ? <p className="text-xs text-muted-foreground">Loading members…</p> : organizationMembers.isError ? <p role="alert" className="text-xs text-destructive">{describeApiError(organizationMembers.error)}</p> : (organizationMembers.data ?? []).filter(member => member.is_active && member.user_is_active).map(member => <label key={member.user_id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={departmentManagerIds.includes(member.user_id)} onChange={event => setDepartmentManagerIds(current => event.target.checked ? [...new Set([...current, member.user_id])] : current.filter(id => id !== member.user_id))}/>{member.full_name || member.email} <span className="text-xs text-muted-foreground">· {member.role}</span></label>)}</fieldset>
+              <label className="block text-sm">Department branch<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentBranchId} onChange={event => setDepartmentBranchId(event.target.value)}><option value="">Organization-wide / choose branch</option>{(workspaceAccess.data?.branches ?? []).map(branch => <option key={branch.id} value={branch.id}>{branch.name} ({branch.code})</option>)}</select></label>
               <Button type="submit" disabled={createDepartment.isPending || !departmentName.trim() || !departmentCode.trim()}>Create department</Button>
             </form>}
             {["org_admin","hr_admin","hr_manager","manager","branch_admin"].includes(workspaceAccess.data?.role ?? "") && <form onSubmit={event => { event.preventDefault(); createDepartmentTask.mutate(); }} className="space-y-3 rounded-lg border p-4">
@@ -266,7 +301,7 @@ function WorkflowWorkspace() {
               <label className="block text-sm">Task title<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={taskTitle} onChange={event => setTaskTitle(event.target.value)} required minLength={3}/></label>
               <label className="block text-sm">Instructions<textarea className="mt-1 min-h-20 w-full rounded-md border bg-background p-3" value={taskDescription} onChange={event => setTaskDescription(event.target.value)}/></label>
               <div className="grid gap-3 sm:grid-cols-2"><label className="block text-sm">Priority<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={taskPriority} onChange={event => setTaskPriority(event.target.value)}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></label><label className="block text-sm">Due date/time<input type="datetime-local" className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={taskDueAt} onChange={event => setTaskDueAt(event.target.value)}/></label></div>
-              <label className="block text-sm">Task branch ID<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={taskBranchId} onChange={event => setTaskBranchId(event.target.value)} placeholder="Required for branch-scoped tasks"/></label>
+              <label className="block text-sm">Task branch<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={taskBranchId} onChange={event => setTaskBranchId(event.target.value)}><option value="">Organization-wide / choose branch</option>{(workspaceAccess.data?.branches ?? []).map(branch => <option key={branch.id} value={branch.id}>{branch.name} ({branch.code})</option>)}</select></label>
               <Button type="submit" disabled={createDepartmentTask.isPending || !taskDepartmentId || !taskAssigneeId || !taskTitle.trim()}>Assign task</Button>
             </form>}
           </div>
@@ -287,13 +322,13 @@ function WorkflowWorkspace() {
           <form onSubmit={submitDefinition} className="space-y-3 rounded-xl border bg-card p-5">
             <div className="flex items-center gap-2"><ShieldCheck className="size-5 text-primary"/><h2 className="font-semibold">Configure an approval chain</h2></div>
             <label className="block text-sm font-medium">Workflow name<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionName} onChange={event => setDefinitionName(event.target.value)} maxLength={120} required placeholder="e.g. Purchase approval"/></label>
-            <label className="block text-sm font-medium">Approver role<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionRole} onChange={event => setDefinitionRole(event.target.value)} required placeholder="manager"/></label>
+            <label className="block text-sm font-medium">Approval rule<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={approvalMode} onChange={event => setApprovalMode(event.target.value as "any" | "all" | "quorum")}><option value="any">Any one eligible approver</option><option value="all">All selected approvers</option><option value="quorum">Required quorum of selected approvers</option></select></label>{approvalMode === "any" ? <label className="block text-sm font-medium">Approver role<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionRole} onChange={event => setDefinitionRole(event.target.value)} required placeholder="manager"/></label> : <fieldset className="space-y-2 rounded-lg border p-3"><legend className="px-1 text-sm font-medium">Select active approvers</legend>{organizationMembers.isPending ? <p className="text-xs text-muted-foreground">Loading organization members…</p> : organizationMembers.isError ? <p role="alert" className="text-xs text-destructive">{describeApiError(organizationMembers.error)}</p> : (organizationMembers.data ?? []).filter(member => member.is_active && member.user_is_active).map(member => <label key={member.user_id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={approverIds.includes(member.user_id)} onChange={event => setApproverIds(current => event.target.checked ? [...new Set([...current, member.user_id])] : current.filter(id => id !== member.user_id))}/><span>{member.full_name || member.email} <span className="text-xs text-muted-foreground">· {member.role}</span></span></label>)}{approvalMode === "quorum" && <label className="block text-sm">Approvals required<input type="number" min="2" max={approverIds.length} value={requiredApprovals} onChange={event => setRequiredApprovals(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>}<p className="text-xs text-muted-foreground">The API revalidates active membership and branch eligibility when the workflow starts.</p></fieldset>}
             <label className="block text-sm font-medium">Escalation role<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionEscalationRole} onChange={event => setDefinitionEscalationRole(event.target.value)} required placeholder="org_admin"/></label>
             <label className="block text-sm font-medium">Applicable modules<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionModules} onChange={event => setDefinitionModules(event.target.value)} placeholder="finance,procurement"/></label>
             <label className="block text-sm font-medium">Approval SLA (hours)<input type="number" min="1" max="8760" className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={slaHours} onChange={event => setSlaHours(event.target.value)} required/></label>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={makerChecker} onChange={event => setMakerChecker(event.target.checked)}/> Enforce maker/checker separation</label>
             <p className="text-xs text-muted-foreground">The API requires workflow-management permission and validates all assignees against active organization membership.</p>
-            <Button type="submit" variant="outline" disabled={createDefinition.isPending || !definitionName.trim() || !definitionRole.trim()}>{createDefinition.isPending ? "Saving…" : "Create workflow definition"}</Button>
+            <Button type="submit" variant="outline" disabled={createDefinition.isPending || !definitionName.trim() || (approvalMode === "any" ? !definitionRole.trim() : approverIds.length < 2) || (approvalMode === "quorum" && (!Number.isInteger(Number(requiredApprovals)) || Number(requiredApprovals) < 2 || Number(requiredApprovals) > approverIds.length))}>{createDefinition.isPending ? "Saving…" : "Create workflow definition"}</Button>
           </form>
         </div>
 
@@ -311,6 +346,23 @@ function WorkflowWorkspace() {
           })}</div>}
         </div>
 
+        <section className="rounded-xl border bg-card p-5 space-y-4">
+          <div><h2 className="font-semibold">Notification preferences</h2><p className="text-sm text-muted-foreground">Choose how OneCore sends workflow assignments and escalation alerts for this organization.</p></div>
+          {notificationPreferences.isError ? <p role="alert" className="text-sm text-destructive">{describeApiError(notificationPreferences.error)}</p> : notificationPreferences.isPending || !notificationPrefs ? <p className="text-sm text-muted-foreground">Loading notification preferences…</p> : <>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="flex items-center gap-2 rounded-lg border p-3 text-sm"><input type="checkbox" checked={notificationPrefs.email} onChange={event => setNotificationPrefs(current => current ? { ...current, email: event.target.checked } : current)}/> Email</label>
+              <label className="flex items-center gap-2 rounded-lg border p-3 text-sm"><input type="checkbox" checked={notificationPrefs.sms} disabled={!notificationPreferences.data?.sms_available && !notificationPrefs.sms} onChange={event => setNotificationPrefs(current => current ? { ...current, sms: event.target.checked } : current)}/> SMS {notificationPreferences.data?.sms_available ? "" : "(not configured)"}</label>
+              <label className="flex items-center gap-2 rounded-lg border p-3 text-sm"><input type="checkbox" checked={notificationPrefs.whatsapp} disabled={!notificationPreferences.data?.whatsapp_available && !notificationPrefs.whatsapp} onChange={event => setNotificationPrefs(current => current ? { ...current, whatsapp: event.target.checked } : current)}/> WhatsApp {notificationPreferences.data?.whatsapp_available ? "" : "(not configured)"}</label>
+            </div>
+            <p className="text-xs text-muted-foreground">SMS and WhatsApp require a verified E.164 phone number and an enabled provider integration. The API checks this again when saving.</p>
+            <Button size="sm" onClick={() => saveNotificationPreferences.mutate()} disabled={saveNotificationPreferences.isPending}>{saveNotificationPreferences.isPending ? "Saving…" : "Save notification preferences"}</Button>
+          </>}
+        </section>
+        {(workspaceAccess.data?.actions ?? []).includes("manage") && <section className="rounded-xl border bg-card p-5 space-y-3">
+          <div><h2 className="font-semibold">Notification delivery monitor</h2><p className="text-sm text-muted-foreground">Recent SMS and WhatsApp delivery attempts. Message contents and secrets are not shown.</p></div>
+          {notificationDeliveries.isError ? <p role="alert" className="text-sm text-destructive">{describeApiError(notificationDeliveries.error)}</p> : notificationDeliveries.isPending ? <p className="text-sm text-muted-foreground">Loading delivery history…</p> : (notificationDeliveries.data ?? []).length === 0 ? <p className="text-sm text-muted-foreground">No external notification deliveries have been queued.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[720px] text-left text-xs"><thead><tr className="border-b text-muted-foreground"><th className="p-2">Created</th><th className="p-2">Recipient</th><th className="p-2">Channel</th><th className="p-2">Status</th><th className="p-2">Attempts</th><th className="p-2">Provider reference</th><th className="p-2">Last error</th></tr></thead><tbody>{notificationDeliveries.data?.map(item => <tr key={item.id} className="border-b"><td className="p-2 whitespace-nowrap">{new Date(item.created_at).toLocaleString()}</td><td className="p-2">User #{item.recipient_user_id}</td><td className="p-2 uppercase">{item.channel}</td><td className="p-2">{item.provider_status || item.status}</td><td className="p-2 tabular-nums">{item.attempts}</td><td className="p-2 break-all">{item.provider_message_id || "—"}</td><td className="p-2">{item.last_error || "—"}</td></tr>)}</tbody></table></div>}
+          <Button size="sm" variant="outline" onClick={() => void notificationDeliveries.refetch()} disabled={notificationDeliveries.isFetching}>Refresh delivery history</Button>
+        </section>}
         <div className="rounded-xl border bg-card p-5">
           <div className="mb-4 flex items-center justify-between"><div><h2 className="font-semibold">My pending approvals</h2><p className="text-sm text-muted-foreground">Tasks assigned to your user or organization role</p></div><span className="rounded-full bg-muted px-3 py-1 text-sm tabular-nums">{pendingTasks.length}</span></div>
           {tasks.isPending ? <p className="text-sm text-muted-foreground">Loading assigned tasks…</p> : pendingTasks.length === 0 ? <p className="text-sm text-muted-foreground">No pending approvals assigned to you.</p> :
