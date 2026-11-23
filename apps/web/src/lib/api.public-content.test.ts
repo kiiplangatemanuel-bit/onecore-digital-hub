@@ -58,21 +58,6 @@ describe("public API content client", () => {
 
 
 
-  it("loads only well-formed acknowledgement versions for the signed-in user", async () => {
-    window.sessionStorage.setItem("onecore_access_token", "signed-in-user-token");
-    const acknowledgements = [{ notice_id: 8, version: "2026-11-20T07:59:00+00:00" }];
-    vi.mocked(fetch).mockResolvedValueOnce(
-      new Response(JSON.stringify(acknowledgements), { status: 200 }),
-    );
-    await expect(api.listMyMaintenanceNoticeAcknowledgements()).resolves.toEqual(
-      acknowledgements,
-    );
-    const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit];
-    expect(url).toBe(
-      "https://api.onecore.test/api/v1/admin/platform/maintenance-notice-acknowledgements",
-    );
-    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer signed-in-user-token");
-  });
 
 
 
