@@ -1,0 +1,164 @@
+"""PostgreSQL accounting posting acceptance on an explicitly disposable database."""
+import os
+from datetime import date
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session
+
+from app.core.models import (
+    AccountingAccount, AccountingJournal, AccountingJournalLine, AuditEvent,
+    Membership, Organization, User,
+)
+from app.core.schemas import AccountingJournalIn
+from app.api import routes as accounting_routes
+
+
+POSTGRES_URL = os.getenv("ONECORE_POSTGRES_ACCEPTANCE_URL", "").strip()
+pytestmark = pytest.mark.skipif(
+    not POSTGRES_URL.startswith(("postgresql://", "postgresql+psycopg://", "postgresql+psycopg2://")),
+    reason="Requires the dedicated disposable PostgreSQL acceptance database",
+)
+
+
+def test_postgres_journal_requires_independent_approval_and_posts_balanced_once(monkeypatch):
+    parsed = make_url(POSTGRES_URL)
+    database_name = (parsed.database or "").lower()
+    assert database_name == "onecore_test" or database_name.endswith(("_test", "_staging", "_acceptance")), (
+        "Refusing accounting acceptance against a database not explicitly named test/staging/acceptance"
+    )
+    engine = create_engine(POSTGRES_URL, pool_pre_ping=True)
+    suffix = uuid4().hex[:16]
+    db = Session(engine, autoflush=False, expire_on_commit=False)
+    state = {}
+    monkeypatch.setattr(accounting_routes, "_accounting_assert_period_open", lambda *args, **kwargs: None)
+    try:
+        maker = User(
+            email=f"finance-maker-{suffix}@example.test",
+            full_name="Finance maker", password_hash="test-only",
+        )
+        checker = User(
+            email=f"finance-checker-{suffix}@example.test",
+            full_name="Finance checker", password_hash="test-only",
+        )
+        foreign_owner = User(
+            email=f"finance-foreign-{suffix}@example.test",
+            full_name="Foreign tenant owner", password_hash="test-only",
+        )
+        org = Organization(
+            name=f"Finance acceptance {suffix}", slug=f"finance-accept-{suffix}",
+            currency="KES", industry="general",
+        )
+        foreign_org = Organization(
+            name=f"Foreign finance {suffix}", slug=f"finance-foreign-{suffix}",
+            currency="KES", industry="general",
+        )
+        db.add_all([maker, checker, foreign_owner, org, foreign_org])
+        db.flush()
+        org.owner_user_id = maker.id
+        foreign_org.owner_user_id = foreign_owner.id
+        maker_membership = Membership(
+            user_id=maker.id, organization_id=org.id, role="org_admin",
+            is_active=True, branch_scope="*",
+        )
+        checker_membership = Membership(
+            user_id=checker.id, organization_id=org.id, role="org_admin",
+            is_active=True, branch_scope="*",
+        )
+        cash = AccountingAccount(
+            organization_id=org.id, code=f"CASH-{suffix}", name="Cash",
+            account_type="asset", created_by=maker.id, is_active=True,
+        )
+        revenue = AccountingAccount(
+            organization_id=org.id, code=f"REV-{suffix}", name="Revenue",
+            account_type="income", created_by=maker.id, is_active=True,
+        )
+        foreign_cash = AccountingAccount(
+            organization_id=foreign_org.id, code=f"FCASH-{suffix}", name="Foreign cash",
+            account_type="asset", created_by=foreign_owner.id, is_active=True,
+        )
+        db.add_all([maker_membership, checker_membership, cash, revenue, foreign_cash])
+        db.commit()
+        state.update(
+            org_id=org.id, foreign_org_id=foreign_org.id,
+            maker_id=maker.id, checker_id=checker.id,
+            cash_id=cash.id, revenue_id=revenue.id, foreign_cash_id=foreign_cash.id,
+        )
+
+        payload = AccountingJournalIn(
+            entry_date=date(2026, 11, 23),
+            reference=f"PG-ACCEPT-{suffix}",
+            memo="Disposable PostgreSQL maker-checker acceptance",
+            lines=[
+                {"account_id": cash.id, "debit": "250.00", "credit": "0.00"},
+                {"account_id": revenue.id, "debit": "0.00", "credit": "250.00"},
+            ],
+        )
+        submitted = accounting_routes.post_accounting_journal(payload, maker_membership, maker, db)
+        assert submitted["status"] == "pending_approval"
+        journal = db.query(AccountingJournal).filter_by(
+            id=submitted["id"], organization_id=org.id,
+        ).one()
+        assert journal.status == "pending_approval"
+        assert db.query(AccountingJournalLine).filter_by(
+            journal_id=journal.id, organization_id=org.id,
+        ).count() == 2
+
+        with pytest.raises(HTTPException) as self_approval:
+            accounting_routes.approve_accounting_journal(journal.id, maker_membership, maker, db)
+        assert self_approval.value.status_code in {403, 409}
+        assert db.query(AccountingJournal).filter_by(id=journal.id).one().status == "pending_approval"
+
+        posted = accounting_routes.approve_accounting_journal(
+            journal.id, checker_membership, checker, db,
+        )
+        assert posted["status"] == "posted"
+        assert db.query(AccountingJournal).filter_by(id=journal.id).one().status == "posted"
+
+        totals = db.query(
+            __import__("sqlalchemy").func.coalesce(__import__("sqlalchemy").func.sum(AccountingJournalLine.debit), 0),
+            __import__("sqlalchemy").func.coalesce(__import__("sqlalchemy").func.sum(AccountingJournalLine.credit), 0),
+        ).filter(AccountingJournalLine.journal_id == journal.id).one()
+        assert Decimal(totals[0]) == Decimal("250.00")
+        assert Decimal(totals[1]) == Decimal("250.00")
+
+        with pytest.raises(HTTPException) as cross_tenant:
+            accounting_routes.post_accounting_journal(
+                AccountingJournalIn(
+                    entry_date=date(2026, 11, 23),
+                    reference=f"PG-CROSS-{suffix}",
+                    lines=[
+                        {"account_id": foreign_cash.id, "debit": "10.00", "credit": "0.00"},
+                        {"account_id": revenue.id, "debit": "0.00", "credit": "10.00"},
+                    ],
+                ),
+                maker_membership, maker, db,
+            )
+        assert cross_tenant.value.status_code == 404
+        assert db.query(AccountingJournal).filter_by(organization_id=org.id).count() == 1
+        assert db.query(AuditEvent).filter(
+            AuditEvent.organization_id == org.id,
+            AuditEvent.action.in_({"accounting.journal.submitted", "accounting.journal.posted"}),
+        ).count() >= 2
+    finally:
+        try:
+            db.rollback()
+            if state.get("org_id"):
+                db.query(AccountingJournalLine).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
+                db.query(AccountingJournal).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
+                db.query(AuditEvent).filter(AuditEvent.organization_id.in_([state["org_id"], state["foreign_org_id"]])).delete(synchronize_session=False)
+                db.query(AccountingAccount).filter(AccountingAccount.organization_id.in_([state["org_id"], state["foreign_org_id"]])).delete(synchronize_session=False)
+                db.query(Membership).filter(Membership.organization_id.in_([state["org_id"], state["foreign_org_id"]])).delete(synchronize_session=False)
+                db.query(Organization).filter(Organization.id.in_([state["org_id"], state["foreign_org_id"]])).delete(synchronize_session=False)
+                db.query(User).filter(User.id.in_([state["maker_id"], state["checker_id"]])).delete(synchronize_session=False)
+                db.query(User).filter(User.email.like(f"finance-foreign-{suffix}@example.test")).delete(synchronize_session=False)
+                db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        db.close()
+        engine.dispose()
