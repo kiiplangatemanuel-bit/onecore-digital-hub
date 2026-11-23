@@ -4,7 +4,7 @@ from decimal import Decimal, ROUND_HALF_UP
 # Defaults are used only when a module has no explicit Superadmin registration price.
 # Existing published module prices always take precedence.
 DEFAULT_MODULE_PRICES = {
-    "dashboard": 500, "reports": 500, "crm": 800, "customer": 800,
+    "dashboard": 500, "reports": 500, "crm": 800, "customeradministration": 500, "customer": 800,
     "billing": 800, "subscription": 700, "invoice": 600, "payment": 1000,
     "finance": 1500, "accounting": 1500, "hr": 1000, "humanresource": 1000,
     "payroll": 1500, "inventory": 1000, "procurement": 1000, "pos": 1000,
