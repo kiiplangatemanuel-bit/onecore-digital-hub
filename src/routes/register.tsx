@@ -109,8 +109,8 @@ function Register() {
             {options.isError && <p role="alert" className="text-sm text-destructive">{describeApiError(options.error)}</p>}
             <div className="grid gap-2 sm:grid-cols-2">
               {(options.data?.solutions ?? []).map((solution) => <label key={solution.key} className="flex items-start gap-3 rounded-lg border p-3">
-                <input type="checkbox" className="mt-1" checked={solutionCategories.includes(solution.key)} disabled={!solution.available} onChange={() => toggleCategory(solution.key)} />
-                <span><span className="block text-sm font-medium">{solution.name}</span><span className="block text-xs text-muted-foreground">{solution.available ? `${solution.modules.length} configured capabilities` : "Not yet configured for online subscription"}</span></span>
+                <input type="checkbox" className="mt-1" checked={solutionCategories.includes(solution.key)} disabled={!solution.available || solution.settings?.enabled === false} onChange={() => toggleCategory(solution.key)} />
+                <span><span className="block text-sm font-medium">{solution.name}</span><span className="block text-xs text-muted-foreground">{solution.settings?.enabled === false ? "Disabled by Superadmin" : solution.available ? `${solution.modules.length} configured capabilities` : "Not yet configured for online subscription"}</span></span>
               </label>)}
             </div>
             {errors.solutions && <p className="text-sm text-destructive">{errors.solutions}</p>}
