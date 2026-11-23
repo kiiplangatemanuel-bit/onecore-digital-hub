@@ -20,7 +20,8 @@ from app.core.identity_models import PlatformPermissionOverride
 from app.core.platform_control_models import PlatformFeatureFlag
 from app.core.platform_operations_models import PlatformMaintenanceWindow, PlatformIncident
 from app.core.platform_catalog_models import PlatformProduct, PlatformModule, PlatformGlobalConfig, TenantEntitlement
-from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan, SubscriptionChangeRequest
+from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan, SubscriptionChangeRequest, OrganizationRegistrationOrder
+from app.core.models import EmailVerification
 from app.core.security import (current_user, require_root_superadmin, require_platform_permission, require_any_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
 
 router = APIRouter(prefix="/api/v1/admin/platform", tags=["platform administration"])
@@ -1274,6 +1275,97 @@ def provision_platform_organization(
             {"id": branch.id, "code": branch.code, "name": branch.name} if branch else None
         ),
     }
+
+
+class CompanyVerificationReviewIn(BaseModel):
+    decision: Literal["verified", "rejected"]
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@router.get("/company-verifications")
+def list_company_verifications(
+    status: str = Query(default="pending_review", pattern=r"^(pending_review|verified|rejected|all)$"),
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    query = db.query(Record).filter_by(
+        module_key="customer-admin", record_type="company_verification", branch_id=None
+    )
+    rows = query.order_by(Record.id.desc()).limit(500).all()
+    result = []
+    seen = set()
+    for row in rows:
+        if row.organization_id in seen:
+            continue
+        seen.add(row.organization_id)
+        data = row.data or {}
+        if status != "all" and data.get("status") != status:
+            continue
+        organization = db.get(Organization, row.organization_id)
+        if not organization:
+            continue
+        result.append({
+            "organization_id": organization.id, "organization_name": organization.name,
+            "organization_slug": organization.slug, "registration_number": data.get("registration_number", ""),
+            "country": data.get("country", organization.country), "status": data.get("status", "pending_review"),
+            "submitted_at": data.get("submitted_at"), "reviewed_at": data.get("reviewed_at"),
+            "review_reason": data.get("review_reason", ""),
+        })
+    return result
+
+
+@router.post("/organizations/{organization_id}/company-verification")
+def review_company_verification(
+    organization_id: int,
+    payload: CompanyVerificationReviewIn,
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    organization = db.query(Organization).filter_by(id=organization_id).with_for_update().first()
+    if not organization:
+        raise HTTPException(404, "Organization not found")
+    row = db.query(Record).filter_by(
+        organization_id=organization_id, module_key="customer-admin",
+        record_type="company_verification", branch_id=None,
+    ).order_by(Record.id.desc()).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Company verification application not found")
+    data = dict(row.data or {})
+    if data.get("status") in {"verified", "rejected"}:
+        raise HTTPException(409, "This company verification application has already been reviewed")
+    now = datetime.now(timezone.utc)
+    data.update({
+        "status": payload.decision, "reviewed_at": now.isoformat(),
+        "reviewed_by_user_id": user.id, "review_reason": payload.reason.strip(),
+    })
+    row.data = data
+    activated = False
+    owner = db.get(User, organization.owner_user_id) if organization.owner_user_id else None
+    if payload.decision == "verified" and owner:
+        from app.core.security import set_verified_user_context
+        set_verified_user_context(db, owner.id)
+        order = db.query(OrganizationRegistrationOrder).filter_by(
+            organization_id=organization.id, user_id=owner.id
+        ).first()
+        verification = db.query(EmailVerification).filter_by(user_id=owner.id).order_by(EmailVerification.id.desc()).first()
+        email_verified = bool(verification and verification.consumed_at is not None)
+        payment_complete = bool(order and order.payment_status == "paid")
+        if email_verified and payment_complete:
+            owner.is_active = True
+            organization.is_active = True
+            activated = True
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=organization_id,
+        action="platform.company_verification_" + payload.decision,
+        resource_type="company_verification", resource_id=str(row.id),
+        detail=f"reason={payload.reason.strip()};organization_activated={activated}",
+    ))
+    db.commit()
+    return {"organization_id": organization_id, "status": payload.decision,
+            "organization_activated": activated, "message": (
+                "Company verified and organization activated." if activated else
+                "Company review saved. Email verification and provider-confirmed payment must also be complete before activation."
+            )}
 
 
 class UserSessionRevokeIn(BaseModel):
