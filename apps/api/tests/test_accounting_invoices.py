@@ -308,3 +308,211 @@ def test_invoice_posting_rejects_creator_as_approver():
             SimpleNamespace(created_by=3),
         )
     assert exc.value.status_code == 409
+
+
+
+def test_bank_statement_import_match_and_reconcile_commit_audit_atomically():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session
+    from app.core.models import (
+        AuditEvent, AccountingBankStatement, AccountingBankStatementLine,
+    )
+    from app.core.schemas import AccountingBankStatementIn, AccountingBankMatchIn
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            org = Organization(name="Finance E2E Tenant", slug="finance-e2e-tenant", currency="KES")
+            user = User(email="finance-e2e@example.test", password_hash="unused")
+            db.add_all([org, user])
+            db.flush()
+
+            bank = AccountingAccount(
+                organization_id=org.id, code="1000", name="Bank",
+                account_type="asset", created_by=user.id, is_active=True,
+            )
+            revenue = AccountingAccount(
+                organization_id=org.id, code="4000", name="Revenue",
+                account_type="revenue", created_by=user.id, is_active=True,
+            )
+            db.add_all([bank, revenue])
+            db.flush()
+
+            entry_date = datetime(2026, 11, 5, tzinfo=timezone.utc)
+            journal = AccountingJournal(
+                organization_id=org.id, journal_number="JRN-FIN-E2E-001",
+                reference="DEP-001", memo="Customer receipt",
+                status="posted", entry_date=entry_date, created_by=user.id,
+                posted_by=user.id, posted_at=entry_date,
+            )
+            db.add(journal)
+            db.flush()
+            db.add_all([
+                AccountingJournalLine(
+                    organization_id=org.id, journal_id=journal.id, account_id=bank.id,
+                    description="Bank receipt", debit=Decimal("125.00"), credit=Decimal("0.00"),
+                ),
+                AccountingJournalLine(
+                    organization_id=org.id, journal_id=journal.id, account_id=revenue.id,
+                    description="Revenue", debit=Decimal("0.00"), credit=Decimal("125.00"),
+                ),
+            ])
+            db.commit()
+
+            membership = SimpleNamespace(
+                organization_id=org.id, branch_scope=None,
+                _effective_permissions={"manage"},
+            )
+            audit_commits = []
+
+            def require_audit_in_same_commit(session):
+                pending = [row for row in session.new if isinstance(row, AuditEvent)]
+                assert pending, "Finance state changes must include their audit event in the same commit"
+                audit_commits.append(pending[0].action)
+
+            event.listen(db, "before_commit", require_audit_in_same_commit)
+            imported = accounting_routes.import_accounting_bank_statement(
+                AccountingBankStatementIn(
+                    bank_account_id=bank.id, statement_reference="BANK-E2E-001",
+                    start_date="2026-11-01", end_date="2026-11-30",
+                    opening_balance="0.00", closing_balance="125.00",
+                    lines=[{
+                        "transaction_date": "2026-11-05",
+                        "description": "Customer deposit", "reference": "DEP-001",
+                        "amount": "125.00",
+                    }],
+                ),
+                membership=membership, user=user, db=db,
+            )
+            statement_id = imported["id"]
+            statement_line = db.query(AccountingBankStatementLine).filter_by(
+                statement_id=statement_id, organization_id=org.id,
+            ).one()
+            bank_line = db.query(AccountingJournalLine).filter_by(
+                journal_id=journal.id, account_id=bank.id,
+            ).one()
+
+            matched = accounting_routes.match_accounting_bank_statement_line(
+                statement_id,
+                AccountingBankMatchIn(
+                    statement_line_id=statement_line.id,
+                    journal_line_id=bank_line.id,
+                ),
+                membership=membership, user=user, db=db,
+            )
+            assert matched["status"] == "matched"
+
+            reconciled = accounting_routes.reconcile_accounting_bank_statement(
+                statement_id, membership=membership, user=user, db=db,
+            )
+            assert reconciled["status"] == "reconciled"
+            assert Decimal(reconciled["closing_balance"]) == Decimal("125.00")
+            assert audit_commits == [
+                "accounting.bank_statement.imported",
+                "accounting.bank_statement.line_matched",
+                "accounting.bank_statement.reconciled",
+            ]
+            persisted = db.query(AuditEvent).filter(
+                AuditEvent.organization_id == org.id,
+                AuditEvent.action.in_(audit_commits),
+            ).all()
+            assert len(persisted) == 3
+            assert db.query(AccountingBankStatement).filter_by(
+                id=statement_id, status="reconciled",
+            ).one()
+    finally:
+        engine.dispose()
+
+
+
+def test_customer_invoice_payment_and_journal_commit_audit_atomically():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session
+    from app.core.models import AuditEvent
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            org = Organization(name="Receivables E2E Tenant", slug="receivables-e2e-tenant", currency="KES")
+            user = User(email="receivables-e2e@example.test", password_hash="unused")
+            db.add_all([org, user])
+            db.flush()
+
+            cash = AccountingAccount(
+                organization_id=org.id, code="1000", name="Cash at Bank",
+                account_type="asset", created_by=user.id, is_active=True,
+            )
+            receivables = AccountingAccount(
+                organization_id=org.id, code="1100", name="Trade Receivables",
+                account_type="asset", created_by=user.id, is_active=True,
+            )
+            db.add_all([cash, receivables])
+            db.flush()
+
+            invoice = AccountingInvoice(
+                organization_id=org.id, invoice_type="receivable",
+                invoice_number="INV-RECEIPT-E2E-001",
+                issue_date=datetime(2026, 11, 1, tzinfo=timezone.utc),
+                due_date=datetime(2026, 11, 30, tzinfo=timezone.utc),
+                currency="KES", control_account_id=receivables.id,
+                subtotal=Decimal("125.00"), tax_total=Decimal("0.00"),
+                total=Decimal("125.00"), amount_paid=Decimal("0.00"),
+                status="posted", created_by=user.id,
+            )
+            db.add(invoice)
+            db.commit()
+
+            membership = SimpleNamespace(
+                organization_id=org.id, branch_scope=None,
+                _effective_permissions={"create"},
+            )
+            audit_commits = []
+
+            def require_payment_audit_in_same_commit(session):
+                pending = [
+                    row for row in session.new
+                    if isinstance(row, AuditEvent) and row.action == "accounting.invoice.payment"
+                ]
+                assert pending, "Invoice payment and its audit event must share one commit"
+                audit_commits.append(pending[0].action)
+
+            event.listen(db, "before_commit", require_payment_audit_in_same_commit)
+            result = accounting_routes.record_accounting_invoice_payment(
+                invoice.id,
+                AccountingInvoicePaymentIn(
+                    payment_account_id=cash.id, amount="125.00",
+                    payment_date="2026-11-10", reference="RCPT-E2E-001",
+                    idempotency_key="receivable-payment-e2e-001",
+                ),
+                membership=membership, user=user, db=db,
+            )
+
+            db.refresh(invoice)
+            assert result["status"] == "paid"
+            assert result["amount_paid"] == "125.00"
+            assert invoice.status == "paid"
+            assert db.query(AccountingInvoicePayment).filter_by(
+                organization_id=org.id, invoice_id=invoice.id,
+            ).count() == 1
+            payment_journal = db.query(AccountingJournal).filter_by(
+                id=result["journal_id"], organization_id=org.id,
+            ).one()
+            assert payment_journal.status == "posted"
+            totals = db.query(
+                AccountingJournalLine.debit, AccountingJournalLine.credit,
+            ).filter_by(journal_id=payment_journal.id).all()
+            assert sum((row.debit for row in totals), Decimal("0.00")) == Decimal("125.00")
+            assert sum((row.credit for row in totals), Decimal("0.00")) == Decimal("125.00")
+            assert audit_commits == ["accounting.invoice.payment"]
+            assert db.query(AuditEvent).filter_by(
+                organization_id=org.id, action="accounting.invoice.payment",
+                resource_id=str(invoice.id),
+            ).count() == 1
+    finally:
+        engine.dispose()

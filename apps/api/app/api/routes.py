@@ -597,14 +597,18 @@ def create_accounting_account(payload: AccountingAccountIn,
         allow_posting=payload.allow_posting, is_control_account=payload.is_control_account,
         created_by=user.id)
     db.add(row)
+    db.flush()
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.account.created", resource_type="accounting_account",
+        resource_id=str(row.id), detail="",
+    ))
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "Account code already exists in this organization")
     db.refresh(row)
-    audit(db, user.id, membership.organization_id, "accounting.account.created",
-          "accounting_account", row.id)
     return {"id": row.id, "code": row.code, "name": row.name, "account_type": row.account_type,
         "category": row.category, "description": row.description, "parent_account_id": row.parent_account_id,
         "normal_balance": row.normal_balance, "allow_posting": row.allow_posting,
@@ -3210,11 +3214,15 @@ def create_accounting_invoice(payload:AccountingInvoiceIn,membership=Depends(act
             account_id=item.account_id,tax_account_id=item.tax_account_id,
             description=item.description.strip(),quantity=item.quantity,unit_price=item.unit_price,
             subtotal=line_sub,tax_rate=item.tax_rate,tax_amount=line_tax,total=line_total))
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.invoice.created", resource_type="accounting_invoice",
+        resource_id=str(invoice.id), detail="",
+    ))
     try: db.commit()
     except IntegrityError:
         db.rollback();raise HTTPException(409,"Invoice number already exists in this organization")
     db.refresh(invoice)
-    audit(db,user.id,membership.organization_id,"accounting.invoice.created","accounting_invoice",invoice.id)
     return {"id":invoice.id,"invoice_number":invoice.invoice_number,"invoice_type":invoice.invoice_type,
         "subtotal":str(invoice.subtotal),"tax_total":str(invoice.tax_total),"total":str(invoice.total),
         "amount_paid":str(invoice.amount_paid),"balance":str(invoice.total),"status":invoice.status}
@@ -3243,9 +3251,12 @@ def submit_accounting_invoice_for_approval(invoice_id: int, membership=Depends(a
         existing=AccountingInvoiceApproval(organization_id=membership.organization_id,
             invoice_id=invoice.id,submitted_by=user.id,status="pending")
         db.add(existing)
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.invoice.submitted_for_approval", resource_type="accounting_invoice",
+        resource_id=str(invoice.id), detail="",
+    ))
     db.commit()
-    audit(db,user.id,membership.organization_id,"accounting.invoice.submitted_for_approval",
-        "accounting_invoice",invoice.id)
     return {"invoice_id":invoice.id,"approval_status":"pending"}
 
 
@@ -3283,9 +3294,13 @@ def decide_accounting_invoice_approval(invoice_id:int,payload:AccountingInvoiceA
     row.approver_user_id=user.id
     row.decision_note=payload.note.strip()
     row.decided_at=datetime.now(timezone.utc)
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.invoice.approval_"+payload.decision,
+        resource_type="accounting_invoice", resource_id=str(invoice.id),
+        detail=row.decision_note,
+    ))
     db.commit()
-    audit(db,user.id,membership.organization_id,"accounting.invoice.approval_"+payload.decision,
-        "accounting_invoice",invoice.id,row.decision_note)
     return {"invoice_id":invoice.id,"approval_status":row.status,"approver_user_id":user.id}
 
 
@@ -3395,7 +3410,12 @@ def post_accounting_invoice(invoice_id:int,membership=Depends(active_membership)
         invoice.invoice_number,"Invoice posting "+invoice.invoice_number,lines,invoice.branch_id)
     invoice.status="posted";invoice.journal_id=journal.id;invoice.posted_by=user.id
     invoice.posted_at=datetime.now(timezone.utc)
-    db.commit();audit(db,user.id,membership.organization_id,"accounting.invoice.posted","accounting_invoice",invoice.id)
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.invoice.posted", resource_type="accounting_invoice",
+        resource_id=str(invoice.id), detail="",
+    ))
+    db.commit()
     return {"id":invoice.id,"status":invoice.status,"journal_id":journal.id,"journal_number":journal.journal_number}
 
 
@@ -3479,8 +3499,12 @@ def create_accounting_credit_note(invoice_id:int,payload:AccountingCreditNoteIn,
     invoice.tax_total=Decimal(invoice.tax_total)-tax_total
     invoice.total=Decimal(invoice.total)-total
     invoice.status="paid" if invoice.amount_paid==invoice.total else "partially_paid" if invoice.amount_paid>0 else "posted"
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.credit_note.posted", resource_type="accounting_credit_note",
+        resource_id=str(note.id), detail=note.credit_note_number,
+    ))
     db.commit()
-    audit(db,user.id,membership.organization_id,"accounting.credit_note.posted","accounting_credit_note",note.id,note.credit_note_number)
     return {"id":note.id,"credit_note_number":note.credit_note_number,"status":note.status,
         "subtotal":str(note.subtotal),"tax_total":str(note.tax_total),"total":str(note.total),
         "journal_id":journal.id,"invoice_balance":str(invoice.total-invoice.amount_paid)}
@@ -3656,11 +3680,15 @@ def record_accounting_invoice_payment(invoice_id:int,payload:AccountingInvoicePa
     crm_attribution_created = _record_paid_invoice_crm_attribution(
         db, invoice, payload.payment_date, user
     )
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.invoice.payment", resource_type="accounting_invoice",
+        resource_id=str(invoice.id),
+        detail=f"{payload.amount}:{payload.reference};bank_statement_line_id={payment.bank_statement_line_id}",
+    ))
     try: db.commit()
     except IntegrityError:
         db.rollback();raise HTTPException(409,"Payment conflicts with an existing request")
-    audit(db,user.id,membership.organization_id,"accounting.invoice.payment","accounting_invoice",invoice.id,
-        f"{payload.amount}:{payload.reference};bank_statement_line_id={payment.bank_statement_line_id}")
     return {"id":payment.id,"status":invoice.status,"amount_paid":str(invoice.amount_paid),
         "balance":str(invoice.total-invoice.amount_paid),"journal_id":journal.id,
         "crm_attribution_created":crm_attribution_created,"bank_statement_line_id":payment.bank_statement_line_id}
@@ -3716,10 +3744,16 @@ def create_accounting_period(payload:AccountingFiscalPeriodIn,membership=Depends
     row=AccountingFiscalPeriod(organization_id=membership.organization_id,code=payload.code.strip().upper(),
         start_date=start,end_date=end,status="open",created_by=user.id)
     db.add(row)
+    db.flush()
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.period.created", resource_type="accounting_period",
+        resource_id=str(row.id), detail="",
+    ))
     try: db.commit()
     except IntegrityError:
         db.rollback();raise HTTPException(409,"Fiscal period code already exists")
-    db.refresh(row);audit(db,user.id,membership.organization_id,"accounting.period.created","accounting_period",row.id)
+    db.refresh(row)
     return {"id":row.id,"code":row.code,"status":row.status}
 
 
@@ -3819,7 +3853,12 @@ def close_accounting_period(period_id:int,membership=Depends(active_membership),
             "checks": close_check["checks"],
         })
     row.status="closed";row.closed_by=user.id;row.closed_at=datetime.now(timezone.utc)
-    db.commit();audit(db,user.id,membership.organization_id,"accounting.period.closed","accounting_period",row.id)
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.period.closed", resource_type="accounting_period",
+        resource_id=str(row.id), detail="",
+    ))
+    db.commit()
     return {"id":row.id,"code":row.code,"status":row.status,"closed_at":row.closed_at.isoformat()}
 
 
@@ -3904,8 +3943,12 @@ def create_accounting_budget(payload:AccountingBudgetIn,membership=Depends(activ
     for item in payload.lines:
         db.add(AccountingBudgetLine(organization_id=membership.organization_id,budget_id=row.id,
             account_id=item.account_id,branch_id=item.branch_id,amount=item.amount))
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.budget.created", resource_type="accounting_budget",
+        resource_id=str(row.id), detail="",
+    ))
     db.commit();db.refresh(row)
-    audit(db,user.id,membership.organization_id,"accounting.budget.created","accounting_budget",row.id)
     return {"id":row.id,"name":row.name,"status":row.status}
 
 
@@ -3934,7 +3977,12 @@ def approve_accounting_budget(budget_id:int,membership=Depends(active_membership
         id=row.fiscal_period_id,organization_id=membership.organization_id,status="open").first()
     if not period: raise HTTPException(409,"Budget fiscal period is closed")
     row.status="approved";row.approved_by=user.id;row.approved_at=datetime.now(timezone.utc)
-    db.commit();audit(db,user.id,membership.organization_id,"accounting.budget.approved","accounting_budget",row.id)
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.budget.approved", resource_type="accounting_budget",
+        resource_id=str(row.id), detail="",
+    ))
+    db.commit()
     return {"id":row.id,"status":row.status}
 
 @router.get("/accounting/budgets/{budget_id}/performance")
@@ -3998,10 +4046,15 @@ def create_accounting_fixed_asset(payload:AccountingFixedAssetIn,membership=Depe
         payload.asset_code,"Fixed asset acquisition "+payload.name,[
             {"account_id":payload.asset_account_id,"description":"Acquire "+payload.name,"debit":payload.cost,"credit":Decimal("0")},
             {"account_id":payload.payment_account_id,"description":"Asset payment "+payload.name,"debit":Decimal("0"),"credit":payload.cost}],payload.branch_id)
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.fixed_asset.created", resource_type="fixed_asset",
+        resource_id=str(row.id), detail="",
+    ))
     try: db.commit()
     except IntegrityError:
         db.rollback();raise HTTPException(409,"Asset code already exists or acquisition conflicts")
-    db.refresh(row);audit(db,user.id,membership.organization_id,"accounting.fixed_asset.created","fixed_asset",row.id)
+    db.refresh(row)
     return {"id":row.id,"asset_code":row.asset_code,"status":row.status,"acquisition_journal_id":journal.id}
 
 
@@ -4062,10 +4115,14 @@ def depreciate_accounting_fixed_asset(asset_id:int,payload:AccountingDepreciatio
     entry=AccountingDepreciationEntry(organization_id=membership.organization_id,asset_id=asset.id,
         period_date=start,amount=amount,journal_id=journal.id,idempotency_key=payload.idempotency_key,created_by=user.id)
     db.add(entry)
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.asset.depreciated", resource_type="fixed_asset",
+        resource_id=str(asset.id), detail=str(amount),
+    ))
     try: db.commit()
     except IntegrityError:
         db.rollback();raise HTTPException(409,"Depreciation conflicts with a concurrent posting")
-    audit(db,user.id,membership.organization_id,"accounting.asset.depreciated","fixed_asset",asset.id,str(amount))
     return {"id":entry.id,"amount":str(amount),"accumulated_depreciation":str(asset.accumulated_depreciation),
         "net_book_value":str(Decimal(asset.cost)-Decimal(asset.accumulated_depreciation)),"journal_id":journal.id}
 
@@ -4181,10 +4238,15 @@ def import_accounting_bank_statement(payload:AccountingBankStatementIn,membershi
             statement_id=statement.id,bank_account_id=payload.bank_account_id,line_number=index,
             transaction_date=datetime.combine(item.transaction_date,time.min,tzinfo=timezone.utc),
             description=item.description.strip(),reference=(item.reference or "").strip().upper(),amount=item.amount))
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.bank_statement.imported", resource_type="bank_statement",
+        resource_id=str(statement.id), detail="",
+    ))
     try: db.commit()
     except IntegrityError:
         db.rollback();raise HTTPException(409,"Statement reference already exists")
-    db.refresh(statement);audit(db,user.id,membership.organization_id,"accounting.bank_statement.imported","bank_statement",statement.id)
+    db.refresh(statement)
     return {"id":statement.id,"statement_reference":statement.statement_reference,
         "line_count":len(payload.lines),"status":statement.status}
 
@@ -4385,11 +4447,14 @@ def match_accounting_bank_statement_line(statement_id:int,payload:AccountingBank
         organization_id=membership.organization_id,matched_journal_line_id=journal_line.id).first()
     if already: raise HTTPException(409,"Bank ledger line is already matched to another statement line")
     line.matched_journal_line_id=journal_line.id;line.matched_by=user.id;line.matched_at=datetime.now(timezone.utc)
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.bank_statement.line_matched", resource_type="bank_statement_line",
+        resource_id=str(line.id), detail=str(journal_line.id),
+    ))
     try: db.commit()
     except IntegrityError:
         db.rollback();raise HTTPException(409,"Bank ledger line was matched concurrently")
-    audit(db,user.id,membership.organization_id,"accounting.bank_statement.line_matched",
-        "bank_statement_line",line.id,str(journal_line.id))
     return {"statement_line_id":line.id,"journal_line_id":journal_line.id,"status":"matched"}
 
 
@@ -4425,7 +4490,12 @@ def reconcile_accounting_bank_statement(statement_id:int,membership=Depends(acti
     if closing!=Decimal(statement.closing_balance):
         raise HTTPException(409,f"Closing balance does not agree with bank ledger: ledger {closing}, statement {statement.closing_balance}")
     statement.status="reconciled";statement.reconciled_by=user.id;statement.reconciled_at=datetime.now(timezone.utc)
-    db.commit();audit(db,user.id,membership.organization_id,"accounting.bank_statement.reconciled","bank_statement",statement.id)
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.bank_statement.reconciled", resource_type="bank_statement",
+        resource_id=str(statement.id), detail="",
+    ))
+    db.commit()
     return {"id":statement.id,"status":statement.status,"opening_balance":str(opening),
         "closing_balance":str(closing),"reconciled_at":statement.reconciled_at.isoformat()}
 
