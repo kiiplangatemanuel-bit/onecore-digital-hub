@@ -73,3 +73,33 @@ Reports must declare organisation/branch scope, date range and timezone, currenc
 Priority 3 is complete only when all shared-service suites run successfully on disposable PostgreSQL and CI has actual job steps/logs; the added suites are not acceptance evidence until executed; cross-tenant and cross-branch negative tests pass at API and RLS layers; concurrent workflow decisions and reconciliation/idempotency tests pass; document scanning, notification delivery receipts and provider webhooks pass sandbox/contract tests; reporting control totals reconcile to accounting/subledgers; and the exact commit, migration head, test reports, environment identifiers and reviewer/UAT sign-offs are recorded.
 
 No production migration, provider activation, worker plan change, service creation or production deployment is authorized by this document. Production promotion remains a separate reviewed release decision.
+
+## Priority 3 implementation increment — 23 November 2026
+
+The following repository changes are now present on the draft branch:
+
+- Route permission mapping tests cover every canonical tenant module for GET/POST/PATCH/DELETE and explicitly distinguish workflow manage/update actions.
+- Branch-isolation tests cover selected-branch intersection, forged selected branches, denial of out-of-scope and unscoped records for branch-limited memberships, and organization-wide records for all-branch memberships.
+- Integration registry tests inspect every registry route's authorization dependencies, verify workspace membership/current-user guards, and ensure sandbox configuration is never represented as provider connectivity verification.
+- Developer webhook lifecycle tests verify the exact raw-body HMAC emitted by the delivery worker and idempotent enqueueing for duplicate endpoint/event IDs.
+- Notification worker tests cover recovery of stale `sending` rows after worker interruption, retry exhaustion into dead-letter, receipt expiry and manual retry authorization.
+- Document restore now locks the latest version row while allocating the next immutable version number, reducing concurrent restore version-number races.
+
+These are additional test cases and implementation safeguards, not evidence that the tests have passed. GitHub Actions jobs continue to fail before exposing any job steps or logs.
+
+## Shared contract design requirements
+
+Before a reconciliation or reporting endpoint is marked accepted, its request/response contract must include:
+
+- `contract_version` and a stable `report_type` / `reconciliation_type`;
+- authenticated `organization_id` and effective branch scope derived server-side (never trusted from a client-supplied tenant ID);
+- explicit currency code and precision, with FX source/rate/timestamp when conversion is performed; mixed-currency totals must never be silently summed;
+- immutable source identifiers, source-to-ledger references, period bounds and source completeness/truncation indicators;
+- idempotency keys for state-changing reconciliation runs, with a unique tenant + operation + key constraint and request-hash conflict detection;
+- audit events for creation, approval, execution, export, retry and reversal, including actor, tenant, branch, currency, source references and outcome;
+- stable machine-readable statuses and blocker codes, plus paginated results and export limits.
+
+Current `GET /api/v1/accounting/industry-reconciliation` is a read-only common accounting control, not the complete cross-industry reconciliation API. It deliberately returns blockers for all nine source families until immutable source-to-ledger adapters and their acceptance tests exist. Do not interpret `ready=false` as a clean close.
+
+The integration registry likewise remains a configuration/catalogue boundary. It does not yet perform provider-specific live sandbox verification. A configured integration must remain `connection_verified=false` until an adapter executes an authenticated provider test and records a verifiable receipt.
+
