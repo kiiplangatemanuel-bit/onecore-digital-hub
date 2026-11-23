@@ -1,4 +1,7 @@
 from datetime import date
+import json
+import os
+from pathlib import Path
 from decimal import Decimal
 
 import pytest
@@ -529,9 +532,13 @@ def test_invoice_to_payment_http_workflow_enforces_approval_tenant_permissions_a
     from app.core.security import current_user
     from app.core.tenancy import active_membership
 
-    engine = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool,
-    )
+    test_database_url = os.getenv("TEST_DATABASE_URL", "").strip()
+    if test_database_url:
+        engine = create_engine(test_database_url, pool_pre_ping=True)
+    else:
+        engine = create_engine(
+            "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool,
+        )
     Base.metadata.create_all(engine)
     TestingSession = sessionmaker(
         bind=engine, autoflush=False, autocommit=False, expire_on_commit=False,
@@ -804,10 +811,72 @@ def test_invoice_to_payment_http_workflow_enforces_approval_tenant_permissions_a
                 "accounting.invoice.posted",
                 "accounting.invoice.payment",
             }.issubset(audit_actions)
-            assert check.query(AuditEvent).filter_by(
+            payment_audit_count = check.query(AuditEvent).filter_by(
                 organization_id=org_id, action="accounting.invoice.payment",
                 resource_id=str(invoice_id),
-            ).count() == 1
+            ).count()
+            assert payment_audit_count == len(payment_rows) == 2
+
+            invoice_journal_lines = check.query(AccountingJournalLine).filter_by(
+                journal_id=invoice.journal_id,
+            ).all()
+            payment_journal_ids = sorted({row.journal_id for row in payment_rows})
+            payment_journal_evidence = []
+            for payment_journal_id in payment_journal_ids:
+                journal = check.query(AccountingJournal).filter_by(
+                    id=payment_journal_id, organization_id=org_id,
+                ).one()
+                lines = check.query(AccountingJournalLine).filter_by(
+                    journal_id=payment_journal_id,
+                ).all()
+                debit_total = sum((Decimal(line.debit) for line in lines), Decimal("0.00"))
+                credit_total = sum((Decimal(line.credit) for line in lines), Decimal("0.00"))
+                assert journal.status == "posted"
+                assert debit_total == credit_total
+                payment_journal_evidence.append({
+                    "journal_id": journal.id,
+                    "status": journal.status,
+                    "debits": str(debit_total),
+                    "credits": str(credit_total),
+                })
+
+            evidence = {
+                "test": "invoice_to_payment_http_workflow",
+                "database_backend": check.bind.dialect.name,
+                "invoice": {
+                    "id": invoice.id,
+                    "number": invoice.invoice_number,
+                    "status": invoice.status,
+                    "total": str(invoice.total),
+                    "amount_paid": str(invoice.amount_paid),
+                    "balance": str(Decimal(invoice.total) - Decimal(invoice.amount_paid)),
+                    "journal_id": invoice.journal_id,
+                    "journal_debits": str(sum((Decimal(line.debit) for line in invoice_journal_lines), Decimal("0.00"))),
+                    "journal_credits": str(sum((Decimal(line.credit) for line in invoice_journal_lines), Decimal("0.00"))),
+                    "duplicate_create_http_status": 409,
+                },
+                "payments": [
+                    {
+                        "id": row.id,
+                        "amount": str(row.amount),
+                        "journal_id": row.journal_id,
+                        "idempotency_key": row.idempotency_key,
+                    }
+                    for row in payment_rows
+                ],
+                "payment_journals": payment_journal_evidence,
+                "payment_audit_events": payment_audit_count,
+                "duplicate_payment_replay": "already_applied",
+                "overpayment_http_status": overpayment.status_code,
+                "unauthorized_payment_http_status": denied_payment.status_code,
+                "wrong_tenant_payment_http_status": wrong_tenant.status_code,
+                "rejected_invoice_post_http_status": rejected_post.status_code,
+            }
+            evidence_dir = Path("artifacts")
+            evidence_dir.mkdir(parents=True, exist_ok=True)
+            (evidence_dir / "invoice-lifecycle-evidence.json").write_text(
+                json.dumps(evidence, indent=2), encoding="utf-8",
+            )
             check.close()
 
             # A rejected invoice cannot be posted or paid.
