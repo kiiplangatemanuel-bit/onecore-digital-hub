@@ -76,7 +76,7 @@ export function Register() {
                   {plan.discount_percent > 0 && <span className="mt-2 inline-block rounded-full bg-muted px-2 py-1 text-xs font-medium">{plan.discount_percent}% bundle saving</span>}
                 </button>
               ))}
-              <a href="/contact" className="rounded-xl border border-dashed p-3 text-left transition-colors hover:bg-muted/50">
+              <a href="/support" className="rounded-xl border border-dashed p-3 text-left transition-colors hover:bg-muted/50">
                 <span className="block font-semibold">Custom</span>
                 <span className="mt-1 block text-xs text-muted-foreground">A tailored combination of modules, pricing and support configured with OneCore.</span>
                 <span className="mt-3 block text-sm font-semibold text-primary">Request a custom quote</span>
