@@ -192,3 +192,27 @@ def test_structured_plan_module_and_product_entitlements_honor_enabled_flags():
     assert _has_active_module_entitlement(module_plan, 7, "school") is True
     assert _has_active_module_entitlement(product_plan, 7, "school") is True
     assert _has_active_module_entitlement(denied_plan, 7, "school") is False
+
+
+
+def test_solution_category_subscription_entitles_all_internal_capabilities():
+    db = FakeDB(
+        subscriptions=[SimpleNamespace(plan_id=3, starts_at=None, ends_at=None)],
+        plan=SimpleNamespace(is_active=True, entitlements={
+            "solution_categories": ["healthcare-management"]
+        }),
+    )
+    assert _has_active_module_entitlement(db, 7, "hospital") is True
+    assert _has_active_module_entitlement(db, 7, "pharmacy") is True
+    assert _has_active_module_entitlement(db, 7, "laboratory") is True
+    assert _has_active_module_entitlement(db, 7, "school") is False
+
+
+def test_solution_category_override_can_grant_or_deny_its_integrated_capabilities():
+    grant = SimpleNamespace(enabled=True, starts_at=None, expires_at=None)
+    deny = SimpleNamespace(enabled=False, starts_at=None, expires_at=None)
+    granted = FakeDB(overrides={"people-workforce": grant})
+    denied = FakeDB(overrides={"people-workforce": deny})
+    assert _has_active_module_entitlement(granted, 7, "hr") is True
+    assert _has_active_module_entitlement(granted, 7, "payroll") is True
+    assert _has_active_module_entitlement(denied, 7, "hr") is False

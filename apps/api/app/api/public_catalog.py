@@ -1,11 +1,11 @@
 """Read-only public product catalogue; deliberately separate from Superadmin APIs."""
 from decimal import Decimal
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.platform_catalog_models import PlatformProduct, PlatformModule
-from app.services.registration_plans import _price, build_registration_plans
+from app.core.platform_catalog_models import PlatformProduct, PlatformModule, PlatformGlobalConfig
+from app.services.registration_plans import _price, build_registration_plans, build_bos_packages, BOS_CATEGORY_NAMES, BOS_CATEGORIES, _bos_category
 
 router = APIRouter(prefix="/api/v1/catalog", tags=["public catalogue"])
 
@@ -42,8 +42,41 @@ def list_public_products(db: Session, limit: int = 100):
     return public
 
 
+BOS_SOLUTION_DETAILS = {
+    "finance-accounting": ("Manage the organisation's financial position and accounting lifecycle.", "Invoice → receivable → payment → posting → bank reconciliation → financial statements", ["Finance", "Approvals", "Audit", "Reporting"]),
+    "people-workforce": ("Manage the employee lifecycle, attendance, payroll and workforce administration.", "Onboarding → attendance and leave → payroll → approval → payslip → payment → journal", ["Identity", "Approvals", "Documents", "Finance"]),
+    "inventory-supply-chain": ("Connect procurement, suppliers, warehouses, stock movements and valuation.", "Requisition → approval → purchase order → receipt → stock → invoice match → payable", ["Approvals", "Documents", "Finance", "Audit"]),
+    "sales-customer-operations": ("Connect customer relationships, orders, POS, payments and service delivery.", "Customer → quotation/order → stock check → sale → payment → inventory and accounting", ["Customer", "Products", "Payments", "Finance"]),
+    "education-management": ("Manage admissions, academic delivery, student services and school fees.", "Application → admission → class allocation → attendance → fees → collection → reconciliation", ["Identity", "Documents", "Finance", "Notifications"]),
+    "healthcare-management": ("Connect patient administration, clinical encounters, pharmacy, laboratory and billing.", "Patient → encounter → clinical orders → service fulfilment → billing → claims/payment", ["Identity", "Documents", "Inventory", "Finance"]),
+    "hospitality-property": ("Operate accommodation, restaurant services, property units, leases and maintenance.", "Booking/lease → allocation → service charges → invoice → payment → reconciliation", ["Customer", "Products", "Documents", "Finance"]),
+    "financial-institutions": ("Manage member identity, savings, shares, credit, loans and repayments.", "Member → savings/shares → loan application → approval → disbursement → repayment", ["Identity", "Approvals", "Finance", "Audit"]),
+    "platform-intelligence": ("Provide shared platform services, controlled AI, analytics and integrations.", "Authorised request → policy check → approval → execution job → audit → reporting", ["Identity", "Workflows", "Audit", "Integrations"]),
+}
+
+
+@router.get("/solutions")
+def list_bos_solution_categories(db: Session = Depends(get_db)):
+    rows = (db.query(PlatformModule, PlatformProduct)
+        .join(PlatformProduct, PlatformProduct.id == PlatformModule.product_id)
+        .filter(PlatformModule.status == "active", PlatformProduct.status == "active").all())
+    grouped = {key: [] for key in BOS_CATEGORY_NAMES}
+    for module, product in rows:
+        category = _bos_category(module)
+        if category in grouped:
+            grouped[category].append({"module_key": module.module_key, "name": module.name})
+    return [{
+        "key": key, "name": name,
+        "description": BOS_SOLUTION_DETAILS[key][0],
+        "workflow": BOS_SOLUTION_DETAILS[key][1],
+        "shared_engines": BOS_SOLUTION_DETAILS[key][2],
+        "availability": "configured" if grouped[key] else "not_configured",
+        "configured_capabilities": grouped[key],
+    } for key, name in BOS_CATEGORY_NAMES.items()]
+
+
 @router.get("/registration-options")
-def get_registration_options(db: Session = Depends(get_db)):
+def get_registration_options(solution_categories: str = Query(default="", max_length=500), db: Session = Depends(get_db)):
     """Public signup catalogue with only active, priced modules and satisfiable dependencies."""
     rows = (
         db.query(PlatformModule, PlatformProduct)
@@ -87,7 +120,35 @@ def get_registration_options(db: Session = Depends(get_db)):
                 "dependencies": dependencies}
         products.setdefault(product.product_key, {"product_key": product.product_key, "name": product.name,
             "description": product.description, "modules": []})["modules"].append(item)
-    return {"products": list(products.values()), "plans": build_registration_plans(eligible)}
+    selected_categories = [value.strip() for value in solution_categories.split(",") if value.strip()]
+    pricing_config = db.query(PlatformGlobalConfig).filter_by(
+        config_key="solution_category_pricing", is_current=True
+    ).first()
+    settings_config = db.query(PlatformGlobalConfig).filter_by(
+        config_key="solution_category_settings", is_current=True
+    ).first()
+    category_pricing = pricing_config.value if pricing_config and isinstance(pricing_config.value, dict) else {}
+    category_settings = settings_config.value if settings_config and isinstance(settings_config.value, dict) else {}
+    try:
+        packages = build_bos_packages(
+            eligible, selected_categories=selected_categories,
+            category_pricing=category_pricing, category_settings=category_settings,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    category_rows = []
+    for key, name in BOS_CATEGORY_NAMES.items():
+        category_modules = [row for row in eligible if _bos_category(row[0]) == key]
+        category_rows.append({
+            "key": key, "name": name, "available": bool(category_modules),
+            "pricing": category_pricing.get(key, {}),
+            "settings": category_settings.get(key, {"enabled": True, "starter_included": key in {"finance-accounting", "sales-customer-operations"}, "enterprise_included": True}),
+            "modules": [{"module_key": row[0].module_key, "name": row[0].name,
+                         "monthly_amount": str(row[2]), "annual_amount": str(row[3])}
+                        for row in category_modules],
+        })
+    return {"products": list(products.values()), "solutions": category_rows,
+            "plans": packages, "legacy_plans": build_registration_plans(eligible)}
 
 
 @router.get("/products")

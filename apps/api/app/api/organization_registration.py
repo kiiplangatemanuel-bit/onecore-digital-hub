@@ -11,7 +11,7 @@ from sqlalchemy import text
 
 from app.core.database import get_db, SessionLocal
 from app.core.config import settings
-from app.core.models import AuditEvent, EmailVerification, Organization, User, MpesaPaymentIntent
+from app.core.models import AuditEvent, EmailVerification, Organization, User, MpesaPaymentIntent, Record
 from app.core.platform_commerce_models import (
     OrganizationRegistrationOrder, OrganizationSubscription, SubscriptionPayment, SubscriptionPlan,
 )
@@ -227,7 +227,12 @@ def _settle_registration_callback(db: Session, token: str, body: dict) -> bool:
         subscription.ends_at = now.replace(year=year, month=month, day=min(now.day, calendar.monthrange(year, month)[1]))
     verification = db.query(EmailVerification).filter_by(user_id=user.id).order_by(EmailVerification.id.desc()).first()
     email_verified = bool(verification and verification.consumed_at is not None)
-    if email_verified:
+    company_review = db.query(Record).filter_by(
+        organization_id=organization.id, module_key="customer-admin",
+        record_type="company_verification", branch_id=None,
+    ).order_by(Record.id.desc()).first()
+    company_verified = bool(company_review and (company_review.data or {}).get("status") == "verified")
+    if email_verified and company_verified:
         user.is_active = True
         organization.is_active = True
     request_hash = _hash(f"registration:{order.id}:{receipt}:{order.amount}")

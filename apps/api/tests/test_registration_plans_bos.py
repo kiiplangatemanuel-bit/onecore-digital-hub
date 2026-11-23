@@ -1,0 +1,86 @@
+from types import SimpleNamespace
+
+import pytest
+
+from app.services.registration_plans import BOS_CATEGORY_NAMES, build_bos_packages
+
+
+def _eligible(module_key, name, monthly, annual):
+    module = SimpleNamespace(
+        module_key=module_key, name=name, description="",
+        metadata_json={"registration_pricing": {
+            "enabled": True, "monthly_amount": str(monthly),
+            "annual_amount": str(annual), "currency": "KES",
+        }},
+        dependencies=[],
+    )
+    product = SimpleNamespace(product_key="onecore-suite", name="OneCore")
+    return (module, product, monthly, annual, [])
+
+
+def test_custom_package_uses_superadmin_category_price_instead_of_capability_sum():
+    eligible = [
+        _eligible("finance", "General Ledger", 100, 1000),
+        _eligible("billing", "Invoicing", 150, 1500),
+    ]
+    packages = build_bos_packages(
+        eligible,
+        selected_categories=["finance-accounting"],
+        category_pricing={
+            "finance-accounting": {
+                "enabled": True, "monthly_amount": "300",
+                "annual_amount": "3000", "currency": "KES",
+            }
+        },
+    )
+    custom = next(item for item in packages if item["code"] == "custom")
+    assert custom["monthly_amount"] == "300"
+    assert custom["annual_amount"] == "3000"
+    assert custom["category_names"] == [BOS_CATEGORY_NAMES["finance-accounting"]]
+    assert set(custom["module_keys"]) == {"finance", "billing"}
+
+
+def test_disabled_category_price_falls_back_to_internal_capability_prices():
+    eligible = [
+        _eligible("finance", "General Ledger", 100, 1000),
+        _eligible("billing", "Invoicing", 150, 1500),
+    ]
+    packages = build_bos_packages(
+        eligible,
+        selected_categories=["finance-accounting"],
+        category_pricing={
+            "finance-accounting": {
+                "enabled": False, "monthly_amount": "300",
+                "annual_amount": "3000", "currency": "KES",
+            }
+        },
+    )
+    custom = next(item for item in packages if item["code"] == "custom")
+    assert custom["monthly_amount"] == "250"
+    assert custom["annual_amount"] == "2500"
+
+
+
+def test_superadmin_category_settings_control_custom_and_enterprise_composition():
+    eligible = [
+        _eligible("finance", "General Ledger", 100, 1000),
+        _eligible("inventory", "Stock Control", 200, 2000),
+    ]
+    settings = {
+        "finance-accounting": {"enabled": True, "starter_included": False, "enterprise_included": True},
+        "inventory-supply-chain": {"enabled": False, "starter_included": False, "enterprise_included": False},
+    }
+    packages = build_bos_packages(eligible, category_settings=settings)
+    enterprise = next(item for item in packages if item["code"] == "enterprise")
+    assert enterprise["module_keys"] == ["finance"]
+    assert enterprise["solution_categories"] == ["finance-accounting"]
+
+
+def test_disabled_solution_category_cannot_be_selected_for_custom_subscription():
+    eligible = [_eligible("inventory", "Stock Control", 200, 2000)]
+    with pytest.raises(ValueError, match="not currently available"):
+        build_bos_packages(
+            eligible,
+            selected_categories=["inventory-supply-chain"],
+            category_settings={"inventory-supply-chain": {"enabled": False}},
+        )

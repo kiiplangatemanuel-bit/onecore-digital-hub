@@ -12,14 +12,14 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.models import AuditEvent, Branch, EmailVerification, Membership, Organization, OrganizationInvitation, PasswordResetToken, PortalAuthorizationCode, PortalWorkflowRecord, User
+from app.core.models import AuditEvent, Branch, EmailVerification, Membership, Organization, OrganizationInvitation, PasswordResetToken, PortalAuthorizationCode, PortalWorkflowRecord, User, Record
 from app.core.identity_models import IdentityEmailDelivery, UserSession
-from app.core.platform_catalog_models import PlatformModule, PlatformProduct
+from app.core.platform_catalog_models import PlatformModule, PlatformProduct, PlatformGlobalConfig
 from app.core.platform_commerce_models import OrganizationRegistrationOrder, OrganizationSubscription, SubscriptionPlan
 from app.core.schemas import ApplicantRegistrationIn, EmailVerificationIn, OrganizationRegistrationIn, PasswordResetRequestIn, PasswordResetConfirmIn
 from app.core.security import hash_password, set_verified_user_context
 from app.services.identity_email import queue_password_reset_email, queue_verification_email, queue_organization_registration_email
-from app.services.registration_plans import _price, build_registration_plans
+from app.services.registration_plans import _price, build_registration_plans, build_bos_packages
 
 router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
 logger = logging.getLogger(__name__)
@@ -234,6 +234,7 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
     if db.query(Organization).filter(Organization.slug == payload.organization_slug).first():
         raise HTTPException(409, "Organization URL is already in use. Choose another slug.")
     plan_discount = Decimal("0")
+    selected_plan = None
     if payload.plan_code:
         catalogue_rows = (db.query(PlatformModule, PlatformProduct)
             .join(PlatformProduct, PlatformProduct.id == PlatformModule.product_id)
@@ -250,15 +251,34 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
                 continue
             deps = module.dependencies if isinstance(module.dependencies, list) else []
             eligible.append((module, product, monthly, annual, [str(value) for value in deps]))
-        selected_plan = next((item for item in build_registration_plans(eligible)
-                              if item["code"] == payload.plan_code), None)
+        if payload.plan_code in {"starter", "custom", "enterprise"}:
+            pricing_config = db.query(PlatformGlobalConfig).filter_by(
+                config_key="solution_category_pricing", is_current=True
+            ).first()
+            settings_config = db.query(PlatformGlobalConfig).filter_by(
+                config_key="solution_category_settings", is_current=True
+            ).first()
+            category_pricing = pricing_config.value if pricing_config and isinstance(pricing_config.value, dict) else {}
+            category_settings = settings_config.value if settings_config and isinstance(settings_config.value, dict) else {}
+            try:
+                package_options = build_bos_packages(
+                    eligible, selected_categories=payload.solution_categories,
+                    category_pricing=category_pricing, category_settings=category_settings,
+                )
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+        else:
+            package_options = build_registration_plans(eligible)
+        selected_plan = next((item for item in package_options if item["code"] == payload.plan_code), None)
         if not selected_plan:
-            raise HTTPException(422, "This registration plan is not currently available. Refresh the plans or contact OneCore.")
+            raise HTTPException(422, "This package is not currently available for the selected solutions. Refresh the catalogue or contact OneCore.")
         requested_keys = list(selected_plan["module_keys"])
+        selected_categories = list(selected_plan.get("solution_categories", []))
         plan_discount = Decimal(str(selected_plan["discount_percent"])) / Decimal("100")
         plan_name = selected_plan["name"]
     else:
         requested_keys = list(dict.fromkeys(payload.module_keys))
+        selected_categories = list(payload.solution_categories)
         plan_name = "Custom OneCore module subscription"
     if not requested_keys:
         raise HTTPException(422, "Choose a registration plan to continue.")
@@ -296,7 +316,10 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
         total += amount
         pricing_snapshot[key] = {"module_name": module.name, "product_key": product.product_key,
             "product_name": product.name, "amount": str(amount), "currency": currency}
-    total = (total * (Decimal("1") - plan_discount)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    if selected_plan and payload.plan_code in {"starter", "custom", "enterprise"}:
+        total = Decimal(str(selected_plan["annual_amount" if payload.billing_interval == "annual" else "monthly_amount"]))
+    else:
+        total = (total * (Decimal("1") - plan_discount)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
     if total <= 0 or total != total.quantize(Decimal("1")):
         raise HTTPException(422, "The selected module total is invalid for M-Pesa.")
     now = datetime.now(timezone.utc)
@@ -318,9 +341,16 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
         set_verified_user_context(db, user.id)
         db.add(Membership(user_id=user.id, organization_id=organization.id,
             role="org_admin", branch_scope="*", is_active=True))
+        db.add(Record(
+            organization_id=organization.id, module_key="customer-admin",
+            record_type="company_verification", branch_id=None, created_by=user.id,
+            data={"registration_number": payload.company_registration_number.strip(),
+                  "legal_name": organization.name, "country": organization.country,
+                  "status": "pending_review", "submitted_at": now.isoformat()},
+        ))
         price_signature = "|".join(
             f"{key}:{pricing_snapshot[key]['amount']}" for key in sorted(requested_keys)
-        ) + f"|{payload.billing_interval}|{payload.plan_code or 'custom'}|discount:{plan_discount}"
+        ) + f"|{payload.billing_interval}|{payload.plan_code or 'custom'}|discount:{plan_discount}|solutions:{','.join(sorted(selected_categories))}|total:{total}"
         plan_code = f"signup-{payload.billing_interval}-{_token_hash(price_signature)[:24]}"
         plan = db.query(SubscriptionPlan).filter_by(code=plan_code).first()
         if not plan:
@@ -328,7 +358,7 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
                 name=plan_name,
                 description=f"{plan_name} plan purchased during organization registration.",
                 amount=total, currency="KES", interval=payload.billing_interval,
-                entitlements={"modules": sorted(requested_keys)}, is_active=True)
+                entitlements={"modules": sorted(requested_keys), "solution_categories": sorted(selected_categories)}, is_active=True)
             db.add(plan)
             db.flush()
         subscription = OrganizationSubscription(organization_id=organization.id, plan_id=plan.id,
@@ -355,7 +385,7 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
         db.add(AuditEvent(actor_user_id=user.id, organization_id=organization.id,
             action="organization.registration.requested", resource_type="organization",
             resource_id=str(organization.id),
-            detail=f"modules={','.join(requested_keys)};interval={payload.billing_interval};amount={total};currency=KES"))
+            detail=f"solutions={','.join(selected_categories)};modules={','.join(requested_keys)};interval={payload.billing_interval};amount={total};currency=KES"))
         db.commit()
     except HTTPException:
         db.rollback()
@@ -372,6 +402,105 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
         "payment_url": payment_url,
         "organization": {"name": organization.name, "slug": organization.slug},
         "amount": str(total), "currency": "KES", "billing_interval": payload.billing_interval}
+
+
+
+
+class OrganizationRegistrationRecoveryIn(BaseModel):
+    email: EmailStr
+    organization_slug: str = Field(min_length=2, max_length=120, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+
+@router.post("/registration/recover", status_code=202)
+def recover_organization_registration(payload: OrganizationRegistrationRecoveryIn, db: Session = Depends(get_db)):
+    """Resend safe verification/payment links for an existing incomplete signup; never create another tenant."""
+    generic = {
+        "status": "accepted",
+        "message": "If an incomplete registration matches those details, recovery instructions will be sent to its registered email.",
+    }
+    email = str(payload.email).strip().lower()
+    organization = db.query(Organization).filter_by(slug=payload.organization_slug).first()
+    if not organization or organization.is_active:
+        return generic
+    user = db.query(User).filter(
+        func.lower(User.email) == email,
+        User.id == organization.owner_user_id,
+        User.is_active.is_(False),
+    ).first()
+    if not user:
+        return generic
+    set_verified_user_context(db, user.id)
+    order = db.query(OrganizationRegistrationOrder).filter_by(
+        organization_id=organization.id, user_id=user.id
+    ).with_for_update().first()
+    if not order:
+        return generic
+    now = datetime.now(timezone.utc)
+    recent_recoveries = db.query(AuditEvent).filter(
+        AuditEvent.actor_user_id == user.id,
+        AuditEvent.action == "organization.registration.recovery_requested",
+        AuditEvent.created_at >= now - timedelta(hours=1),
+    ).count()
+    if recent_recoveries >= 3:
+        db.rollback()
+        return generic
+    verification = db.query(EmailVerification).filter_by(
+        user_id=user.id
+    ).order_by(EmailVerification.id.desc()).first()
+    email_verified = bool(verification and verification.consumed_at is not None)
+    payment_token = None
+    verification_token = None
+    try:
+        if not email_verified:
+            verification_token = secrets.token_urlsafe(36)
+            verification_hash = _token_hash(verification_token)
+            db.query(EmailVerification).filter(
+                EmailVerification.user_id == user.id,
+                EmailVerification.consumed_at.is_(None),
+            ).update({"consumed_at": now}, synchronize_session=False)
+            db.add(EmailVerification(
+                user_id=user.id, token_hash=verification_hash,
+                expires_at=now + timedelta(hours=48),
+            ))
+            queue_verification_email(
+                db, user_id=user.id, email=email, full_name=user.full_name,
+                token=verification_token, token_hash=verification_hash,
+                expires_at=now + timedelta(hours=48), validity_hours=48,
+            )
+        if order.payment_status in {"pending", "failed", "expired"}:
+            payment_token = secrets.token_urlsafe(36)
+            order.payment_token_hash = _token_hash(payment_token)
+            order.payment_status = "pending"
+            order.result_description = "Registration payment link reissued."
+            order.expires_at = now + timedelta(hours=48)
+            order.checkout_request_id = None
+            order.merchant_request_id = ""
+            order.callback_token_hash = None
+            order.phone_number = ""
+            queue_organization_registration_email(
+                db, user_id=user.id, email=email, full_name=user.full_name,
+                payment_token=payment_token, amount=str(order.amount),
+                currency=order.currency, interval=order.billing_interval,
+                expires_at=order.expires_at,
+            )
+        elif order.payment_status in {"initiating", "pending_provider", "exception"}:
+            db.rollback()
+            return generic
+        elif order.payment_status != "paid":
+            db.rollback()
+            return generic
+        db.add(AuditEvent(
+            actor_user_id=user.id, organization_id=organization.id,
+            action="organization.registration.recovery_requested",
+            resource_type="organization_registration_order", resource_id=str(order.id),
+            detail=f"email_verification_resent={bool(verification_token)};payment_link_resent={bool(payment_token)}",
+        ))
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Organization registration recovery failed for organization_id=%s", organization.id)
+        raise HTTPException(503, "Registration recovery is temporarily unavailable. Please try again later.")
+    return generic
 
 
 @router.post("/verify-email")
@@ -398,9 +527,17 @@ def verify_email(payload: EmailVerificationIn, db: Session = Depends(get_db)):
     )
     # Business registrations stay disabled until both email verification and M-Pesa settlement complete.
     payment_complete = bool(not registration_order or registration_order.payment_status == "paid")
-    if organization and registration_order and payment_complete:
+    company_review = (
+        db.query(Record).filter_by(
+            organization_id=organization.id, module_key="customer-admin",
+            record_type="company_verification", branch_id=None,
+        ).order_by(Record.id.desc()).first()
+        if organization else None
+    )
+    company_verified = bool(not registration_order or (company_review and (company_review.data or {}).get("status") == "verified"))
+    if organization and registration_order and payment_complete and company_verified:
         organization.is_active = True
-    user.is_active = bool(not organization or (organization.is_active and payment_complete))
+    user.is_active = bool(not organization or (organization.is_active and payment_complete and company_verified))
     verification.consumed_at = datetime.now(timezone.utc)
     db.query(IdentityEmailDelivery).filter(
         IdentityEmailDelivery.user_id == user.id,
@@ -422,7 +559,7 @@ def verify_email(payload: EmailVerificationIn, db: Session = Depends(get_db)):
     db.commit()
     if user.is_active:
         return {"status": "verified", "message": "Email verified. You can now sign in to OneCore."}
-    return {"status": "verified_payment_pending", "message": "Email verified. Your business account will be activated automatically after M-Pesa payment is confirmed."}
+    return {"status": "verified_activation_pending", "message": "Email verified. Your business account will be activated after M-Pesa settlement and company registration review are complete."}
 
 
 

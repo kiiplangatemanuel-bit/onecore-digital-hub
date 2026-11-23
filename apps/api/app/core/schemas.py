@@ -790,6 +790,7 @@ class SupportFeedbackIn(BaseModel):
 class OrganizationRegistrationIn(BaseModel):
     organization_name: str = Field(min_length=2, max_length=200)
     organization_slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,118}[a-z0-9]$")
+    company_registration_number: str = Field(min_length=2, max_length=100)
     full_name: str = Field(min_length=2, max_length=180)
     email: EmailStr
     password: str = Field(min_length=12, max_length=128)
@@ -798,7 +799,8 @@ class OrganizationRegistrationIn(BaseModel):
     country: str = Field(default="KE", pattern=r"^[A-Z]{2}$")
     currency: str = Field(default="KES", pattern=r"^[A-Z]{3}$")
     timezone: str = Field(default="Africa/Nairobi", min_length=2, max_length=80)
-    plan_code: str | None = Field(default=None, pattern=r"^(starter|business|enterprise)$")
+    plan_code: str | None = Field(default=None, pattern=r"^(starter|custom|business|enterprise)$")
+    solution_categories: list[str] = Field(default_factory=list, max_length=9)
     module_keys: list[str] = Field(default_factory=list, max_length=100)
     billing_interval: str = Field(default="monthly", pattern=r"^(monthly|annual)$")
 

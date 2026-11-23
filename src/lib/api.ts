@@ -231,11 +231,14 @@ export const api = {
   listPublicVacancies: () => rootRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/api/v1/portals/careers/public/vacancy"),
   myCareerApplications: () => apiRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/portals/careers/records?record_type=application"),
   applyForCareer: (body: { vacancy_id: number; cover_letter: string }) => apiRequest<{id:number;status:string}>("/portals/careers/records/application", {method:"POST",body:{organization_id:null,visibility:"private",payload:body}}),
-  register: (body: { name: string; organization: string; email: string; password: string }) => apiRequest<{ status: string; message: string; organization: { name: string; slug: string } }>("/auth/register-organization", { method: "POST", body: {
-    organization_name: body.organization.trim(), organization_slug: slugify(body.organization), full_name: body.name.trim(),
-    email: body.email.trim().toLowerCase(), password: body.password, phone: "", industry: "general",
-    country: "KE", currency: "KES", timezone: "Africa/Nairobi",
+  registrationOptions: (solutionCategories: string[] = []) => publicApiRequest<{ products: Array<Record<string, unknown>>; solutions: Array<{key:string;name:string;available:boolean;settings?:{enabled?:boolean;starter_included?:boolean;enterprise_included?:boolean};modules:Array<{module_key:string;name:string;monthly_amount:string;annual_amount:string}>}>; plans: Array<{code:string;name:string;description:string;monthly_amount:string;annual_amount:string;solution_categories:string[];category_names:string[];module_keys:string[]}> }>("/catalog/registration-options" + (solutionCategories.length ? "?solution_categories=" + encodeURIComponent(solutionCategories.join(",")) : "")),
+  register: (body: { name: string; organization: string; email: string; password: string; phone: string; companyRegistrationNumber: string; planCode: "starter" | "custom" | "enterprise"; solutionCategories: string[]; billingInterval: "monthly" | "annual"; industry: string; country: string; timezone: string }) => apiRequest<{ status: string; message: string; payment_url: string; organization: { name: string; slug: string }; amount: string; currency: string; billing_interval: string }>("/auth/register-organization", { method: "POST", body: {
+    organization_name: body.organization.trim(), organization_slug: slugify(body.organization), company_registration_number: body.companyRegistrationNumber.trim(), full_name: body.name.trim(),
+    email: body.email.trim().toLowerCase(), password: body.password, phone: body.phone.trim(), industry: body.industry,
+    country: body.country, currency: "KES", timezone: body.timezone, plan_code: body.planCode,
+    solution_categories: body.solutionCategories, billing_interval: body.billingInterval,
   }}),
+  recoverOrganizationRegistration: (email: string, organizationSlug: string) => publicApiRequest<{status:string;message:string}>("/auth/registration/recover", {method:"POST",body:{email:email.trim().toLowerCase(),organization_slug:organizationSlug.trim().toLowerCase()}}),
   verifyEmail: (token: string) => apiRequest<{ status: string; message: string }>("/auth/verify-email", { method: "POST", body: { token } }),
   completeMfaChallenge: (challengeToken: string, code: string) => apiRequest<AuthResponse>("/auth/mfa/challenge", { method: "POST", body: { challenge_token: challengeToken, code } }).then(persistAuth),
   startMfaEnrollment: (password: string) => apiRequest<{ status: string; secret: string; otpauth_uri: string; expires_in: number }>("/auth/mfa/enroll", { method: "POST", body: { password } }),

@@ -103,3 +103,139 @@ def build_registration_plans(eligible):
         pack("business", "Business", "Connected business operations, finance and team management.", business_rows, Decimal("0.10")),
         pack("enterprise", "Enterprise", "The complete OneCore suite, including industry solutions.", enterprise_rows, Decimal("0.15")),
     ] if plan]
+
+# BOS category composition. This is deliberately separate from the legacy
+# registration plan helper above so existing clients/tests using "business"
+# remain backward compatible during the migration.
+BOS_CATEGORIES = {
+    "finance-accounting": {"finance", "billing", "accounting", "invoice", "payment", "payments", "subscription", "subscriptions", "budget", "budgets", "journal", "journals", "reconciliation", "fixed-assets", "tax"},
+    "people-workforce": {"hr", "humanresource", "payroll", "attendance", "leave", "employees", "workforce"},
+    "inventory-supply-chain": {"inventory", "procurement", "supplier", "warehouse", "stock", "purchasing"},
+    "sales-customer-operations": {"crm", "pos", "customer", "customeradministration", "sales", "orders", "returns", "loyalty"},
+    "education-management": {"school", "education", "student", "students", "academics"},
+    "healthcare-management": {"hospital", "healthcare", "pharmacy", "laboratory", "lab", "patient", "clinical"},
+    "hospitality-property": {"property", "hotel", "restaurant", "hospitality", "booking", "tenancy"},
+    "financial-institutions": {"sacco", "member", "membership", "savings", "loans", "shares"},
+    "platform-intelligence": {"ai", "developer", "documents", "document", "reports", "workflows", "integration", "integrations", "automation", "analytics"},
+}
+BOS_CATEGORY_NAMES = {
+    "finance-accounting": "Finance & Accounting", "people-workforce": "People & Workforce",
+    "inventory-supply-chain": "Inventory & Supply Chain", "sales-customer-operations": "Sales & Customer Operations",
+    "education-management": "Education Management", "healthcare-management": "Healthcare Management",
+    "hospitality-property": "Hospitality & Property", "financial-institutions": "Financial Institutions",
+    "platform-intelligence": "Platform & Intelligence",
+}
+BOS_STARTER_CATEGORIES = ("finance-accounting", "sales-customer-operations")
+
+
+def bos_category_for_key(module_key, module_name=""):
+    """Resolve a legacy capability to its canonical commercial solution category."""
+    key = str(module_key).lower().replace("_", "-")
+    name = str(module_name).lower().replace("_", "-")
+    for category, terms in BOS_CATEGORIES.items():
+        if key in terms or any(term in key or term in name for term in terms):
+            return category
+    return None
+
+
+def _bos_category(module):
+    return bos_category_for_key(module.module_key, module.name)
+
+
+def build_bos_packages(eligible, selected_categories=None, category_pricing=None, category_settings=None):
+    """Compose the fixed Starter, selected-category Custom, and full Enterprise packages."""
+    rows = list(eligible)
+    by_key = {row[0].module_key: row for row in rows}
+    by_category = {key: [] for key in BOS_CATEGORIES}
+    for row in rows:
+        category = _bos_category(row[0])
+        if category:
+            by_category[category].append(row)
+
+    def close(selected):
+        chosen = {row[0].module_key: row for row in selected}
+        pending = list(chosen)
+        while pending:
+            row = by_key.get(pending.pop())
+            if not row:
+                continue
+            for dep in row[0].dependencies or []:
+                if dep not in by_key:
+                    raise ValueError(f"Missing required capability: {dep}")
+                if dep not in chosen:
+                    chosen[dep] = by_key[dep]
+                    pending.append(dep)
+        return list(chosen.values())
+
+    category_pricing = category_pricing if isinstance(category_pricing, dict) else {}
+    category_settings = category_settings if isinstance(category_settings, dict) else {}
+
+    def setting(category):
+        value = category_settings.get(category)
+        return value if isinstance(value, dict) else {}
+
+    enabled_categories = tuple(key for key in BOS_CATEGORIES if setting(key).get("enabled", True) is not False)
+    starter_categories = tuple(key for key in BOS_STARTER_CATEGORIES
+                                if key in enabled_categories and setting(key).get("starter_included", True) is not False)
+    enterprise_categories = tuple(key for key in enabled_categories
+                                   if setting(key).get("enterprise_included", True) is not False)
+
+    def pack(code, name, description, category_keys, discount=Decimal("0")):
+        selected = close([row for category in category_keys for row in by_category.get(category, [])])
+        modules, monthly_total, annual_total = [], Decimal("0"), Decimal("0")
+        overridden_categories = {category for category in category_keys if by_category.get(category) and isinstance(category_pricing.get(category), dict) and category_pricing[category].get("enabled") is True}
+        for module, product, _m, _a, _deps in selected:
+            metadata = module.metadata_json if isinstance(module.metadata_json, dict) else {}
+            pricing = metadata.get("registration_pricing") if isinstance(metadata.get("registration_pricing"), dict) else {}
+            monthly, annual = _price(module, pricing, "monthly"), _price(module, pricing, "annual")
+            if monthly is None or annual is None or monthly <= 0 or annual <= 0:
+                continue
+            module_category = _bos_category(module)
+            if module_category not in overridden_categories:
+                monthly_total += monthly
+                annual_total += annual
+            modules.append({"module_key": module.module_key, "name": module.name,
+                "description": module.description or "", "product_key": product.product_key,
+                "product_name": product.name, "monthly_amount": str(monthly),
+                "annual_amount": str(annual), "currency": str(pricing.get("currency") or "KES"),
+                "solution_category": _bos_category(module)})
+        if not modules:
+            return None
+        for category in overridden_categories:
+            configured = category_pricing[category]
+            try:
+                category_monthly = Decimal(str(configured.get("monthly_amount")))
+                category_annual = Decimal(str(configured.get("annual_amount")))
+            except Exception as exc:
+                raise ValueError("Invalid category pricing for " + category) from exc
+            if (not category_monthly.is_finite() or not category_annual.is_finite()
+                    or category_monthly <= 0 or category_annual <= 0
+                    or category_monthly != category_monthly.quantize(Decimal("1"))
+                    or category_annual != category_annual.quantize(Decimal("1"))
+                    or str(configured.get("currency", "KES")).upper() != "KES"):
+                raise ValueError("Category pricing for " + category + " must use positive whole KES amounts")
+            monthly_total += category_monthly
+            annual_total += category_annual
+        factor = Decimal("1") - discount
+        categories = [key for key in category_keys if by_category.get(key)]
+        return {"code": code, "name": name, "description": description,
+            "discount_percent": int(discount * 100), "modules": modules,
+            "module_keys": [item["module_key"] for item in modules],
+            "solution_categories": categories,
+            "category_names": [BOS_CATEGORY_NAMES[key] for key in categories],
+            "monthly_amount": str((monthly_total * factor).quantize(Decimal("1"), rounding=ROUND_HALF_UP)),
+            "annual_amount": str((annual_total * factor).quantize(Decimal("1"), rounding=ROUND_HALF_UP)),
+            "currency": "KES"}
+
+    custom_categories = tuple(dict.fromkeys(selected_categories or ()))
+    unknown = set(custom_categories) - set(BOS_CATEGORIES)
+    if unknown:
+        raise ValueError("Unknown solution category: " + ", ".join(sorted(unknown)))
+    disabled = set(custom_categories) - set(enabled_categories)
+    if disabled:
+        raise ValueError("These solution categories are not currently available: " + ", ".join(sorted(disabled)))
+    return [item for item in (
+        pack("starter", "Starter", "A fixed entry package with integrated finance and sales essentials.", starter_categories),
+        pack("custom", "Custom", "Select the integrated solution categories your organisation needs.", custom_categories),
+        pack("enterprise", "Enterprise", "The complete configured OneCore solution portfolio.", enterprise_categories, Decimal("0.10")),
+    ) if item]
