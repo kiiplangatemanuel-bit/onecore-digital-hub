@@ -3379,7 +3379,10 @@ def post_accounting_invoice(invoice_id:int,membership=Depends(active_membership)
     if invoice.status!="draft": raise HTTPException(409,"Only draft invoices can be posted")
     approval=db.query(AccountingInvoiceApproval).filter_by(
         organization_id=membership.organization_id,invoice_id=invoice.id).first()
-    _accounting_assert_invoice_approved(approval)
+    # Revalidate both the submitter and invoice creator at posting time. This
+    # also protects against legacy or manually repaired approval rows where the
+    # creator differs from the submitter but was recorded as the approver.
+    _accounting_assert_invoice_approved(approval, invoice)
 
     if invoice.branch_id and not can_access_branch(membership,invoice.branch_id):
         raise HTTPException(404,"Invoice not found")
