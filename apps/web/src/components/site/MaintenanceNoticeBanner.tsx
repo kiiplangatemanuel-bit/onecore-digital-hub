@@ -216,10 +216,10 @@ export function MaintenanceNoticeBanner() {
   const isInProgress = startsAt <= now && now < endsAt;
 
   return (
-    <div className="w-full">
+    <div className="pointer-events-none fixed right-3 top-24 z-[60] w-[min(28rem,calc(100vw-1.5rem))] max-h-[calc(100vh-7rem)] overflow-y-auto sm:right-5 sm:top-24">
     <section
       aria-label="Scheduled maintenance announcement"
-      className="w-full rounded-lg border border-amber-300 bg-amber-50 text-slate-950 shadow-sm"
+      className="pointer-events-auto w-full rounded-xl border border-amber-300 bg-amber-50 text-slate-950 shadow-xl"
     >
       <div className="flex w-full items-start gap-2 px-3 py-3 sm:items-center">
         <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-full bg-amber-100 text-amber-900 sm:mt-0">
