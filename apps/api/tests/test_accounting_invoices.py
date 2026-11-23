@@ -521,6 +521,7 @@ def test_customer_invoice_payment_and_journal_commit_audit_atomically():
 def test_invoice_to_payment_http_workflow_enforces_approval_tenant_permissions_and_atomic_ledger():
     """Exercise invoice creation through the HTTP API using an isolated SQLite database."""
     from fastapi.testclient import TestClient
+    from types import SimpleNamespace
     from sqlalchemy.orm import sessionmaker
     from sqlalchemy.pool import StaticPool
     from app.core.database import get_db
@@ -627,7 +628,7 @@ def test_invoice_to_payment_http_workflow_enforces_approval_tenant_permissions_a
             # An independent reviewer may approve. Posting is separately permission-gated.
             state["user"] = reviewer
             state["membership"] = SimpleNamespace(
-                organization_id=org_id, role="accountant", branch_scope="*",
+                organization_id=org_id, role="org_admin", branch_scope="*",
             )
             denied_post = client.post(f"/api/v1/accounting/invoices/{invoice_id}/post")
             assert denied_post.status_code == 403
@@ -702,15 +703,36 @@ def test_invoice_to_payment_http_workflow_enforces_approval_tenant_permissions_a
             state["membership"] = SimpleNamespace(
                 organization_id=org_id, role="org_admin", branch_scope="*",
             )
-            payment_payload = {
+            first_payment_payload = {
                 "payment_account_id": cash_id,
-                "amount": "1000.00",
+                "amount": "600.00",
                 "payment_date": "2026-11-12",
                 "reference": "RCPT-HTTP-001",
                 "idempotency_key": "http-payment-e2e-001",
             }
+            first_payment = client.post(
+                f"/api/v1/accounting/invoices/{invoice_id}/payments", json=first_payment_payload,
+            )
+            assert first_payment.status_code == 201, first_payment.text
+            assert first_payment.json()["status"] == "partially_paid"
+            assert first_payment.json()["amount_paid"] == "600.00"
+            assert first_payment.json()["balance"] == "400.00"
+
+            # An amount above the outstanding balance is rejected without side effects.
+            overpayment = client.post(
+                f"/api/v1/accounting/invoices/{invoice_id}/payments",
+                json={**first_payment_payload, "amount": "400.01", "idempotency_key": "http-payment-over-001"},
+            )
+            assert overpayment.status_code == 422
+
+            final_payment_payload = {
+                **first_payment_payload,
+                "amount": "400.00",
+                "reference": "RCPT-HTTP-002",
+                "idempotency_key": "http-payment-e2e-002",
+            }
             payment = client.post(
-                f"/api/v1/accounting/invoices/{invoice_id}/payments", json=payment_payload,
+                f"/api/v1/accounting/invoices/{invoice_id}/payments", json=final_payment_payload,
             )
             assert payment.status_code == 201, payment.text
             payment_data = payment.json()
@@ -718,20 +740,20 @@ def test_invoice_to_payment_http_workflow_enforces_approval_tenant_permissions_a
             assert payment_data["amount_paid"] == "1000.00"
             assert payment_data["balance"] == "0.00"
 
-            # Same idempotency key and same payload is a safe replay, not a second receipt.
+            # Exact replay remains successful even after the invoice has become paid.
             replay = client.post(
-                f"/api/v1/accounting/invoices/{invoice_id}/payments", json=payment_payload,
+                f"/api/v1/accounting/invoices/{invoice_id}/payments", json=first_payment_payload,
             )
             assert replay.status_code == 201, replay.text
             assert replay.json()["status"] == "already_applied"
-            assert replay.json()["journal_id"] == payment_data["journal_id"]
+            assert replay.json()["journal_id"] == first_payment.json()["journal_id"]
 
-            # A distinct request cannot overpay the now-settled invoice.
-            overpayment = client.post(
+            # A new payment request against the settled invoice is rejected.
+            settled_overpayment = client.post(
                 f"/api/v1/accounting/invoices/{invoice_id}/payments",
-                json={**payment_payload, "amount": "0.01", "idempotency_key": "http-payment-over-001"},
+                json={**final_payment_payload, "amount": "0.01", "idempotency_key": "http-payment-over-002"},
             )
-            assert overpayment.status_code == 409
+            assert settled_overpayment.status_code == 409
 
             check = TestingSession()
             invoice = check.query(AccountingInvoice).filter_by(id=invoice_id, organization_id=org_id).one()
@@ -770,6 +792,7 @@ def test_invoice_to_payment_http_workflow_enforces_approval_tenant_permissions_a
             check.close()
 
             # A rejected invoice cannot be posted or paid.
+            state["user"] = creator
             rejected_payload = {**invoice_payload, "invoice_number": "INV-HTTP-REJECT-001"}
             rejected_create = client.post("/api/v1/accounting/invoices", json=rejected_payload)
             assert rejected_create.status_code == 201, rejected_create.text
