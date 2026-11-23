@@ -46,7 +46,7 @@ def test_developer_admin_function_is_not_executable_by_public_api_roles():
                         has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_can_execute,
                         has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated_can_execute,
                         has_function_privilege('onecore_api', p.oid, 'EXECUTE') AS api_role_can_execute,
-                        has_function_privilege('onecore_login', p.oid, 'EXECUTE') AS api_login_can_execute
+                        pg_has_role('onecore_login', 'onecore_api', 'MEMBER') AS login_can_assume_api_role
                     FROM pg_proc p
                     JOIN pg_namespace n ON n.oid = p.pronamespace
                     WHERE n.nspname = 'public'
@@ -59,6 +59,6 @@ def test_developer_admin_function_is_not_executable_by_public_api_roles():
             assert result["anon_can_execute"] is False
             assert result["authenticated_can_execute"] is False
             assert result["api_role_can_execute"] is True
-            assert result["api_login_can_execute"] is True
+            assert result["login_can_assume_api_role"] is True
     finally:
         engine.dispose()
