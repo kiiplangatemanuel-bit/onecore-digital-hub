@@ -172,7 +172,7 @@ def build_bos_packages(eligible, selected_categories=None, category_pricing=None
     def pack(code, name, description, category_keys, discount=Decimal("0")):
         selected = close([row for category in category_keys for row in by_category.get(category, [])])
         modules, monthly_total, annual_total = [], Decimal("0"), Decimal("0")
-        overridden_categories = {category for category in category_keys if isinstance(category_pricing.get(category), dict) and category_pricing[category].get("enabled") is True}
+        overridden_categories = {category for category in category_keys if by_category.get(category) and isinstance(category_pricing.get(category), dict) and category_pricing[category].get("enabled") is True}
         for module, product, _m, _a, _deps in selected:
             metadata = module.metadata_json if isinstance(module.metadata_json, dict) else {}
             pricing = metadata.get("registration_pricing") if isinstance(metadata.get("registration_pricing"), dict) else {}
