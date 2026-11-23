@@ -32,6 +32,7 @@ type WorkflowRow = {
   branch_id?: string | null;
 };
 
+type WorkflowMember = { id: number; user_id: number; email: string; full_name: string; role: string; is_active: boolean; user_is_active: boolean; branch_scope: string };
 type DepartmentRow = { id: number; name: string; code: string; description?: string; manager_user_ids?: number[]; branch_id?: string | null };
 type DepartmentMember = { user_id: number; full_name: string; email: string; role: string };
 type DepartmentTask = { id: number; department_id: number; title: string; description?: string; assignee_user_id: number; status: string; priority: string; due_at?: string | null; submissions?: Array<{ submission: string; submitted_at: string; evidence_urls?: string[] }>; review_history?: Array<{ decision: string; comment?: string; reviewed_at: string }> };
@@ -57,6 +58,9 @@ function WorkflowWorkspace() {
   const [definitionModules, setDefinitionModules] = useState("finance,accounting,procurement,hr");
   const [slaHours, setSlaHours] = useState("24");
   const [makerChecker, setMakerChecker] = useState(true);
+  const [approvalMode, setApprovalMode] = useState<"any" | "all" | "quorum">("any");
+  const [approverIds, setApproverIds] = useState<number[]>([]);
+  const [requiredApprovals, setRequiredApprovals] = useState("2");
   const [departmentName, setDepartmentName] = useState("");
   const [departmentCode, setDepartmentCode] = useState("");
   const [departmentManagers, setDepartmentManagers] = useState("");
@@ -74,6 +78,12 @@ function WorkflowWorkspace() {
   const workspaceAccess = useQuery({
     queryKey: ["workflow-workspace-access", organizationId],
     queryFn: () => apiRequest<{ role: string; actions?: string[]; modules?: string[] }>("/workspace/access"),
+    enabled: !!token && !!organizationId,
+    retry: false,
+  });
+  const organizationMembers = useQuery({
+    queryKey: ["workflow-approver-members", organizationId],
+    queryFn: () => apiRequest<WorkflowMember[]>("/members"),
     enabled: !!token && !!organizationId,
     retry: false,
   });
@@ -152,7 +162,15 @@ function WorkflowWorkspace() {
         maker_checker: makerChecker,
         module_keys: definitionModules.split(",").map(value => value.trim()).filter(Boolean),
         branch_id: branchId.trim() || null,
-        steps: [{ name: "Approval", assignee_role: definitionRole.trim(), escalation_role: definitionEscalationRole.trim(), sla_hours: Number(slaHours) }],
+        steps: [{
+          name: "Approval",
+          approval_mode: approvalMode,
+          assignee_role: approvalMode === "any" ? definitionRole.trim() : null,
+          assignee_user_ids: approvalMode === "any" ? [] : approverIds,
+          required_approvals: approvalMode === "quorum" ? Number(requiredApprovals) : undefined,
+          escalation_role: definitionEscalationRole.trim(),
+          sla_hours: Number(slaHours),
+        }],
       },
     }),
     onSuccess: () => { toast.success("Approval workflow created"); setDefinitionName(""); refresh(); },
@@ -299,13 +317,14 @@ function WorkflowWorkspace() {
           {canManageWorkflows && <form onSubmit={submitDefinition} className="space-y-3 rounded-xl border bg-white p-5 shadow-sm">
             <div className="flex items-center gap-2"><ShieldCheck className="size-5 text-primary"/><h2 className="font-semibold">Configure an approval chain</h2></div>
             <label className="block text-sm font-medium">Workflow name<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionName} onChange={event => setDefinitionName(event.target.value)} maxLength={120} required placeholder="e.g. Purchase approval"/></label>
-            <label className="block text-sm font-medium">Approver role<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionRole} onChange={event => setDefinitionRole(event.target.value)} required placeholder="manager"/></label>
+            <label className="block text-sm font-medium">Approval rule<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={approvalMode} onChange={event => setApprovalMode(event.target.value as "any" | "all" | "quorum")}><option value="any">Any one eligible approver</option><option value="all">All selected approvers</option><option value="quorum">Required quorum of selected approvers</option></select></label>
+            {approvalMode === "any" ? <label className="block text-sm font-medium">Approver role<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionRole} onChange={event => setDefinitionRole(event.target.value)} required placeholder="manager"/></label> : <fieldset className="space-y-2 rounded-lg border p-3"><legend className="px-1 text-sm font-medium">Select active approvers</legend>{organizationMembers.isPending ? <p className="text-xs text-muted-foreground">Loading organization members…</p> : organizationMembers.isError ? <p role="alert" className="text-xs text-destructive">{describeApiError(organizationMembers.error)}</p> : (organizationMembers.data ?? []).filter(member => member.is_active && member.user_is_active).map(member => <label key={member.user_id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={approverIds.includes(member.user_id)} onChange={event => setApproverIds(current => event.target.checked ? [...new Set([...current, member.user_id])] : current.filter(id => id !== member.user_id))}/><span>{member.full_name || member.email} <span className="text-xs text-muted-foreground">· {member.role}</span></span></label>)}{approvalMode === "quorum" && <label className="block text-sm">Approvals required<input type="number" min="2" max={approverIds.length} value={requiredApprovals} onChange={event => setRequiredApprovals(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>}<p className="text-xs text-muted-foreground">The API revalidates that every selected approver is active in this organization and authorized for the workflow branch.</p></fieldset>}
             <label className="block text-sm font-medium">Escalation role<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionEscalationRole} onChange={event => setDefinitionEscalationRole(event.target.value)} required placeholder="org_admin"/></label>
             <label className="block text-sm font-medium">Applicable modules<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionModules} onChange={event => setDefinitionModules(event.target.value)} placeholder="finance,procurement"/></label>
             <label className="block text-sm font-medium">Approval SLA (hours)<input type="number" min="1" max="8760" className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={slaHours} onChange={event => setSlaHours(event.target.value)} required/></label>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={makerChecker} onChange={event => setMakerChecker(event.target.checked)}/> Enforce maker/checker separation</label>
             <p className="text-xs text-muted-foreground">The API requires workflow-management permission and validates all assignees against active organization membership.</p>
-            <Button type="submit" variant="outline" disabled={createDefinition.isPending || !definitionName.trim() || !definitionRole.trim()}>{createDefinition.isPending ? "Saving…" : "Create workflow definition"}</Button>
+            <Button type="submit" variant="outline" disabled={createDefinition.isPending || !definitionName.trim() || (approvalMode === "any" ? !definitionRole.trim() : approverIds.length < 2) || (approvalMode === "quorum" && (!Number.isInteger(Number(requiredApprovals)) || Number(requiredApprovals) < 2 || Number(requiredApprovals) > approverIds.length))}>{createDefinition.isPending ? "Saving…" : "Create workflow definition"}</Button>
           </form>}
         </div>
 
