@@ -4,7 +4,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AuthShell } from "@/components/site/AuthShell";
-import { Field } from "@/components/site/Field";
 import { api, describeApiError, isApiConfigured } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 
@@ -16,7 +15,6 @@ export const Route = createFileRoute("/complete-registration")({
 function CompleteRegistration() {
   const configured = isApiConfigured();
   const [token] = useState(() => typeof window === "undefined" ? "" : new URLSearchParams(window.location.search).get("token") ?? "");
-  const [phone, setPhone] = useState("");
   const qc = useQueryClient();
   const order = useQuery({
     queryKey: ["registration-payment", token],
@@ -26,7 +24,7 @@ function CompleteRegistration() {
     retry: 1,
   });
   const payment = useMutation({
-    mutationFn: () => api.initiateRegistrationPayment(token, phone.trim()),
+    mutationFn: () => api.initiateRegistrationPayment(token),
     onSuccess: async () => { await qc.invalidateQueries({queryKey:["registration-payment",token]}); },
   });
   const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); payment.mutate(); };
@@ -45,13 +43,12 @@ function CompleteRegistration() {
       </section>
       {details.status === "paid" ? <div role="status" className="rounded-xl border border-success/40 bg-success/5 p-4"><CheckCircle2 className="mb-2 size-7 text-success"/><h2 className="font-semibold">Payment confirmed</h2><p className="mt-1 text-sm">{details.message} If you have not verified your email yet, open the verification email sent during registration.</p><Link to="/login" className="mt-3 inline-block text-sm font-medium text-primary underline">Continue to sign in</Link></div> :
       <form onSubmit={submit} className="space-y-4 rounded-xl border p-4">
-        <div><h2 className="font-semibold">Pay using M-Pesa</h2><p className="text-xs text-muted-foreground">Enter the Kenyan mobile number that should receive the STK Push prompt.</p></div>
+        <div><h2 className="font-semibold">Pay using M-Pesa</h2><p className="text-xs text-muted-foreground">The STK Push will be sent to your registered number {details.phone_masked}. You do not need to enter it again.</p></div>
         {payment.isError && <p role="alert" className="flex gap-2 text-sm text-destructive"><AlertCircle className="size-4"/>{describeApiError(payment.error)}</p>}
         {payment.data && <p role="status" className="rounded-lg bg-muted p-3 text-sm">{payment.data.customer_message || payment.data.message || "M-Pesa prompt requested. Check your phone and complete the payment."} Payment status updates automatically.</p>}
         {details.status === "failed" && <p className="text-sm text-destructive">The previous payment attempt failed. You can try again.</p>}
         {details.status === "exception" && <p className="text-sm text-destructive">The previous provider response needs reconciliation. Contact OneCore support before trying again.</p>}
-        <Field id="mpesa-phone" label="M-Pesa phone number" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="07XXXXXXXX or 2547XXXXXXXX" autoComplete="tel" />
-        <Button type="submit" className="w-full" disabled={!configured || payment.isPending || phone.trim().length < 9 || ["initiating","pending_provider","exception"].includes(details.status)}><Smartphone className="mr-2 size-4"/>{payment.isPending ? "Requesting M-Pesa prompt…" : `Pay KES ${details.amount} with M-Pesa`}</Button>
+        <Button type="submit" className="w-full" disabled={!configured || payment.isPending || ["initiating","pending_provider","exception"].includes(details.status)}><Smartphone className="mr-2 size-4"/>{payment.isPending ? "Requesting M-Pesa prompt…" : `Pay KES ${details.amount} with M-Pesa`}</Button>
         <p className="text-xs text-muted-foreground">Your account and selected modules activate only after a successful Safaricom callback and email verification. Do not share your M-Pesa PIN.</p>
       </form>}
     </div>}
