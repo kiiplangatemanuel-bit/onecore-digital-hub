@@ -24,6 +24,18 @@ are greater than zero. The journal header and all lines are inserted in one data
 transaction. Posted journals are read-only through the API. Each journal is assigned
 a unique reference number and an audit event is recorded.
 
+Journal creation accepts an optional tenant-scoped `idempotency_key` (8–100
+characters). New clients should send a stable key for each journal draft and
+reuse that key unchanged after timeouts or uncertain responses. The API stores a
+canonical request fingerprint and a database uniqueness guard: an identical
+retry returns the original journal ID with `replayed: true`; reusing the key
+with a different actor, branch, date, reference, memo or line payload returns
+HTTP 409. The field remains optional during the compatibility period for older
+clients, so legacy requests without a key do not receive the exactly-once replay
+guarantee. Migration `0148_accounting_journal_idempotency` adds the nullable
+key/fingerprint columns and organization-scoped uniqueness; it must be applied
+only through the isolated staging migration gate before any production rollout.
+
 ## UI
 
 A basic accessible accounting interface is served at `/accounting`. It supports
