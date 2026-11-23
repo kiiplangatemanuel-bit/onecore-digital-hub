@@ -109,7 +109,8 @@ export function Register() {
               <button type="button" aria-pressed={billingInterval === "annual"} onClick={() => setBillingInterval("annual")} className={`rounded-lg border p-3 text-sm ${billingInterval === "annual" ? "border-primary bg-primary/5 font-semibold" : ""}`}>Annual</button>
             </div>
             <div className="flex items-center justify-between rounded-lg bg-muted p-3"><span className="text-sm text-muted-foreground">{planMode === "starter" ? starterPlan?.modules.length ?? 0 : selectedRows.length} {planMode === "starter" ? "included" : "selected"} modules</span><span className="text-lg font-semibold">{money(total)} <span className="text-xs font-normal text-muted-foreground">/ {billingInterval === "annual" ? "year" : "month"}</span></span></div>
-            {planMode === "custom" && selectedRows.map(module => <div key={module.module_key} className="flex justify-between gap-3 text-xs text-muted-foreground"><span>{module.product_name} · {module.name}</span><span>{money(Number(billingInterval === "annual" ? module.annual_amount : module.monthly_amount))}</span></div>)}\n            <p className="text-xs text-muted-foreground">OneCore recalculates and validates the final amount before creating the payment request.</p>
+            {planMode === "custom" && selectedRows.map(module => <div key={module.module_key} className="flex justify-between gap-3 text-xs text-muted-foreground"><span>{module.product_name} · {module.name}</span><span>{money(Number(billingInterval === "annual" ? module.annual_amount : module.monthly_amount))}</span></div>)}
+            <p className="text-xs text-muted-foreground">OneCore recalculates and validates the final amount before creating the payment request.</p>
           </section>
           <section className="space-y-3">
             <h2 className="font-semibold">3. Business account details</h2>
