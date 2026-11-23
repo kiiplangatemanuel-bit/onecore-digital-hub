@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
-import { MaintenanceNoticeBanner } from "./MaintenanceNoticeBanner";
 import hero from "@/assets/hero-infrastructure.jpg";
 
 export function AuthShell({ title, subtitle, children, footer }: { title: string; subtitle: string; children: ReactNode; footer: ReactNode }) {
@@ -12,9 +11,6 @@ export function AuthShell({ title, subtitle, children, footer }: { title: string
         <div className="flex items-center justify-between">
           <Logo />
           <ThemeToggle />
-        </div>
-        <div className="mt-4 -mx-5 md:-mx-10 lg:-mx-14">
-          <MaintenanceNoticeBanner />
         </div>
         <main id="main" className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-12">
           <div className="rounded-2xl border border-border/80 bg-card p-6 shadow-elevated sm:p-8">

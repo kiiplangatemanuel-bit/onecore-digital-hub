@@ -9,45 +9,6 @@ export type AuthResponse = { access_token?: string; token_type?: string; mfa_req
 export type CurrentUser = { id: number; email: string; full_name: string; platform_role: string };
 export type Organization = { id: number; name: string; slug: string; role: string };
 export type PortalRecord = { id: number; status: string; payload: Record<string, unknown>; created_at?: string; updated_at?: string };
-export type PublicMaintenanceNotice = {
-  id: number;
-  title: string;
-  description: string;
-  mode: string;
-  status: "scheduled" | "active";
-  services: string[];
-  timezone: string;
-  starts_at: string;
-  ends_at: string;
-  version: string;
-};
-export type MaintenanceNoticeAcknowledgement = {
-  notice_id: number;
-  version: string;
-};
-function isMaintenanceNoticeAcknowledgement(
-  value: unknown,
-): value is MaintenanceNoticeAcknowledgement {
-  if (!value || typeof value !== "object") {
-    return false;
-  }
-  const acknowledgement = value as Record<string, unknown>;
-  return (
-    typeof acknowledgement.notice_id === "number" &&
-    Number.isInteger(acknowledgement.notice_id) &&
-    typeof acknowledgement.version === "string" &&
-    acknowledgement.version.length > 0
-  );
-}
-function isMaintenanceNoticeAcknowledgementResponse(
-  value: unknown,
-): value is MaintenanceNoticeAcknowledgement & { acknowledged: true } {
-  return (
-    isMaintenanceNoticeAcknowledgement(value) &&
-    "acknowledged" in value &&
-    value.acknowledged === true
-  );
-}
 export type WorkspaceDashboard = { organization_id: number; role: string; active_branch_id: string | null; subscription_status: string; modules: string[]; kpis: Array<{ key: string; module: string; label: string; value: number }>; pending_task_count: number; overdue_task_count: number; tasks: Array<{ id: number; title: string; module_key: string | null; due_at: string | null; branch_id: string | null; overdue: boolean }>; alerts: Array<{ key: string; severity: string; title: string; message: string; created_at: string | null; task_id?: number }>; generated_at: string };
 export type WorkspaceAccess = { organization_id: number; role: string; platform_role: string; subscription: { status: string; plan_code: string | null; ends_at: string | null }; modules: string[]; module_count: number; branch_scope: string | string[]; branches: Array<{ id: string; code: string; name: string }>; actions: string[] };
 export function getApiBaseUrl(): string | null {
@@ -306,84 +267,6 @@ export const api = {
   markMySupportNotificationRead: (id:number) => apiRequest<Record<string,unknown>>("/support/tickets/notifications/"+id+"/read",{method:"POST"}),
   reopenMySupportTicket: (ticket_number:string, reason:string) => apiRequest<Record<string,unknown>>("/support/tickets/"+encodeURIComponent(ticket_number)+"/reopen",{method:"POST",body:{reason}}),
   submitMySupportFeedback: (ticket_number:string, rating:number, comment:string) => apiRequest<Record<string,unknown>>("/support/tickets/"+encodeURIComponent(ticket_number)+"/feedback",{method:"POST",body:{rating,comment}}),
-  listPublicMaintenanceNotices: async (signal?: AbortSignal): Promise<PublicMaintenanceNotice[]> => {
-    const result = await rootRequest<unknown>("/api/v1/admin/platform/public-maintenance-notices", signal);
-    const isNotice = (item: unknown): item is PublicMaintenanceNotice => {
-      if (!item || typeof item !== "object") return false;
-      const notice = item as Record<string, unknown>;
-      if (
-        typeof notice.id !== "number" ||
-        !Number.isInteger(notice.id) ||
-        typeof notice.title !== "string" ||
-        typeof notice.description !== "string" ||
-        typeof notice.mode !== "string" ||
-        (notice.status !== "scheduled" && notice.status !== "active") ||
-        !Array.isArray(notice.services) ||
-        !notice.services.every((service) => typeof service === "string") ||
-        typeof notice.timezone !== "string" ||
-        typeof notice.starts_at !== "string" ||
-        !Number.isFinite(Date.parse(notice.starts_at)) ||
-        typeof notice.ends_at !== "string" ||
-        !Number.isFinite(Date.parse(notice.ends_at)) ||
-        Date.parse(notice.ends_at) <= Date.parse(notice.starts_at) ||
-        typeof notice.version !== "string" ||
-        !notice.version ||
-        !Number.isFinite(Date.parse(notice.version))
-      ) {
-        return false;
-      }
-      try {
-        new Intl.DateTimeFormat("en", { timeZone: notice.timezone });
-      } catch {
-        return false;
-      }
-      return true;
-    };
-    if (!Array.isArray(result) || !result.every(isNotice)) {
-      throw new ApiError(
-        "The OneCore service returned an invalid maintenance notice response.",
-        502,
-        result,
-      );
-    }
-    if (new Set(result.map((notice) => notice.id)).size !== result.length) {
-      throw new ApiError(
-        "The OneCore service returned an invalid maintenance notice response.",
-        502,
-        result,
-      );
-    }
-    return result;
-  },
-  listMyMaintenanceNoticeAcknowledgements: async () => {
-    const result = await apiRequest<unknown>("/admin/platform/maintenance-notice-acknowledgements");
-    if (
-      !Array.isArray(result) ||
-      !result.every(isMaintenanceNoticeAcknowledgement) ||
-      new Set(result.map((item) => item.notice_id)).size !== result.length
-    ) {
-      throw new ApiError(
-        "The OneCore service returned invalid maintenance acknowledgement data.",
-        502,
-        result,
-      );
-    }
-    return result;
-  },
-  acknowledgeMaintenanceNotice: async (noticeId: number, version: string) => {
-    const result = await apiRequest<unknown>(
-      `/admin/platform/maintenance-windows/${noticeId}/acknowledge`,
-      { method: "POST", body: { version } },
-    );
-    if (!isMaintenanceNoticeAcknowledgementResponse(result)) {
-      throw new ApiError(
-        "The OneCore service returned an invalid maintenance acknowledgement response.",
-        502,
-        result,
-      );
-    }
-    return result;
-  },
   createOrganization: (body: { name: string; slug: string }) => apiRequest<Organization>("/organizations", { method: "POST", body }),
   logout: () => { clearAccessToken(); setActiveOrganizationId(null); },
 };

@@ -266,45 +266,6 @@ export function describeApiError(err: unknown): string {
 }
 export type PublicPortalRecord = { id: number; portal: string; record_type: string; payload: Record<string, unknown>; status: string; created_at: string; updated_at: string };
 export type PublicIncident = { id: number; payload: Record<string, unknown>; status: string; updated_at: string };
-export type PublicMaintenanceNotice = {
-  id: number;
-  title: string;
-  description: string;
-  mode: string;
-  status: "scheduled" | "active";
-  services: string[];
-  timezone: string;
-  starts_at: string;
-  ends_at: string;
-  version: string;
-};
-export type MaintenanceNoticeAcknowledgement = {
-  notice_id: number;
-  version: string;
-};
-function isMaintenanceNoticeAcknowledgement(
-  value: unknown,
-): value is MaintenanceNoticeAcknowledgement {
-  if (!value || typeof value !== "object") {
-    return false;
-  }
-  const acknowledgement = value as Record<string, unknown>;
-  return (
-    typeof acknowledgement.notice_id === "number" &&
-    Number.isInteger(acknowledgement.notice_id) &&
-    typeof acknowledgement.version === "string" &&
-    acknowledgement.version.length > 0
-  );
-}
-function isMaintenanceNoticeAcknowledgementResponse(
-  value: unknown,
-): value is MaintenanceNoticeAcknowledgement & { acknowledged: true } {
-  return (
-    isMaintenanceNoticeAcknowledgement(value) &&
-    "acknowledged" in value &&
-    value.acknowledged === true
-  );
-}
 export type PublicProduct = { slug: string; name: string; description: string; category: string; version: string; features: string[]; url: string };
 export type PublicSupportMessage = { id: number; author_name: string; body: string; is_staff: boolean; created_at: string };
 export type PublicSupportTicket = { ticket_number: string; subject: string; category: string; status: string; priority: string; contact_name: string; contact_email: string; created_at: string; updated_at: string; feedback_rating?:number|null; feedback_comment?:string|null; messages: PublicSupportMessage[]; attachments?:Array<{id:number;file_name:string;status:string}> };
@@ -379,84 +340,6 @@ export const api = {
   requestPasswordReset: (email: string) => apiRequest<{ status: string; message: string }>("/auth/password-reset/request", { method: "POST", body: { email } }),
   confirmPasswordReset: (token: string, newPassword: string) => apiRequest<{ status: string; message: string }>("/auth/password-reset/confirm", { method: "POST", body: { token, new_password: newPassword } }),
   listPublicIncidents: (signal?: AbortSignal) => rootRequest<PublicIncident[]>("/api/v1/portals/status/public/incident", signal),
-  listPublicMaintenanceNotices: async (signal?: AbortSignal): Promise<PublicMaintenanceNotice[]> => {
-    const result = await rootRequest<unknown>("/api/v1/admin/platform/public-maintenance-notices", signal);
-    const isNotice = (item: unknown): item is PublicMaintenanceNotice => {
-      if (!item || typeof item !== "object") return false;
-      const notice = item as Record<string, unknown>;
-      if (
-        typeof notice.id !== "number" ||
-        !Number.isInteger(notice.id) ||
-        typeof notice.title !== "string" ||
-        typeof notice.description !== "string" ||
-        typeof notice.mode !== "string" ||
-        (notice.status !== "scheduled" && notice.status !== "active") ||
-        !Array.isArray(notice.services) ||
-        !notice.services.every((service) => typeof service === "string") ||
-        typeof notice.timezone !== "string" ||
-        typeof notice.starts_at !== "string" ||
-        !Number.isFinite(Date.parse(notice.starts_at)) ||
-        typeof notice.ends_at !== "string" ||
-        !Number.isFinite(Date.parse(notice.ends_at)) ||
-        Date.parse(notice.ends_at) <= Date.parse(notice.starts_at) ||
-        typeof notice.version !== "string" ||
-        !notice.version ||
-        !Number.isFinite(Date.parse(notice.version))
-      ) {
-        return false;
-      }
-      try {
-        new Intl.DateTimeFormat("en", { timeZone: notice.timezone });
-      } catch {
-        return false;
-      }
-      return true;
-    };
-    if (!Array.isArray(result) || !result.every(isNotice)) {
-      throw new ApiError(
-        "The OneCore service returned an invalid maintenance notice response.",
-        502,
-        result,
-      );
-    }
-    if (new Set(result.map((notice) => notice.id)).size !== result.length) {
-      throw new ApiError(
-        "The OneCore service returned an invalid maintenance notice response.",
-        502,
-        result,
-      );
-    }
-    return result;
-  },
-  listMyMaintenanceNoticeAcknowledgements: async () => {
-    const result = await apiRequest<unknown>("/admin/platform/maintenance-notice-acknowledgements");
-    if (
-      !Array.isArray(result) ||
-      !result.every(isMaintenanceNoticeAcknowledgement) ||
-      new Set(result.map((item) => item.notice_id)).size !== result.length
-    ) {
-      throw new ApiError(
-        "The OneCore service returned invalid maintenance acknowledgement data.",
-        502,
-        result,
-      );
-    }
-    return result;
-  },
-  acknowledgeMaintenanceNotice: async (noticeId: number, version: string) => {
-    const result = await apiRequest<unknown>(
-      `/admin/platform/maintenance-windows/${noticeId}/acknowledge`,
-      { method: "POST", body: { version } },
-    );
-    if (!isMaintenanceNoticeAcknowledgementResponse(result)) {
-      throw new ApiError(
-        "The OneCore service returned an invalid maintenance acknowledgement response.",
-        502,
-        result,
-      );
-    }
-    return result;
-  },
   status: async (signal?: AbortSignal): Promise<PlatformStatus> => {
     const [health, ready] = await Promise.allSettled([rootRequest<Health>("/health", signal), rootRequest<Health>("/ready", signal)]);
     const ok = health.status === "fulfilled" && health.value.status === "ok";

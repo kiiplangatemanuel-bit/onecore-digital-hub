@@ -7,7 +7,6 @@ import { getAccessToken, getActiveOrganizationId, api } from "@/lib/api";
 import { SiteHeader } from "./SiteHeader";
 import { SiteFooter } from "./SiteFooter";
 import { PublicSiteContentSlot } from "./PublicSiteContentSlot";
-import { MaintenanceNoticeBanner } from "./MaintenanceNoticeBanner";
 
 const moduleLabels: Record<string,string> = {
   crm:"CRM & Sales", billing:"Billing & Invoices", finance:"Finance & Accounting", hr:"HR & Payroll",
@@ -106,7 +105,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
           </header>
           <main id="main" className="min-w-0 px-3 py-5 sm:px-5 lg:px-7">{children}</main>
         </div>
-      </div> : <main id="main" className="flex-1"><MaintenanceNoticeBanner />{children}<PublicSiteContentSlot /></main>}
+      </div> : <main id="main" className="flex-1">{children}<PublicSiteContentSlot /></main>}
       {!inControlWorkspace&&<SiteFooter minimal={authenticated}/>}
     </div>
   );
