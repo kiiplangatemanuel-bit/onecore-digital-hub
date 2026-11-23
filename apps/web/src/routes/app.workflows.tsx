@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Clock3, GitBranch, RefreshCw, ShieldCheck, Workflow, XCircle } from "lucide-react";
@@ -33,6 +33,8 @@ type WorkflowRow = {
 };
 
 type WorkflowMember = { id: number; user_id: number; email: string; full_name: string; role: string; is_active: boolean; user_is_active: boolean; branch_scope: string };
+type NotificationPreferences = { email: boolean; sms: boolean; whatsapp: boolean; sms_available: boolean; whatsapp_available: boolean };
+type NotificationDelivery = { id: number; branch_id: string | null; recipient_user_id: number; channel: string; status: string; attempts: number; next_attempt_at: string; expires_at: string; provider_message_id: string | null; provider_status: string | null; provider_updated_at: string | null; delivered_at: string | null; last_error: string; created_at: string };
 type DepartmentRow = { id: number; name: string; code: string; description?: string; manager_user_ids?: number[]; branch_id?: string | null };
 type DepartmentMember = { user_id: number; full_name: string; email: string; role: string };
 type DepartmentTask = { id: number; department_id: number; title: string; description?: string; assignee_user_id: number; status: string; priority: string; due_at?: string | null; submissions?: Array<{ submission: string; submitted_at: string; evidence_urls?: string[] }>; review_history?: Array<{ decision: string; comment?: string; reviewed_at: string }> };
@@ -61,6 +63,7 @@ function WorkflowWorkspace() {
   const [approvalMode, setApprovalMode] = useState<"any" | "all" | "quorum">("any");
   const [approverIds, setApproverIds] = useState<number[]>([]);
   const [requiredApprovals, setRequiredApprovals] = useState("2");
+  const [notificationPrefs, setNotificationPrefs] = useState<{ email: boolean; sms: boolean; whatsapp: boolean } | null>(null);
   const [departmentName, setDepartmentName] = useState("");
   const [departmentCode, setDepartmentCode] = useState("");
   const [departmentManagerIds, setDepartmentManagerIds] = useState<number[]>([]);
@@ -103,6 +106,18 @@ function WorkflowWorkspace() {
     queryKey: ["workflow-notifications", organizationId],
     queryFn: () => apiRequest<WorkflowRow[]>("/workflows/notifications"),
     enabled: !!token && !!organizationId,
+    retry: false,
+  });
+  const notificationPreferences = useQuery({
+    queryKey: ["workflow-notification-preferences", organizationId],
+    queryFn: () => apiRequest<NotificationPreferences>("/workflows/notifications/preferences"),
+    enabled: !!token && !!organizationId,
+    retry: false,
+  });
+  const notificationDeliveries = useQuery({
+    queryKey: ["workflow-notification-deliveries", organizationId],
+    queryFn: () => apiRequest<NotificationDelivery[]>("/workflows/notifications/deliveries?limit=50"),
+    enabled: !!token && !!organizationId && (workspaceAccess.data?.actions ?? []).includes("manage"),
     retry: false,
   });
   const escalations = useQuery({
@@ -182,6 +197,17 @@ function WorkflowWorkspace() {
       body: { definition_id: Number(definitionId), module_key: moduleKey, title: title.trim(), description: "", branch_id: branchId.trim() || null },
     }),
     onSuccess: () => { toast.success("Approval request submitted"); setTitle(""); refresh(); },
+    onError: error => toast.error(describeApiError(error)),
+  });
+  useEffect(() => {
+    if (notificationPreferences.data) {
+      setNotificationPrefs({ email: notificationPreferences.data.email, sms: notificationPreferences.data.sms, whatsapp: notificationPreferences.data.whatsapp });
+    }
+  }, [notificationPreferences.data]);
+
+  const saveNotificationPreferences = useMutation({
+    mutationFn: () => apiRequest("/workflows/notifications/preferences", { method: "PUT", body: notificationPrefs ?? {} }),
+    onSuccess: () => { toast.success("Notification preferences saved"); void queryClient.invalidateQueries({ queryKey: ["workflow-notification-preferences", organizationId] }); },
     onError: error => toast.error(describeApiError(error)),
   });
   const markNotificationRead = useMutation({
@@ -342,6 +368,23 @@ function WorkflowWorkspace() {
           })}</div>}
         </div>
 
+        <section className="rounded-xl border bg-white p-5 shadow-sm space-y-4">
+          <div><h2 className="font-semibold">Notification preferences</h2><p className="text-sm text-muted-foreground">Choose how OneCore sends workflow assignments and escalation alerts for this organization.</p></div>
+          {notificationPreferences.isError ? <p role="alert" className="text-sm text-destructive">{describeApiError(notificationPreferences.error)}</p> : notificationPreferences.isPending || !notificationPrefs ? <p className="text-sm text-muted-foreground">Loading notification preferences…</p> : <>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="flex items-center gap-2 rounded-lg border p-3 text-sm"><input type="checkbox" checked={notificationPrefs.email} onChange={event => setNotificationPrefs(current => current ? { ...current, email: event.target.checked } : current)}/> Email</label>
+              <label className="flex items-center gap-2 rounded-lg border p-3 text-sm"><input type="checkbox" checked={notificationPrefs.sms} disabled={!notificationPreferences.data?.sms_available} onChange={event => setNotificationPrefs(current => current ? { ...current, sms: event.target.checked } : current)}/> SMS {notificationPreferences.data?.sms_available ? "" : "(not configured)"}</label>
+              <label className="flex items-center gap-2 rounded-lg border p-3 text-sm"><input type="checkbox" checked={notificationPrefs.whatsapp} disabled={!notificationPreferences.data?.whatsapp_available} onChange={event => setNotificationPrefs(current => current ? { ...current, whatsapp: event.target.checked } : current)}/> WhatsApp {notificationPreferences.data?.whatsapp_available ? "" : "(not configured)"}</label>
+            </div>
+            <p className="text-xs text-muted-foreground">SMS and WhatsApp require a verified phone number in international E.164 format and an enabled provider integration. Provider availability is checked again by the API when saving.</p>
+            <Button size="sm" onClick={() => saveNotificationPreferences.mutate()} disabled={saveNotificationPreferences.isPending}>{saveNotificationPreferences.isPending ? "Saving…" : "Save notification preferences"}</Button>
+          </>}
+        </section>
+        {canManageWorkflows && <section className="rounded-xl border bg-white p-5 shadow-sm space-y-3">
+          <div><h2 className="font-semibold">Notification delivery monitor</h2><p className="text-sm text-muted-foreground">Recent SMS and WhatsApp delivery attempts for this organization. Message contents and secrets are never shown here.</p></div>
+          {notificationDeliveries.isError ? <p role="alert" className="text-sm text-destructive">{describeApiError(notificationDeliveries.error)}</p> : notificationDeliveries.isPending ? <p className="text-sm text-muted-foreground">Loading delivery history…</p> : (notificationDeliveries.data ?? []).length === 0 ? <p className="text-sm text-muted-foreground">No external notification deliveries have been queued.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[720px] text-left text-xs"><thead><tr className="border-b text-muted-foreground"><th className="p-2">Created</th><th className="p-2">Recipient</th><th className="p-2">Channel</th><th className="p-2">Status</th><th className="p-2">Attempts</th><th className="p-2">Provider reference</th><th className="p-2">Last error</th></tr></thead><tbody>{notificationDeliveries.data?.map(item => <tr key={item.id} className="border-b"><td className="p-2 whitespace-nowrap">{new Date(item.created_at).toLocaleString()}</td><td className="p-2">User #{item.recipient_user_id}</td><td className="p-2 uppercase">{item.channel}</td><td className="p-2">{item.provider_status || item.status}</td><td className="p-2 tabular-nums">{item.attempts}</td><td className="p-2 break-all">{item.provider_message_id || "—"}</td><td className="p-2">{item.last_error || "—"}</td></tr>)}</tbody></table></div>}
+          <Button size="sm" variant="outline" onClick={() => void notificationDeliveries.refetch()} disabled={notificationDeliveries.isFetching}>Refresh delivery history</Button>
+        </section>}
         <div className="rounded-xl border bg-white p-5 shadow-sm">
           <div className="mb-4 flex items-center justify-between"><div><h2 className="font-semibold">My pending approvals</h2><p className="text-sm text-muted-foreground">Tasks assigned to your user or organization role</p></div><span className="rounded-full bg-muted px-3 py-1 text-sm tabular-nums">{pendingTasks.length}</span></div>
           {tasks.isPending ? <p className="text-sm text-muted-foreground">Loading assigned tasks…</p> : pendingTasks.length === 0 ? <p className="text-sm text-muted-foreground">No pending approvals assigned to you.</p> :
