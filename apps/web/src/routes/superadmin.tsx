@@ -437,7 +437,6 @@ export function Superadmin() {
       setMaintenanceScope({});
       setMaintenance({title:"",description:"",mode:"announcement_only",services:"",starts_at:"",ends_at:"",timezone:"Africa/Nairobi",reason:"Scheduled maintenance window"});
       toast.success(editingId?"Maintenance window updated":"Maintenance window scheduled");
-      await qc.invalidateQueries({queryKey:["public-maintenance-notices"]});
       await refresh();
     }catch(error){toast.error(describeApiError(error));}
   }
@@ -764,7 +763,7 @@ export function Superadmin() {
         </div>}
 
         {tab==="maintenance"&&<div className="space-y-5">
-          <div className="flex justify-end"><Button size="sm" variant="outline" onClick={()=>{void maintenanceWindows.refetch();void qc.invalidateQueries({queryKey:["public-maintenance-notices"]});}}>Refresh maintenance windows</Button></div>
+          <div className="flex justify-end"><Button size="sm" variant="outline" onClick={()=>{void maintenanceWindows.refetch();}}>Refresh maintenance windows</Button></div>
           <DataPanel title="Maintenance windows" query={maintenanceWindows} columns={["id","title","description","mode","status","scope","timezone","starts_at","ends_at","reason","created_by_user_id"]} action={can("maintenance.manage")?(row)=><div className="flex flex-wrap gap-2">{role==="root_superadmin"&&!["completed","cancelled"].includes(String(row.status))&&<Button size="sm" variant="outline" onClick={()=>{const scope=row.scope&&typeof row.scope==="object"?row.scope as Record<string,unknown>:{};setMaintenanceEditId(Number(row.id));setMaintenanceScope(scope);setMaintenance({title:String(row.title??""),description:String(row.description??""),mode:String(row.mode??"announcement_only"),services:Array.isArray(scope.services)?scope.services.map(String).join(", "):"",starts_at:localDateTimeValue(row.starts_at),ends_at:localDateTimeValue(row.ends_at),timezone:String(row.timezone??"Africa/Nairobi"),reason:"Root Superadmin maintenance update"});}}>Edit / Extend</Button>}{["active","scheduled"].includes(String(row.status))&&new Date(String(row.starts_at))<=new Date()&&<Button size="sm" onClick={()=>completeMaintenanceWindow(Number(row.id))}>Mark completed</Button>}{!["completed","cancelled"].includes(String(row.status))&&<Button size="sm" variant="outline" onClick={()=>cancelMaintenanceWindow(Number(row.id))}>Cancel</Button>}{<Button size="sm" variant="destructive" onClick={()=>deleteMaintenanceWindow(Number(row.id))}>Delete</Button>}</div>:undefined}/>
           {can("maintenance.manage")&&<form onSubmit={createMaintenanceWindow} className="space-y-3 rounded-xl border bg-card p-5">
             <h2 className="font-semibold">{maintenanceEditId?"Edit maintenance window":"Schedule a maintenance window"}</h2>
