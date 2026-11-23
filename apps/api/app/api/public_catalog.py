@@ -88,8 +88,15 @@ def get_registration_options(solution_categories: str = Query(default="", max_le
         products.setdefault(product.product_key, {"product_key": product.product_key, "name": product.name,
             "description": product.description, "modules": []})["modules"].append(item)
     selected_categories = [value.strip() for value in solution_categories.split(",") if value.strip()]
+    pricing_config = db.query(PlatformGlobalConfig).filter_by(
+        config_key="solution_category_pricing", is_current=True
+    ).first()
+    category_pricing = pricing_config.value if pricing_config and isinstance(pricing_config.value, dict) else {}
     try:
-        packages = build_bos_packages(eligible, selected_categories=selected_categories)
+        packages = build_bos_packages(
+            eligible, selected_categories=selected_categories,
+            category_pricing=category_pricing,
+        )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     category_rows = []
@@ -97,6 +104,7 @@ def get_registration_options(solution_categories: str = Query(default="", max_le
         category_modules = [row for row in eligible if _bos_category(row[0]) == key]
         category_rows.append({
             "key": key, "name": name, "available": bool(category_modules),
+            "pricing": category_pricing.get(key, {}),
             "modules": [{"module_key": row[0].module_key, "name": row[0].name,
                          "monthly_amount": str(row[2]), "annual_amount": str(row[3])}
                         for row in category_modules],
