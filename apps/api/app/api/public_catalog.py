@@ -69,6 +69,12 @@ def get_registration_options(db: Session = Depends(get_db)):
             continue
         dependencies = module.dependencies if isinstance(module.dependencies, list) else []
         eligible.append((module, product, monthly, annual, [str(value) for value in dependencies]))
+    while True:
+        eligible_keys = {module.module_key for module, _product, _monthly, _annual, _dependencies in eligible}
+        valid_rows = [row for row in eligible if set(row[4]).issubset(eligible_keys)]
+        if len(valid_rows) == len(eligible):
+            break
+        eligible = valid_rows
     eligible_keys = {module.module_key for module, _product, _monthly, _annual, _dependencies in eligible}
     products = {}
     for module, product, monthly, annual, dependencies in eligible:
