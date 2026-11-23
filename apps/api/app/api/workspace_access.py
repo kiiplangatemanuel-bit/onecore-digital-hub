@@ -4,6 +4,8 @@ This endpoint is the UI's source of truth. It does not replace endpoint-level
 authorization; business APIs must continue enforcing their own permissions.
 """
 from datetime import datetime, timezone
+import re
+import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -147,6 +149,142 @@ def update_organization_profile(
         "mfa_required": bool(organization.mfa_required),
         "updated": bool(changed),
     }
+
+
+class OrganizationFirstLoginSetupIn(BaseModel):
+    branch_code: str = Field(min_length=2, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
+    branch_name: str = Field(min_length=2, max_length=180)
+    branch_address: str = Field(default="", max_length=500)
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    timezone: str = Field(min_length=1, max_length=80)
+    financial_year_start_month: int = Field(ge=1, le=12)
+    financial_year_start_day: int = Field(ge=1, le=31)
+    departments: list[str] = Field(default_factory=list, max_length=30)
+    mfa_required: bool = False
+
+
+@router.get("/setup")
+def get_organization_first_login_setup(
+    membership=Depends(active_membership), db: Session = Depends(get_db),
+):
+    _require_org_admin(membership)
+    setup = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key="customer-admin",
+        record_type="organization_setup", branch_id=None,
+    ).order_by(Record.id.desc()).first()
+    branches = db.query(Branch).filter_by(
+        organization_id=membership.organization_id, is_active=True
+    ).order_by(Branch.created_at.asc()).all()
+    departments = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key="hr",
+        record_type="department",
+    ).order_by(Record.id.asc()).all()
+    organization = db.get(Organization, membership.organization_id)
+    return {
+        "completed": bool((setup.data or {}).get("completed")) if setup else False,
+        "settings": (setup.data or {}) if setup else {},
+        "organization": {
+            "currency": organization.currency, "timezone": organization.timezone,
+            "mfa_required": bool(organization.mfa_required),
+        },
+        "branches": [{"id": item.id, "code": item.code, "name": item.name, "address": item.address} for item in branches],
+        "departments": [{"id": item.id, "name": (item.data or {}).get("name"), "code": (item.data or {}).get("code")} for item in departments],
+    }
+
+
+@router.put("/setup")
+def save_organization_first_login_setup(
+    payload: OrganizationFirstLoginSetupIn,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Atomically save first-login settings; retries do not duplicate branches or departments."""
+    _require_org_admin(membership)
+    try:
+        ZoneInfo(payload.timezone)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise HTTPException(422, "Timezone must be a valid IANA timezone") from exc
+    import calendar
+    if payload.financial_year_start_day > calendar.monthrange(2024, payload.financial_year_start_month)[1]:
+        raise HTTPException(422, "Financial year start day is invalid for the selected month")
+    normalized_departments = []
+    seen = set()
+    for name in payload.departments:
+        clean = name.strip()
+        if len(clean) < 2:
+            raise HTTPException(422, "Department names must contain at least two characters")
+        code = re.sub(r"[^A-Za-z0-9]+", "-", clean).strip("-").upper()[:30]
+        if not code or code in seen:
+            raise HTTPException(422, "Department names must produce unique department codes")
+        seen.add(code)
+        normalized_departments.append((clean, code))
+    organization = db.query(Organization).filter_by(
+        id=membership.organization_id, is_active=True
+    ).with_for_update().first()
+    if not organization:
+        raise HTTPException(404, "Organization not found")
+    organization.currency = payload.currency
+    organization.timezone = payload.timezone
+    organization.mfa_required = payload.mfa_required
+    branch = db.query(Branch).filter_by(
+        organization_id=organization.id, code=payload.branch_code.strip()
+    ).with_for_update().first()
+    if branch is None:
+        branch = Branch(
+            id=str(uuid.uuid4()), organization_id=organization.id,
+            code=payload.branch_code.strip(), name=payload.branch_name.strip(),
+            address=payload.branch_address.strip(), is_active=True,
+        )
+        db.add(branch)
+        db.flush()
+    elif not branch.is_active:
+        raise HTTPException(409, "The selected default branch code belongs to an inactive branch")
+    existing_departments = db.query(Record).filter_by(
+        organization_id=organization.id, module_key="hr", record_type="department"
+    ).all()
+    existing_codes = {(row.data or {}).get("code") for row in existing_departments}
+    for name, code in normalized_departments:
+        if code in existing_codes:
+            continue
+        db.add(Record(
+            organization_id=organization.id, module_key="hr", record_type="department",
+            branch_id=branch.id, created_by=user.id,
+            data={"name": name, "code": code, "description": "Created during OneCore first-login setup",
+                  "manager_user_ids": [], "is_active": True},
+        ))
+    setup = db.query(Record).filter_by(
+        organization_id=organization.id, module_key="customer-admin",
+        record_type="organization_setup", branch_id=None,
+    ).with_for_update().first()
+    setup_data = {
+        "completed": True, "financial_year_start_month": payload.financial_year_start_month,
+        "financial_year_start_day": payload.financial_year_start_day,
+        "default_branch_code": branch.code, "default_branch_id": branch.id,
+        "departments": [{"name": name, "code": code} for name, code in normalized_departments],
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if setup is None:
+        setup = Record(
+            organization_id=organization.id, module_key="customer-admin",
+            record_type="organization_setup", branch_id=None, created_by=user.id,
+            data=setup_data,
+        )
+        db.add(setup)
+    else:
+        setup.data = setup_data
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=organization.id,
+        action="workspace.organization_first_login_setup_completed",
+        resource_type="organization", resource_id=str(organization.id),
+        detail=f"branch={branch.code};currency={organization.currency};financial_year={payload.financial_year_start_month:02d}-{payload.financial_year_start_day:02d};departments={len(normalized_departments)};mfa_required={organization.mfa_required}",
+    ))
+    db.commit()
+    return {"completed": True, "branch": {"id": branch.id, "code": branch.code, "name": branch.name},
+            "currency": organization.currency, "timezone": organization.timezone,
+            "financial_year_start_month": payload.financial_year_start_month,
+            "financial_year_start_day": payload.financial_year_start_day,
+            "departments_created": len(normalized_departments), "mfa_required": organization.mfa_required}
 
 
 class ModuleActivationIn(BaseModel):
