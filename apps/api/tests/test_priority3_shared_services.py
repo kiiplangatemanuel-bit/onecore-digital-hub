@@ -156,3 +156,42 @@ def test_document_version_restore_copies_clean_source_to_new_immutable_version(m
     assert created.object_key != source.object_key
     assert copied["CopySource"] == {"Bucket": platform_commerce.settings.s3_bucket, "Key": "files/old-v2"}
     assert db.committed is True
+
+
+@pytest.mark.parametrize(
+    "share",
+    [
+        SimpleNamespace(token_hash="expired", revoked_at=None,
+                        expires_at=__import__("datetime").datetime.now(__import__("datetime").timezone.utc) - __import__("datetime").timedelta(minutes=1),
+                        downloads=0, max_downloads=1, file_id=1, organization_id=9),
+        SimpleNamespace(token_hash="revoked", revoked_at=__import__("datetime").datetime.now(__import__("datetime").timezone.utc),
+                        expires_at=__import__("datetime").datetime.now(__import__("datetime").timezone.utc) + __import__("datetime").timedelta(hours=1),
+                        downloads=0, max_downloads=1, file_id=1, organization_id=9),
+        SimpleNamespace(token_hash="exhausted", revoked_at=None,
+                        expires_at=__import__("datetime").datetime.now(__import__("datetime").timezone.utc) + __import__("datetime").timedelta(hours=1),
+                        downloads=1, max_downloads=1, file_id=1, organization_id=9),
+    ],
+)
+def test_document_share_access_expiry_revocation_and_download_limit_fail_closed(monkeypatch, share):
+    from app.api import platform_commerce
+
+    class Query:
+        def filter_by(self, **_kwargs):
+            return self
+        def with_for_update(self):
+            return self
+        def first(self):
+            return share
+
+    class DB:
+        def execute(self, *_args, **_kwargs):
+            pass
+        def query(self, _model):
+            return Query()
+
+    monkeypatch.setattr(platform_commerce, "_s3", lambda: (_ for _ in ()).throw(
+        AssertionError("Expired/revoked/exhausted share must not access object storage")
+    ))
+    with pytest.raises(HTTPException) as error:
+        platform_commerce.download_shared_file("opaque-share-token", DB())
+    assert error.value.status_code == 404
