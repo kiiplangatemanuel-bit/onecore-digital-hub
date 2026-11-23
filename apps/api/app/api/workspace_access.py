@@ -479,6 +479,6 @@ def workspace_access(
         "branch_scope": "*" if branch_ids is None else branch_ids,
         "branches": [{"id": item.id, "code": item.code, "name": item.name} for item in branches],
         "actions": sorted(ROLE_PERMISSIONS.get(role, set())),
-        "workflow_actions": sorted(action for action in ("read", "create", "update", "manage") if has_effective_permission(db, membership, "workflows", action)),
+        "workflow_actions": sorted(action for action in ("read", "create", "update", "manage") if "workflows" in allowed and has_effective_permission(db, membership, "workflows", action)),
         "policy": "subscription_entitlements_intersected_with_org_module_activation_role_and_member_permissions",
     }
