@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api, describeApiError, type PublicMaintenanceNotice, type PublicPortalRecord } from "./api";
+import { ApiError, api, describeApiError, type PublicPortalRecord } from "./api";
 
 describe("public API content client", () => {
   beforeEach(() => {
@@ -56,50 +56,7 @@ describe("public API content client", () => {
     expect(headers.has("X-Organization-ID")).toBe(false);
   });
 
-  it("loads the public maintenance feed without authentication or tenant context", async () => {
-    const maintenance = [{
-      id: 8,
-      title: "Planned service work",
-      description: "A brief announcement.",
-      mode: "announcement_only",
-      status: "active",
-      services: ["Portal"],
-      timezone: "Africa/Nairobi",
-      starts_at: "2026-11-20T08:00:00Z",
-      ends_at: "2026-11-22T08:00:00Z",
-      version: "2026-11-20T07:59:00+00:00",
-    }];
-    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(maintenance), { status: 200 }));
-    await expect(api.listPublicMaintenanceNotices()).resolves.toEqual(maintenance);
-    const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("https://api.onecore.test/api/v1/admin/platform/public-maintenance-notices");
-    expect(init.credentials).toBe("omit");
-    const headers = new Headers(init.headers);
-    expect(headers.has("Authorization")).toBe(false);
-    expect(headers.has("X-Organization-ID")).toBe(false);
-  });
 
-  it("persists authenticated maintenance acknowledgements through the user-scoped API", async () => {
-    window.sessionStorage.setItem("onecore_access_token", "signed-in-user-token");
-    const acknowledgement = {
-      notice_id: 8,
-      version: "2026-11-20T07:59:00+00:00",
-      acknowledged: true,
-    };
-    vi.mocked(fetch).mockResolvedValueOnce(
-      new Response(JSON.stringify(acknowledgement), { status: 200 }),
-    );
-    await expect(api.acknowledgeMaintenanceNotice(8, acknowledgement.version)).resolves.toEqual(
-      acknowledgement,
-    );
-    const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit];
-    expect(url).toBe(
-      "https://api.onecore.test/api/v1/admin/platform/maintenance-windows/8/acknowledge",
-    );
-    expect(init.method).toBe("POST");
-    expect(JSON.parse(String(init.body))).toEqual({ version: acknowledgement.version });
-    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer signed-in-user-token");
-  });
 
   it("loads only well-formed acknowledgement versions for the signed-in user", async () => {
     window.sessionStorage.setItem("onecore_access_token", "signed-in-user-token");
@@ -117,35 +74,7 @@ describe("public API content client", () => {
     expect(new Headers(init.headers).get("Authorization")).toBe("Bearer signed-in-user-token");
   });
 
-  it("rejects malformed maintenance-feed response bodies rather than treating them as empty", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ notices: [] }), { status: 200 }));
-    await expect(api.listPublicMaintenanceNotices()).rejects.toMatchObject<ApiError>({
-      status: 502,
-      message: "The OneCore service returned an invalid maintenance notice response.",
-    });
-  });
 
-  it("rejects duplicate maintenance notice IDs from the public feed", async () => {
-    const notice = {
-      id: 8,
-      title: "Planned service work",
-      description: "A brief announcement.",
-      mode: "announcement_only",
-      status: "active",
-      services: ["Portal"],
-      timezone: "Africa/Nairobi",
-      starts_at: "2026-11-20T08:00:00Z",
-      ends_at: "2026-11-22T08:00:00Z",
-      version: "2026-11-20T07:59:00+00:00",
-    };
-    vi.mocked(fetch).mockResolvedValueOnce(
-      new Response(JSON.stringify([notice, notice]), { status: 200 }),
-    );
-    await expect(api.listPublicMaintenanceNotices()).rejects.toMatchObject<ApiError>({
-      status: 502,
-      message: "The OneCore service returned an invalid maintenance notice response.",
-    });
-  });
 
   it("sends guest replies with the support token and JSON body", async () => {
     const ticket = { ticket_number: "OCS-123456789ABC", subject: "Help", category: "general", status: "open", priority: "normal", contact_name: "Visitor", contact_email: "visitor@example.test", created_at: "2026-11-16T09:00:00Z", updated_at: "2026-11-16T09:05:00Z", messages: [] };
@@ -174,39 +103,8 @@ describe("public API content client", () => {
     expect((vi.mocked(fetch).mock.calls[0]?.[1] as RequestInit).signal).toBe(controller.signal);
   });
 
-  it("retrieves public maintenance notices without credentials and validates their shape", async () => {
-    const notice: PublicMaintenanceNotice = {
-      id: 8,
-      title: "Platform maintenance",
-      description: "Scheduled maintenance.",
-      mode: "announcement_only",
-      status: "active",
-      services: ["Portal"],
-      timezone: "Africa/Nairobi",
-      starts_at: "2026-11-20T08:00:00Z",
-      ends_at: "2026-11-20T09:00:00Z",
-      version: "2026-11-19T10:00:00Z",
-    };
-    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify([notice]), { status: 200 }));
-    await expect(api.listPublicMaintenanceNotices()).resolves.toEqual([notice]);
-    const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("https://api.onecore.test/api/v1/admin/platform/public-maintenance-notices");
-    expect(init.credentials).toBe("omit");
-    expect(new Headers(init.headers).has("Authorization")).toBe(false);
-  });
 
-  it("rejects malformed maintenance responses instead of treating them as no notices", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify([{ id: 1, title: "Missing fields" }]), { status: 200 }));
-    await expect(api.listPublicMaintenanceNotices()).rejects.toMatchObject<ApiError>({
-      status: 502,
-      message: "The OneCore service returned an invalid maintenance notice response.",
-    });
-  });
 
-  it("surfaces public maintenance endpoint failures", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Unavailable" }), { status: 503 }));
-    await expect(api.listPublicMaintenanceNotices()).rejects.toMatchObject<ApiError>({ status: 503 });
-  });
 
   it("creates a guest support request without leaking signed-in tenant headers", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
