@@ -648,3 +648,38 @@ def test_provider_receipt_token_expiry_is_enforced_server_side(tmp_path):
             )
         assert error.value.status_code == 410
     engine.dispose()
+
+
+def test_workflow_notification_worker_recovers_stale_sending_delivery_after_restart(tmp_path, monkeypatch):
+    import app.workers.workflow_notification_delivery as worker
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'worker-stale-recovery.db'}")
+    WorkflowNotificationDelivery.__table__.create(engine)
+    now = datetime.now(timezone.utc)
+    with Session(engine) as db:
+        db.add(WorkflowNotificationDelivery(
+            organization_id=3, branch_id="branch-a", recipient_user_id=4,
+            channel="whatsapp", event_key="g" * 64, callback_token_hash="h" * 64,
+            payload_ciphertext="encrypted", status="sending", attempts=2,
+            next_attempt_at=now - timedelta(minutes=20),
+            expires_at=now + timedelta(days=1),
+            updated_at=now - timedelta(minutes=11),
+        ))
+        db.commit()
+
+    monkeypatch.setattr(worker, "_worker_engine", lambda: engine)
+    monkeypatch.setattr(worker, "decrypt_workflow_channel_payload", lambda _ciphertext: {
+        "to": "+254712345678", "body": "Approval", "callback_token": "opaque",
+        "callback_url": "https://api.test/opaque",
+    })
+    monkeypatch.setattr(worker, "_send", lambda _row, _payload: ("wamid.recovered", "accepted"))
+
+    assert worker.run_workflow_notification_delivery_worker() == 1
+    with Session(engine) as db:
+        saved = db.query(WorkflowNotificationDelivery).one()
+        assert saved.status == "accepted"
+        assert saved.attempts == 3
+        assert saved.provider_message_id == "wamid.recovered"
+        assert saved.provider_status == "accepted"
+        assert saved.branch_id == "branch-a"
+    engine.dispose()
