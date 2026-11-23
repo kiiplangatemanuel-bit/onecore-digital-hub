@@ -337,6 +337,13 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
         set_verified_user_context(db, user.id)
         db.add(Membership(user_id=user.id, organization_id=organization.id,
             role="org_admin", branch_scope="*", is_active=True))
+        db.add(Record(
+            organization_id=organization.id, module_key="customer-admin",
+            record_type="company_verification", branch_id=None, created_by=user.id,
+            data={"registration_number": payload.company_registration_number.strip(),
+                  "legal_name": organization.name, "country": organization.country,
+                  "status": "pending_review", "submitted_at": now.isoformat()},
+        ))
         price_signature = "|".join(
             f"{key}:{pricing_snapshot[key]['amount']}" for key in sorted(requested_keys)
         ) + f"|{payload.billing_interval}|{payload.plan_code or 'custom'}|discount:{plan_discount}"
@@ -508,9 +515,17 @@ def verify_email(payload: EmailVerificationIn, db: Session = Depends(get_db)):
     )
     # Business registrations stay disabled until both email verification and M-Pesa settlement complete.
     payment_complete = bool(not registration_order or registration_order.payment_status == "paid")
-    if organization and registration_order and payment_complete:
+    company_review = (
+        db.query(Record).filter_by(
+            organization_id=organization.id, module_key="customer-admin",
+            record_type="company_verification", branch_id=None,
+        ).order_by(Record.id.desc()).first()
+        if organization else None
+    )
+    company_verified = bool(company_review and (company_review.data or {}).get("status") == "verified")
+    if organization and registration_order and payment_complete and company_verified:
         organization.is_active = True
-    user.is_active = bool(not organization or (organization.is_active and payment_complete))
+    user.is_active = bool(not organization or (organization.is_active and payment_complete and company_verified))
     verification.consumed_at = datetime.now(timezone.utc)
     db.query(IdentityEmailDelivery).filter(
         IdentityEmailDelivery.user_id == user.id,
@@ -532,7 +547,7 @@ def verify_email(payload: EmailVerificationIn, db: Session = Depends(get_db)):
     db.commit()
     if user.is_active:
         return {"status": "verified", "message": "Email verified. You can now sign in to OneCore."}
-    return {"status": "verified_payment_pending", "message": "Email verified. Your business account will be activated automatically after M-Pesa payment is confirmed."}
+    return {"status": "verified_activation_pending", "message": "Email verified. Your business account will be activated after M-Pesa settlement and company registration review are complete."}
 
 
 
