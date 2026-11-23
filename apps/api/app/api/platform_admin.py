@@ -1342,8 +1342,6 @@ def review_company_verification(
     activated = False
     owner = db.get(User, organization.owner_user_id) if organization.owner_user_id else None
     if payload.decision == "verified" and owner:
-        from app.core.security import set_verified_user_context
-        set_verified_user_context(db, owner.id)
         order = db.query(OrganizationRegistrationOrder).filter_by(
             organization_id=organization.id, user_id=owner.id
         ).first()
