@@ -142,7 +142,7 @@ def _bos_category(module):
     return bos_category_for_key(module.module_key, module.name)
 
 
-def build_bos_packages(eligible, selected_categories=None, category_pricing=None):
+def build_bos_packages(eligible, selected_categories=None, category_pricing=None, category_settings=None):
     """Compose the fixed Starter, selected-category Custom, and full Enterprise packages."""
     rows = list(eligible)
     by_key = {row[0].module_key: row for row in rows}
@@ -168,6 +168,17 @@ def build_bos_packages(eligible, selected_categories=None, category_pricing=None
         return list(chosen.values())
 
     category_pricing = category_pricing if isinstance(category_pricing, dict) else {}
+    category_settings = category_settings if isinstance(category_settings, dict) else {}
+
+    def setting(category):
+        value = category_settings.get(category)
+        return value if isinstance(value, dict) else {}
+
+    enabled_categories = tuple(key for key in BOS_CATEGORIES if setting(key).get("enabled", True) is not False)
+    starter_categories = tuple(key for key in BOS_STARTER_CATEGORIES
+                                if key in enabled_categories and setting(key).get("starter_included", True) is not False)
+    enterprise_categories = tuple(key for key in enabled_categories
+                                   if setting(key).get("enterprise_included", True) is not False)
 
     def pack(code, name, description, category_keys, discount=Decimal("0")):
         selected = close([row for category in category_keys for row in by_category.get(category, [])])
@@ -216,13 +227,15 @@ def build_bos_packages(eligible, selected_categories=None, category_pricing=None
             "annual_amount": str((annual_total * factor).quantize(Decimal("1"), rounding=ROUND_HALF_UP)),
             "currency": "KES"}
 
-    all_categories = tuple(BOS_CATEGORIES)
     custom_categories = tuple(dict.fromkeys(selected_categories or ()))
     unknown = set(custom_categories) - set(BOS_CATEGORIES)
     if unknown:
         raise ValueError("Unknown solution category: " + ", ".join(sorted(unknown)))
+    disabled = set(custom_categories) - set(enabled_categories)
+    if disabled:
+        raise ValueError("These solution categories are not currently available: " + ", ".join(sorted(disabled)))
     return [item for item in (
-        pack("starter", "Starter", "A fixed entry package with integrated finance and sales essentials.", BOS_STARTER_CATEGORIES),
+        pack("starter", "Starter", "A fixed entry package with integrated finance and sales essentials.", starter_categories),
         pack("custom", "Custom", "Select the integrated solution categories your organisation needs.", custom_categories),
-        pack("enterprise", "Enterprise", "The complete configured OneCore solution portfolio.", all_categories, Decimal("0.10")),
+        pack("enterprise", "Enterprise", "The complete configured OneCore solution portfolio.", enterprise_categories, Decimal("0.10")),
     ) if item]
