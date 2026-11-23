@@ -232,3 +232,58 @@ def test_unauthorized_selected_branch_denies_branch_and_organization_wide_record
     m._active_branch_id = "branch-b"
     assert not can_access_branch(m, "branch-b")
     assert not can_access_branch(m, None)
+
+
+
+@pytest.mark.parametrize(
+    ("scope", "selected", "branch_id", "expected"),
+    [
+        ("branch-a", "branch-b", "branch-b", False),
+        ("branch-a", "branch-b", None, False),
+        ("", "branch-a", "branch-a", False),
+        ("branch-a,branch-b", "branch-b", "branch-a", False),
+        ("branch-a,branch-b", "branch-b", "branch-b", True),
+        ("*", "branch-b", "branch-b", True),
+        ("*", "branch-b", "branch-c", False),
+        ("*", "branch-b", None, True),
+    ],
+)
+def test_branch_access_is_intersection_of_membership_and_selected_context(
+    scope, selected, branch_id, expected
+):
+    m = member("org_admin", scope)
+    m._active_branch_id = selected
+    assert can_access_branch(m, branch_id) is expected
+
+
+@pytest.mark.parametrize(
+    ("path", "method", "expected"),
+    [
+        ("/api/v1/accounting/journals", "GET", ("finance", "read")),
+        ("/api/v1/accounting/journals", "POST", ("finance", "create")),
+        ("/api/v1/accounting/journals/7/approve", "POST", ("finance", "update")),
+        ("/api/v1/accounting/journals/7", "DELETE", ("finance", "delete")),
+        ("/api/v1/inventory/movements", "POST", ("inventory", "create")),
+        ("/api/v1/inventory/movements/7/reverse", "POST", ("inventory", "update")),
+        ("/api/v1/hospital/admissions", "POST", ("hospital", "create")),
+        ("/api/v1/pharmacy/dispenses/7", "POST", ("pharmacy", "update")),
+        ("/api/v1/laboratory/orders", "POST", ("laboratory", "create")),
+        ("/api/v1/hotel/reservations/7/settle", "POST", ("hotel", "update")),
+        ("/api/v1/property/leases/7", "PATCH", ("property", "update")),
+    ],
+)
+def test_sensitive_route_families_have_explicit_module_action_requirements(path, method, expected):
+    assert request_module_action(path, method) == expected
+
+
+def test_finance_approver_cannot_create_but_can_submit_approval_action():
+    from app.core.authorization import ROLE_MODULES, ROLE_PERMISSIONS
+
+    role = "finance_approver"
+    assert "finance" in ROLE_MODULES[role]
+    assert "create" not in ROLE_PERMISSIONS[role]
+    assert "update" in ROLE_PERMISSIONS[role]
+    with pytest.raises(HTTPException) as denied:
+        require_permission(member(role), "create")
+    assert denied.value.status_code == 403
+    require_permission(member(role), "update")
