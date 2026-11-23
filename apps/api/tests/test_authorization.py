@@ -209,3 +209,26 @@ def test_industry_roles_do_not_receive_unrelated_module_access(role, forbidden_m
     from app.core.authorization import ROLE_MODULES
 
     assert forbidden_module not in ROLE_MODULES[role]
+
+
+
+@pytest.mark.parametrize(
+    ("scope", "selected", "expected"),
+    [
+        ("branch-a", "branch-b", []),
+        ("", "branch-a", []),
+        ("branch-a,branch-b", "branch-b", ["branch-b"]),
+        ("*", "branch-b", ["branch-b"]),
+    ],
+)
+def test_selected_branch_never_expands_membership_scope(scope, selected, expected):
+    m = member("staff", scope)
+    m._active_branch_id = selected
+    assert branch_scope_ids(m) == expected
+
+
+def test_unauthorized_selected_branch_denies_branch_and_organization_wide_records():
+    m = member("staff", "branch-a")
+    m._active_branch_id = "branch-b"
+    assert not can_access_branch(m, "branch-b")
+    assert not can_access_branch(m, None)
