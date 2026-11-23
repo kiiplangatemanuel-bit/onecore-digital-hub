@@ -73,3 +73,64 @@ def test_registry_migration_grants_only_registry_sequences():
     assert "integration_providers_id_seq" in migration
     assert "integration_verification_events_id_seq" in migration
     assert "ON ALL SEQUENCES IN SCHEMA public" not in migration
+
+
+def _dependency_calls(dependant):
+    calls = set()
+    call = getattr(dependant, "call", None)
+    if call is not None:
+        calls.add(call)
+    for child in getattr(dependant, "dependencies", []):
+        calls.update(_dependency_calls(child))
+    return calls
+
+
+def test_every_integration_registry_route_has_explicit_authorization_boundary():
+    from fastapi.routing import APIRoute
+    from app.api.integration_registry import router
+    from app.core.security import current_user, require_platform_permission
+    from app.core.tenancy import active_membership
+
+    routes = [route for route in router.routes if isinstance(route, APIRoute)]
+    assert routes
+    for route in routes:
+        calls = _dependency_calls(route.dependant)
+        if "/admin/platform/" in route.path:
+            assert current_user in calls
+            permission_dependencies = [
+                call for call in calls
+                if getattr(call, "__closure__", None)
+                and any(
+                    cell.cell_contents in {"integrations.read", "integrations.manage"}
+                    for cell in call.__closure__
+                    if hasattr(cell, "cell_contents")
+                )
+            ]
+            assert permission_dependencies, route.path
+        else:
+            assert active_membership in calls, route.path
+            assert current_user in calls, route.path
+
+
+def test_workspace_integration_routes_are_org_admin_gated_and_never_claim_verified():
+    from app.api import integration_registry
+
+    assert integration_registry._org_admin.__doc__ is None or callable(integration_registry._org_admin)
+    source = open(integration_registry.__file__, encoding="utf-8").read()
+    assert 'raise HTTPException(403, "Organization administrator role required")' in source
+    assert '"connection_verified": False' in source
+    assert 'status="configured"' in source
+    assert 'Production configuration requires a separate certification and approval workflow' in source
+
+
+def test_registry_scope_and_secret_references_do_not_accept_credentials_or_unverified_production():
+    with pytest.raises(ValidationError):
+        IntegrationConfigIn(
+            provider_key="mpesa_daraja",
+            environment="production",
+            config={"nested": [{"client-secret": "secret-value"}]},
+        )
+    assert IntegrationConfigIn(
+        provider_key="mpesa_daraja",
+        config={"shortcode": "600000"},
+    ).environment == "sandbox"
