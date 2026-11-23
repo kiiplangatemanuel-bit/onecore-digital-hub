@@ -335,8 +335,10 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
     except RuntimeError as exc:
         db.rollback()
         raise HTTPException(503, "Transactional email is not configured. Please try again later.") from exc
+    payment_url = f"{settings.public_site_url.rstrip(chr(47))}/complete-registration?token={payment_token}"
     return {"status": "payment_required",
-        "message": "Your request for a business account has been received. You will receive an email with a secure link to pay by M-Pesa and activate your account.",
+        "message": "Your business account request is ready. Continue to payment and approve the M-Pesa prompt sent to your registered phone.",
+        "payment_url": payment_url,
         "organization": {"name": organization.name, "slug": organization.slug},
         "amount": str(total), "currency": "KES", "billing_interval": payload.billing_interval}
 
