@@ -3656,11 +3656,15 @@ def record_accounting_invoice_payment(invoice_id:int,payload:AccountingInvoicePa
     crm_attribution_created = _record_paid_invoice_crm_attribution(
         db, invoice, payload.payment_date, user
     )
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.invoice.payment", resource_type="accounting_invoice",
+        resource_id=str(invoice.id),
+        detail=f"{payload.amount}:{payload.reference};bank_statement_line_id={payment.bank_statement_line_id}",
+    ))
     try: db.commit()
     except IntegrityError:
         db.rollback();raise HTTPException(409,"Payment conflicts with an existing request")
-    audit(db,user.id,membership.organization_id,"accounting.invoice.payment","accounting_invoice",invoice.id,
-        f"{payload.amount}:{payload.reference};bank_statement_line_id={payment.bank_statement_line_id}")
     return {"id":payment.id,"status":invoice.status,"amount_paid":str(invoice.amount_paid),
         "balance":str(invoice.total-invoice.amount_paid),"journal_id":journal.id,
         "crm_attribution_created":crm_attribution_created,"bank_statement_line_id":payment.bank_statement_line_id}
@@ -4181,10 +4185,15 @@ def import_accounting_bank_statement(payload:AccountingBankStatementIn,membershi
             statement_id=statement.id,bank_account_id=payload.bank_account_id,line_number=index,
             transaction_date=datetime.combine(item.transaction_date,time.min,tzinfo=timezone.utc),
             description=item.description.strip(),reference=(item.reference or "").strip().upper(),amount=item.amount))
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.bank_statement.imported", resource_type="bank_statement",
+        resource_id=str(statement.id), detail="",
+    ))
     try: db.commit()
     except IntegrityError:
         db.rollback();raise HTTPException(409,"Statement reference already exists")
-    db.refresh(statement);audit(db,user.id,membership.organization_id,"accounting.bank_statement.imported","bank_statement",statement.id)
+    db.refresh(statement)
     return {"id":statement.id,"statement_reference":statement.statement_reference,
         "line_count":len(payload.lines),"status":statement.status}
 
@@ -4385,11 +4394,14 @@ def match_accounting_bank_statement_line(statement_id:int,payload:AccountingBank
         organization_id=membership.organization_id,matched_journal_line_id=journal_line.id).first()
     if already: raise HTTPException(409,"Bank ledger line is already matched to another statement line")
     line.matched_journal_line_id=journal_line.id;line.matched_by=user.id;line.matched_at=datetime.now(timezone.utc)
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.bank_statement.line_matched", resource_type="bank_statement_line",
+        resource_id=str(line.id), detail=str(journal_line.id),
+    ))
     try: db.commit()
     except IntegrityError:
         db.rollback();raise HTTPException(409,"Bank ledger line was matched concurrently")
-    audit(db,user.id,membership.organization_id,"accounting.bank_statement.line_matched",
-        "bank_statement_line",line.id,str(journal_line.id))
     return {"statement_line_id":line.id,"journal_line_id":journal_line.id,"status":"matched"}
 
 
@@ -4425,7 +4437,12 @@ def reconcile_accounting_bank_statement(statement_id:int,membership=Depends(acti
     if closing!=Decimal(statement.closing_balance):
         raise HTTPException(409,f"Closing balance does not agree with bank ledger: ledger {closing}, statement {statement.closing_balance}")
     statement.status="reconciled";statement.reconciled_by=user.id;statement.reconciled_at=datetime.now(timezone.utc)
-    db.commit();audit(db,user.id,membership.organization_id,"accounting.bank_statement.reconciled","bank_statement",statement.id)
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.bank_statement.reconciled", resource_type="bank_statement",
+        resource_id=str(statement.id), detail="",
+    ))
+    db.commit()
     return {"id":statement.id,"status":statement.status,"opening_balance":str(opening),
         "closing_balance":str(closing),"reconciled_at":statement.reconciled_at.isoformat()}
 
