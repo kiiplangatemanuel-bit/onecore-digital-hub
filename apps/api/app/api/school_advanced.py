@@ -79,6 +79,16 @@ def _create(db, m, user, kind, data):
         ).first()
         if cls:
             branch_id = cls.branch_id
+    # A restricted membership must never create an organization-wide record
+    # by omitting branch_id (or by referencing a learner/class with no branch).
+    # Apply the same branch boundary used by the industry workflow API.
+    from app.core.authorization import branch_scope_ids
+    allowed_branches = branch_scope_ids(m)
+    if allowed_branches is not None and branch_id is None:
+        raise HTTPException(
+            422,
+            "A branch-scoped member must create this record within an authorised branch",
+        )
     if branch_id is not None and not can_access_branch(m, branch_id):
         raise HTTPException(403, "Branch is outside your access scope")
     if branch_id is not None:
