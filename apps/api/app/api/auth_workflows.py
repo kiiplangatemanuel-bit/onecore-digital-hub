@@ -522,7 +522,7 @@ def verify_email(payload: EmailVerificationIn, db: Session = Depends(get_db)):
         ).order_by(Record.id.desc()).first()
         if organization else None
     )
-    company_verified = bool(company_review and (company_review.data or {}).get("status") == "verified")
+    company_verified = bool(not registration_order or (company_review and (company_review.data or {}).get("status") == "verified"))
     if organization and registration_order and payment_complete and company_verified:
         organization.is_active = True
     user.is_active = bool(not organization or (organization.is_active and payment_complete and company_verified))
