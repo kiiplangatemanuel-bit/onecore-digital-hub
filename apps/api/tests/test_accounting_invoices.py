@@ -1,4 +1,7 @@
 from datetime import date
+import json
+import os
+from pathlib import Path
 from decimal import Decimal
 
 import pytest
@@ -515,4 +518,387 @@ def test_customer_invoice_payment_and_journal_commit_audit_atomically():
                 resource_id=str(invoice.id),
             ).count() == 1
     finally:
+        engine.dispose()
+
+
+def test_invoice_to_payment_http_workflow_enforces_approval_tenant_permissions_and_atomic_ledger():
+    """Exercise invoice creation through the HTTP API using an isolated SQLite database."""
+    from fastapi.testclient import TestClient
+    from types import SimpleNamespace
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+    from app.core.database import get_db
+    from app.core.models import AuditEvent, AccountingInvoiceApproval
+    from app.core.security import current_user
+    from app.core.tenancy import active_membership
+
+    test_database_url = os.getenv("TEST_DATABASE_URL", "").strip()
+    if test_database_url:
+        engine = create_engine(test_database_url, pool_pre_ping=True)
+    else:
+        engine = create_engine(
+            "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool,
+        )
+    Base.metadata.create_all(engine)
+    TestingSession = sessionmaker(
+        bind=engine, autoflush=False, autocommit=False, expire_on_commit=False,
+    )
+    db = TestingSession()
+    creator = User(email="invoice-creator@example.test", full_name="Invoice Creator", password_hash="x")
+    reviewer = User(email="invoice-reviewer@example.test", full_name="Independent Reviewer", password_hash="x")
+    other_user = User(email="invoice-other@example.test", full_name="Other Tenant User", password_hash="x")
+    org = Organization(name="Invoice Workflow Test", slug="invoice-workflow-test", industry="general", currency="KES")
+    other_org = Organization(name="Other Invoice Tenant", slug="other-invoice-tenant", industry="general", currency="KES")
+    db.add_all([creator, reviewer, other_user, org, other_org])
+    db.flush()
+    org.owner_user_id = creator.id
+    contact = CRMContact(
+        organization_id=org.id, full_name="Test Customer",
+        email="customer@invoice-test.example", created_by=creator.id,
+    )
+    control = AccountingAccount(
+        organization_id=org.id, code="1100", name="Trade Receivables",
+        account_type="asset", created_by=creator.id, is_active=True,
+    )
+    revenue = AccountingAccount(
+        organization_id=org.id, code="4000", name="Service Revenue",
+        account_type="revenue", created_by=creator.id, is_active=True,
+    )
+    cash = AccountingAccount(
+        organization_id=org.id, code="1000", name="Cash at Bank",
+        account_type="asset", created_by=creator.id, is_active=True,
+    )
+    db.add_all([contact, control, revenue, cash])
+    db.commit()
+    org_id, other_org_id = org.id, other_org.id
+    contact_id, control_id, revenue_id, cash_id = contact.id, control.id, revenue.id, cash.id
+    state = {
+        "user": creator,
+        "membership": SimpleNamespace(organization_id=org_id, role="org_admin", branch_scope="*"),
+    }
+    db.close()
+
+    def override_db():
+        session = TestingSession()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[current_user] = lambda: state["user"]
+    app.dependency_overrides[active_membership] = lambda: state["membership"]
+
+    invoice_payload = {
+        "invoice_type": "receivable",
+        "contact_id": contact_id,
+        "invoice_number": "INV-HTTP-E2E-001",
+        "issue_date": "2026-11-10",
+        "due_date": "2026-12-10",
+        "currency": "KES",
+        "control_account_id": control_id,
+        "lines": [{
+            "account_id": revenue_id,
+            "description": "Professional services",
+            "quantity": "2",
+            "unit_price": "500.00",
+            "tax_rate": "0",
+        }],
+    }
+    try:
+        with TestClient(app) as client:
+            # A user without create permission cannot create invoices.
+            state["membership"] = SimpleNamespace(
+                organization_id=org_id, role="viewer", branch_scope="*",
+            )
+            denied_create = client.post("/api/v1/accounting/invoices", json=invoice_payload)
+            assert denied_create.status_code == 403
+
+            state["membership"] = SimpleNamespace(
+                organization_id=org_id, role="org_admin", branch_scope="*",
+            )
+            created = client.post("/api/v1/accounting/invoices", json=invoice_payload)
+            assert created.status_code == 201, created.text
+            invoice_id = created.json()["id"]
+            assert created.json()["status"] == "draft"
+            assert created.json()["total"] == "1000.00"
+
+            # Replaying the same invoice request cannot create a second invoice.
+            duplicate_invoice = client.post("/api/v1/accounting/invoices", json=invoice_payload)
+            assert duplicate_invoice.status_code == 409
+            duplicate_check = TestingSession()
+            assert duplicate_check.query(AccountingInvoice).filter_by(
+                organization_id=org_id, invoice_number=invoice_payload["invoice_number"],
+            ).count() == 1
+            duplicate_check.close()
+
+            # Submit for review; the creator is forbidden from approving their own invoice.
+            submitted = client.post(f"/api/v1/accounting/invoices/{invoice_id}/submit-for-approval")
+            assert submitted.status_code == 200, submitted.text
+            self_approval = client.post(
+                f"/api/v1/accounting/invoices/{invoice_id}/approval-decision",
+                json={"decision": "approved", "note": "Attempted self-approval"},
+            )
+            assert self_approval.status_code == 409
+
+            # An independent reviewer may approve. Posting is separately permission-gated.
+            state["user"] = reviewer
+            state["membership"] = SimpleNamespace(
+                organization_id=org_id, role="accountant", branch_scope="*",
+            )
+            denied_post = client.post(f"/api/v1/accounting/invoices/{invoice_id}/post")
+            assert denied_post.status_code == 403
+            state["membership"] = SimpleNamespace(
+                organization_id=org_id, role="org_admin", branch_scope="*",
+            )
+
+            approved = client.post(
+                f"/api/v1/accounting/invoices/{invoice_id}/approval-decision",
+                json={"decision": "approved", "note": "Invoice and supporting records checked"},
+            )
+            assert approved.status_code == 200, approved.text
+            assert approved.json()["approver_user_id"] == reviewer.id
+
+            # Verify a legacy/corrupt approval row cannot bypass creator separation at posting.
+            check = TestingSession()
+            approval = check.query(AccountingInvoiceApproval).filter_by(invoice_id=invoice_id).one()
+            approval.approver_user_id = creator.id
+            check.commit()
+            check.close()
+            blocked_legacy_post = client.post(f"/api/v1/accounting/invoices/{invoice_id}/post")
+            assert blocked_legacy_post.status_code == 409
+
+            # Restore the independent reviewer and post successfully.
+            check = TestingSession()
+            approval = check.query(AccountingInvoiceApproval).filter_by(invoice_id=invoice_id).one()
+            approval.approver_user_id = reviewer.id
+            check.commit()
+            check.close()
+            posted = client.post(f"/api/v1/accounting/invoices/{invoice_id}/post")
+            assert posted.status_code == 200, posted.text
+            assert posted.json()["status"] == "posted"
+            journal_id = posted.json()["journal_id"]
+
+            check = TestingSession()
+            invoice = check.query(AccountingInvoice).filter_by(id=invoice_id, organization_id=org_id).one()
+            journal = check.query(AccountingJournal).filter_by(id=journal_id, organization_id=org_id).one()
+            journal_lines = check.query(AccountingJournalLine).filter_by(journal_id=journal_id).all()
+            assert invoice.status == "posted" and invoice.journal_id == journal.id
+            assert journal.status == "posted"
+            assert sum((Decimal(line.debit) for line in journal_lines), Decimal("0.00")) == Decimal("1000.00")
+            assert sum((Decimal(line.credit) for line in journal_lines), Decimal("0.00")) == Decimal("1000.00")
+            assert check.query(AccountingInvoiceLine).filter_by(invoice_id=invoice_id).count() == 1
+            check.close()
+
+            # An unauthorized user cannot record a receipt.
+            state["membership"] = SimpleNamespace(
+                organization_id=org_id, role="viewer", branch_scope="*",
+            )
+            denied_payment = client.post(
+                f"/api/v1/accounting/invoices/{invoice_id}/payments",
+                json={
+                    "payment_account_id": cash_id, "amount": "1000.00",
+                    "payment_date": "2026-11-12", "reference": "RCPT-HTTP-001",
+                    "idempotency_key": "http-payment-e2e-001",
+                },
+            )
+            assert denied_payment.status_code == 403
+
+            # A different tenant cannot discover or mutate this invoice.
+            state["membership"] = SimpleNamespace(
+                organization_id=other_org_id, role="org_admin", branch_scope="*",
+            )
+            wrong_tenant = client.post(
+                f"/api/v1/accounting/invoices/{invoice_id}/payments",
+                json={
+                    "payment_account_id": cash_id, "amount": "1000.00",
+                    "payment_date": "2026-11-12", "reference": "RCPT-HTTP-001",
+                    "idempotency_key": "http-payment-other-001",
+                },
+            )
+            assert wrong_tenant.status_code == 404
+            wrong_tenant_read = client.get(f"/api/v1/accounting/invoices/{invoice_id}/approval")
+            assert wrong_tenant_read.status_code == 404
+
+            # Return to the invoice tenant and pay the exact balance.
+            state["membership"] = SimpleNamespace(
+                organization_id=org_id, role="org_admin", branch_scope="*",
+            )
+            first_payment_payload = {
+                "payment_account_id": cash_id,
+                "amount": "600.00",
+                "payment_date": "2026-11-12",
+                "reference": "RCPT-HTTP-001",
+                "idempotency_key": "http-payment-e2e-001",
+            }
+            first_payment = client.post(
+                f"/api/v1/accounting/invoices/{invoice_id}/payments", json=first_payment_payload,
+            )
+            assert first_payment.status_code == 201, first_payment.text
+            assert first_payment.json()["status"] == "partially_paid"
+            assert first_payment.json()["amount_paid"] == "600.00"
+            assert first_payment.json()["balance"] == "400.00"
+
+            # An amount above the outstanding balance is rejected without side effects.
+            overpayment = client.post(
+                f"/api/v1/accounting/invoices/{invoice_id}/payments",
+                json={**first_payment_payload, "amount": "400.01", "idempotency_key": "http-payment-over-001"},
+            )
+            assert overpayment.status_code == 422
+
+            final_payment_payload = {
+                **first_payment_payload,
+                "amount": "400.00",
+                "reference": "RCPT-HTTP-002",
+                "idempotency_key": "http-payment-e2e-002",
+            }
+            payment = client.post(
+                f"/api/v1/accounting/invoices/{invoice_id}/payments", json=final_payment_payload,
+            )
+            assert payment.status_code == 201, payment.text
+            payment_data = payment.json()
+            assert payment_data["status"] == "paid"
+            assert payment_data["amount_paid"] == "1000.00"
+            assert payment_data["balance"] == "0.00"
+
+            # Exact replay remains successful even after the invoice has become paid.
+            replay = client.post(
+                f"/api/v1/accounting/invoices/{invoice_id}/payments", json=first_payment_payload,
+            )
+            assert replay.status_code == 201, replay.text
+            assert replay.json()["status"] == "already_applied"
+            assert replay.json()["journal_id"] == first_payment.json()["journal_id"]
+
+            # A new payment request against the settled invoice is rejected.
+            settled_overpayment = client.post(
+                f"/api/v1/accounting/invoices/{invoice_id}/payments",
+                json={**final_payment_payload, "amount": "0.01", "idempotency_key": "http-payment-over-002"},
+            )
+            assert settled_overpayment.status_code == 409
+
+            check = TestingSession()
+            invoice = check.query(AccountingInvoice).filter_by(id=invoice_id, organization_id=org_id).one()
+            payment_rows = check.query(AccountingInvoicePayment).filter_by(
+                organization_id=org_id, invoice_id=invoice_id,
+            ).all()
+            payment_journal = check.query(AccountingJournal).filter_by(
+                id=payment_data["journal_id"], organization_id=org_id,
+            ).one()
+            payment_lines = check.query(AccountingJournalLine).filter_by(
+                journal_id=payment_journal.id,
+            ).all()
+            assert invoice.status == "paid"
+            assert Decimal(invoice.amount_paid) == Decimal("1000.00")
+            assert len(payment_rows) == 2
+            assert sum((Decimal(row.amount) for row in payment_rows), Decimal("0.00")) == Decimal("1000.00")
+            assert {Decimal(row.amount) for row in payment_rows} == {Decimal("600.00"), Decimal("400.00")}
+            assert len({row.idempotency_key for row in payment_rows}) == 2
+            assert {row.journal_id for row in payment_rows} == {
+                first_payment.json()["journal_id"], payment_journal.id,
+            }
+            assert payment_journal.status == "posted"
+            assert sum((Decimal(line.debit) for line in payment_lines), Decimal("0.00")) == Decimal("1000.00")
+            assert sum((Decimal(line.credit) for line in payment_lines), Decimal("0.00")) == Decimal("1000.00")
+            audit_actions = {
+                row.action for row in check.query(AuditEvent).filter_by(
+                    organization_id=org_id, resource_id=str(invoice_id),
+                ).all()
+            }
+            assert {
+                "accounting.invoice.created",
+                "accounting.invoice.submitted_for_approval",
+                "accounting.invoice.approval_approved",
+                "accounting.invoice.posted",
+                "accounting.invoice.payment",
+            }.issubset(audit_actions)
+            payment_audit_count = check.query(AuditEvent).filter_by(
+                organization_id=org_id, action="accounting.invoice.payment",
+                resource_id=str(invoice_id),
+            ).count()
+            assert payment_audit_count == len(payment_rows) == 2
+
+            invoice_journal_lines = check.query(AccountingJournalLine).filter_by(
+                journal_id=invoice.journal_id,
+            ).all()
+            payment_journal_ids = sorted({row.journal_id for row in payment_rows})
+            payment_journal_evidence = []
+            for payment_journal_id in payment_journal_ids:
+                journal = check.query(AccountingJournal).filter_by(
+                    id=payment_journal_id, organization_id=org_id,
+                ).one()
+                lines = check.query(AccountingJournalLine).filter_by(
+                    journal_id=payment_journal_id,
+                ).all()
+                debit_total = sum((Decimal(line.debit) for line in lines), Decimal("0.00"))
+                credit_total = sum((Decimal(line.credit) for line in lines), Decimal("0.00"))
+                assert journal.status == "posted"
+                assert debit_total == credit_total
+                payment_journal_evidence.append({
+                    "journal_id": journal.id,
+                    "status": journal.status,
+                    "debits": str(debit_total),
+                    "credits": str(credit_total),
+                })
+
+            evidence = {
+                "test": "invoice_to_payment_http_workflow",
+                "database_backend": check.bind.dialect.name,
+                "invoice": {
+                    "id": invoice.id,
+                    "number": invoice.invoice_number,
+                    "status": invoice.status,
+                    "total": str(invoice.total),
+                    "amount_paid": str(invoice.amount_paid),
+                    "balance": str(Decimal(invoice.total) - Decimal(invoice.amount_paid)),
+                    "journal_id": invoice.journal_id,
+                    "journal_debits": str(sum((Decimal(line.debit) for line in invoice_journal_lines), Decimal("0.00"))),
+                    "journal_credits": str(sum((Decimal(line.credit) for line in invoice_journal_lines), Decimal("0.00"))),
+                    "duplicate_create_http_status": 409,
+                },
+                "payments": [
+                    {
+                        "id": row.id,
+                        "amount": str(row.amount),
+                        "journal_id": row.journal_id,
+                        "idempotency_key": row.idempotency_key,
+                    }
+                    for row in payment_rows
+                ],
+                "payment_journals": payment_journal_evidence,
+                "payment_audit_events": payment_audit_count,
+                "duplicate_payment_replay": "already_applied",
+                "overpayment_http_status": overpayment.status_code,
+                "unauthorized_payment_http_status": denied_payment.status_code,
+                "wrong_tenant_payment_http_status": wrong_tenant.status_code,
+                "rejected_invoice_post_http_status": rejected_post.status_code,
+            }
+            evidence_dir = Path("artifacts")
+            evidence_dir.mkdir(parents=True, exist_ok=True)
+            (evidence_dir / "invoice-lifecycle-evidence.json").write_text(
+                json.dumps(evidence, indent=2), encoding="utf-8",
+            )
+            check.close()
+
+            # A rejected invoice cannot be posted or paid.
+            state["user"] = creator
+            rejected_payload = {**invoice_payload, "invoice_number": "INV-HTTP-REJECT-001"}
+            rejected_create = client.post("/api/v1/accounting/invoices", json=rejected_payload)
+            assert rejected_create.status_code == 201, rejected_create.text
+            rejected_id = rejected_create.json()["id"]
+            state["user"] = creator
+            client.post(f"/api/v1/accounting/invoices/{rejected_id}/submit-for-approval")
+            state["user"] = reviewer
+            rejected = client.post(
+                f"/api/v1/accounting/invoices/{rejected_id}/approval-decision",
+                json={"decision": "rejected", "note": "Supporting documents are incomplete"},
+            )
+            assert rejected.status_code == 200, rejected.text
+            rejected_post = client.post(f"/api/v1/accounting/invoices/{rejected_id}/post")
+            assert rejected_post.status_code == 409
+
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.pop(current_user, None)
+        app.dependency_overrides.pop(active_membership, None)
+        Base.metadata.drop_all(engine)
         engine.dispose()

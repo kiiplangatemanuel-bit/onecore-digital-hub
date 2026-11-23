@@ -3379,7 +3379,10 @@ def post_accounting_invoice(invoice_id:int,membership=Depends(active_membership)
     if invoice.status!="draft": raise HTTPException(409,"Only draft invoices can be posted")
     approval=db.query(AccountingInvoiceApproval).filter_by(
         organization_id=membership.organization_id,invoice_id=invoice.id).first()
-    _accounting_assert_invoice_approved(approval)
+    # Revalidate both the submitter and invoice creator at posting time. This
+    # also protects against legacy or manually repaired approval rows where the
+    # creator differs from the submitter but was recorded as the approver.
+    _accounting_assert_invoice_approved(approval, invoice)
 
     if invoice.branch_id and not can_access_branch(membership,invoice.branch_id):
         raise HTTPException(404,"Invoice not found")
@@ -3621,13 +3624,12 @@ def record_accounting_invoice_payment(invoice_id:int,payload:AccountingInvoicePa
     invoice=db.query(AccountingInvoice).filter_by(
         id=invoice_id,organization_id=membership.organization_id).with_for_update().first()
     if not invoice: raise HTTPException(404,"Invoice not found")
-    if invoice.status not in ("posted","partially_paid"): raise HTTPException(409,"Only posted invoices can be paid")
-    if invoice.invoice_type == "payable":
-        raise HTTPException(409, "Supplier invoices must use the independently verified supplier settlement workflow")
     allowed_invoice_branches = branch_scope_ids(membership)
     if allowed_invoice_branches is not None and (invoice.branch_id is None or invoice.branch_id not in allowed_invoice_branches):
         raise HTTPException(404, "Invoice not found")
     if invoice.branch_id and not can_access_branch(membership,invoice.branch_id): raise HTTPException(404,"Invoice not found")
+    # Resolve exact retries before checking the current invoice state. A receipt
+    # that was committed successfully must remain idempotent after full settlement.
     duplicate=db.query(AccountingInvoicePayment).filter_by(
         organization_id=membership.organization_id,idempotency_key=payload.idempotency_key).first()
     if duplicate:
@@ -3639,6 +3641,9 @@ def record_accounting_invoice_payment(invoice_id:int,payload:AccountingInvoicePa
             return {"id":duplicate.id,"status":"already_applied","journal_id":duplicate.journal_id,
                     "bank_statement_line_id":duplicate.bank_statement_line_id}
         raise HTTPException(409,"Payment idempotency key was already used")
+    if invoice.status not in ("posted","partially_paid"): raise HTTPException(409,"Only posted invoices can be paid")
+    if invoice.invoice_type == "payable":
+        raise HTTPException(409, "Supplier invoices must use the independently verified supplier settlement workflow")
     balance=Decimal(invoice.total)-Decimal(invoice.amount_paid)
     if payload.amount>balance: raise HTTPException(422,"Payment exceeds outstanding invoice balance")
     payment_account=_accounting_get_accounts(db,membership.organization_id,[payload.payment_account_id])[payload.payment_account_id]
