@@ -898,8 +898,8 @@ function ModulePage() {
       if (module === "developer") body.organization_id = Number(org);
       if (module === "developer" && current.id === "keys") body.scopes = selectedScopes;
       const result = await apiRequest<unknown>(current.createPath,{method:"POST",body});
-      if (module === "finance" && current?.id === "journals") setJournalIdempotencyKey(crypto.randomUUID());
       setResultText(json(result)); toast.success("Saved to the OneCore database"); await refresh();
+      if (module === "finance" && current?.id === "journals") setJournalIdempotencyKey(crypto.randomUUID());
     } catch (error) { toast.error(error instanceof SyntaxError ? "The JSON payload is invalid" : describeApiError(error)); }
   }
   async function runAction(event: React.FormEvent<HTMLFormElement>) {
