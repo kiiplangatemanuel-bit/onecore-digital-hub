@@ -124,6 +124,10 @@ def test_postgres_journal_requires_independent_approval_and_posts_balanced_once(
         assert db.query(AccountingJournal).filter_by(
             organization_id=org.id, idempotency_key=payload.idempotency_key,
         ).count() == 1
+        assert db.query(AuditEvent).filter_by(
+            organization_id=org.id, action="accounting.journal.submitted",
+            resource_id=str(submitted["id"]),
+        ).count() == 1
         assert journal.status == "pending_approval"
         assert db.query(AccountingJournalLine).filter_by(
             journal_id=journal.id, organization_id=org.id,
