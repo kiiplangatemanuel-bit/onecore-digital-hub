@@ -1,6 +1,6 @@
 """Read-only public product catalogue; deliberately separate from Superadmin APIs."""
 from decimal import Decimal
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
