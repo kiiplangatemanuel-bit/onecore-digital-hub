@@ -532,3 +532,8 @@ def test_workflow_approver_directory_filters_to_active_selected_branch():
     organization_wide = _workflow_approver_options(rows, None)
     assert [item["user_id"] for item in organization_wide] == [12]
 
+def test_workflow_approver_directory_route_is_registered():
+    from app.main import app
+
+    assert "/api/v1/workflows/approvers" in app.openapi()["paths"]
+
