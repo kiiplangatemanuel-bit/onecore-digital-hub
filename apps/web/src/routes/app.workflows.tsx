@@ -32,7 +32,7 @@ type WorkflowRow = {
   branch_id?: string | null;
 };
 
-type WorkflowMember = { id: number; user_id: number; email: string; full_name: string; role: string; is_active: boolean; user_is_active: boolean; branch_scope: string };
+type WorkflowMember = { user_id: number; email: string; full_name: string; role: string };
 type NotificationPreferences = { email: boolean; sms: boolean; whatsapp: boolean; sms_available: boolean; whatsapp_available: boolean };
 type NotificationDelivery = { id: number; branch_id: string | null; recipient_user_id: number; channel: string; status: string; attempts: number; next_attempt_at: string; expires_at: string; provider_message_id: string | null; provider_status: string | null; provider_updated_at: string | null; delivered_at: string | null; last_error: string; created_at: string };
 type DepartmentRow = { id: number; name: string; code: string; description?: string; manager_user_ids?: number[]; branch_id?: string | null };
@@ -80,14 +80,20 @@ function WorkflowWorkspace() {
 
   const workspaceAccess = useQuery({
     queryKey: ["workflow-workspace-access", organizationId],
-    queryFn: () => apiRequest<{ role: string; actions?: string[]; modules?: string[]; branches?: Array<{ id: string; code: string; name: string }> }>("/workspace/access"),
+    queryFn: () => apiRequest<{ role: string; actions?: string[]; modules?: string[]; branches?: Array<{ id: string; code: string; name: string }>; branch_scope?: string }>("/workspace/access"),
     enabled: !!token && !!organizationId,
     retry: false,
   });
-  const organizationMembers = useQuery({
-    queryKey: ["workflow-approver-members", organizationId],
-    queryFn: () => apiRequest<WorkflowMember[]>("/members"),
-    enabled: !!token && !!organizationId,
+  const workflowApprovers = useQuery({
+    queryKey: ["workflow-approvers", organizationId, branchId],
+    queryFn: () => apiRequest<WorkflowMember[]>(`/workflows/approvers${branchId ? `?branch_id=${encodeURIComponent(branchId)}` : ""}`),
+    enabled: !!token && !!organizationId && (workspaceAccess.data?.actions ?? []).includes("manage") && (workspaceAccess.data?.branch_scope === "*" || !!branchId),
+    retry: false,
+  });
+  const departmentApprovers = useQuery({
+    queryKey: ["workflow-department-approvers", organizationId, departmentBranchId],
+    queryFn: () => apiRequest<WorkflowMember[]>(`/workflows/approvers${departmentBranchId ? `?branch_id=${encodeURIComponent(departmentBranchId)}` : ""}`),
+    enabled: !!token && !!organizationId && (workspaceAccess.data?.actions ?? []).includes("manage") && (workspaceAccess.data?.branch_scope === "*" || !!departmentBranchId),
     retry: false,
   });
   const definitions = useQuery({
@@ -311,7 +317,7 @@ function WorkflowWorkspace() {
               <h3 className="font-semibold">Organization administrator · Create department</h3>
               <label className="block text-sm">Department name<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentName} onChange={event => setDepartmentName(event.target.value)} required minLength={2}/></label>
               <label className="block text-sm">Department code<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentCode} onChange={event => setDepartmentCode(event.target.value)} required/></label>
-              <fieldset className="space-y-2 rounded-lg border p-3"><legend className="px-1 text-sm">Department managers</legend>{organizationMembers.isPending ? <p className="text-xs text-muted-foreground">Loading members…</p> : organizationMembers.isError ? <p role="alert" className="text-xs text-destructive">{describeApiError(organizationMembers.error)}</p> : (organizationMembers.data ?? []).filter(member => member.is_active && member.user_is_active).map(member => <label key={member.user_id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={departmentManagerIds.includes(member.user_id)} onChange={event => setDepartmentManagerIds(current => event.target.checked ? [...new Set([...current, member.user_id])] : current.filter(id => id !== member.user_id))}/>{member.full_name || member.email} <span className="text-xs text-muted-foreground">· {member.role}</span></label>)}</fieldset>
+              <fieldset className="space-y-2 rounded-lg border p-3"><legend className="px-1 text-sm">Department managers</legend>{departmentApprovers.isPending ? <p className="text-xs text-muted-foreground">Loading members…</p> : departmentApprovers.isError ? <p role="alert" className="text-xs text-destructive">{describeApiError(departmentApprovers.error)}</p> : (departmentApprovers.data ?? []).map(member => <label key={member.user_id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={departmentManagerIds.includes(member.user_id)} onChange={event => setDepartmentManagerIds(current => event.target.checked ? [...new Set([...current, member.user_id])] : current.filter(id => id !== member.user_id))}/>{member.full_name || member.email} <span className="text-xs text-muted-foreground">· {member.role}</span></label>)}</fieldset>
               <label className="block text-sm">Department branch<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentBranchId} onChange={event => setDepartmentBranchId(event.target.value)}><option value="">Organization-wide / choose branch</option>{(workspaceAccess.data?.branches ?? []).map(branch => <option key={branch.id} value={branch.id}>{branch.name} ({branch.code})</option>)}</select></label>
               <Button type="submit" disabled={createDepartment.isPending || !departmentName.trim() || !departmentCode.trim()}>Create department</Button>
             </form>}
