@@ -33,7 +33,7 @@ function Register() {
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
-    const parsed = registerSchema.safeParse({ name: fd.get("name"), organization: fd.get("organization"), email: fd.get("email"), password: fd.get("password") });
+    const parsed = registerSchema.safeParse({ name: fd.get("name"), organization: fd.get("organization"), email: fd.get("email"), password: fd.get("password"), phone: fd.get("phone") });
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     const phone = String(fd.get("phone") ?? "").trim();
     const companyRegistrationNumber = String(fd.get("company_registration_number") ?? "").trim();
