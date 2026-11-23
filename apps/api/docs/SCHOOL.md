@@ -173,3 +173,14 @@ tracked and reconciled inside the School ledger; automated posting to the genera
 ledger, M-Pesa provider callbacks/refunds, bursaries and bank reconciliation are
 separate integrations. Full browser workflows, safeguarding review, PostgreSQL
 concurrency tests and school pilot UAT remain required before production use.
+
+## Enrolment, verified fee receipts and moderated examination publication
+
+- `POST /api/v1/school/learners/{learner_id}/enrol` places an admitted active learner without a current class into an active class in the same branch. It records the initial enrolment event, academic year, effective date and actor in the tenant-owned school workflow register.
+- Fee receipt creation now starts in `pending_verification`. Non-cash receipts must be independently matched to an imported bank-statement line by amount, date, reference and branch; cash receipts require a different manager to record independent cash-count verification.
+- Fee receipts cannot post to the shared GL until independently verified, fully allocated to fee charges, and all allocated charges have themselves been posted to the student receivables/revenue ledger. The cash/bank journal line is linked back to the matched statement line.
+- `POST /api/v1/school/fees/payments/{payment_id}/post` posts the verified receipt once as debit cash/bank and credit student receivables. It is idempotent and rejects changed account mappings on retries.
+- Mark moderation rejects a reviewer who entered any of the marks being moderated. Assessment publication requires an independent approved moderation decision covering every mark in the assessment.
+- Workspace actions now expose learner enrolment, admission approval, verified receipt workflows, order invoicing, examination moderation and publication.
+- Limitations: M-Pesa/card-specific callbacks are not wired directly into school fee receipts in this change. Imported bank settlement evidence and dual-controlled cash verification are supported; provider callback certification, full safeguarding UAT and disposable-PostgreSQL concurrency/tenant-isolation acceptance remain required.
+
