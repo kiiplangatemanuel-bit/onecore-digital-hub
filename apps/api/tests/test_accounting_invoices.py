@@ -628,10 +628,13 @@ def test_invoice_to_payment_http_workflow_enforces_approval_tenant_permissions_a
             # An independent reviewer may approve. Posting is separately permission-gated.
             state["user"] = reviewer
             state["membership"] = SimpleNamespace(
-                organization_id=org_id, role="org_admin", branch_scope="*",
+                organization_id=org_id, role="accountant", branch_scope="*",
             )
             denied_post = client.post(f"/api/v1/accounting/invoices/{invoice_id}/post")
             assert denied_post.status_code == 403
+            state["membership"] = SimpleNamespace(
+                organization_id=org_id, role="org_admin", branch_scope="*",
+            )
 
             approved = client.post(
                 f"/api/v1/accounting/invoices/{invoice_id}/approval-decision",
