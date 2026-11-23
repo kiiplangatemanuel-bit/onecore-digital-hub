@@ -87,3 +87,28 @@ def test_permission_key_validation_rejects_unknown_modules():
     assert _validate_permission_key("finance.read") == "finance.read"
     with pytest.raises(HTTPException):
         _validate_permission_key("platform-admin.read")
+
+
+@pytest.mark.parametrize("module", [
+    "finance", "billing", "crm", "pos", "hr", "inventory", "procurement",
+    "workflows", "school", "hospital", "pharmacy", "laboratory", "sacco",
+    "property", "hotel", "restaurant", "services", "documents", "reports",
+])
+@pytest.mark.parametrize(
+    ("method", "expected_action"),
+    [("GET", "read"), ("POST", "create"), ("PATCH", "update"), ("DELETE", "delete")],
+)
+def test_route_permission_mapping_covers_every_tenant_module(module, method, expected_action):
+    from app.core.authorization import request_module_action
+
+    resolved = request_module_action(f"/api/v1/{module}/acceptance-resource", method)
+    assert resolved == (module, expected_action)
+
+
+def test_workflow_sensitive_routes_require_manage_or_update_not_create():
+    from app.core.authorization import request_module_action
+
+    assert request_module_action("/api/v1/workflows/definitions/12", "PUT") == ("workflows", "manage")
+    assert request_module_action("/api/v1/workflows/instances/12/migrate", "POST") == ("workflows", "manage")
+    assert request_module_action("/api/v1/workflows/instances/12/decision", "POST") == ("workflows", "update")
+    assert request_module_action("/api/v1/workflows/department-tasks", "POST") == ("workflows", "update")
