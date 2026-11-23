@@ -346,7 +346,7 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
         ))
         price_signature = "|".join(
             f"{key}:{pricing_snapshot[key]['amount']}" for key in sorted(requested_keys)
-        ) + f"|{payload.billing_interval}|{payload.plan_code or 'custom'}|discount:{plan_discount}"
+        ) + f"|{payload.billing_interval}|{payload.plan_code or 'custom'}|discount:{plan_discount}|solutions:{','.join(sorted(selected_categories))}|total:{total}"
         plan_code = f"signup-{payload.billing_interval}-{_token_hash(price_signature)[:24]}"
         plan = db.query(SubscriptionPlan).filter_by(code=plan_code).first()
         if not plan:
