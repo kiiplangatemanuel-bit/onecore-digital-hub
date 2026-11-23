@@ -709,8 +709,6 @@ def post_accounting_journal(payload: AccountingJournalIn,
                             membership=Depends(active_membership),
                             user: User = Depends(current_user), db: Session = Depends(get_db)):
     require_permission(membership, "create")
-    _accounting_assert_period_open(db,membership.organization_id,payload.entry_date)
-    validate_journal_lines(payload.lines)
     allowed = branch_scope_ids(membership)
     branch_ids = {line.branch_id for line in payload.lines if line.branch_id}
     if payload.branch_id:
@@ -772,6 +770,12 @@ def post_accounting_journal(payload: AccountingJournalIn,
                 "status": existing.status, "entry_date": existing.entry_date.date().isoformat(),
                 "replayed": True,
             }
+
+    # A previously accepted request is replayed even if its accounting period
+    # or referenced master data has since changed; current tenant/branch
+    # authorization is still checked above before returning the stored result.
+    _accounting_assert_period_open(db,membership.organization_id,payload.entry_date)
+    validate_journal_lines(payload.lines)
 
     account_ids = {line.account_id for line in payload.lines}
     accounts = db.query(AccountingAccount).filter(
