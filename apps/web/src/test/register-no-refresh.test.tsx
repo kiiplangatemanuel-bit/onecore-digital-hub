@@ -25,22 +25,29 @@ function renderRegistration() {
   );
 }
 
-const catalogue = [{
-  product_key: "business",
-  name: "Business",
-  description: "Business tools",
-  modules: [{
-    module_key: "finance",
-    name: "Finance",
-    description: "Finance tools",
-    product_key: "business",
-    product_name: "Business",
-    currency: "KES",
+const catalogue = {
+  products: [],
+  plans: [{
+    code: "starter" as const,
+    name: "Starter",
+    description: "Essential tools",
+    discount_percent: 0,
+    module_keys: ["finance"],
     monthly_amount: "1500",
     annual_amount: "15000",
-    dependencies: [],
+    currency: "KES",
+    modules: [{
+      module_key: "finance",
+      name: "Finance",
+      description: "Finance tools",
+      product_key: "business",
+      product_name: "Business",
+      currency: "KES",
+      monthly_amount: "1500",
+      annual_amount: "15000",
+    }],
   }],
-}];
+};
 
 describe("business registration submission", () => {
   beforeEach(() => {
@@ -67,7 +74,7 @@ describe("business registration submission", () => {
     fireEvent.change(screen.getByLabelText("Organisation"), { target: { value: "Example Limited" } });
     fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "jane@example.test" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "strong-password-123" } });
-    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.change(screen.getByLabelText("M-Pesa phone number"), { target: { value: "0712345678" } });
   }
 
   it("does not create a native browser form that can reload before hydration", async () => {
@@ -79,7 +86,7 @@ describe("business registration submission", () => {
     expect(screen.getByRole("button", { name: "Submit business account request" })).toHaveAttribute("type", "button");
   });
 
-  it("submits the validated organization details and selected modules without page navigation", async () => {
+  it("submits the validated organization details and selected fixed plan without page navigation", async () => {
     renderRegistration();
     await completeDetails();
     fireEvent.click(screen.getByRole("button", { name: "Submit business account request" }));
@@ -89,7 +96,7 @@ describe("business registration submission", () => {
       organization: "Example Limited",
       email: "jane@example.test",
       password: "strong-password-123",
-      module_keys: ["finance"],
+      plan_code: "starter",
       billing_interval: "monthly",
     });
     expect(await screen.findByText("Your business account request has been received")).toBeInTheDocument();
