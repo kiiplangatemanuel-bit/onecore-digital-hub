@@ -56,21 +56,33 @@ def require_permission(membership, action: str) -> None:
         raise HTTPException(status_code=403, detail="Insufficient organization permissions")
 
 def branch_scope_ids(membership, include_selected: bool = True):
-    """Return allowed branch IDs, optionally narrowed to the selected branch."""
+    """Return membership-authorized branches, optionally narrowed to the selection.
+
+    The selected branch is context, not an authorization grant. Always intersect
+    it with the membership's verified branch scope so a stale or forged active
+    branch cannot expand access.
+    """
+    raw = (membership.branch_scope or "").strip()
+    allowed = None if raw == "*" else [item.strip() for item in raw.split(",") if item.strip()]
     selected = getattr(membership, "_active_branch_id", None)
     if include_selected and selected:
-        return [str(selected)]
-    raw = (membership.branch_scope or "").strip()
-    if raw == "*":
-        return None
-    return [item.strip() for item in raw.split(",") if item.strip()]
+        selected = str(selected)
+        if allowed is not None and selected not in allowed:
+            return []
+        return [selected]
+    return allowed
+
 
 def can_access_branch(membership, branch_id) -> bool:
     selected = getattr(membership, "_active_branch_id", None)
+    allowed = branch_scope_ids(membership)
     if selected:
+        # A selected branch must itself be authorized before even
+        # organization-wide records can be exposed in that context.
+        if not allowed or str(selected) not in allowed:
+            return False
         # Null branch IDs represent organization-wide records, not another branch.
         return branch_id is None or str(branch_id) == str(selected)
-    allowed = branch_scope_ids(membership)
     if allowed is None:
         return True
     return branch_id is not None and str(branch_id) in allowed

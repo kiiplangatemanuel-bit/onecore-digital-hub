@@ -537,3 +537,26 @@ def test_workflow_approver_directory_route_is_registered():
 
     assert "/api/v1/workflows/approvers" in app.openapi()["paths"]
 
+
+
+@pytest.mark.parametrize(
+    ("maker_checker", "maker_user_id", "actor_user_id", "expected_status"),
+    [
+        (True, 41, 41, 403),
+        (True, 41, 42, None),
+        (False, 41, 41, None),
+        (True, None, 41, None),
+    ],
+)
+def test_workflow_maker_checker_requires_independent_approver(
+    maker_checker, maker_user_id, actor_user_id, expected_status
+):
+    from app.api.workflow_engine import _assert_maker_checker_separation
+
+    data = {"maker_checker": maker_checker, "maker_user_id": maker_user_id}
+    if expected_status:
+        with pytest.raises(HTTPException) as denied:
+            _assert_maker_checker_separation(data, actor_user_id)
+        assert denied.value.status_code == expected_status
+    else:
+        _assert_maker_checker_separation(data, actor_user_id)
