@@ -54,8 +54,10 @@ def get_registration_options(db: Session = Depends(get_db)):
     eligible = []
     for module, product in rows:
         metadata = module.metadata_json if isinstance(module.metadata_json, dict) else {}
-        pricing = metadata.get("registration_pricing")
-        pricing = pricing if isinstance(pricing, dict) and pricing.get("enabled") is True else {}
+        configured_pricing = metadata.get("registration_pricing")
+        if isinstance(configured_pricing, dict) and configured_pricing.get("enabled") is False:
+            continue
+        pricing = configured_pricing if isinstance(configured_pricing, dict) else {}
         try:
             monthly = _price(module, pricing, "monthly")
             annual = _price(module, pricing, "annual")
