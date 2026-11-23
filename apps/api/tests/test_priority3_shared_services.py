@@ -176,18 +176,22 @@ def test_document_share_access_expiry_revocation_and_download_limit_fail_closed(
     from app.api import platform_commerce
 
     class Query:
-        def filter_by(self, **_kwargs):
+        def __init__(self, value):
+            self.value = value
+        def filter_by(self, **kwargs):
+            if kwargs.get("revoked_at", object()) is None and self.value and self.value.revoked_at is not None:
+                self.value = None
             return self
         def with_for_update(self):
             return self
         def first(self):
-            return share
+            return self.value
 
     class DB:
         def execute(self, *_args, **_kwargs):
             pass
         def query(self, _model):
-            return Query()
+            return Query(share)
 
     monkeypatch.setattr(platform_commerce, "_s3", lambda: (_ for _ in ()).throw(
         AssertionError("Expired/revoked/exhausted share must not access object storage")
