@@ -22,6 +22,9 @@ export const ORGANIZATION_INVITATION_ROLES = [
   "payroll_payment", "payroll_accounting", "sacco_officer", "sacco_manager",
   "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
   "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier",
+  "hospital_clinician", "hospital_nurse", "hospital_receptionist", "pharmacist",
+  "laboratory_technician", "hotel_receptionist", "hotel_manager", "property_officer",
+  "property_manager", "finance_controller", "finance_approver",
 ] as const;
 export const SUPERADMIN_SIDEBAR_GROUPS: { label: string; items: { id: Tab; label: string }[] }[] = [
   {

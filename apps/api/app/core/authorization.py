@@ -32,6 +32,20 @@ ROLE_PERMISSIONS = {
     "sacco_credit_officer": {"read", "create", "update"},
     "sacco_credit_approver": {"read", "update"},
     "sacco_guarantor_verifier": {"read", "update"},
+    # Healthcare roles: clinical, dispensing and laboratory duties are separated.
+    "hospital_clinician": {"read", "create", "update"},
+    "hospital_nurse": {"read", "create", "update"},
+    "hospital_receptionist": {"read", "create"},
+    "pharmacist": {"read", "create", "update"},
+    "laboratory_technician": {"read", "create", "update"},
+    # Hospitality and property roles are separated from finance approval.
+    "hotel_receptionist": {"read", "create", "update"},
+    "hotel_manager": {"read", "create", "update"},
+    "property_officer": {"read", "create", "update"},
+    "property_manager": {"read", "create", "update"},
+    # Finance approvers can approve/update but cannot create the item they approve.
+    "finance_controller": {"read", "create", "update"},
+    "finance_approver": {"read", "update"},
 }
 
 def require_permission(membership, action: str) -> None:
@@ -89,6 +103,17 @@ ROLE_MODULES = {
     "sacco_credit_officer": {"sacco"},
     "sacco_credit_approver": {"sacco"},
     "sacco_guarantor_verifier": {"sacco"},
+    "hospital_clinician": {"hospital"},
+    "hospital_nurse": {"hospital"},
+    "hospital_receptionist": {"hospital", "billing"},
+    "pharmacist": {"pharmacy", "hospital"},
+    "laboratory_technician": {"laboratory", "hospital"},
+    "hotel_receptionist": {"hotel", "billing"},
+    "hotel_manager": {"hotel", "inventory", "billing", "reports"},
+    "property_officer": {"property"},
+    "property_manager": {"property", "billing", "finance", "reports"},
+    "finance_controller": {"finance", "billing", "reports"},
+    "finance_approver": {"finance", "billing", "reports"},
 }
 
 # Ordered longest/specific prefixes first to avoid ambiguous route classification.

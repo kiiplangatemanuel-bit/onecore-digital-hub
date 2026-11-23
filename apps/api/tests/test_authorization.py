@@ -162,3 +162,50 @@ def test_all_mapped_tenant_api_routes_require_verified_membership_context():
         "or add an explicit, separately tested authentication boundary: "
         + "; ".join(sorted(uncovered))
     )
+
+
+@pytest.mark.parametrize(
+    ("role", "module", "allowed_actions", "denied_actions"),
+    [
+        ("hospital_clinician", "hospital", {"read", "create", "update"}, {"delete", "manage"}),
+        ("hospital_nurse", "hospital", {"read", "create", "update"}, {"delete", "manage"}),
+        ("hospital_receptionist", "hospital", {"read", "create"}, {"update", "delete", "manage"}),
+        ("pharmacist", "pharmacy", {"read", "create", "update"}, {"delete", "manage"}),
+        ("laboratory_technician", "laboratory", {"read", "create", "update"}, {"delete", "manage"}),
+        ("hotel_receptionist", "hotel", {"read", "create", "update"}, {"delete", "manage"}),
+        ("hotel_manager", "hotel", {"read", "create", "update"}, {"delete", "manage"}),
+        ("property_officer", "property", {"read", "create", "update"}, {"delete", "manage"}),
+        ("property_manager", "property", {"read", "create", "update"}, {"delete", "manage"}),
+        ("finance_controller", "finance", {"read", "create", "update"}, {"delete", "manage"}),
+        ("finance_approver", "finance", {"read", "update"}, {"create", "delete", "manage"}),
+    ],
+)
+def test_industry_role_matrix_is_explicit_and_least_privilege(role, module, allowed_actions, denied_actions):
+    from app.core.authorization import ROLE_MODULES, ROLE_PERMISSIONS
+
+    assert module in ROLE_MODULES[role]
+    assert ROLE_PERMISSIONS[role] == allowed_actions
+    for action in allowed_actions:
+        require_permission(member(role), action)
+    for action in denied_actions:
+        with pytest.raises(HTTPException) as exc:
+            require_permission(member(role), action)
+        assert exc.value.status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("role", "forbidden_module"),
+    [
+        ("hospital_clinician", "finance"),
+        ("hospital_nurse", "billing"),
+        ("pharmacist", "finance"),
+        ("laboratory_technician", "finance"),
+        ("hotel_receptionist", "finance"),
+        ("property_officer", "finance"),
+        ("finance_approver", "hospital"),
+    ],
+)
+def test_industry_roles_do_not_receive_unrelated_module_access(role, forbidden_module):
+    from app.core.authorization import ROLE_MODULES
+
+    assert forbidden_module not in ROLE_MODULES[role]
