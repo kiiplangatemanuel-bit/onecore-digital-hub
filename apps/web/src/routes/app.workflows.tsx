@@ -80,14 +80,14 @@ function WorkflowWorkspace() {
 
   const workspaceAccess = useQuery({
     queryKey: ["workflow-workspace-access", organizationId],
-    queryFn: () => apiRequest<{ role: string; actions?: string[]; modules?: string[]; branches?: Array<{ id: string; code: string; name: string }>; branch_scope?: string }>("/workspace/access"),
+    queryFn: () => apiRequest<{ role: string; actions?: string[]; workflow_actions?: string[]; modules?: string[]; branches?: Array<{ id: string; code: string; name: string }>; branch_scope?: string }>("/workspace/access"),
     enabled: !!token && !!organizationId,
     retry: false,
   });
   const workflowApprovers = useQuery({
     queryKey: ["workflow-approvers", organizationId, branchId],
     queryFn: () => apiRequest<WorkflowMember[]>(`/workflows/approvers${branchId ? `?branch_id=${encodeURIComponent(branchId)}` : ""}`),
-    enabled: !!token && !!organizationId && (workspaceAccess.data?.actions ?? []).includes("manage") && (workspaceAccess.data?.branch_scope === "*" || !!branchId),
+    enabled: !!token && !!organizationId && (workspaceAccess.data?.workflow_actions ?? workspaceAccess.data?.actions ?? []).includes("manage") && (workspaceAccess.data?.branch_scope === "*" || !!branchId),
     retry: false,
   });
   const departmentApprovers = useQuery({
@@ -262,7 +262,7 @@ function WorkflowWorkspace() {
   });
 
   const role = (workspaceAccess.data?.role ?? "").toLowerCase();
-  const actions = workspaceAccess.data?.actions ?? [];
+  const actions = workspaceAccess.data?.workflow_actions ?? workspaceAccess.data?.actions ?? [];
   const canManageWorkflows = actions.includes("manage");
   const canCreateWorkflows = actions.includes("create");
   const canReviewWorkflows = actions.includes("update");
