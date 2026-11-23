@@ -234,6 +234,7 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
     if db.query(Organization).filter(Organization.slug == payload.organization_slug).first():
         raise HTTPException(409, "Organization URL is already in use. Choose another slug.")
     plan_discount = Decimal("0")
+    selected_plan = None
     if payload.plan_code:
         catalogue_rows = (db.query(PlatformModule, PlatformProduct)
             .join(PlatformProduct, PlatformProduct.id == PlatformModule.product_id)
@@ -311,7 +312,10 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
         total += amount
         pricing_snapshot[key] = {"module_name": module.name, "product_key": product.product_key,
             "product_name": product.name, "amount": str(amount), "currency": currency}
-    total = (total * (Decimal("1") - plan_discount)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    if selected_plan and payload.plan_code in {"starter", "custom", "enterprise"}:
+        total = Decimal(str(selected_plan["annual_amount" if payload.billing_interval == "annual" else "monthly_amount"]))
+    else:
+        total = (total * (Decimal("1") - plan_discount)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
     if total <= 0 or total != total.quantize(Decimal("1")):
         raise HTTPException(422, "The selected module total is invalid for M-Pesa.")
     now = datetime.now(timezone.utc)
