@@ -63,7 +63,7 @@ function WorkflowWorkspace() {
   const [requiredApprovals, setRequiredApprovals] = useState("2");
   const [departmentName, setDepartmentName] = useState("");
   const [departmentCode, setDepartmentCode] = useState("");
-  const [departmentManagers, setDepartmentManagers] = useState("");
+  const [departmentManagerIds, setDepartmentManagerIds] = useState<number[]>([]);
   const [departmentBranchId, setDepartmentBranchId] = useState("");
   const [taskDepartmentId, setTaskDepartmentId] = useState("");
   const [taskTitle, setTaskTitle] = useState("");
@@ -77,7 +77,7 @@ function WorkflowWorkspace() {
 
   const workspaceAccess = useQuery({
     queryKey: ["workflow-workspace-access", organizationId],
-    queryFn: () => apiRequest<{ role: string; actions?: string[]; modules?: string[] }>("/workspace/access"),
+    queryFn: () => apiRequest<{ role: string; actions?: string[]; modules?: string[]; branches?: Array<{ id: string; code: string; name: string }> }>("/workspace/access"),
     enabled: !!token && !!organizationId,
     retry: false,
   });
@@ -201,10 +201,10 @@ function WorkflowWorkspace() {
   const createDepartment = useMutation({
     mutationFn: () => apiRequest<DepartmentRow>("/workflows/departments", { method: "POST", body: {
       name: departmentName.trim(), code: departmentCode.trim(),
-      manager_user_ids: departmentManagers.split(",").map(value => Number(value.trim())).filter(value => Number.isInteger(value) && value > 0),
+      manager_user_ids: departmentManagerIds,
       branch_id: departmentBranchId.trim() || null,
     }}),
-    onSuccess: () => { toast.success("Department created"); setDepartmentName(""); setDepartmentCode(""); setDepartmentManagers(""); refresh(); },
+    onSuccess: () => { toast.success("Department created"); setDepartmentName(""); setDepartmentCode(""); setDepartmentManagerIds([]); refresh(); },
     onError: error => toast.error(describeApiError(error)),
   });
   const createDepartmentTask = useMutation({
@@ -285,8 +285,8 @@ function WorkflowWorkspace() {
               <h3 className="font-semibold">Organization administrator · Create department</h3>
               <label className="block text-sm">Department name<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentName} onChange={event => setDepartmentName(event.target.value)} required minLength={2}/></label>
               <label className="block text-sm">Department code<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentCode} onChange={event => setDepartmentCode(event.target.value)} required/></label>
-              <label className="block text-sm">Manager user IDs (comma separated)<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentManagers} onChange={event => setDepartmentManagers(event.target.value)} placeholder="e.g. 14, 22"/></label>
-              <label className="block text-sm">Department branch ID<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentBranchId} onChange={event => setDepartmentBranchId(event.target.value)} placeholder="Required for branch-scoped organizations"/></label>
+              <fieldset className="space-y-2 rounded-lg border p-3"><legend className="px-1 text-sm">Department managers</legend>{organizationMembers.isPending ? <p className="text-xs text-muted-foreground">Loading members…</p> : organizationMembers.isError ? <p role="alert" className="text-xs text-destructive">{describeApiError(organizationMembers.error)}</p> : (organizationMembers.data ?? []).filter(member => member.is_active && member.user_is_active).map(member => <label key={member.user_id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={departmentManagerIds.includes(member.user_id)} onChange={event => setDepartmentManagerIds(current => event.target.checked ? [...new Set([...current, member.user_id])] : current.filter(id => id !== member.user_id))}/>{member.full_name || member.email} <span className="text-xs text-muted-foreground">· {member.role}</span></label>)}</fieldset>
+              <label className="block text-sm">Department branch<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentBranchId} onChange={event => setDepartmentBranchId(event.target.value)}><option value="">Organization-wide / choose branch</option>{(workspaceAccess.data?.branches ?? []).map(branch => <option key={branch.id} value={branch.id}>{branch.name} ({branch.code})</option>)}</select></label>
               <Button type="submit" disabled={createDepartment.isPending || !departmentName.trim() || !departmentCode.trim()}>Create department</Button>
             </form>}
             {["org_admin","hr_admin","hr_manager","manager","branch_admin"].includes(workspaceAccess.data?.role ?? "") && <form onSubmit={event => { event.preventDefault(); createDepartmentTask.mutate(); }} className="space-y-3 rounded-lg border p-4">
@@ -296,7 +296,7 @@ function WorkflowWorkspace() {
               <label className="block text-sm">Task title<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={taskTitle} onChange={event => setTaskTitle(event.target.value)} required minLength={3}/></label>
               <label className="block text-sm">Instructions<textarea className="mt-1 min-h-20 w-full rounded-md border bg-background p-3" value={taskDescription} onChange={event => setTaskDescription(event.target.value)}/></label>
               <div className="grid gap-3 sm:grid-cols-2"><label className="block text-sm">Priority<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={taskPriority} onChange={event => setTaskPriority(event.target.value)}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></label><label className="block text-sm">Due date/time<input type="datetime-local" className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={taskDueAt} onChange={event => setTaskDueAt(event.target.value)}/></label></div>
-              <label className="block text-sm">Task branch ID<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={taskBranchId} onChange={event => setTaskBranchId(event.target.value)} placeholder="Required for branch-scoped tasks"/></label>
+              <label className="block text-sm">Task branch<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={taskBranchId} onChange={event => setTaskBranchId(event.target.value)}><option value="">Organization-wide / choose branch</option>{(workspaceAccess.data?.branches ?? []).map(branch => <option key={branch.id} value={branch.id}>{branch.name} ({branch.code})</option>)}</select></label>
               <Button type="submit" disabled={createDepartmentTask.isPending || !taskDepartmentId || !taskAssigneeId || !taskTitle.trim()}>Assign task</Button>
             </form>}
           </div>
@@ -311,7 +311,7 @@ function WorkflowWorkspace() {
             <label className="block text-sm font-medium">Workflow definition<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionId} onChange={event => setDefinitionId(event.target.value)} required><option value="">Select a workflow</option>{activeDefinitions.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
             <label className="block text-sm font-medium">Request title<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={title} onChange={event => setTitle(event.target.value)} maxLength={180} required placeholder="e.g. Approve supplier payment batch"/></label>
             <label className="block text-sm font-medium">Module<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={moduleKey} onChange={event => setModuleKey(event.target.value)}>{["finance","accounting","procurement","hr","billing","school","hospital","pharmacy","laboratory","sacco","property","hotel","restaurant","industry"].map(value => <option key={value}>{value}</option>)}</select></label>
-            <label className="block text-sm font-medium">Branch ID <span className="text-muted-foreground font-normal">(required for branch-scoped memberships)</span><input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={branchId} onChange={event => setBranchId(event.target.value)} placeholder="Branch UUID; leave blank for organization-wide access"/></label>
+            <label className="block text-sm font-medium">Branch <span className="text-muted-foreground font-normal">(choose from your authorized branches)</span><select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={branchId} onChange={event => setBranchId(event.target.value)}><option value="">Organization-wide / no branch</option>{(workspaceAccess.data?.branches ?? []).map(branch => <option key={branch.id} value={branch.id}>{branch.name} ({branch.code})</option>)}</select></label>
             <Button type="submit" disabled={startWorkflow.isPending || !definitionId || !title.trim() || activeDefinitions.length === 0}>{startWorkflow.isPending ? "Submitting…" : "Submit for approval"}</Button>
           </form>}
           {canManageWorkflows && <form onSubmit={submitDefinition} className="space-y-3 rounded-xl border bg-white p-5 shadow-sm">
