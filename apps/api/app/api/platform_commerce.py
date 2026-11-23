@@ -640,7 +640,7 @@ def restore_file_version(file_id: int, version_id: int,
 
     latest = db.query(ManagedFileVersion).filter_by(
         file_id=row.id, organization_id=membership.organization_id,
-    ).order_by(ManagedFileVersion.version_number.desc()).first()
+    ).order_by(ManagedFileVersion.version_number.desc()).with_for_update().first()
     next_version = (latest.version_number if latest else 0) + 1
     restored = ManagedFileVersion(
         organization_id=membership.organization_id, file_id=row.id,
