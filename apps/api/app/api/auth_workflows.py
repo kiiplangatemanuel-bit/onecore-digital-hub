@@ -255,11 +255,15 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
             pricing_config = db.query(PlatformGlobalConfig).filter_by(
                 config_key="solution_category_pricing", is_current=True
             ).first()
+            settings_config = db.query(PlatformGlobalConfig).filter_by(
+                config_key="solution_category_settings", is_current=True
+            ).first()
             category_pricing = pricing_config.value if pricing_config and isinstance(pricing_config.value, dict) else {}
+            category_settings = settings_config.value if settings_config and isinstance(settings_config.value, dict) else {}
             try:
                 package_options = build_bos_packages(
                     eligible, selected_categories=payload.solution_categories,
-                    category_pricing=category_pricing,
+                    category_pricing=category_pricing, category_settings=category_settings,
                 )
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
