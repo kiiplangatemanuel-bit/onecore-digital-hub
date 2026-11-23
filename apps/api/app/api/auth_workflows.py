@@ -241,8 +241,10 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
         eligible = []
         for module, product in catalogue_rows:
             metadata = module.metadata_json if isinstance(module.metadata_json, dict) else {}
-            pricing = metadata.get("registration_pricing")
-            pricing = pricing if isinstance(pricing, dict) and pricing.get("enabled") is True else {}
+            configured_pricing = metadata.get("registration_pricing")
+            if isinstance(configured_pricing, dict) and configured_pricing.get("enabled") is False:
+                continue
+            pricing = configured_pricing if isinstance(configured_pricing, dict) else {}
             monthly, annual = _price(module, pricing, "monthly"), _price(module, pricing, "annual")
             if monthly is None or annual is None or monthly <= 0 or annual <= 0:
                 continue
@@ -278,8 +280,10 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
     for key in requested_keys:
         module, product = by_key[key]
         metadata = module.metadata_json if isinstance(module.metadata_json, dict) else {}
-        pricing = metadata.get("registration_pricing")
-        pricing = pricing if isinstance(pricing, dict) and pricing.get("enabled") is True else {}
+        configured_pricing = metadata.get("registration_pricing")
+        if isinstance(configured_pricing, dict) and configured_pricing.get("enabled") is False:
+            raise HTTPException(422, f"{module.name} is not currently available for online registration.")
+        pricing = configured_pricing if isinstance(configured_pricing, dict) else {}
         try:
             amount = _price(module, pricing, payload.billing_interval)
             currency = str(pricing.get("currency") or "KES").upper()
