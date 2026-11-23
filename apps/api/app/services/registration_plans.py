@@ -142,7 +142,7 @@ def _bos_category(module):
     return bos_category_for_key(module.module_key, module.name)
 
 
-def build_bos_packages(eligible, selected_categories=None):
+def build_bos_packages(eligible, selected_categories=None, category_pricing=None):
     """Compose the fixed Starter, selected-category Custom, and full Enterprise packages."""
     rows = list(eligible)
     by_key = {row[0].module_key: row for row in rows}
@@ -167,17 +167,22 @@ def build_bos_packages(eligible, selected_categories=None):
                     pending.append(dep)
         return list(chosen.values())
 
+    category_pricing = category_pricing if isinstance(category_pricing, dict) else {}
+
     def pack(code, name, description, category_keys, discount=Decimal("0")):
         selected = close([row for category in category_keys for row in by_category.get(category, [])])
         modules, monthly_total, annual_total = [], Decimal("0"), Decimal("0")
+        overridden_categories = {category for category in category_keys if isinstance(category_pricing.get(category), dict) and category_pricing[category].get("enabled") is True}
         for module, product, _m, _a, _deps in selected:
             metadata = module.metadata_json if isinstance(module.metadata_json, dict) else {}
             pricing = metadata.get("registration_pricing") if isinstance(metadata.get("registration_pricing"), dict) else {}
             monthly, annual = _price(module, pricing, "monthly"), _price(module, pricing, "annual")
             if monthly is None or annual is None or monthly <= 0 or annual <= 0:
                 continue
-            monthly_total += monthly
-            annual_total += annual
+            module_category = _bos_category(module)
+            if module_category not in overridden_categories:
+                monthly_total += monthly
+                annual_total += annual
             modules.append({"module_key": module.module_key, "name": module.name,
                 "description": module.description or "", "product_key": product.product_key,
                 "product_name": product.name, "monthly_amount": str(monthly),
@@ -185,6 +190,21 @@ def build_bos_packages(eligible, selected_categories=None):
                 "solution_category": _bos_category(module)})
         if not modules:
             return None
+        for category in overridden_categories:
+            configured = category_pricing[category]
+            try:
+                category_monthly = Decimal(str(configured.get("monthly_amount")))
+                category_annual = Decimal(str(configured.get("annual_amount")))
+            except Exception as exc:
+                raise ValueError("Invalid category pricing for " + category) from exc
+            if (not category_monthly.is_finite() or not category_annual.is_finite()
+                    or category_monthly <= 0 or category_annual <= 0
+                    or category_monthly != category_monthly.quantize(Decimal("1"))
+                    or category_annual != category_annual.quantize(Decimal("1"))
+                    or str(configured.get("currency", "KES")).upper() != "KES"):
+                raise ValueError("Category pricing for " + category + " must use positive whole KES amounts")
+            monthly_total += category_monthly
+            annual_total += category_annual
         factor = Decimal("1") - discount
         categories = [key for key in category_keys if by_category.get(key)]
         return {"code": code, "name": name, "description": description,
