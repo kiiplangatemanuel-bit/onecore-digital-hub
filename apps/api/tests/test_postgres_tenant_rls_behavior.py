@@ -13,7 +13,7 @@ from sqlalchemy import delete, insert, select, text, update
 from sqlalchemy.exc import DBAPIError
 
 from app.core.database import engine
-from app.core.models import AuditEvent, AccountingJournal, Branch, Membership, Organization, Record, User, WorkflowNotificationDelivery, PortalWorkflowRecord, DeveloperWebhookEndpoint, DeveloperWebhookDelivery
+from app.core.models import AuditEvent, AccountingAccount, AccountingJournal, AccountingJournalLine, Branch, InventoryProduct, InventoryStockMovement, Membership, Organization, Record, User, WorkflowNotificationDelivery, PortalWorkflowRecord, DeveloperWebhookEndpoint, DeveloperWebhookDelivery
 
 
 CI_RUNTIME_ROLE = os.getenv("ONECORE_CI_RLS_ROLE", "").strip()
@@ -201,6 +201,33 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
             ).returning(Record.id)
         ).scalar_one()
 
+        inventory_product_a_id = connection.execute(insert(InventoryProduct).values(
+            organization_id=org_a_id, sku=f"RLS-A-{suffix[:12]}",
+            name="RLS stock item A", created_by=user_a_id, is_active=True,
+        ).returning(InventoryProduct.id)).scalar_one()
+        inventory_product_b_id = connection.execute(insert(InventoryProduct).values(
+            organization_id=org_b_id, sku=f"RLS-B-{suffix[:12]}",
+            name="RLS stock item B", created_by=user_b_id, is_active=True,
+        ).returning(InventoryProduct.id)).scalar_one()
+        inventory_move_a1_id = connection.execute(insert(InventoryStockMovement).values(
+            organization_id=org_a_id, product_id=inventory_product_a_id,
+            branch_id=branch_a1_id, warehouse_id=None, quantity_delta=10,
+            movement_type="receipt", reference="RLS A1 receipt",
+            idempotency_key=f"rls-a1-{suffix}", created_by=user_a_id, created_at=now,
+        ).returning(InventoryStockMovement.id)).scalar_one()
+        inventory_move_a2_id = connection.execute(insert(InventoryStockMovement).values(
+            organization_id=org_a_id, product_id=inventory_product_a_id,
+            branch_id=branch_a2_id, warehouse_id=None, quantity_delta=20,
+            movement_type="receipt", reference="RLS A2 receipt",
+            idempotency_key=f"rls-a2-{suffix}", created_by=user_a_id, created_at=now,
+        ).returning(InventoryStockMovement.id)).scalar_one()
+        inventory_move_b_id = connection.execute(insert(InventoryStockMovement).values(
+            organization_id=org_b_id, product_id=inventory_product_b_id,
+            branch_id=None, warehouse_id=None, quantity_delta=99,
+            movement_type="receipt", reference="RLS tenant B receipt",
+            idempotency_key=f"rls-b-{suffix}", created_by=user_b_id, created_at=now,
+        ).returning(InventoryStockMovement.id)).scalar_one()
+
         # Financial journals must obey both tenant RLS and the selected branch.
         journal_a1_id = connection.execute(insert(AccountingJournal).values(
             organization_id=org_a_id, branch_id=branch_a1_id,
@@ -208,12 +235,32 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
             status="posted", entry_date=now, created_by=user_a_id,
             posted_by=user_a_id, posted_at=now, created_at=now,
         ).returning(AccountingJournal.id)).scalar_one()
+        cash_account_id = connection.execute(insert(AccountingAccount).values(
+            organization_id=org_a_id, code=f"RLS-CASH-{suffix[:8]}",
+            name="RLS cash", account_type="asset", created_by=user_a_id, is_active=True,
+        ).returning(AccountingAccount.id)).scalar_one()
+        income_account_id = connection.execute(insert(AccountingAccount).values(
+            organization_id=org_a_id, code=f"RLS-INCOME-{suffix[:8]}",
+            name="RLS income", account_type="income", created_by=user_a_id, is_active=True,
+        ).returning(AccountingAccount.id)).scalar_one()
         journal_a2_id = connection.execute(insert(AccountingJournal).values(
             organization_id=org_a_id, branch_id=branch_a2_id,
             journal_number=f"RLS-A2-{suffix[:12]}", reference="A2", memo="RLS test",
             status="posted", entry_date=now, created_by=user_a_id,
             posted_by=user_a_id, posted_at=now, created_at=now,
         ).returning(AccountingJournal.id)).scalar_one()
+        connection.execute(insert(AccountingJournalLine).values([
+            {
+                "organization_id": org_a_id, "journal_id": journal_a1_id,
+                "account_id": cash_account_id, "branch_id": branch_a1_id,
+                "description": "RLS cash debit", "debit": 100, "credit": 0,
+            },
+            {
+                "organization_id": org_a_id, "journal_id": journal_a1_id,
+                "account_id": income_account_id, "branch_id": branch_a1_id,
+                "description": "RLS income credit", "debit": 0, "credit": 100,
+            },
+        ]))
         journal_orgwide_id = connection.execute(insert(AccountingJournal).values(
             organization_id=org_a_id, branch_id=None,
             journal_number=f"RLS-ORG-{suffix[:12]}", reference="ORG", memo="RLS test",
@@ -357,7 +404,9 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
               AND c.relname IN (
                 'memberships', 'organizations', 'branches', 'records',
                 'payroll_statutory_batches',
-                'procurement_landed_costs', 'procurement_landed_cost_allocations'
+                'procurement_landed_costs', 'procurement_landed_cost_allocations',
+                'inventory_products', 'inventory_stock_movements',
+                'accounting_accounts', 'accounting_journal_lines'
               )
             GROUP BY c.relname, c.relrowsecurity, c.relforcerowsecurity
         """)).mappings().all()
@@ -366,6 +415,8 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
             "memberships", "organizations", "branches", "records",
             "payroll_statutory_batches",
             "procurement_landed_costs", "procurement_landed_cost_allocations",
+            "inventory_products", "inventory_stock_movements",
+            "accounting_accounts", "accounting_journal_lines",
         }
         assert set(rls_by_table) == required_rls_tables
         assert all(
@@ -484,6 +535,48 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
             {"orgwide": delivery_orgwide_id, "a1": delivery_a1_id, "a2": delivery_a2_id},
         ).scalars().all())
         assert visible_branch_deliveries == {delivery_orgwide_id, delivery_a1_id}
+        visible_inventory_movements = set(connection.execute(
+            text("SELECT id FROM inventory_stock_movements WHERE id IN (:a1, :a2, :b)"),
+            {"a1": inventory_move_a1_id, "a2": inventory_move_a2_id, "b": inventory_move_b_id},
+        ).scalars().all())
+        assert visible_inventory_movements == {inventory_move_a1_id}
+        branch_stock = connection.execute(
+            text("SELECT COALESCE(SUM(quantity_delta), 0) FROM inventory_stock_movements WHERE organization_id=:org AND product_id=:product AND branch_id=:branch"),
+            {"org": org_a_id, "product": inventory_product_a_id, "branch": branch_a1_id},
+        ).scalar_one()
+        assert str(branch_stock) in {"10.000", "10"}
+        visible_products = set(connection.execute(
+            text("SELECT id FROM inventory_products WHERE id IN (:a, :b)"),
+            {"a": inventory_product_a_id, "b": inventory_product_b_id},
+        ).scalars().all())
+        assert visible_products == {inventory_product_a_id}
+
+        journal_totals = connection.execute(
+            text("SELECT COALESCE(SUM(debit), 0), COALESCE(SUM(credit), 0) FROM accounting_journal_lines WHERE journal_id=:id"),
+            {"id": journal_a1_id},
+        ).one()
+        assert journal_totals[0] == journal_totals[1] == 100
+
+        # A branch-limited runtime role cannot append stock movement to another branch.
+        with pytest.raises(DBAPIError):
+            with connection.begin_nested():
+                connection.execute(insert(InventoryStockMovement).values(
+                    organization_id=org_a_id, product_id=inventory_product_a_id,
+                    branch_id=branch_a2_id, warehouse_id=None, quantity_delta=1,
+                    movement_type="receipt", reference="forbidden cross-branch receipt",
+                    idempotency_key=f"forbidden-{suffix}", created_by=user_a_id, created_at=now,
+                ))
+
+        # Duplicate stock idempotency keys are rejected by the database constraint.
+        with pytest.raises(DBAPIError):
+            with connection.begin_nested():
+                connection.execute(insert(InventoryStockMovement).values(
+                    organization_id=org_a_id, product_id=inventory_product_a_id,
+                    branch_id=branch_a1_id, warehouse_id=None, quantity_delta=10,
+                    movement_type="receipt", reference="duplicate idempotency",
+                    idempotency_key=f"rls-a1-{suffix}", created_by=user_a_id, created_at=now,
+                ))
+
         visible_accounting_journals = set(connection.execute(
             text("SELECT id FROM accounting_journals WHERE id IN (:orgwide, :a1, :a2, :b)"),
             {"orgwide": journal_orgwide_id, "a1": journal_a1_id,
@@ -642,6 +735,18 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
             [record_a_id, record_b_id, branch_a1_record_id, branch_a2_record_id]
             + industry_record_ids_a + industry_record_ids_b
         )))
+        connection.execute(delete(InventoryStockMovement).where(
+            InventoryStockMovement.id.in_([inventory_move_a1_id, inventory_move_a2_id, inventory_move_b_id])
+        ))
+        connection.execute(delete(InventoryProduct).where(
+            InventoryProduct.id.in_([inventory_product_a_id, inventory_product_b_id])
+        ))
+        connection.execute(delete(AccountingJournalLine).where(
+            AccountingJournalLine.journal_id == journal_a1_id
+        ))
+        connection.execute(delete(AccountingAccount).where(
+            AccountingAccount.id.in_([cash_account_id, income_account_id])
+        ))
         connection.execute(delete(AccountingJournal).where(AccountingJournal.id.in_(
             [journal_a1_id, journal_a2_id, journal_orgwide_id, journal_b_id]
         )))
