@@ -31,7 +31,7 @@ export function Register() {
   const plans = catalogue.data?.plans ?? [];
   const selectedPlan = useMemo(() => plans.find(plan => plan.code === planMode), [plans, planMode]);
   const allProducts = useMemo(() => (catalogue.data?.products ?? []).reduce((products, product) => {
-    const existing = products.find(item => item.product_key === product.product_key);
+    const existing = products.find(item => item.product_key === product.product_key || item.name.trim().toLocaleLowerCase() === product.name.trim().toLocaleLowerCase());
     if (!existing) {
       products.push({ ...product, modules: [...product.modules] });
       return products;
