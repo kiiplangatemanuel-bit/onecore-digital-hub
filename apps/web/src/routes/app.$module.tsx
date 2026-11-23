@@ -1001,7 +1001,7 @@ function ModulePage() {
     event.preventDefault();
     if (!file) return;
     try {
-      const result = await apiUpload<unknown>("/files/upload" + (targetId.trim() ? "?parent_id="+encodeURIComponent(targetId.trim()) : ""),file,{classification});
+      const result = await apiUpload<unknown>("/files/upload" + (folderId ? "?parent_id="+encodeURIComponent(folderId) : ""),file,{classification});
       setResultText(json(result)); toast.success("File uploaded and scanned"); setFile(null); await refresh();
     } catch (error) { toast.error(describeApiError(error)); }
   }
@@ -1076,7 +1076,7 @@ function ModulePage() {
             {module==="documents" && <div className="rounded-xl border bg-card p-5">
               <div className="flex items-center gap-2"><Upload className="size-5 text-primary"/><h3 className="font-semibold">Upload a private document</h3></div>
               <p className="mt-1 text-xs text-muted-foreground">Uploads are rejected unless private object storage and the malware scanner are configured on the backend.</p>
-              <form onSubmit={uploadFile} className="mt-4 space-y-3"><input required type="file" onChange={e=>setFile(e.target.files?.[0] ?? null)} className="block w-full text-sm"/><label className="block text-sm">Classification<select value={classification} onChange={e=>setClassification(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="internal">Internal</option><option value="confidential">Confidential</option><option value="restricted">Restricted</option></select></label><label className="block text-sm">Parent folder ID (optional)<input value={targetId} onChange={e=>setTargetId(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><Button type="submit" disabled={!file}><Upload className="mr-2 size-4"/> Upload and scan</Button></form>
+              <form onSubmit={uploadFile} className="mt-4 space-y-3"><input required type="file" onChange={e=>setFile(e.target.files?.[0] ?? null)} className="block w-full text-sm"/><label className="block text-sm">Classification<select value={classification} onChange={e=>setClassification(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="internal">Internal</option><option value="confidential">Confidential</option><option value="restricted">Restricted</option></select></label><p className="text-xs text-muted-foreground">Destination folder: {folderId ? `Folder #${folderId}` : "Organization root"}. Navigate to the intended folder above before uploading.</p><Button type="submit" disabled={!file}><Upload className="mr-2 size-4"/> Upload and scan</Button></form>
               <Button variant="outline" className="mt-3" onClick={downloadFile}><Download className="mr-2 size-4"/> Download by file ID</Button>
               <form onSubmit={uploadVersion} className="mt-5 space-y-3 border-t pt-4"><h3 className="font-semibold">Upload a new version</h3><label className="block text-sm">Existing file ID<input required value={versionTargetId} onChange={e=>setVersionTargetId(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><input required type="file" onChange={e=>setVersionFile(e.target.files?.[0] ?? null)} className="block w-full text-sm"/><Button type="submit" disabled={!versionFile}><Upload className="mr-2 size-4"/> Upload new version</Button></form>
             </div>}
