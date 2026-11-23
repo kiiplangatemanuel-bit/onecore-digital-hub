@@ -39,8 +39,9 @@ def _price(module, pricing, interval):
 
 def build_registration_plans(eligible):
     """Build plans only from active, priced modules and include required dependencies."""
-    by_key = {row[0].module_key: row for row in eligible}
-    rows = list(eligible)
+    available_keys = {row[0].module_key for row in eligible}
+    rows = [row for row in eligible if set(row[4]).issubset(available_keys)]
+    by_key = {row[0].module_key: row for row in rows}
 
     def close(keys):
         selected = set(keys)
