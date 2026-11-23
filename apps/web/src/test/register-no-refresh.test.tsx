@@ -95,6 +95,7 @@ describe("business registration submission", () => {
       name: "Jane Doe",
       organization: "Example Limited",
       email: "jane@example.test",
+      phone: "0712345678",
       password: "strong-password-123",
       plan_code: "starter",
       billing_interval: "monthly",
