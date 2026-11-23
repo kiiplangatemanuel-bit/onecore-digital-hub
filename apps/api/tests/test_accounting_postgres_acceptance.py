@@ -99,6 +99,7 @@ def test_postgres_journal_requires_independent_approval_and_posts_balanced_once(
             entry_date=date(2026, 11, 23),
             reference=f"PG-ACCEPT-{suffix}",
             memo="Disposable PostgreSQL maker-checker acceptance",
+            idempotency_key=f"finance-journal-{suffix}",
             lines=[
                 {"account_id": cash.id, "debit": "250.00", "credit": "0.00"},
                 {"account_id": revenue.id, "debit": "0.00", "credit": "250.00"},
@@ -106,9 +107,23 @@ def test_postgres_journal_requires_independent_approval_and_posts_balanced_once(
         )
         submitted = accounting_routes.post_accounting_journal(payload, maker_membership, maker, db)
         assert submitted["status"] == "pending_approval"
+        assert submitted["replayed"] is False
+        replayed = accounting_routes.post_accounting_journal(payload, maker_membership, maker, db)
+        assert replayed["id"] == submitted["id"]
+        assert replayed["journal_number"] == submitted["journal_number"]
+        assert replayed["replayed"] is True
+        with pytest.raises(HTTPException) as changed_payload:
+            accounting_routes.post_accounting_journal(
+                payload.model_copy(update={"memo": "Changed request under same key"}),
+                maker_membership, maker, db,
+            )
+        assert changed_payload.value.status_code == 409
         journal = db.query(AccountingJournal).filter_by(
             id=submitted["id"], organization_id=org.id,
         ).one()
+        assert db.query(AccountingJournal).filter_by(
+            organization_id=org.id, idempotency_key=payload.idempotency_key,
+        ).count() == 1
         assert journal.status == "pending_approval"
         assert db.query(AccountingJournalLine).filter_by(
             journal_id=journal.id, organization_id=org.id,
