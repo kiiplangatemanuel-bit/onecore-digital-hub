@@ -1,6 +1,6 @@
 # Priority 4 — Integrated Business System Lifecycle Acceptance
 
-Status: **acceptance specification; implementation and execution are not yet complete**.
+Status: **acceptance specification; Finance implementation is in progress, and category acceptance is not yet complete**.
 
 This gate covers the eight integrated solution groups in the OneCore BOS. A solution category is one connected business system; internal capabilities must share authoritative records, permissions, branch context, audit history and financial effects.
 
@@ -69,4 +69,4 @@ A passing test must query PostgreSQL after each action and after a replay/concur
 
 ## Current evidence boundary
 
-Existing repository coverage includes domain-specific tests for accounting, payroll, inventory transfers/reservations, POS contracts, healthcare accounting, school schemas and industry resource transitions. Some flows already have idempotency helpers or source-to-ledger links. This document does **not** assert that the matrix above has been implemented or accepted end to end. In particular, static/schema tests, SQLite tests and isolated helper tests do not prove PostgreSQL concurrency, RLS behaviour, external provider confirmation, or complete cross-system lifecycle integrity.
+Existing repository coverage includes domain-specific tests for accounting, payroll, inventory transfers/reservations, POS contracts, healthcare accounting, school schemas and industry resource transitions. Some flows already have idempotency helpers or source-to-ledger links. This document does **not** assert that the matrix above has been implemented or accepted end to end. The first Finance slice now adds tenant-scoped idempotency for journal creation and a PostgreSQL acceptance test for sequential replay, conflicting payloads and concurrent duplicate submissions; that test has not yet been executed. Journal approval, reversal replay, source-to-ledger reconciliation and the full Finance lifecycle still require further implementation and executed staging evidence. In particular, static/schema tests, SQLite tests and isolated helper tests do not prove PostgreSQL concurrency, RLS behaviour, external provider confirmation, or complete cross-system lifecycle integrity.
