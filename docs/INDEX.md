@@ -8,6 +8,10 @@
 - [Frontend Completeness Matrix](./FRONTEND_COMPLETENESS_MATRIX.md) — current frontend coverage and known gaps.
 - [Workspace Modules](./WORKSPACE_MODULES.md) — authenticated module routes and API workflow contracts.
 
+## OneCore BOS strategy and baseline
+- [OneCore BOS Master Implementation Blueprint](./ONECORE_BOS_MASTER_IMPLEMENTATION_BLUEPRINT.md) — target architecture, preservation decisions, connected business lifecycles, phased roadmap and release gates.
+- [OneCore BOS Baseline Assessment](./ONECORE_BOS_BASELINE_ASSESSMENT.md) — source-backed repository findings, P0 blockers and architecture decisions as assessed on 23 November 2026.
+
 ## Setup and operations
 - [System Setup and Operations](./OPERATIONS_SETUP.md) — hosting, environment configuration, migrations, monitoring, backups and rollback.
 - [Hardware Integration](./HARDWARE_INTEGRATION.md) — printers, local bridges, Bluetooth/USB/network devices and payment terminals.
