@@ -2,16 +2,22 @@
   "category_number": 11,
   "name": "HR and Payroll",
   "scope_from_master_specification": "Employee profiles, recruitment/ATS, onboarding/contracts, departments/positions, attendance/biometrics, shifts, leave/overtime/timesheets, payroll, allowances/deductions/payslips/payments, configurable PAYE/NSSF/SHIF/AHL statutory rules, tax reports, appraisals, training, discipline, self-service and analytics.",
-  "status": "scaffold",
+  "status": "in_progress",
   "required_before_production": [
-    "domain schema and migrations",
-    "service layer and API contracts",
-    "tenant and branch authorization",
-    "validation and approval rules",
-    "audit events",
-    "frontend workflows",
-    "automated tests and UAT",
-    "monitoring, backup and recovery",
-    "operator and user documentation"
+    "Run migrations through the current HR workforce and payroll revisions on disposable PostgreSQL, including upgrade, downgrade and re-upgrade",
+    "Pass recruitment-to-accepted-offer-to-hire-to-onboarding-to-employee-activation tests with duplicate, expired-offer and cross-branch negative cases",
+    "Pass shift and approved-attendance-to-payroll integration tests, including leave, overtime, adjustments, idempotency and concurrency",
+    "Verify Kenya statutory rule evidence and effective dates with authorized HR/Finance reviewers; complete parallel payroll runs and sign-off",
+    "Verify payslip PDF contents, employee-only access, branch/tenant denial, no-store responses and real print output",
+    "Pass payroll approval, payment-batch, external settlement, statutory remittance and balanced journal reconciliation tests",
+    "Pass two-tenant/multi-branch RLS and maker-checker authorization tests on PostgreSQL",
+    "Complete frontend workflow UAT, monitoring, backup/restore and operational documentation"
+  ],
+  "implemented_foundations": [
+    "Tenant- and branch-scoped employee lifecycle, attendance and leave",
+    "Recruitment candidate tracking, interviews, accepted offers and controlled hire conversion",
+    "Required onboarding tasks and pending-onboarding employee activation",
+    "Approved payroll rule sets, calculation snapshots, maker-checker payroll approval and payslips",
+    "Payroll payment batches, external settlement confirmation, statutory schedules and accounting links"
   ]
 }
