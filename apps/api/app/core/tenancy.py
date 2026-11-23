@@ -11,6 +11,7 @@ from app.core.platform_commerce_models import OrganizationSubscription, Subscrip
 from app.core.platform_catalog_models import PlatformModule, PlatformProduct, TenantEntitlement
 from app.core.security import current_user, set_verified_organization_context, set_verified_branch_scope
 from app.core.host_routing import organization_for_host
+from app.services.registration_plans import bos_category_for_key
 from app.core.authorization import (
     ROLE_MODULES, branch_scope_ids, can_access_branch, module_for_request_path,
     request_module_action, has_effective_permission, ALL_TENANT_MODULES,
@@ -74,6 +75,13 @@ def _plan_includes_module(entitlements: dict | None, module: str, product_key: s
     modules = values.get("modules", values.get("module_keys", []))
     if modules == "*" or (isinstance(modules, list) and module in modules):
         return True
+    # Category entitlements are the commercial boundary in OneCore BOS.
+    # Keep legacy module lists valid while allowing category-only plans to
+    # grant every internal capability belonging to the subscribed solution.
+    categories = values.get("solution_categories", values.get("categories", []))
+    category = bos_category_for_key(module)
+    if isinstance(categories, list) and category and category in categories:
+        return True
     if isinstance(modules, dict):
         module_value = modules.get(module, False)
         if module_value is True or (isinstance(module_value, dict) and bool(module_value.get("enabled", True))):
@@ -118,6 +126,11 @@ def _has_active_module_entitlement(db: Session, organization_id: int, module: st
     module_override = _active_override(db, organization_id, module, now)
     if module_override is not None:
         return module_override
+    category = bos_category_for_key(module)
+    if category:
+        category_override = _active_override(db, organization_id, category, now)
+        if category_override is not None:
+            return category_override
     if product_key:
         product_override = _active_override(db, organization_id, product_key, now)
         if product_override is not None:
