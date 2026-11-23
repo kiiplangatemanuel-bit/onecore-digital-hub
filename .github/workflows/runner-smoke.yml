@@ -1,5 +1,7 @@
 name: OneCore Hosted Runner Smoke Test
 
+# Keep this minimal workflow available to isolate hosted-runner allocation
+# from application code, dependency installation, and PostgreSQL services.
 on:
   workflow_dispatch:
   pull_request:
