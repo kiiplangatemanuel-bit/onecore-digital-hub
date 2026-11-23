@@ -180,7 +180,7 @@ function WorkflowWorkspace() {
         steps: [{
           name: "Approval",
           approval_mode: approvalMode,
-          assignee_role: approvalMode === "any" ? definitionRole.trim() : null,
+          assignee_role: approvalMode === "any" ? definitionRole.trim() : "",
           assignee_user_ids: approvalMode === "any" ? [] : approverIds,
           required_approvals: approvalMode === "quorum" ? Number(requiredApprovals) : undefined,
           escalation_role: definitionEscalationRole.trim(),
