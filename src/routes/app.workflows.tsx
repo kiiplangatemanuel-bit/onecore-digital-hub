@@ -81,7 +81,7 @@ function WorkflowWorkspace() {
 
   const workspaceAccess = useQuery({
     queryKey: ["workflow-workspace-access", organizationId],
-    queryFn: () => apiRequest<{ role: string; actions?: string[]; workflow_actions?: string[]; modules?: string[]; branches?: Array<{ id: string; code: string; name: string }>; branch_scope?: string }>("/workspace/access"),
+    queryFn: () => apiRequest<{ role: string; actions?: string[]; workflow_actions?: string[]; modules?: string[]; branches?: Array<{ id: string; code: string; name: string }>; branch_scope?: string | string[] }>("/workspace/access"),
     enabled: !!token && !!organizationId,
     retry: false,
   });
