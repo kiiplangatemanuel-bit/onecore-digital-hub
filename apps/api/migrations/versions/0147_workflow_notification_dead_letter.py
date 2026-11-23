@@ -32,6 +32,12 @@ def upgrade():
         "workflow_notification_deliveries",
         ["organization_id", "status", "dead_letter_at"],
     )
+    bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        op.execute(
+            "GRANT UPDATE (dead_letter_at) ON TABLE public.workflow_notification_deliveries "
+            "TO onecore_api, onecore_identity_email_worker"
+        )
 
 
 def downgrade():
