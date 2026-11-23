@@ -616,6 +616,15 @@ def test_invoice_to_payment_http_workflow_enforces_approval_tenant_permissions_a
             assert created.json()["status"] == "draft"
             assert created.json()["total"] == "1000.00"
 
+            # Replaying the same invoice request cannot create a second invoice.
+            duplicate_invoice = client.post("/api/v1/accounting/invoices", json=invoice_payload)
+            assert duplicate_invoice.status_code == 409
+            duplicate_check = TestingSession()
+            assert duplicate_check.query(AccountingInvoice).filter_by(
+                organization_id=org_id, invoice_number=invoice_payload["invoice_number"],
+            ).count() == 1
+            duplicate_check.close()
+
             # Submit for review; the creator is forbidden from approving their own invoice.
             submitted = client.post(f"/api/v1/accounting/invoices/{invoice_id}/submit-for-approval")
             assert submitted.status_code == 200, submitted.text
@@ -701,6 +710,8 @@ def test_invoice_to_payment_http_workflow_enforces_approval_tenant_permissions_a
                 },
             )
             assert wrong_tenant.status_code == 404
+            wrong_tenant_read = client.get(f"/api/v1/accounting/invoices/{invoice_id}/approval")
+            assert wrong_tenant_read.status_code == 404
 
             # Return to the invoice tenant and pay the exact balance.
             state["membership"] = SimpleNamespace(
@@ -771,8 +782,12 @@ def test_invoice_to_payment_http_workflow_enforces_approval_tenant_permissions_a
             ).all()
             assert invoice.status == "paid"
             assert Decimal(invoice.amount_paid) == Decimal("1000.00")
-            assert len(payment_rows) == 1
-            assert payment_rows[0].journal_id == payment_journal.id
+            assert len(payment_rows) == 2
+            assert sum((Decimal(row.amount) for row in payment_rows), Decimal("0.00")) == Decimal("1000.00")
+            assert len({row.idempotency_key for row in payment_rows}) == 2
+            assert payment_rows[0].journal_id != payment_rows[1].journal_id
+            assert payment_rows[0].journal_id == first_payment.json()["journal_id"]
+            assert payment_rows[1].journal_id == payment_journal.id
             assert payment_journal.status == "posted"
             assert sum((Decimal(line.debit) for line in payment_lines), Decimal("0.00")) == Decimal("1000.00")
             assert sum((Decimal(line.credit) for line in payment_lines), Decimal("0.00")) == Decimal("1000.00")
