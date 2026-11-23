@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     mpesa_consumer_key: str = ""
     mpesa_consumer_secret: str = ""
     mpesa_shortcode: str = ""
+    mpesa_till_number: str = ""
     mpesa_passkey: str = ""
     mpesa_transaction_type: str = "CustomerPayBillOnline"
     mpesa_callback_url: str = ""
