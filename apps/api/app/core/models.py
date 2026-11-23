@@ -1983,6 +1983,7 @@ class WorkflowNotificationDelivery(Base):
     provider_status: Mapped[str] = mapped_column(String(40), nullable=False, default="", server_default="")
     provider_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dead_letter_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str] = mapped_column(String(120), nullable=False, default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now, onupdate=now)
@@ -1993,7 +1994,7 @@ class WorkflowNotificationDelivery(Base):
         ),
         CheckConstraint("channel IN ('sms', 'whatsapp')", name="ck_workflow_delivery_channel"),
         CheckConstraint(
-            "status IN ('pending', 'sending', 'accepted', 'delivered', 'failed', 'cancelled')",
+            "status IN ('pending', 'sending', 'accepted', 'delivered', 'failed', 'dead_letter', 'cancelled')",
             name="ck_workflow_delivery_status",
         ),
         Index("ix_workflow_delivery_due", "status", "next_attempt_at", "id"),
