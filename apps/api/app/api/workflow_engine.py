@@ -366,6 +366,42 @@ def _definition_snapshot(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _workflow_approver_options(rows, branch_id: str | None):
+    """Expose only active same-tenant members eligible for the selected workflow branch."""
+    options = []
+    for member, user in rows:
+        if not member.is_active or not user.is_active:
+            continue
+        allowed = branch_scope_ids(member)
+        if allowed is None or (branch_id is not None and branch_id in allowed):
+            options.append({
+                "user_id": user.id,
+                "email": user.email,
+                "full_name": user.full_name,
+                "role": member.role,
+            })
+    return options
+
+
+@router.get("/approvers")
+def list_workflow_approvers(
+    branch_id: str | None = Query(default=None, min_length=1, max_length=36),
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """List active approvers visible to this workflow manager for one authorized branch."""
+    require_permission(membership, "manage")
+    validated_branch_id = _validated_branch_id(db, membership, branch_id)
+    rows = db.query(Membership, User).join(
+        User, User.id == Membership.user_id
+    ).filter(
+        Membership.organization_id == membership.organization_id,
+        Membership.is_active.is_(True),
+        User.is_active.is_(True),
+    ).order_by(User.full_name, User.email).all()
+    return _workflow_approver_options(rows, validated_branch_id)
+
+
 @router.get("/definitions")
 def list_definitions(membership=Depends(active_membership), db: Session = Depends(get_db)):
     require_permission(membership, "read")
