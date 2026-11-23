@@ -1,0 +1,42 @@
+name: OneCore Hosted Runner Smoke Test
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/runner-smoke.yml"
+      - ".github/workflows/backend-ci.yml"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/invoice-postgres-integration.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: onecore-runner-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hosted-runner-smoke:
+    name: Hosted runner allocation and basic execution
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - name: Confirm runner allocation
+        run: |
+          set -euo pipefail
+          echo "runner_name=${RUNNER_NAME}"
+          echo "runner_os=${RUNNER_OS}"
+          echo "runner_arch=${RUNNER_ARCH}"
+          test -n "${RUNNER_NAME}"
+          uname -a
+          date -u
+      - uses: actions/checkout@v4
+      - name: Confirm checkout and shell execution
+        run: |
+          set -euo pipefail
+          test -f README.md
+          git rev-parse HEAD
+          python3 --version
+          echo "hosted_runner_smoke=passed"
