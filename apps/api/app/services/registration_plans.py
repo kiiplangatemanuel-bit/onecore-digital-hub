@@ -128,13 +128,18 @@ BOS_CATEGORY_NAMES = {
 BOS_STARTER_CATEGORIES = ("finance-accounting", "sales-customer-operations")
 
 
-def _bos_category(module):
-    key = str(module.module_key).lower().replace("_", "-")
-    name = str(module.name).lower().replace("_", "-")
+def bos_category_for_key(module_key, module_name=""):
+    """Resolve a legacy capability to its canonical commercial solution category."""
+    key = str(module_key).lower().replace("_", "-")
+    name = str(module_name).lower().replace("_", "-")
     for category, terms in BOS_CATEGORIES.items():
         if key in terms or any(term in key or term in name for term in terms):
             return category
     return None
+
+
+def _bos_category(module):
+    return bos_category_for_key(module.module_key, module.name)
 
 
 def build_bos_packages(eligible, selected_categories=None):
