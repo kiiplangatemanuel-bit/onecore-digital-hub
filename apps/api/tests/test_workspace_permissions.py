@@ -92,7 +92,7 @@ def test_permission_key_validation_rejects_unknown_modules():
 @pytest.mark.parametrize("module", [
     "finance", "billing", "crm", "pos", "hr", "inventory", "procurement",
     "workflows", "school", "hospital", "pharmacy", "laboratory", "sacco",
-    "property", "hotel", "restaurant", "services", "documents", "reports",
+    "property", "hotel", "restaurant", "industry", "documents", "reports", "website",
 ])
 @pytest.mark.parametrize(
     ("method", "expected_action"),
