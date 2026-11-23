@@ -2995,6 +2995,24 @@ def create_school_assessment(payload:SchoolAssessmentIn,membership=Depends(activ
     return {"id":row.id,"status":row.status,"maximum_score":str(row.maximum_score)}
 
 
+def _invalidate_approved_assessment_moderation(decisions, assessment_id: int, actor_id: int) -> int:
+    """Supersede approvals whenever marks change so stale moderation cannot publish."""
+    invalidated = 0
+    timestamp = datetime.now(timezone.utc).isoformat()
+    for decision in decisions:
+        data = dict(decision.data or {})
+        if data.get("assessment_id") == assessment_id and data.get("decision") == "approve":
+            data.update({
+                "decision": "superseded",
+                "superseded_at": timestamp,
+                "superseded_by": actor_id,
+                "superseded_reason": "Assessment marks changed after moderation",
+            })
+            decision.data = data
+            invalidated += 1
+    return invalidated
+
+
 @router.put("/school/assessments/{assessment_id}/marks")
 def enter_school_marks(assessment_id:int,payload:SchoolMarksIn,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"update")
@@ -3024,14 +3042,7 @@ def enter_school_marks(assessment_id:int,payload:SchoolMarksIn,membership=Depend
         organization_id=membership.organization_id,module_key="school_advanced",
         record_type="moderation_decision"
     ).with_for_update().all()
-    invalidated=0
-    for decision in moderation_rows:
-        decision_data=dict(decision.data or {})
-        if decision_data.get("assessment_id")==assessment.id and decision_data.get("decision")=="approve":
-            decision_data.update({"decision":"superseded","superseded_at":datetime.now(timezone.utc).isoformat(),
-                                  "superseded_by":user.id,"superseded_reason":"Assessment marks changed after moderation"})
-            decision.data=decision_data
-            invalidated+=1
+    invalidated=_invalidate_approved_assessment_moderation(moderation_rows,assessment.id,user.id)
     db.add(AuditEvent(actor_user_id=user.id,organization_id=membership.organization_id,
         action="school.marks.saved",resource_type="school_assessment",resource_id=str(assessment.id),
         detail=f"count:{len(payload.marks)};invalidated_moderation:{invalidated}"))
