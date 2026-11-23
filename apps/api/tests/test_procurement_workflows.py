@@ -626,23 +626,25 @@ def test_supplier_csv_import_enforces_500_supplier_limit():
     assert any(error["field"] == "file" and "500" in error["message"] for error in errors)
 
 
-def test_grn_inspection_creates_receipt_cost_batch_only_for_unambiguous_branch_warehouse():
+def test_grn_inspection_requires_explicit_warehouse_and_never_posts_unbatched_stock():
     from pathlib import Path
+    from app.core.schemas import GoodsReceiptInspectionIn
     source = (Path(__file__).resolve().parents[1] / "app" / "api" / "routes.py").read_text(encoding="utf-8")
     start = source.index('def inspect_goods_receipt(')
     end = source.index('@router.get("/procurement/orders/{order_id}")', start)
     handler = source[start:end]
+    assert "payload.warehouse_id" in handler
+    assert "Select the destination warehouse before inspecting this goods receipt" in handler
+    assert "Create an active inventory warehouse for this branch before inspecting goods" in handler
+    assert "warehouse_id=receipt_warehouse.id" in handler
     assert "InventoryBatch(" in handler
-    assert "ProcurementPurchaseOrderLine" in handler
-    assert "ProcurementPurchaseOrderLine.purchase_order_id == receipt.purchase_order_id" in handler
-    assert "unit_cost=po_line.unit_cost" in handler
-    assert "quantity_on_hand=item.quantity_accepted" in handler
-    assert 'batch_lot = f"GRN-{receipt.id}-LINE-{row.id}"' in handler
-    assert 'len(branch_warehouses) == 1' in handler
-    assert 'warehouse_id=receipt_warehouse.id if receipt_warehouse else None' in handler
-    assert '"batch_managed_lines":batch_managed_lines' in handler
-    assert 'batch_management":"single_branch_warehouse" if receipt_warehouse else "legacy_unbatched"' in handler
-    assert 'idempotency_key="grn-accepted-"+str(row.id)' in handler
+    assert "row.inventory_batch_id = batch.id" in handler
+    assert '"batch_management":"explicit_or_single_branch_warehouse"' in handler
+    assert "legacy_unbatched" not in handler
+    assert "warehouse_id" in GoodsReceiptInspectionIn.model_fields
+    assert GoodsReceiptInspectionIn(warehouse_id=7, lines=[
+        {"receipt_line_id": 1, "quantity_accepted": "2", "quantity_rejected": "0"}
+    ]).warehouse_id == 7
 
 
 

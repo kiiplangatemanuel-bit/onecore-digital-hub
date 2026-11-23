@@ -185,7 +185,7 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Consume reservation",path:"/inventory/reservations/{id}/consume"},{label:"Release reservation",path:"/inventory/reservations/{id}/release"}
     ]),
     resource("batches","Inventory Batches","/inventory/batches","/inventory/batches/receive",{product_id:1,warehouse_id:1,lot_number:"BATCH-001",quantity:"10",unit_cost:"70",idempotency_key:"batch-receipt-001"},[{label:"Issue batch stock",path:"/inventory/batches/issue",body:json({product_id:1,warehouse_id:1,quantity:"1",method:"FEFO",idempotency_key:"batch-issue-001"})},{label:"Set batch status",method:"PATCH",path:"/inventory/batches/{id}/status",body:json({status:"quarantined",reason:"Quality hold"})}]),
-    resource("stocktakes","Stocktakes","/inventory/stocktakes","/inventory/stocktakes",{warehouse_id:1,note:"Monthly count",lines:[{product_id:1,counted_quantity:"10"}]},[
+    resource("stocktakes","Stocktakes","/inventory/stocktakes","/inventory/stocktakes",{warehouse_id:null,note:"Monthly count",lines:[{product_id:1,counted_quantity:"10"}]},[
       {label:"Approve stocktake",path:"/inventory/stocktakes/{id}/approve"}
     ]),
     resource("replenishment","Replenishment","/inventory/replenishment","",{},[{label:"Draft replenishment requisitions",path:"/inventory/replenishment/draft-requisitions",body:json({idempotency_key:"replenishment-draft-001"})}]),
@@ -267,7 +267,7 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Convert approved requisition to a draft purchase order",path:"/procurement/requisitions/{requisition_id}/convert-to-order",body:json({supplier_id:1,currency:"KES",unit_costs:{"1":"1000"}})}
     ]),
     resource("receipts","Goods Receipts","/procurement/goods-receipts",undefined,undefined,[
-      {label:"Inspect receipt and register lot expiry dates",path:"/procurement/goods-receipts/{id}/inspect",body:json({note:"Goods received and inspected",lines:[{receipt_line_id:1,quantity_accepted:"1",quantity_rejected:"0",rejection_reason:"",expiry_date:"2027-12-31"}]})},
+      {label:"Inspect receipt (enter selected active warehouse ID; required for multiple warehouses) and register lot expiry dates",path:"/procurement/goods-receipts/{id}/inspect",body:json({warehouse_id:1,note:"Goods received and inspected",lines:[{receipt_line_id:1,quantity_accepted:"1",quantity_rejected:"0",rejection_reason:"",expiry_date:"2027-12-31"}]})},
       {label:"Export goods receipts CSV",method:"GET",path:"/procurement/goods-receipts/export.csv",download:true,filename:"procurement-goods-receipts.csv"}
     ]),
     resource("settlements","Supplier Settlements","/procurement/supplier-settlements","/procurement/supplier-settlements",{supplier_id:null,payment_account_id:null,payment_date:"",provider:"bank_transfer",provider_reference:"",reference:"",idempotency_key:"",allocations:[]},[{label:"Find eligible imported bank evidence",method:"GET",path:"/procurement/supplier-settlements/{id}/bank-evidence"},{label:"Verify bank/manual supplier settlement (enter evidence line ID)",path:"/procurement/supplier-settlements/{id}/verify",body:json({provider_reference:"",bank_statement_line_id:1,verification_note:"Matched against imported bank statement"})},{label:"Verify M-Pesa settlement after successful callback",path:"/procurement/supplier-settlements/{id}/verify",body:json({provider_reference:"MPESA-RECEIPT",verification_note:"Provider callback confirmed successful B2C settlement"})}]),

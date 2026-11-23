@@ -595,6 +595,9 @@ class GoodsReceiptInspectionLineIn(BaseModel):
 
 
 class GoodsReceiptInspectionIn(BaseModel):
+    # Required when the branch has multiple active warehouses. When omitted,
+    # the API may infer the only active warehouse; it never posts unbatched stock.
+    warehouse_id: int | None = Field(default=None, gt=0)
     lines: list[GoodsReceiptInspectionLineIn] = Field(min_length=1, max_length=200)
     note: str = Field(default="", max_length=1000)
 
