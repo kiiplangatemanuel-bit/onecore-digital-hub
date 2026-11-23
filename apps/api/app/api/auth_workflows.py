@@ -2,7 +2,7 @@ import hashlib
 import logging
 import secrets
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr, Field
@@ -296,7 +296,7 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
         total += amount
         pricing_snapshot[key] = {"module_name": module.name, "product_key": product.product_key,
             "product_name": product.name, "amount": str(amount), "currency": currency}
-    total = (total * (Decimal("1") - plan_discount)).quantize(Decimal("1"))
+    total = (total * (Decimal("1") - plan_discount)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
     if total <= 0 or total != total.quantize(Decimal("1")):
         raise HTTPException(422, "The selected module total is invalid for M-Pesa.")
     now = datetime.now(timezone.utc)
