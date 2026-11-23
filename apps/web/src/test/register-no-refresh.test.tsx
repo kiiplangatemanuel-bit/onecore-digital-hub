@@ -18,15 +18,26 @@ vi.mock("@/components/site/AuthShell", () => ({
 
 function renderRegistration() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  return render(
-    <QueryClientProvider client={client}>
-      <Register />
-    </QueryClientProvider>,
-  );
+  return render(<QueryClientProvider client={client}><Register /></QueryClientProvider>);
 }
 
 const catalogue = {
-  products: [],
+  products: [{
+    product_key: "business",
+    name: "Business",
+    description: "Business tools",
+    modules: [{
+      module_key: "finance",
+      name: "Finance",
+      description: "Finance tools",
+      product_key: "business",
+      product_name: "Business",
+      currency: "KES",
+      monthly_amount: "1500",
+      annual_amount: "15000",
+      dependencies: [],
+    }],
+  }],
   plans: [{
     code: "starter" as const,
     name: "Starter",
@@ -56,6 +67,7 @@ describe("business registration submission", () => {
     vi.spyOn(api, "register").mockResolvedValue({
       status: "payment_required",
       message: "Registration request received.",
+      payment_url: "",
       organization: { name: "Example Limited", slug: "example-limited" },
       amount: "1500.00",
       currency: "KES",
@@ -86,21 +98,30 @@ describe("business registration submission", () => {
     expect(screen.getByRole("button", { name: "Submit business account request" })).toHaveAttribute("type", "button");
   });
 
-  it("submits the validated organization details and selected fixed plan without page navigation", async () => {
+  it("submits the fixed Starter plan by plan code", async () => {
     renderRegistration();
     await completeDetails();
     fireEvent.click(screen.getByRole("button", { name: "Submit business account request" }));
     await waitFor(() => expect(api.register).toHaveBeenCalledTimes(1));
     expect(api.register).toHaveBeenCalledWith({
-      name: "Jane Doe",
-      organization: "Example Limited",
-      email: "jane@example.test",
-      phone: "0712345678",
-      password: "strong-password-123",
-      plan_code: "starter",
-      billing_interval: "monthly",
+      name: "Jane Doe", organization: "Example Limited", email: "jane@example.test",
+      phone: "0712345678", password: "strong-password-123",
+      plan_code: "starter", billing_interval: "monthly",
     });
     expect(await screen.findByText("Your business account request has been received")).toBeInTheDocument();
+  });
+
+  it("submits selected Custom modules with module keys", async () => {
+    renderRegistration();
+    await completeDetails();
+    fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Finance/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit business account request" }));
+    await waitFor(() => expect(api.register).toHaveBeenCalledWith({
+      name: "Jane Doe", organization: "Example Limited", email: "jane@example.test",
+      phone: "0712345678", password: "strong-password-123",
+      module_keys: ["finance"], billing_interval: "monthly",
+    }));
   });
 
   it("submits when Enter is pressed in the password field", async () => {
@@ -121,14 +142,10 @@ describe("business registration submission", () => {
     fireEvent.keyDown(password, { key: "Enter" });
     expect(api.register).toHaveBeenCalledTimes(1);
     finish({
-      status: "payment_required",
-      message: "Registration request received.",
+      status: "payment_required", message: "Registration request received.", payment_url: "",
       organization: { name: "Example Limited", slug: "example-limited" },
-      amount: "1500.00",
-      currency: "KES",
-      billing_interval: "monthly",
+      amount: "1500.00", currency: "KES", billing_interval: "monthly",
     });
     await screen.findByText("Your business account request has been received");
   });
-
 });
