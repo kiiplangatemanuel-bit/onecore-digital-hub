@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.platform_catalog_models import PlatformProduct, PlatformModule
-from app.services.registration_plans import _price, build_registration_plans
+from app.services.registration_plans import _price, build_registration_plans, build_bos_packages, BOS_CATEGORY_NAMES, BOS_CATEGORIES, _bos_category
 
 router = APIRouter(prefix="/api/v1/catalog", tags=["public catalogue"])
 
@@ -43,7 +43,7 @@ def list_public_products(db: Session, limit: int = 100):
 
 
 @router.get("/registration-options")
-def get_registration_options(db: Session = Depends(get_db)):
+def get_registration_options(solution_categories: str = Query(default="", max_length=500), db: Session = Depends(get_db)):
     """Public signup catalogue with only active, priced modules and satisfiable dependencies."""
     rows = (
         db.query(PlatformModule, PlatformProduct)
@@ -87,7 +87,22 @@ def get_registration_options(db: Session = Depends(get_db)):
                 "dependencies": dependencies}
         products.setdefault(product.product_key, {"product_key": product.product_key, "name": product.name,
             "description": product.description, "modules": []})["modules"].append(item)
-    return {"products": list(products.values()), "plans": build_registration_plans(eligible)}
+    selected_categories = [value.strip() for value in solution_categories.split(",") if value.strip()]
+    try:
+        packages = build_bos_packages(eligible, selected_categories=selected_categories)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    category_rows = []
+    for key, name in BOS_CATEGORY_NAMES.items():
+        category_modules = [row for row in eligible if _bos_category(row[0]) == key]
+        category_rows.append({
+            "key": key, "name": name, "available": bool(category_modules),
+            "modules": [{"module_key": row[0].module_key, "name": row[0].name,
+                         "monthly_amount": str(row[2]), "annual_amount": str(row[3])}
+                        for row in category_modules],
+        })
+    return {"products": list(products.values()), "solutions": category_rows,
+            "plans": packages, "legacy_plans": build_registration_plans(eligible)}
 
 
 @router.get("/products")
