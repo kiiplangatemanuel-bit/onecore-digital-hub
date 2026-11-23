@@ -49,18 +49,18 @@ def test_postgres_journal_requires_independent_approval_and_posts_balanced_once(
             email=f"finance-foreign-{suffix}@example.test",
             full_name="Foreign tenant owner", password_hash="test-only",
         )
+        db.add_all([maker, checker, foreign_owner])
+        db.flush()
         org = Organization(
             name=f"Finance acceptance {suffix}", slug=f"finance-accept-{suffix}",
-            currency="KES", industry="general",
+            currency="KES", industry="general", owner_user_id=maker.id,
         )
         foreign_org = Organization(
             name=f"Foreign finance {suffix}", slug=f"finance-foreign-{suffix}",
-            currency="KES", industry="general",
+            currency="KES", industry="general", owner_user_id=foreign_owner.id,
         )
-        db.add_all([maker, checker, foreign_owner, org, foreign_org])
+        db.add_all([org, foreign_org])
         db.flush()
-        org.owner_user_id = maker.id
-        foreign_org.owner_user_id = foreign_owner.id
         maker_membership = Membership(
             user_id=maker.id, organization_id=org.id, role="org_admin",
             is_active=True, branch_scope="*",
