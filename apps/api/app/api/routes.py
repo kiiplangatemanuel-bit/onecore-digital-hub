@@ -1549,17 +1549,27 @@ def inspect_goods_receipt(receipt_id:int,payload:GoodsReceiptInspectionIn,
         goods_receipt_id=receipt.id,organization_id=membership.organization_id).with_for_update().all()}
     if {x.receipt_line_id for x in payload.lines}!=set(lines):
         raise HTTPException(422,"Inspection must account for every receipt line exactly once")
-    # A GRN is batch-managed when its branch has exactly one active warehouse.
-    # If a branch has zero or multiple warehouses, preserve the legacy unbatched
-    # receipt path rather than silently choosing an arbitrary stock location.
+    # Every accepted receipt must land in a real warehouse and create a
+    # receipt-linked cost batch. Never fall back to a ledger-only/unbatched
+    # movement: that makes valuation and landed-cost reconciliation ambiguous.
     branch_warehouses = db.query(InventoryWarehouse).filter_by(
         organization_id=membership.organization_id,
         branch_id=receipt.branch_id,
         is_active=True,
     ).with_for_update().all() if receipt.branch_id else []
-    receipt_warehouse = branch_warehouses[0] if len(branch_warehouses) == 1 else None
-    if not receipt_warehouse and any(item.expiry_date for item in payload.lines):
-        raise HTTPException(409,"Expiry tracking requires a branch with exactly one active inventory warehouse")
+    if payload.warehouse_id is not None:
+        receipt_warehouse = next(
+            (warehouse for warehouse in branch_warehouses if warehouse.id == payload.warehouse_id),
+            None,
+        )
+        if not receipt_warehouse:
+            raise HTTPException(404, "Selected active warehouse not found for this branch")
+    elif len(branch_warehouses) == 1:
+        receipt_warehouse = branch_warehouses[0]
+    elif not branch_warehouses:
+        raise HTTPException(409, "Create an active inventory warehouse for this branch before inspecting goods")
+    else:
+        raise HTTPException(409, "Select the destination warehouse before inspecting this goods receipt")
     purchase_order_lines = {
         x.id: x for x in db.query(ProcurementPurchaseOrderLine).filter(
             ProcurementPurchaseOrderLine.organization_id == membership.organization_id,
@@ -1581,8 +1591,7 @@ def inspect_goods_receipt(receipt_id:int,payload:GoodsReceiptInspectionIn,
                 if not po_line or po_line.product_id != row.product_id:
                     raise HTTPException(409,"Receipt line no longer matches its purchase-order product")
                 batch_lot = f"GRN-{receipt.id}-LINE-{row.id}"
-                if receipt_warehouse:
-                    batch = InventoryBatch(
+                batch = InventoryBatch(
                         organization_id=membership.organization_id,
                         warehouse_id=receipt_warehouse.id,
                         product_id=row.product_id,
@@ -1593,14 +1602,14 @@ def inspect_goods_receipt(receipt_id:int,payload:GoodsReceiptInspectionIn,
                         unit_cost=po_line.unit_cost,
                         status="available",
                     )
-                    db.add(batch)
-                    db.flush()
-                    row.inventory_batch_id = batch.id
-                    batch_managed_lines += 1
+                db.add(batch)
+                db.flush()
+                row.inventory_batch_id = batch.id
+                batch_managed_lines += 1
                 db.add(InventoryStockMovement(
                     organization_id=membership.organization_id,product_id=row.product_id,
                     branch_id=receipt.branch_id,
-                    warehouse_id=receipt_warehouse.id if receipt_warehouse else None,
+                    warehouse_id=receipt_warehouse.id,
                     quantity_delta=item.quantity_accepted,
                     movement_type="receipt",reference=receipt.receipt_number,
                     idempotency_key="grn-accepted-"+str(row.id),created_by=user.id))
@@ -1620,7 +1629,7 @@ def inspect_goods_receipt(receipt_id:int,payload:GoodsReceiptInspectionIn,
         "status":receipt.status,"accepted_quantity":str(sum((x.quantity_accepted for x in lines.values()),Decimal("0"))),
         "rejected_quantity":str(sum((x.quantity_rejected for x in lines.values()),Decimal("0"))),
         "batch_managed_lines":batch_managed_lines,
-        "batch_management":"single_branch_warehouse" if receipt_warehouse else "legacy_unbatched"}
+        "batch_management":"explicit_or_single_branch_warehouse", "warehouse_id":receipt_warehouse.id}
  
  
 @router.get("/procurement/orders/{order_id}")
