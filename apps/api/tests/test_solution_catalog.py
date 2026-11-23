@@ -7,6 +7,8 @@ from app.api.solution_catalog import SOLUTION_CATEGORIES, list_solution_categori
 
 def test_solution_catalog_always_returns_nine_integrated_categories():
     engine = create_engine("sqlite://")
+    PlatformProduct.__table__.create(engine)
+    PlatformModule.__table__.create(engine)
     with Session(engine) as db:
         result = list_solution_categories(db)
     assert len(result) == 9
