@@ -19,7 +19,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import Record, AuditEvent, User, SchoolClass, SchoolLearner, SchoolAssessment, SchoolMark, SchoolEnrollmentHistory, AccountingJournal, AccountingJournalLine
+from app.core.models import Record, AuditEvent, User, SchoolClass, SchoolLearner, SchoolAssessment, SchoolMark, SchoolEnrollmentHistory, AccountingJournal, AccountingJournalLine, AccountingBankStatement, AccountingBankStatementLine
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
@@ -599,6 +599,21 @@ def post_school_fee_charge(charge_id: int, payload: FeeChargePostIn,
             {"account_id": payload.revenue_account_id, "description": "School fee income", "debit": Decimal("0.00"), "credit": amount},
         ], branch_id,
     )
+    if data.get("bank_statement_line_id"):
+        bank_line = db.query(AccountingBankStatementLine).filter_by(
+            id=data["bank_statement_line_id"], organization_id=m.organization_id
+        ).with_for_update().first()
+        if not bank_line or bank_line.matched_journal_line_id is not None:
+            raise HTTPException(409, "Verified bank evidence is no longer available")
+        cash_line = db.query(AccountingJournalLine).filter_by(
+            organization_id=m.organization_id, journal_id=journal.id,
+            account_id=payload.cash_account_id, debit=amount
+        ).first()
+        if not cash_line:
+            raise HTTPException(500, "Could not link fee receipt to its cash journal line")
+        bank_line.matched_journal_line_id = cash_line.id
+        bank_line.matched_by = u.id
+        bank_line.matched_at = datetime.now(timezone.utc)
     data.update({
         "journal_id": journal.id,
         "posted_amount": str(amount),
@@ -638,7 +653,7 @@ def record_fee_payment(payload:FeePaymentIn,m=Depends(active_membership),
     if duplicate_reference:
         raise HTTPException(409,"Payment reference has already been recorded")
     data.update({"amount":str(payload.amount),"unallocated":str(payload.amount),"allocations":[],
-                 "request_fingerprint":fingerprint})
+                 "request_fingerprint":fingerprint,"status":"pending_verification"})
     row=_create(db,m,u,"fee_payment",data)
     _audit(db,m,u,"school.fee.payment_received","fee_payment",row.id,payload.reference)
     _commit(db)
@@ -687,10 +702,82 @@ def allocate_fee_payment(payment_id:int,payload:FeeAllocationIn,m=Depends(active
 
 
 
+class FeePaymentVerifyBankIn(BaseModel):
+    bank_statement_line_id: int = Field(gt=0)
+
+
+class FeePaymentVerifyCashIn(BaseModel):
+    reason: str = Field(min_length=5, max_length=500)
+
+
 class FeePaymentPostIn(BaseModel):
     cash_account_id: int = Field(gt=0)
     receivable_account_id: int = Field(gt=0)
     effective_date: date
+
+
+@router.post("/school/fees/payments/{payment_id}/verify-bank")
+def verify_school_fee_payment_bank(payment_id: int, payload: FeePaymentVerifyBankIn,
+                                   m=Depends(active_membership), u: User=Depends(current_user),
+                                   db: Session=Depends(get_db)):
+    require_permission(m, "manage")
+    payment = _get(db, m, "fee_payment", payment_id, for_update=True)
+    data = dict(payment.data or {})
+    if data.get("status") == "verified":
+        if data.get("bank_statement_line_id") == payload.bank_statement_line_id:
+            return {"status": "already_verified", "payment": _data(payment)}
+        raise HTTPException(409, "Receipt is already verified against different evidence")
+    if data.get("status") != "pending_verification" or data.get("method") == "cash":
+        raise HTTPException(409, "Only pending non-cash receipts can use bank evidence verification")
+    if int(data.get("created_by", u.id)) == u.id:
+        raise HTTPException(403, "The receipt creator cannot independently verify the receipt")
+    line = db.query(AccountingBankStatementLine).filter_by(
+        id=payload.bank_statement_line_id, organization_id=m.organization_id
+    ).with_for_update().first()
+    statement = db.query(AccountingBankStatement).filter_by(
+        id=line.statement_id if line else -1, organization_id=m.organization_id
+    ).with_for_update().first()
+    if not line or not statement or line.matched_journal_line_id is not None:
+        raise HTTPException(409, "Unmatched imported bank-statement evidence is required")
+    learner = _learner(db, m, int(data["learner_id"]))
+    branch_id = payment.branch_id or learner.branch_id
+    if statement.bank_account_id <= 0 or (branch_id and statement.branch_id not in (None, branch_id)):
+        raise HTTPException(409, "Bank evidence belongs to a different branch or account context")
+    if Decimal(line.amount) != Decimal(str(data["amount"])):
+        raise HTTPException(409, "Bank evidence amount does not match the fee receipt")
+    if line.transaction_date.date().isoformat() != str(data["payment_date"]):
+        raise HTTPException(409, "Bank evidence date does not match the receipt date")
+    if not str(data.get("reference", "")).strip() or line.reference.strip().upper() != str(data["reference"]).strip().upper():
+        raise HTTPException(409, "Bank evidence reference does not match the receipt")
+    data.update({"status": "verified", "verification_method": "bank_statement",
+        "bank_statement_line_id": line.id, "cash_account_id": statement.bank_account_id,
+        "verified_by": u.id, "verified_at": datetime.now(timezone.utc).isoformat()})
+    payment.data = data
+    _audit(db, m, u, "school.fee.payment_verified", "fee_payment", payment.id,
+           f"bank_statement_line_id={line.id}")
+    _commit(db)
+    return {"status": "verified", "payment": _data(payment)}
+
+
+@router.post("/school/fees/payments/{payment_id}/verify-cash")
+def verify_school_cash_fee_payment(payment_id: int, payload: FeePaymentVerifyCashIn,
+                                   m=Depends(active_membership), u: User=Depends(current_user),
+                                   db: Session=Depends(get_db)):
+    require_permission(m, "manage")
+    payment = _get(db, m, "fee_payment", payment_id, for_update=True)
+    data = dict(payment.data or {})
+    if data.get("method") != "cash" or data.get("status") != "pending_verification":
+        raise HTTPException(409, "Only pending cash receipts can use manual cash verification")
+    if int(data.get("created_by", u.id)) == u.id:
+        raise HTTPException(403, "The receipt creator cannot verify their own cash receipt")
+    data.update({"status": "verified", "verification_method": "independent_cash_count",
+        "verification_reason": payload.reason.strip(), "verified_by": u.id,
+        "verified_at": datetime.now(timezone.utc).isoformat()})
+    payment.data = data
+    _audit(db, m, u, "school.fee.cash_payment_verified", "fee_payment", payment.id,
+           payload.reason.strip())
+    _commit(db)
+    return {"status": "verified", "payment": _data(payment)}
 
 
 @router.post("/school/fees/payments/{payment_id}/post")
@@ -713,6 +800,18 @@ def post_school_fee_payment(payment_id: int, payload: FeePaymentPostIn,
             raise HTTPException(409, "School-fee receipt was already posted using different accounts")
         return {"status": "already_posted", "payment": _data(payment), "journal_id": journal.id}
 
+    if data.get("status") != "verified":
+        raise HTTPException(409, "Fee receipt must be independently verified before accounting posting")
+    if data.get("method") != "cash" and not data.get("bank_statement_line_id"):
+        raise HTTPException(409, "Non-cash receipt requires imported bank-statement verification evidence")
+    allocations = data.get("allocations", [])
+    allocated_total = sum((Decimal(str(x.get("amount", "0"))) for x in allocations), Decimal("0.00"))
+    if allocated_total != Decimal(str(data.get("amount", "0"))) or Decimal(str(data.get("unallocated", "0"))) != 0:
+        raise HTTPException(409, "Receipt must be fully allocated to learner fee charges before posting")
+    for allocation in allocations:
+        charge = _get(db, m, "fee_charge", int(allocation["charge_id"]), for_update=True)
+        if not charge.data.get("journal_id"):
+            raise HTTPException(409, "All allocated fee charges must be posted to the general ledger first")
     if data.get("status") in {"void", "reversed", "refunded"}:
         raise HTTPException(409, "Voided or reversed fee receipts cannot be posted")
     amount = Decimal(str(data.get("amount", "0"))).quantize(Decimal("0.01"))
