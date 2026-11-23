@@ -439,7 +439,7 @@ def save_seating_plan(timetable_id:int,session_index:int,payload:list[dict[str,A
 def moderate_assessment(assessment_id:int,payload:ModerationIn,m=Depends(active_membership),
                         u:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(m,"manage")
-    assessment=db.query(SchoolAssessment).filter_by(id=assessment_id,organization_id=m.organization_id).first()
+    assessment=db.query(SchoolAssessment).filter_by(id=assessment_id,organization_id=m.organization_id).with_for_update().first()
     if not assessment: raise HTTPException(404,"Assessment not found")
     assessment_class=db.query(SchoolClass).filter_by(
         id=assessment.class_id,organization_id=m.organization_id).first()
@@ -449,7 +449,7 @@ def moderate_assessment(assessment_id:int,payload:ModerationIn,m=Depends(active_
         raise HTTPException(422,"A reason is required when returning marks")
     marks_q=db.query(SchoolMark).filter_by(assessment_id=assessment_id,organization_id=m.organization_id)
     if payload.mark_ids: marks_q=marks_q.filter(SchoolMark.id.in_(payload.mark_ids))
-    marks=marks_q.all()
+    marks=marks_q.with_for_update().all()
     if not marks: raise HTTPException(409,"No marks are available for moderation")
     if any(mark.entered_by == u.id for mark in marks):
         raise HTTPException(403, "A user who entered marks cannot independently moderate those marks")
@@ -563,6 +563,8 @@ def post_school_fee_charge(charge_id: int, payload: FeeChargePostIn,
     """Recognize a school fee charge as student receivable and fee revenue once."""
     require_permission(m, "manage")
     charge = _get(db, m, "fee_charge", charge_id, for_update=True)
+    if charge.created_by == u.id:
+        raise HTTPException(403, "The fee-charge creator cannot independently approve its ledger posting")
     data = dict(charge.data or {})
     if data.get("journal_id"):
         journal = db.query(AccountingJournal).filter_by(
@@ -601,24 +603,6 @@ def post_school_fee_charge(charge_id: int, payload: FeeChargePostIn,
             {"account_id": payload.revenue_account_id, "description": "School fee income", "debit": Decimal("0.00"), "credit": amount},
         ], branch_id,
     )
-    if data.get("bank_statement_line_id"):
-        bank_line = db.query(AccountingBankStatementLine).filter_by(
-            id=data["bank_statement_line_id"], organization_id=m.organization_id
-        ).with_for_update().first()
-        if (not bank_line or bank_line.matched_journal_line_id is not None
-                or bank_line.bank_account_id != payload.cash_account_id
-                or Decimal(bank_line.amount) != amount
-                or bank_line.reference.strip().upper() != str(data.get("reference", "")).strip().upper()):
-            raise HTTPException(409, "Verified bank evidence is no longer valid for this receipt")
-        cash_line = db.query(AccountingJournalLine).filter_by(
-            organization_id=m.organization_id, journal_id=journal.id,
-            account_id=payload.cash_account_id, debit=amount
-        ).first()
-        if not cash_line:
-            raise HTTPException(500, "Could not link the fee receipt to its cash journal line")
-        bank_line.matched_journal_line_id = cash_line.id
-        bank_line.matched_by = u.id
-        bank_line.matched_at = datetime.now(timezone.utc)
     data.update({
         "journal_id": journal.id,
         "posted_amount": str(amount),
@@ -850,6 +834,33 @@ def post_school_fee_payment(payment_id: int, payload: FeePaymentPostIn,
             {"account_id": payload.receivable_account_id, "description": "Settle student fee receivable", "debit": Decimal("0.00"), "credit": amount},
         ], branch_id,
     )
+    if data.get("bank_statement_line_id"):
+        bank_line = db.query(AccountingBankStatementLine).filter_by(
+            id=data["bank_statement_line_id"], organization_id=m.organization_id
+        ).with_for_update().first()
+        statement = db.query(AccountingBankStatement).filter_by(
+            id=bank_line.statement_id if bank_line else -1,
+            organization_id=m.organization_id
+        ).with_for_update().first()
+        if (not bank_line or not statement or bank_line.matched_journal_line_id is not None
+                or bank_line.bank_account_id != payload.cash_account_id
+                or statement.bank_account_id != payload.cash_account_id
+                or Decimal(bank_line.amount) != amount
+                or bank_line.reference.strip().upper() != str(data.get("reference", "")).strip().upper()):
+            raise HTTPException(409, "Verified bank evidence is no longer valid or has already been reconciled")
+        if branch_id and statement.branch_id not in (None, branch_id):
+            raise HTTPException(409, "Bank evidence belongs to a different branch")
+        if statement.branch_id and not can_access_branch(m, statement.branch_id):
+            raise HTTPException(404, "Bank evidence not found")
+        cash_line = db.query(AccountingJournalLine).filter_by(
+            organization_id=m.organization_id, journal_id=journal.id,
+            account_id=payload.cash_account_id, debit=amount
+        ).first()
+        if not cash_line:
+            raise HTTPException(500, "Could not link the fee receipt to its cash journal line")
+        bank_line.matched_journal_line_id = cash_line.id
+        bank_line.matched_by = u.id
+        bank_line.matched_at = datetime.now(timezone.utc)
     data.update({
         "journal_id": journal.id,
         "posted_amount": str(amount),

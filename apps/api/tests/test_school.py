@@ -220,3 +220,23 @@ def test_sales_order_invoice_and_school_enrolment_routes_are_registered():
     assert "post" in paths["/api/v1/crm/orders/{order_id}/invoice"]
     assert "/api/v1/school/learners/{learner_id}/enrol" in paths
     assert "post" in paths["/api/v1/school/learners/{learner_id}/enrol"]
+
+
+def test_mark_changes_supersede_prior_approved_moderation():
+    from types import SimpleNamespace
+    from app.api.routes import _invalidate_approved_assessment_moderation
+
+    current = SimpleNamespace(data={"assessment_id": 41, "decision": "approve", "mark_ids": [1, 2]})
+    other_assessment = SimpleNamespace(data={"assessment_id": 42, "decision": "approve", "mark_ids": [3]})
+    already_returned = SimpleNamespace(data={"assessment_id": 41, "decision": "return_for_revision", "mark_ids": [1]})
+
+    changed = _invalidate_approved_assessment_moderation(
+        [current, other_assessment, already_returned], assessment_id=41, actor_id=900
+    )
+
+    assert changed == 1
+    assert current.data["decision"] == "superseded"
+    assert current.data["superseded_by"] == 900
+    assert current.data["superseded_at"]
+    assert other_assessment.data["decision"] == "approve"
+    assert already_returned.data["decision"] == "return_for_revision"

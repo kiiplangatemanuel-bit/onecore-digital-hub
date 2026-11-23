@@ -2995,6 +2995,24 @@ def create_school_assessment(payload:SchoolAssessmentIn,membership=Depends(activ
     return {"id":row.id,"status":row.status,"maximum_score":str(row.maximum_score)}
 
 
+def _invalidate_approved_assessment_moderation(decisions, assessment_id: int, actor_id: int) -> int:
+    """Supersede approvals whenever marks change so stale moderation cannot publish."""
+    invalidated = 0
+    timestamp = datetime.now(timezone.utc).isoformat()
+    for decision in decisions:
+        data = dict(decision.data or {})
+        if data.get("assessment_id") == assessment_id and data.get("decision") == "approve":
+            data.update({
+                "decision": "superseded",
+                "superseded_at": timestamp,
+                "superseded_by": actor_id,
+                "superseded_reason": "Assessment marks changed after moderation",
+            })
+            decision.data = data
+            invalidated += 1
+    return invalidated
+
+
 @router.put("/school/assessments/{assessment_id}/marks")
 def enter_school_marks(assessment_id:int,payload:SchoolMarksIn,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"update")
@@ -3010,13 +3028,30 @@ def enter_school_marks(assessment_id:int,payload:SchoolMarksIn,membership=Depend
     learner_map={x.id:x for x in learners}
     if set(learner_map)!=set(learner_ids): raise HTTPException(422,"All learners must be active members of this class")
     if any(x.score>assessment.maximum_score for x in payload.marks): raise HTTPException(422,"A mark exceeds the assessment maximum")
+    # A moderation decision is valid only for the exact mark set that was reviewed.
+    # Any subsequent mark edit invalidates earlier approvals in the same transaction.
     for item in payload.marks:
-        row=db.query(SchoolMark).filter_by(organization_id=membership.organization_id,assessment_id=assessment.id,learner_id=item.learner_id).first()
-        if row: row.score=item.score;row.entered_by=user.id
-        else: db.add(SchoolMark(organization_id=membership.organization_id,assessment_id=assessment.id,
-            learner_id=item.learner_id,score=item.score,entered_by=user.id))
-    db.commit();audit(db,user.id,membership.organization_id,"school.marks.saved","school_assessment",assessment.id,f"count:{len(payload.marks)}")
-    return {"assessment_id":assessment.id,"saved":len(payload.marks)}
+        row=db.query(SchoolMark).filter_by(organization_id=membership.organization_id,assessment_id=assessment.id,learner_id=item.learner_id).with_for_update().first()
+        if row:
+            row.score=item.score
+            row.entered_by=user.id
+        else:
+            db.add(SchoolMark(organization_id=membership.organization_id,assessment_id=assessment.id,
+                learner_id=item.learner_id,score=item.score,entered_by=user.id))
+    moderation_rows=db.query(Record).filter_by(
+        organization_id=membership.organization_id,module_key="school_advanced",
+        record_type="moderation_decision"
+    ).with_for_update().all()
+    invalidated=_invalidate_approved_assessment_moderation(moderation_rows,assessment.id,user.id)
+    db.add(AuditEvent(actor_user_id=user.id,organization_id=membership.organization_id,
+        action="school.marks.saved",resource_type="school_assessment",resource_id=str(assessment.id),
+        detail=f"count:{len(payload.marks)};invalidated_moderation:{invalidated}"))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409,"Assessment marks changed concurrently; reload and retry")
+    return {"assessment_id":assessment.id,"saved":len(payload.marks),"invalidated_moderation":invalidated}
 
 
 @router.post("/school/grade-bands",status_code=201)
@@ -3060,6 +3095,8 @@ def publish_school_assessment(assessment_id:int,membership=Depends(active_member
         and mark_ids.issubset(set((x.data or {}).get("mark_ids", [])))), None)
     if not moderation:
         raise HTTPException(409, "All assessment marks require an independent approved moderation decision before publication")
+    if (moderation.data or {}).get("moderator_id") == user.id:
+        raise HTTPException(403, "The marks moderator cannot publish the same assessment")
     count=len(marks)
     if count==0: raise HTTPException(409,"An assessment without marks cannot be published")
     assessment.status="published";assessment.published_by=user.id;assessment.published_at=datetime.now(timezone.utc)
