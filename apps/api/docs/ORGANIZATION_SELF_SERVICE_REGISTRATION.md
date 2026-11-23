@@ -15,10 +15,11 @@ Only active modules with enabled, valid registration pricing are returned by the
 
 - The public registration page fetches available products/modules and their monthly/annual prices from `GET /api/v1/catalog/registration-options`.
 - Customers can select several modules or select all.
+- The registration form captures the owner's Kenyan mobile number and stores it on the account. The checkout does not allow a different payer number.
 - The backend independently checks module status, product status, module dependencies, configured prices, KES currency and the whole-shilling STK requirement.
 - Submission creates an inactive organization, inactive owner identity, organization-admin membership, pending subscription, immutable pricing snapshot and 48-hour payment-link record.
 - Resend sends a business-request acknowledgement with the secure payment link, followed by the existing email verification message.
-- The payment page requests an M-Pesa STK Push. It polls payment status and never activates an account from the STK initiation response.
+- After registration, the browser opens the secure checkout directly; the acknowledgement email also retains the secure recovery link. The payment page displays a masked version of the registered phone and requests the M-Pesa STK Push to that number without asking the customer to re-enter it. It polls payment status and never activates an account from the STK initiation response.
 - A token-bound Daraja callback must match the checkout ID, merchant ID, exact amount, payer phone and a unique receipt. The subscription is activated only after that callback is validated.
 - The owner must also verify their email. Whichever completes second activates the user and organization. Selected modules are then granted by the active subscription plan and existing backend entitlement enforcement.
 
@@ -32,7 +33,8 @@ The existing OneCore API settings are reused. Add the real Safaricom credentials
 | `MPESA_BASE_URL=https://sandbox.safaricom.co.ke` | Start with Daraja sandbox |
 | `MPESA_CONSUMER_KEY` | Daraja consumer key |
 | `MPESA_CONSUMER_SECRET` | Daraja consumer secret |
-| `MPESA_SHORTCODE` | Paybill or Till shortcode |
+| `MPESA_SHORTCODE` | Daraja shortcode used for BusinessShortCode and STK password generation |
+| `MPESA_TILL_NUMBER` | Actual Buy Goods Till used as PartyB when transaction type is CustomerBuyGoodsOnline |
 | `MPESA_PASSKEY` | STK passkey |
 | `MPESA_TRANSACTION_TYPE` | `CustomerPayBillOnline` for Paybill or `CustomerBuyGoodsOnline` for Till, as enabled for the shortcode |
 | `MPESA_CALLBACK_URL` | `https://<render-api-host>/api/v1/integrations/mpesa/callbacks` |

@@ -84,13 +84,13 @@ def test_registration_schema_requires_strong_password_and_valid_slug():
     payload = OrganizationRegistrationIn(
         organization_name="Example Limited", organization_slug="example-limited",
         full_name="Jane Doe", email="jane@example.com", password="long-secure-password",
-        module_keys=["finance"], billing_interval="monthly",
+        phone="0712345678", module_keys=["finance"], billing_interval="monthly",
     )
     assert payload.country == "KE"
     with pytest.raises(ValidationError):
         OrganizationRegistrationIn(
             organization_name="Example Limited", organization_slug="bad slug",
-            full_name="Jane Doe", email="jane@example.com", password="short",
+            full_name="Jane Doe", email="jane@example.com", password="short", phone="0712345678",
         )
 
 
@@ -132,6 +132,8 @@ def test_registration_requires_paid_modules_and_verification_before_activation(m
         order = db.query(OrganizationRegistrationOrder).filter_by(organization_id=organization.id).one()
         assert result["status"] == "payment_required"
         assert result["amount"] == "1500.00"
+        assert result["payment_url"].startswith("https://onecore.example.test/complete-registration?token=")
+        assert user.phone == "+254700000000"
         assert user.is_active is False and organization.is_active is False
         assert order.module_keys == ["finance"]
         assert order.amount == Decimal("1500.00")
@@ -367,7 +369,7 @@ def test_organization_registration_rejects_duplicate_email_and_slug_without_writ
             organization_slug="new-organization",
             full_name="New Owner",
             email="existing@example.com",
-            password="long-secure-password",
+            password="long-secure-password", phone="0712345678",
             module_keys=["finance"],
         )
         with pytest.raises(HTTPException) as email_error:
@@ -380,7 +382,7 @@ def test_organization_registration_rejects_duplicate_email_and_slug_without_writ
             organization_slug="existing-organization",
             full_name="New Owner",
             email="new-owner@example.com",
-            password="long-secure-password",
+            password="long-secure-password", phone="0712345678",
             module_keys=["finance"],
         )
         with pytest.raises(HTTPException) as slug_error:
