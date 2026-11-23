@@ -369,7 +369,7 @@ def test_organization_registration_rejects_duplicate_email_and_slug_without_writ
             organization_slug="new-organization",
             full_name="New Owner",
             email="existing@example.com",
-            password="long-secure-password",
+            password="long-secure-password", phone="0712345678",
             module_keys=["finance"],
         )
         with pytest.raises(HTTPException) as email_error:
@@ -382,7 +382,7 @@ def test_organization_registration_rejects_duplicate_email_and_slug_without_writ
             organization_slug="existing-organization",
             full_name="New Owner",
             email="new-owner@example.com",
-            password="long-secure-password",
+            password="long-secure-password", phone="0712345678",
             module_keys=["finance"],
         )
         with pytest.raises(HTTPException) as slug_error:
