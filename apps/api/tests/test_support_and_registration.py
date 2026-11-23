@@ -124,19 +124,19 @@ def test_registration_requires_paid_modules_and_verification_before_activation(m
         payload = OrganizationRegistrationIn(
             organization_name="Example Limited", organization_slug="example-limited",
             full_name="Jane Doe", email="jane@example.com", password="long-secure-password",
-            phone="+254700000000", module_keys=["finance"], billing_interval="monthly",
+            phone="+254700000000", plan_code="business", billing_interval="monthly",
         )
         result = register_organization(payload, db)
         user = db.query(User).filter_by(email="jane@example.com").one()
         organization = db.query(Organization).filter_by(slug="example-limited").one()
         order = db.query(OrganizationRegistrationOrder).filter_by(organization_id=organization.id).one()
         assert result["status"] == "payment_required"
-        assert result["amount"] == "1500.00"
+        assert result["amount"] == "1350"
         assert result["payment_url"].startswith("https://onecore.example.test/complete-registration?token=")
         assert user.phone == "+254700000000"
         assert user.is_active is False and organization.is_active is False
         assert order.module_keys == ["finance"]
-        assert order.amount == Decimal("1500.00")
+        assert order.amount == Decimal("1350")
         assert db.query(Membership).filter_by(user_id=user.id, role="org_admin").count() == 1
 
         verification_email = db.query(IdentityEmailDelivery).filter_by(
@@ -165,7 +165,7 @@ def test_registration_requires_paid_modules_and_verification_before_activation(m
             "CheckoutRequestID":"ws_CO_TEST_123", "MerchantRequestID":"merchant-test",
             "ResultCode":0, "ResultDesc":"The service request is processed successfully.",
             "CallbackMetadata":{"Item":[
-                {"Name":"Amount","Value":1500},
+                {"Name":"Amount","Value":1350},
                 {"Name":"MpesaReceiptNumber","Value":"QAB1234567"},
                 {"Name":"PhoneNumber","Value":254700000000},
             ]},
