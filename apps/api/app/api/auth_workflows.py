@@ -14,7 +14,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import AuditEvent, Branch, EmailVerification, Membership, Organization, OrganizationInvitation, PasswordResetToken, PortalAuthorizationCode, PortalWorkflowRecord, User
 from app.core.identity_models import IdentityEmailDelivery, UserSession
-from app.core.platform_catalog_models import PlatformModule, PlatformProduct
+from app.core.platform_catalog_models import PlatformModule, PlatformProduct, PlatformGlobalConfig
 from app.core.platform_commerce_models import OrganizationRegistrationOrder, OrganizationSubscription, SubscriptionPlan
 from app.core.schemas import ApplicantRegistrationIn, EmailVerificationIn, OrganizationRegistrationIn, PasswordResetRequestIn, PasswordResetConfirmIn
 from app.core.security import hash_password, set_verified_user_context
@@ -251,8 +251,15 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
             deps = module.dependencies if isinstance(module.dependencies, list) else []
             eligible.append((module, product, monthly, annual, [str(value) for value in deps]))
         if payload.plan_code in {"starter", "custom", "enterprise"}:
+            pricing_config = db.query(PlatformGlobalConfig).filter_by(
+                config_key="solution_category_pricing", is_current=True
+            ).first()
+            category_pricing = pricing_config.value if pricing_config and isinstance(pricing_config.value, dict) else {}
             try:
-                package_options = build_bos_packages(eligible, selected_categories=payload.solution_categories)
+                package_options = build_bos_packages(
+                    eligible, selected_categories=payload.solution_categories,
+                    category_pricing=category_pricing,
+                )
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
         else:
