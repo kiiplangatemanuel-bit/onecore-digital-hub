@@ -3,6 +3,7 @@ import os
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi import HTTPException
@@ -129,6 +130,36 @@ def test_postgres_journal_requires_independent_approval_and_posts_balanced_once(
             resource_id=str(submitted["id"]),
         ).count() == 1
         assert journal.status == "pending_approval"
+
+        # Exercise the unique-key race with two independent PostgreSQL sessions.
+        concurrent_payload = payload.model_copy(update={
+            "idempotency_key": f"finance-race-{suffix}",
+            "reference": f"PG-RACE-{suffix}",
+            "memo": "Concurrent journal idempotency acceptance",
+        })
+        def submit_concurrently():
+            session = Session(engine, autoflush=False, expire_on_commit=False)
+            try:
+                return accounting_routes.post_accounting_journal(
+                    concurrent_payload, maker_membership, maker, session,
+                )
+            finally:
+                session.close()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            concurrent_results = list(pool.map(lambda _index: submit_concurrently(), range(2)))
+        assert concurrent_results[0]["id"] == concurrent_results[1]["id"]
+        assert sorted(result["replayed"] for result in concurrent_results) == [False, True]
+        race_journal_id = concurrent_results[0]["id"]
+        assert db.query(AccountingJournal).filter_by(
+            organization_id=org.id, idempotency_key=concurrent_payload.idempotency_key,
+        ).count() == 1
+        assert db.query(AccountingJournalLine).filter_by(
+            organization_id=org.id, journal_id=race_journal_id,
+        ).count() == 2
+        assert db.query(AuditEvent).filter_by(
+            organization_id=org.id, action="accounting.journal.submitted",
+            resource_id=str(race_journal_id),
+        ).count() == 1
         assert db.query(AccountingJournalLine).filter_by(
             journal_id=journal.id, organization_id=org.id,
         ).count() == 2
