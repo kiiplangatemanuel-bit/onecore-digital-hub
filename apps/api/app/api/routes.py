@@ -795,20 +795,20 @@ def post_accounting_journal(payload: AccountingJournalIn,
         created_by=user.id, posted_by=None, posted_at=None,
         idempotency_key=idempotency_key, request_fingerprint=request_fingerprint,
     )
-    db.add(journal)
-    db.flush()
-    for line in payload.lines:
-        db.add(AccountingJournalLine(
-            organization_id=membership.organization_id, journal_id=journal.id,
-            account_id=line.account_id, branch_id=line.branch_id or journal_branch_id,
-            description=line.description, debit=line.debit, credit=line.credit
-        ))
-    db.add(AuditEvent(
-        actor_user_id=user.id, organization_id=membership.organization_id,
-        action="accounting.journal.submitted", resource_type="accounting_journal",
-        resource_id=str(journal.id), detail=journal.journal_number,
-    ))
     try:
+        db.add(journal)
+        db.flush()
+        for line in payload.lines:
+            db.add(AccountingJournalLine(
+                organization_id=membership.organization_id, journal_id=journal.id,
+                account_id=line.account_id, branch_id=line.branch_id or journal_branch_id,
+                description=line.description, debit=line.debit, credit=line.credit
+            ))
+        db.add(AuditEvent(
+            actor_user_id=user.id, organization_id=membership.organization_id,
+            action="accounting.journal.submitted", resource_type="accounting_journal",
+            resource_id=str(journal.id), detail=journal.journal_number,
+        ))
         db.commit()
     except IntegrityError:
         db.rollback()
