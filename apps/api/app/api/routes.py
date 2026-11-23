@@ -735,6 +735,44 @@ def post_accounting_journal(payload: AccountingJournalIn,
         ).all()}
         if valid != branch_ids:
             raise HTTPException(404, "Journal branch not found")
+
+    # Idempotency is scoped to this tenant's journal-creation operation. The
+    # resolved branch and actor are fingerprinted so a key cannot be replayed
+    # with altered scope or by silently substituting another maker.
+    idempotency_key = payload.idempotency_key.strip() if payload.idempotency_key else None
+    request_fingerprint = None
+    if idempotency_key:
+        canonical_request = {
+            "actor_id": user.id,
+            "organization_id": membership.organization_id,
+            "branch_id": journal_branch_id,
+            "entry_date": payload.entry_date.isoformat(),
+            "reference": payload.reference,
+            "memo": payload.memo,
+            "lines": [{
+                "account_id": line.account_id,
+                "branch_id": line.branch_id or journal_branch_id,
+                "description": line.description,
+                "debit": str(Decimal(line.debit).quantize(Decimal("0.01"))),
+                "credit": str(Decimal(line.credit).quantize(Decimal("0.01"))),
+            } for line in payload.lines],
+        }
+        request_fingerprint = hashlib.sha256(
+            json.dumps(canonical_request, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        existing = db.query(AccountingJournal).filter_by(
+            organization_id=membership.organization_id,
+            idempotency_key=idempotency_key,
+        ).first()
+        if existing:
+            if existing.request_fingerprint != request_fingerprint:
+                raise HTTPException(409, "Idempotency key was already used for a different journal request")
+            return {
+                "id": existing.id, "journal_number": existing.journal_number,
+                "status": existing.status, "entry_date": existing.entry_date.date().isoformat(),
+                "replayed": True,
+            }
+
     account_ids = {line.account_id for line in payload.lines}
     accounts = db.query(AccountingAccount).filter(
         AccountingAccount.organization_id == membership.organization_id,
@@ -750,7 +788,8 @@ def post_accounting_journal(payload: AccountingJournalIn,
         journal_number="JRN-" + uuid.uuid4().hex[:16].upper(),
         reference=payload.reference, memo=payload.memo, status="pending_approval",
         entry_date=datetime.combine(payload.entry_date, time.min, tzinfo=timezone.utc),
-        created_by=user.id, posted_by=None, posted_at=None
+        created_by=user.id, posted_by=None, posted_at=None,
+        idempotency_key=idempotency_key, request_fingerprint=request_fingerprint,
     )
     db.add(journal)
     db.flush()
@@ -769,10 +808,27 @@ def post_accounting_journal(payload: AccountingJournalIn,
         db.commit()
     except IntegrityError:
         db.rollback()
+        # A concurrent request may have won the unique-key race. Resolve it
+        # only after rollback, then return the original result for an exact
+        # semantic replay; never create a second journal or audit event.
+        if idempotency_key:
+            existing = db.query(AccountingJournal).filter_by(
+                organization_id=membership.organization_id,
+                idempotency_key=idempotency_key,
+            ).first()
+            if existing and existing.request_fingerprint == request_fingerprint:
+                return {
+                    "id": existing.id, "journal_number": existing.journal_number,
+                    "status": existing.status, "entry_date": existing.entry_date.date().isoformat(),
+                    "replayed": True,
+                }
+            if existing:
+                raise HTTPException(409, "Idempotency key was already used for a different journal request")
         raise HTTPException(409, "Journal could not be posted due to a conflicting request")
     db.refresh(journal)
     return {"id": journal.id, "journal_number": journal.journal_number,
-            "status": journal.status, "entry_date": payload.entry_date.isoformat()}
+            "status": journal.status, "entry_date": payload.entry_date.isoformat(),
+            "replayed": False if idempotency_key else None}
 
 @router.get("/accounting/journals")
 def list_accounting_journals(membership=Depends(active_membership), db: Session = Depends(get_db),
