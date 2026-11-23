@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, func, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
@@ -124,10 +124,13 @@ def test_postgres_journal_requires_independent_approval_and_posts_balanced_once(
         )
         assert posted["status"] == "posted"
         assert db.query(AccountingJournal).filter_by(id=journal.id).one().status == "posted"
+        with pytest.raises(HTTPException) as duplicate_approval:
+            accounting_routes.approve_accounting_journal(journal.id, checker_membership, checker, db)
+        assert duplicate_approval.value.status_code == 409
 
         totals = db.query(
-            __import__("sqlalchemy").func.coalesce(__import__("sqlalchemy").func.sum(AccountingJournalLine.debit), 0),
-            __import__("sqlalchemy").func.coalesce(__import__("sqlalchemy").func.sum(AccountingJournalLine.credit), 0),
+            func.coalesce(func.sum(AccountingJournalLine.debit), 0),
+            func.coalesce(func.sum(AccountingJournalLine.credit), 0),
         ).filter(AccountingJournalLine.journal_id == journal.id).one()
         assert Decimal(totals[0]) == Decimal("250.00")
         assert Decimal(totals[1]) == Decimal("250.00")
