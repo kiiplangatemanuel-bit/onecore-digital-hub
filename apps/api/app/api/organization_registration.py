@@ -23,7 +23,8 @@ CENT = Decimal("0.01")
 
 
 class RegistrationSTKPushIn(BaseModel):
-    phone_number: str = Field(min_length=9, max_length=20)
+    """Payment is always sent to the verified account phone captured at signup."""
+    pass
 
 
 def _hash(value: str) -> str:
@@ -57,9 +58,17 @@ def _order_out(db: Session, row: OrganizationRegistrationOrder):
         message = "Payment confirmed. Verify your email to activate your business account."
     else:
         message = row.result_description
+    registered_phone = ""
+    if user and user.phone:
+        try:
+            normalized_phone = normalize_phone(user.phone)
+            registered_phone = f"{normalized_phone[:5]}****{normalized_phone[-3:]}"
+        except ValueError:
+            registered_phone = "not configured"
     return {
         "status": row.payment_status,
         "organization_name": organization.name if organization else "OneCore organization",
+        "phone_masked": registered_phone,
         "amount": str(row.amount), "currency": row.currency,
         "billing_interval": row.billing_interval,
         "modules": list((row.pricing_snapshot or {}).values()),
@@ -82,10 +91,13 @@ def initiate_registration_stk_push(token: str, payload: RegistrationSTKPushIn, d
         return {"status": "paid", "message": "This registration has already been paid."}
     if order.payment_status in {"initiating", "pending_provider", "exception"}:
         raise HTTPException(409, "An M-Pesa request is already active or needs reconciliation. Check payment status before retrying.")
+    account_user = db.get(User, order.user_id)
+    if not account_user or not account_user.phone:
+        raise HTTPException(422, "Add a valid mobile number to the registration before requesting M-Pesa payment.")
     try:
-        phone = normalize_phone(payload.phone_number)
+        phone = normalize_phone(account_user.phone)
     except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
+        raise HTTPException(422, "The mobile number saved during registration is invalid. Contact OneCore support.") from exc
     amount = Decimal(str(order.amount)).quantize(CENT)
     if amount <= 0 or amount != amount.quantize(Decimal("1")):
         raise HTTPException(422, "The registration total must be a whole KES amount for M-Pesa.")
@@ -104,7 +116,7 @@ def initiate_registration_stk_push(token: str, payload: RegistrationSTKPushIn, d
             "BusinessShortCode": shortcode,
             "Password": stk_password(shortcode, settings.mpesa_passkey, timestamp),
             "Timestamp": timestamp, "TransactionType": settings.mpesa_transaction_type,
-            "Amount": int(amount), "PartyA": phone, "PartyB": shortcode,
+            "Amount": int(amount), "PartyA": phone, "PartyB": (settings.mpesa_till_number if settings.mpesa_transaction_type == "CustomerBuyGoodsOnline" else shortcode),
             "PhoneNumber": phone,
             "CallBackURL": _callback_url("registration", callback_token),
             "AccountReference": f"OC-REG{order.id}"[:12],
