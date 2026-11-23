@@ -21,7 +21,7 @@ function renderRegistration() {
   return render(<QueryClientProvider client={client}><Register /></QueryClientProvider>);
 }
 
-const catalogue = {
+const starterCatalogue = {
   products: [{
     product_key: "business",
     name: "Business",
@@ -59,6 +59,15 @@ const catalogue = {
     }],
   }],
 };
+const catalogue = {
+  ...starterCatalogue,
+  plans: [
+    starterCatalogue.plans[0],
+    { ...starterCatalogue.plans[0], code: "business" as const, name: "Business", discount_percent: 10, monthly_amount: "1350", annual_amount: "13500" },
+    { ...starterCatalogue.plans[0], code: "enterprise" as const, name: "Enterprise", discount_percent: 15, monthly_amount: "1275", annual_amount: "12750" },
+  ],
+};
+
 
 describe("business registration submission", () => {
   beforeEach(() => {
@@ -147,5 +156,23 @@ describe("business registration submission", () => {
       amount: "1500.00", currency: "KES", billing_interval: "monthly",
     });
     await screen.findByText("Your business account request has been received");
+  });
+ 
+  it("shows the Starter included modules and submits the selected Business or Enterprise plan code", async () => {
+    renderRegistration();
+    await completeDetails();
+    expect((await screen.findAllByText("Finance")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Included modules (1)").length).toBe(3);
+    fireEvent.click(screen.getByRole("button", { name: /Business/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit business account request" }));
+    await waitFor(() => expect(api.register).toHaveBeenCalledWith(expect.objectContaining({ plan_code: "business" })));
+  });
+
+  it("submits Enterprise using its server-defined plan code", async () => {
+    renderRegistration();
+    await completeDetails();
+    fireEvent.click(await screen.findByRole("button", { name: /Enterprise/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit business account request" }));
+    await waitFor(() => expect(api.register).toHaveBeenCalledWith(expect.objectContaining({ plan_code: "enterprise" })));
   });
 });
