@@ -563,6 +563,8 @@ def post_school_fee_charge(charge_id: int, payload: FeeChargePostIn,
     """Recognize a school fee charge as student receivable and fee revenue once."""
     require_permission(m, "manage")
     charge = _get(db, m, "fee_charge", charge_id, for_update=True)
+    if charge.created_by == u.id:
+        raise HTTPException(403, "The fee-charge creator cannot independently approve its ledger posting")
     data = dict(charge.data or {})
     if data.get("journal_id"):
         journal = db.query(AccountingJournal).filter_by(
