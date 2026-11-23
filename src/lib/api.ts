@@ -238,6 +238,7 @@ export const api = {
     country: body.country, currency: "KES", timezone: body.timezone, plan_code: body.planCode,
     solution_categories: body.solutionCategories, billing_interval: body.billingInterval,
   }}),
+  recoverOrganizationRegistration: (email: string, organizationSlug: string) => publicApiRequest<{status:string;message:string}>("/auth/registration/recover", {method:"POST",body:{email:email.trim().toLowerCase(),organization_slug:organizationSlug.trim().toLowerCase()}}),
   verifyEmail: (token: string) => apiRequest<{ status: string; message: string }>("/auth/verify-email", { method: "POST", body: { token } }),
   completeMfaChallenge: (challengeToken: string, code: string) => apiRequest<AuthResponse>("/auth/mfa/challenge", { method: "POST", body: { challenge_token: challengeToken, code } }).then(persistAuth),
   startMfaEnrollment: (password: string) => apiRequest<{ status: string; secret: string; otpauth_uri: string; expires_in: number }>("/auth/mfa/enroll", { method: "POST", body: { password } }),
