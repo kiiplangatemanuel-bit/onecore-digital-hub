@@ -76,14 +76,18 @@ export function Register() {
                   {plan.discount_percent > 0 && <span className="mt-2 inline-block rounded-full bg-muted px-2 py-1 text-xs font-medium">{plan.discount_percent}% bundle saving</span>}
                 </button>
               ))}
+              <a href="/contact" className="rounded-xl border border-dashed p-3 text-left transition-colors hover:bg-muted/50">
+                <span className="block font-semibold">Custom</span>
+                <span className="mt-1 block text-xs text-muted-foreground">A tailored combination of modules, pricing and support configured with OneCore.</span>
+                <span className="mt-3 block text-sm font-semibold text-primary">Request a custom quote</span>
+              </a>
             </div>
-            <a href="/contact" className="inline-flex text-sm font-medium text-primary hover:underline">Need a tailored package? Contact OneCore about a Custom plan</a>
             {errors.plan && <p className="text-xs text-destructive">{errors.plan}</p>}
             {selectedPlan && (
               <div className="space-y-2 border-t pt-3">
                 <div className="flex items-center gap-2"><Layers3 className="size-4 text-primary"/><h3 className="font-medium">{selectedPlan.name} includes</h3></div>
                 <ul className="grid gap-2 sm:grid-cols-2">
-                  {selectedPlan.modules.map(module => <li key={module.module_key} className="rounded-lg bg-muted/50 p-2"><span className="block text-sm font-medium">{module.name}</span>{module.description && <span className="block text-xs text-muted-foreground">{module.description}</span>}</li>)}
+                  {selectedPlan.modules.map(module => <li key={module.module_key} className="rounded-lg bg-muted/50 p-2"><span className="block text-sm font-medium">{module.name}</span>{module.description && <span className="block text-xs text-muted-foreground">{module.description}</span>}<span className="mt-1 block text-xs text-muted-foreground">{money(Number(billingInterval === "annual" ? module.annual_amount : module.monthly_amount))} / {billingInterval === "annual" ? "year" : "month"}</span></li>)}
                 </ul>
                 <p className="text-xs text-muted-foreground">Included modules are fixed for this plan. To add or change modules, request a Custom package.</p>
               </div>
