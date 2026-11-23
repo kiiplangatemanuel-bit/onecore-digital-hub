@@ -266,7 +266,7 @@ def test_branch_access_is_intersection_of_membership_and_selected_context(
         ("/api/v1/inventory/movements", "POST", ("inventory", "create")),
         ("/api/v1/inventory/movements/7/reverse", "POST", ("inventory", "update")),
         ("/api/v1/hospital/admissions", "POST", ("hospital", "create")),
-        ("/api/v1/pharmacy/dispenses/7", "POST", ("pharmacy", "update")),
+        ("/api/v1/pharmacy/dispenses/7", "POST", ("pharmacy", "create")),
         ("/api/v1/laboratory/orders", "POST", ("laboratory", "create")),
         ("/api/v1/hotel/reservations/7/settle", "POST", ("hotel", "update")),
         ("/api/v1/property/leases/7", "PATCH", ("property", "update")),
