@@ -106,6 +106,8 @@ def _enabled():
         raise HTTPException(503, "M-Pesa callback base URL must use public HTTPS")
     if settings.mpesa_transaction_type not in {"CustomerPayBillOnline", "CustomerBuyGoodsOnline"}:
         raise HTTPException(503, "M-Pesa transaction type must be CustomerPayBillOnline or CustomerBuyGoodsOnline")
+    if settings.mpesa_transaction_type == "CustomerBuyGoodsOnline" and not settings.mpesa_till_number.strip():
+        raise HTTPException(503, "MPESA_TILL_NUMBER is required for CustomerBuyGoodsOnline collections")
 
 
 def _token(client: httpx.Client) -> str:
