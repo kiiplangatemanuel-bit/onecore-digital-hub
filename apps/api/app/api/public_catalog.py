@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.platform_catalog_models import PlatformProduct, PlatformModule
+from app.core.platform_catalog_models import PlatformProduct, PlatformModule, PlatformGlobalConfig
 from app.services.registration_plans import _price, build_registration_plans, build_bos_packages, BOS_CATEGORY_NAMES, BOS_CATEGORIES, _bos_category
 
 router = APIRouter(prefix="/api/v1/catalog", tags=["public catalogue"])
