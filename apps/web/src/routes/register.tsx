@@ -22,6 +22,7 @@ export function Register() {
   const [name, setName] = useState("");
   const [organization, setOrganization] = useState("");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [selectedModules, setSelectedModules] = useState<string[]>([]);
   const [billingInterval, setBillingInterval] = useState<"monthly" | "annual">("monthly");
@@ -33,7 +34,7 @@ export function Register() {
   const toggle = (key: string) => setSelectedModules(current => current.includes(key) ? current.filter(x => x !== key) : [...current, key]);
   const submitRegistration = () => {
     if (submissionGuard.current || mutation.isPending) return;
-    const parsed = registerSchema.safeParse({ name, organization, email, password });
+    const parsed = registerSchema.safeParse({ name, organization, email, phone, password });
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     if (!selectedModules.length) return setErrors({ modules: "Select at least one module to continue." });
     submissionGuard.current = true;
@@ -56,7 +57,7 @@ export function Register() {
           <p className="mt-4 text-lg font-semibold">Your business account request has been received</p>
           <p className="mt-2 text-sm text-muted-foreground">{mutation.data.message}</p>
           <p className="mt-3 text-sm font-semibold">Requested modules: {selectedModules.length} · {money(total)} / {billingInterval === "annual" ? "year" : "month"}</p>
-          <p className="mt-2 text-xs text-muted-foreground">Check your inbox for the secure M-Pesa payment link. Your account stays inactive until payment is confirmed and your email is verified.</p>
+          <p className="mt-2 text-xs text-muted-foreground">We will send the M-Pesa payment prompt to the phone number you registered. Your account stays inactive until payment is confirmed and your email is verified.</p>
         </div>
       ) : (
         <div role="form" aria-label="Create a business account" aria-busy={mutation.isPending} className="space-y-5">
@@ -100,8 +101,9 @@ export function Register() {
             <Field id="name" label="Full name" autoComplete="name" value={name} onChange={(event) => { setName(event.target.value); setErrors((current) => ({ ...current, name: undefined })); }} onKeyDown={handleFieldKeyDown} error={errors["name"]} />
             <Field id="organization" label="Organisation" autoComplete="organization" value={organization} onChange={(event) => { setOrganization(event.target.value); setErrors((current) => ({ ...current, organization: undefined })); }} onKeyDown={handleFieldKeyDown} error={errors["organization"]} />
             <Field id="email" label="Work email" type="email" autoComplete="email" value={email} onChange={(event) => { setEmail(event.target.value); setErrors((current) => ({ ...current, email: undefined })); }} onKeyDown={handleFieldKeyDown} error={errors["email"]} />
+            <Field id="phone" label="M-Pesa phone number" type="tel" autoComplete="tel" value={phone} onChange={(event) => { setPhone(event.target.value); setErrors((current) => ({ ...current, phone: undefined })); }} onKeyDown={handleFieldKeyDown} error={errors["phone"]} placeholder="07XXXXXXXX or 2547XXXXXXXX" />
             <Field id="password" label="Password" type="password" autoComplete="new-password" value={password} onChange={(event) => { setPassword(event.target.value); setErrors((current) => ({ ...current, password: undefined })); }} onKeyDown={handleFieldKeyDown} error={errors["password"]} />
-            <p className="text-xs text-muted-foreground">Use at least 12 characters, including letters and numbers. We will email a verification link and a separate secure payment link.</p>
+            <p className="text-xs text-muted-foreground">Use at least 12 characters, including letters and numbers. We will send an email verification link. Your registered phone will be used for the M-Pesa payment prompt.</p>
           </section>
           <Button type="button" variant="hero" size="lg" className="w-full" onClick={submitRegistration} disabled={!configured || mutation.isPending || catalogue.isPending || !selectedModules.length}>{mutation.isPending ? "Submitting request…" : "Submit business account request"}</Button>
         </div>
