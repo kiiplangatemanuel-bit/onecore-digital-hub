@@ -615,3 +615,36 @@ def test_workflow_notification_dead_letter_migration_is_additive_and_chained():
     assert 'sa.Column("dead_letter_at"' in source
     assert "'dead_letter'" in source
     assert "ix_workflow_delivery_dead_letter" in source
+
+
+def test_dead_letter_operations_are_management_actions_and_tenant_scoped():
+    from app.core.authorization import request_module_action
+
+    assert request_module_action("/api/v1/workflows/notifications/dead-letter", "GET") == ("workflows", "read")
+    assert request_module_action("/api/v1/workflows/notifications/dead-letter/12/retry", "POST") == ("workflows", "update")
+
+
+def test_provider_receipt_token_expiry_is_enforced_server_side(tmp_path):
+    from app.api.workflow_notification_receipts import _apply_receipt
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'expired-receipt.db'}")
+    WorkflowNotificationDelivery.__table__.create(engine)
+    token = "expired-provider-callback-token-0123456789"
+    with Session(engine) as db:
+        db.add(WorkflowNotificationDelivery(
+            organization_id=9, branch_id="branch-z", recipient_user_id=15,
+            channel="sms", event_key="x" * 64,
+            callback_token_hash=hashlib.sha256(token.encode()).hexdigest(),
+            payload_ciphertext="encrypted", status="accepted", attempts=1,
+            next_attempt_at=datetime.now(timezone.utc),
+            expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+            provider_message_id="sms-expired",
+        ))
+        db.commit()
+        with pytest.raises(HTTPException) as error:
+            _apply_receipt(
+                {"status": "delivered", "provider_message_id": "sms-expired"},
+                token, db, "sms",
+            )
+        assert error.value.status_code == 410
+    engine.dispose()
