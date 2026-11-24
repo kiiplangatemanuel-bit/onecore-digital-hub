@@ -200,6 +200,28 @@ def _verifier(db, m, verifier_id, branch_id):
         raise HTTPException(403, "Verifier must have pharmacist or healthcare administrator role")
     return target
 
+def _organization_member_roles(db, organization_id, user_id, branch_id):
+    """Resolve a user's own active membership before checking branch-scoped roles."""
+    target = db.query(User).filter_by(id=user_id, is_active=True).first()
+    member = db.query(Membership).filter_by(
+        organization_id=organization_id, user_id=user_id, is_active=True).first()
+    if not target or not member:
+        raise HTTPException(403, "User must be an active member of this organization")
+    roles = _verifier_roles(db, member, target, branch_id)
+    return target, member, roles
+
+def _custody_next_status(current_status, action):
+    """Enforce a handoff/receipt pair; a specimen cannot be received without transit."""
+    if action == "handoff" and current_status in {"collected", "received"}:
+        return "in_transit"
+    if action == "received" and current_status == "in_transit":
+        return "received"
+    raise HTTPException(409, "Invalid specimen custody transition")
+    
+def _order_has_accepted_sample(samples, order_id, exclude_sample_id=None):
+    return any(sample.id != exclude_sample_id and sample.parent_id == order_id
+               and sample.status == "accepted" for sample in samples)
+
 
 def _active_patient_medicine_ids(db,m,patient_id):
     current=set()
@@ -433,13 +455,12 @@ def adjust_pharmacy_batch(batch_id:int,payload:dict,m=Depends(active_membership)
     row,data=_batch(db,m,batch_id,lock=True);_need(db,m,u,"pharmacy.manage",row.branch_id)
     if row.status!="active" or _date(data["expiry_date"],"expiry_date")<date.today():
         raise HTTPException(409,"Only active unexpired batches can be adjusted")
-    roles=_need(db,m,u,"pharmacy.manage",row.branch_id)
     verifier_id=int(payload.get("verifier_id",0));reason=_required_text(payload,"reason",500)
     if verifier_id==u.id:raise HTTPException(403,"A second verifier is required")
-    from app.api.healthcare_hospital import _roles
-    verifier=db.query(User).filter_by(id=verifier_id,is_active=True).first()
-    if not verifier or not _roles(db,m,verifier,row.branch_id).intersection(PHARMACY_ROLES):
-        raise HTTPException(403,"A second pharmacist or healthcare administrator must verify")
+    # Resolve the verifier's own active organisation membership and branch scope.
+    # Reusing the actor's membership here would let an out-of-branch verifier
+    # pass role checks when the actor has broader access.
+    _verifier(db,m,verifier_id,row.branch_id)
     delta=_decimal(payload.get("quantity_delta"),"quantity_delta",places=3)
     if delta==0:raise HTTPException(422,"Adjustment cannot be zero")
     key=_required_text(payload,"idempotency_key",100)
@@ -1180,14 +1201,11 @@ def record_laboratory_sample_custody(sample_id:int,payload:dict,m=Depends(active
     action=str(payload.get("action",""))
     if action not in {"handoff","received"}:
         raise HTTPException(422,"Custody action must be handoff or received")
+    next_status = _custody_next_status(data["status"], action)
     recipient_id=int(payload.get("recipient_user_id",0))
-    recipient=db.query(User).filter_by(id=recipient_id,is_active=True).first()
-    recipient_membership=db.query(Membership).filter_by(
-        organization_id=m.organization_id,user_id=recipient_id,is_active=True).first()
-    if not recipient or not recipient_membership:
-        raise HTTPException(422,"Custody recipient must be an active organization member")
-    from app.api.healthcare_hospital import _roles
-    if not _roles(db,m,recipient,sample.branch_id).intersection(LAB_ROLES):
+    recipient, recipient_membership, recipient_roles = _organization_member_roles(
+        db, m.organization_id, recipient_id, sample.branch_id)
+    if not recipient_roles.intersection(LAB_ROLES):
         raise HTTPException(403,"Custody recipient must have laboratory access at this branch")
     location=_required_text(payload,"location",160)
     event_key=_required_text(payload,"idempotency_key",100)
@@ -1200,7 +1218,7 @@ def record_laboratory_sample_custody(sample_id:int,payload:dict,m=Depends(active
     chain.append({"action":action,"actor_id":u.id,
         "recipient_user_id":recipient_id,"location":location,"at":NOW().isoformat(),
         "seal_number":str(payload.get("seal_number",""))[:100],"idempotency_key":event_key})
-    data["status"]="in_transit" if action=="handoff" else "received"
+    data["status"]=next_status
     _update(sample,data,u,status=data["status"])
     patient=_patient(db,sample.patient_id,m)
     _patient_event(db,m,u,patient,"lab.sample.custody."+action,
@@ -1223,7 +1241,7 @@ def decide_laboratory_sample(sample_id:int,payload:dict,m=Depends(active_members
     _update(sample,data,u,status=decision)
     order=_get(db,m,int(data["order_id"]),"lab_order",lock=True);od=_payload(order)
     accepted=_resource_list(db,m,"lab_sample",branch_id=order.branch_id,patient_id=patient.id,limit=1000)
-    any_accepted=any(x.id!=sample.id and _payload(x).get("status")=="accepted" for x in accepted)
+    any_accepted=_order_has_accepted_sample(accepted, order.id, exclude_sample_id=sample.id)
     od["status"]="sample_collected" if decision=="accepted" or any_accepted else "sample_rejected"
     _update(order,od,u,status=od["status"])
     _patient_event(db,m,u,patient,f"lab.sample.{decision}",
@@ -1499,11 +1517,9 @@ def queue_laboratory_result_delivery(order_id:int,payload:dict,m=Depends(active_
     if recipient_type not in {"clinician","patient"}:raise HTTPException(422,"Invalid recipient type")
     recipient_id=int(payload.get("recipient_id") or (od["ordering_clinician_id"] if recipient_type=="clinician" else patient.id))
     if recipient_type=="clinician":
-        recipient=db.query(User).filter_by(id=recipient_id,is_active=True).first()
-        member=db.query(Membership).filter_by(organization_id=m.organization_id,
-            user_id=recipient_id,is_active=True).first()
-        from app.api.healthcare_hospital import _roles
-        if not recipient or not member or not _roles(db,m,recipient,order.branch_id).intersection({"clinician","healthcare_admin"}):
+        recipient, member, recipient_roles = _organization_member_roles(
+            db, m.organization_id, recipient_id, order.branch_id)
+        if not recipient_roles.intersection({"clinician","healthcare_admin"}):
             raise HTTPException(403,"Result recipient must be an active clinician in this organization")
         if recipient_id!=od["ordering_clinician_id"] and "healthcare_admin" not in _roles(db,m,u,order.branch_id):
             raise HTTPException(403,"Only the ordering clinician or healthcare administrator may redirect results")
