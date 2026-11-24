@@ -293,9 +293,56 @@ def upgrade():
                 GRANT USAGE, SELECT ON SEQUENCE public.{table}_id_seq TO {roles}
             """)
 
+        # Invoice source/tax amounts are immutable after snapshot creation.
+        # Only provider result fields may change as KRA responses are reconciled.
+        op.execute("""
+            CREATE OR REPLACE FUNCTION public.onecore_tax_snapshot_guard()
+            RETURNS trigger LANGUAGE plpgsql AS $
+            BEGIN
+              IF TG_OP = 'DELETE' THEN
+                RAISE EXCEPTION 'Tax invoice snapshots are append-only';
+              END IF;
+              IF ROW(NEW.organization_id, NEW.branch_id, NEW.source_type, NEW.source_id,
+                     NEW.source_revision, NEW.tax_direction, NEW.invoice_reference,
+                     NEW.issue_date, NEW.currency, NEW.customer_pin, NEW.lines,
+                     NEW.subtotal, NEW.tax_total, NEW.total, NEW.snapshot_hash,
+                     NEW.created_by, NEW.created_at)
+                 IS DISTINCT FROM
+                 ROW(OLD.organization_id, OLD.branch_id, OLD.source_type, OLD.source_id,
+                     OLD.source_revision, OLD.tax_direction, OLD.invoice_reference,
+                     OLD.issue_date, OLD.currency, OLD.customer_pin, OLD.lines,
+                     OLD.subtotal, OLD.tax_total, OLD.total, OLD.snapshot_hash,
+                     OLD.created_by, OLD.created_at) THEN
+                RAISE EXCEPTION 'Tax invoice source snapshots cannot be edited';
+              END IF;
+              RETURN NEW;
+            END;
+            $;
+            REVOKE ALL ON FUNCTION public.onecore_tax_snapshot_guard() FROM PUBLIC;
+            CREATE TRIGGER trg_tax_invoice_snapshot_immutable
+            BEFORE UPDATE OR DELETE ON public.tax_invoice_snapshots
+            FOR EACH ROW EXECUTE FUNCTION public.onecore_tax_snapshot_guard();
+        """)
+        op.execute("""
+            CREATE OR REPLACE FUNCTION public.onecore_tax_attempt_guard()
+            RETURNS trigger LANGUAGE plpgsql AS $
+            BEGIN
+              RAISE EXCEPTION 'Tax transmission attempts are append-only';
+            END;
+            $;
+            REVOKE ALL ON FUNCTION public.onecore_tax_attempt_guard() FROM PUBLIC;
+            CREATE TRIGGER trg_tax_transmission_attempt_immutable
+            BEFORE UPDATE OR DELETE ON public.tax_transmission_attempts
+            FOR EACH ROW EXECUTE FUNCTION public.onecore_tax_attempt_guard();
+        """)
+
 
 def downgrade():
     if op.get_bind().dialect.name == "postgresql":
+        op.execute("DROP TRIGGER IF EXISTS trg_tax_invoice_snapshot_immutable ON public.tax_invoice_snapshots")
+        op.execute("DROP TRIGGER IF EXISTS trg_tax_transmission_attempt_immutable ON public.tax_transmission_attempts")
+        op.execute("DROP FUNCTION IF EXISTS public.onecore_tax_snapshot_guard()")
+        op.execute("DROP FUNCTION IF EXISTS public.onecore_tax_attempt_guard()")
         for table in reversed(TABLES):
             op.execute(f"DROP POLICY IF EXISTS onecore_branch_scope_restrictive ON public.{table}")
             op.execute(f"DROP POLICY IF EXISTS onecore_tenant_scope ON public.{table}")
