@@ -1252,7 +1252,7 @@ def school_reconciliation(m=Depends(active_membership),db:Session=Depends(get_db
                 if not line or line.matched_journal_line_id not in {x.id for x in lines}:
                     bank_issues.append({"payment_id":source.id,"reason":"bank_statement_line_not_matched_to_receipt_journal"})
             if kind=="payment" and data.get("method")=="mpesa":
-                from app.core.mpesa_models import MpesaPaymentIntent
+                from app.core.models import MpesaPaymentIntent
                 from app.core.mpesa_settlement_models import MpesaSettlementLine
                 intent=db.query(MpesaPaymentIntent).filter_by(
                     id=data.get("provider_intent_id"),organization_id=m.organization_id,
