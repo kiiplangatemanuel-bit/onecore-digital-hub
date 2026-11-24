@@ -763,20 +763,22 @@ def accounting_industry_reconciliation(
     refund_totals = {}
     refund_note_totals = {}
     refund_mismatches = []
+    refund_notes = {}
     for refund, credit_note, refund_invoice in refund_rows:
+        if allowed is not None and refund_invoice.branch_id not in allowed:
+            # Never include a cross-branch record in a branch-scoped report.
+            continue
         refund_totals[refund.invoice_id] = refund_totals.get(
             refund.invoice_id, Decimal("0.00")
         ) + Decimal(refund.amount)
         refund_note_totals[refund.credit_note_id] = refund_note_totals.get(
             refund.credit_note_id, Decimal("0.00")
         ) + Decimal(refund.amount)
+        refund_notes[refund.credit_note_id] = credit_note
         if credit_note.invoice_id != refund.invoice_id or credit_note.status != "posted":
             refund_mismatches.append({
                 "refund_id": refund.id, "issue": "credit_note_source_missing_or_mismatched"
             })
-        if allowed is not None and refund_invoice.branch_id not in allowed:
-            # Never include a cross-branch record in a branch-scoped report.
-            continue
         journal = db.query(AccountingJournal).filter_by(
             id=refund.journal_id, organization_id=membership.organization_id
         ).first()
@@ -802,7 +804,7 @@ def accounting_industry_reconciliation(
                 "issue": "refund_journal_or_cash_leg_mismatch",
             })
     for note_id, total_refunded in refund_note_totals.items():
-        note = next((row[1] for row in refund_rows if row[0].credit_note_id == note_id), None)
+        note = refund_notes.get(note_id)
         if note and total_refunded > Decimal(note.total):
             refund_mismatches.append({
                 "credit_note_id": note_id, "issue": "refunds_exceed_credit_note_total"
@@ -892,6 +894,95 @@ def accounting_industry_reconciliation(
             AccountingBankStatement.id == AccountingBankStatementLine.statement_id,
         ).filter(AccountingBankStatement.branch_id.in_(allowed)) if allowed else bank_query.filter(False)
     unmatched_bank_lines = bank_query.count()
+
+    # Validate every imported statement's arithmetic and every claimed match
+    # against the exact posted bank-account journal leg.
+    statement_query = db.query(AccountingBankStatement).filter(
+        AccountingBankStatement.organization_id == membership.organization_id
+    )
+    if start_date:
+        statement_query = statement_query.filter(
+            AccountingBankStatement.end_date >= datetime.combine(start_date, time.min, tzinfo=timezone.utc)
+        )
+    if end_date:
+        statement_query = statement_query.filter(
+            AccountingBankStatement.start_date <= datetime.combine(end_date, time.max, tzinfo=timezone.utc)
+        )
+    if allowed is not None:
+        statement_query = statement_query.filter(
+            AccountingBankStatement.branch_id.in_(allowed)
+        ) if allowed else statement_query.filter(False)
+    statement_rows = statement_query.order_by(AccountingBankStatement.id).limit(10001).all()
+    statements_truncated = len(statement_rows) > 10000
+    statements = statement_rows[:10000]
+    statement_ids = [row.id for row in statements]
+    bank_line_query = db.query(
+        AccountingBankStatementLine, AccountingBankStatement,
+        AccountingJournalLine, AccountingJournal,
+    ).join(
+        AccountingBankStatement,
+        AccountingBankStatement.id == AccountingBankStatementLine.statement_id,
+    ).outerjoin(
+        AccountingJournalLine,
+        AccountingJournalLine.id == AccountingBankStatementLine.matched_journal_line_id,
+    ).outerjoin(
+        AccountingJournal,
+        AccountingJournal.id == AccountingJournalLine.journal_id,
+    ).filter(
+        AccountingBankStatementLine.organization_id == membership.organization_id,
+        AccountingBankStatement.organization_id == membership.organization_id,
+        AccountingBankStatementLine.statement_id.in_(statement_ids or [-1]),
+    )
+    bank_line_rows = bank_line_query.order_by(
+        AccountingBankStatementLine.id
+    ).limit(10001).all()
+    bank_lines_truncated = len(bank_line_rows) > 10000
+    bank_line_rows = bank_line_rows[:10000]
+    bank_statement_mismatches = []
+    statement_line_totals = {}
+    for bank_line, statement, journal_line, journal in bank_line_rows:
+        statement_line_totals[statement.id] = statement_line_totals.get(
+            statement.id, Decimal("0.00")
+        ) + Decimal(bank_line.amount)
+        if bank_line.bank_account_id != statement.bank_account_id:
+            bank_statement_mismatches.append({
+                "statement_id": statement.id, "line_id": bank_line.id,
+                "issue": "statement_bank_account_mismatch",
+            })
+        if bank_line.matched_journal_line_id is not None:
+            movement = (
+                Decimal(journal_line.debit) - Decimal(journal_line.credit)
+                if journal_line else None
+            )
+            if (not journal_line or not journal or journal.status != "posted"
+                    or journal.organization_id != membership.organization_id
+                    or journal_line.organization_id != membership.organization_id
+                    or journal_line.account_id != statement.bank_account_id
+                    or journal.entry_date < statement.start_date
+                    or journal.entry_date > statement.end_date
+                    or movement != Decimal(bank_line.amount)
+                    or (statement.branch_id is not None
+                        and journal_line.branch_id != statement.branch_id)):
+                bank_statement_mismatches.append({
+                    "statement_id": statement.id, "line_id": bank_line.id,
+                    "journal_line_id": bank_line.matched_journal_line_id,
+                    "issue": "matched_bank_line_evidence_mismatch",
+                })
+    for statement in statements:
+        movement_total = statement_line_totals.get(statement.id, Decimal("0.00"))
+        if Decimal(statement.opening_balance) + movement_total != Decimal(statement.closing_balance):
+            bank_statement_mismatches.append({
+                "statement_id": statement.id, "issue": "statement_opening_movement_closing_mismatch",
+                "expected_closing_balance": str(Decimal(statement.opening_balance) + movement_total),
+                "recorded_closing_balance": str(statement.closing_balance),
+            })
+        if statement.status == "reconciled" and any(
+            row[0].statement_id == statement.id and row[0].matched_journal_line_id is None
+            for row in bank_line_rows
+        ):
+            bank_statement_mismatches.append({
+                "statement_id": statement.id, "issue": "reconciled_statement_has_unmatched_lines",
+            })
 
     blockers = []
     truncated_scans = [
