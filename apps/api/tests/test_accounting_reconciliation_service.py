@@ -124,3 +124,18 @@ def test_bank_allocation_supports_signed_bank_outflows():
     )
     assert result["statement_line_remaining"] == Decimal("0.00")
     assert result["journal_line_remaining"] == Decimal("0.00")
+
+
+def test_bank_allocation_can_append_a_second_partial_allocation_to_same_pair():
+    first = validate_bank_allocation(
+        amount=Decimal("30.00"), statement_amount=Decimal("100.00"),
+        statement_allocated=Decimal("0.00"), journal_movement=Decimal("100.00"),
+        journal_allocated=Decimal("0.00"),
+    )
+    second = validate_bank_allocation(
+        amount=Decimal("20.00"), statement_amount=Decimal("100.00"),
+        statement_allocated=first["statement_line_allocated"],
+        journal_movement=Decimal("100.00"), journal_allocated=first["journal_line_allocated"],
+    )
+    assert second["statement_line_allocated"] == Decimal("50.00")
+    assert second["journal_line_allocated"] == Decimal("50.00")
