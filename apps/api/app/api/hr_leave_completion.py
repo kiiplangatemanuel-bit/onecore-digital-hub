@@ -229,7 +229,9 @@ def post_leave_accruals(payload: LeaveAccrualIn, membership=Depends(active_membe
         )
         if policy.branch_id is not None:
             employee_query = employee_query.filter(HREmployee.branch_id == policy.branch_id)
-        employees = _scope(employee_query, HREmployee, membership).with_for_update().limit(5001).all()
+        employees = _scope(employee_query, HREmployee, membership).order_by(
+            HREmployee.employee_number, HREmployee.id
+        ).with_for_update().limit(5001).all()
         if len(employees) > 5000:
             raise HTTPException(409, "Leave accrual exceeds the 5,000 employee safety limit; split the accrual by branch")
         for employee in employees:
