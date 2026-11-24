@@ -60,7 +60,11 @@ def _base_company(db, suffix, *, email_verified=False, paid=False):
     order = OrganizationRegistrationOrder(
         organization_id=organization.id, user_id=owner.id, subscription_id=subscription.id,
         module_keys=["finance"], billing_interval="monthly", amount=Decimal("1000"),
-        currency="KES", pricing_snapshot={}, payment_token_hash=f"payment-{suffix}".ljust(64, "x"),
+        currency="KES", pricing_snapshot={
+            "package_code": "starter", "package_version": 2,
+            "solution_categories": ["finance-accounting"],
+            "category_prices": {"finance-accounting": {"version": 3, "monthly_amount": "1000"}},
+        }, payment_token_hash=f"payment-{suffix}".ljust(64, "x"),
         merchant_request_id=f"merchant-{suffix}", payment_status="paid" if paid else "pending",
         expires_at=datetime.now(timezone.utc) + timedelta(days=1),
     )
@@ -88,7 +92,16 @@ def test_company_verification_approval_and_rejection_are_http_audited():
         actor["user"] = root
         listed = client.get("/api/v1/admin/platform/company-verifications")
         assert listed.status_code == 200
-        assert listed.json()[0]["organization_id"] == org.id
+        application = listed.json()[0]
+        assert application["organization_id"] == org.id
+        assert application["owner_email"] == "owner-reject@example.test"
+        assert application["email_verified"] is False
+        assert application["payment_status"] == "pending"
+        assert application["activation_ready"] is False
+        assert application["activation_gates"] == {
+            "company_review": False, "email_verification": False, "provider_payment": False,
+        }
+        assert application["package_snapshot"]["package_version"] == 2
 
         response = client.post(
             f"/api/v1/admin/platform/organizations/{org.id}/company-verification",
@@ -149,6 +162,11 @@ def test_company_activates_only_when_review_email_and_provider_payment_are_compl
             db, "ready", email_verified=True, paid=True
         )
         actor["user"] = root
+        application = client.get("/api/v1/admin/platform/company-verifications").json()[0]
+        assert application["activation_ready"] is False
+        assert application["activation_gates"] == {
+            "company_review": False, "email_verification": True, "provider_payment": True,
+        }
         response = client.post(
             f"/api/v1/admin/platform/organizations/{org.id}/company-verification",
             json={"decision": "verified", "reason": "All onboarding checks passed"},
