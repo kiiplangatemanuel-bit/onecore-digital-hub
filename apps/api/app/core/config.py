@@ -66,6 +66,9 @@ class Settings(BaseSettings):
     etims_client_id: str = ""
     etims_client_secret: str = ""
     etims_device_serial: str = ""
+    etims_encryption_key: str = ""
+    etims_environment: str = "sandbox"
+    etims_allow_production: bool = False
 
     integration_sha_enabled: bool = False
     sha_base_url: str = ""
