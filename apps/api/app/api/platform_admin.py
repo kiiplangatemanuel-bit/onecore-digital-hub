@@ -3394,64 +3394,9 @@ def set_tenant_entitlement(organization_id: int, payload: TenantEntitlementIn,
 
 
 def tenant_entitlement_state(db: Session, organization_id: int, entitlement_key: str) -> dict:
-    """Resolve the effective entitlement for backend authorization; manual/contract overrides beat plan values."""
-    org = db.query(Organization).filter_by(id=organization_id, is_active=True).first()
-    if not org:
-        return {"enabled": False, "limit": None, "source": "inactive_or_missing_tenant"}
-    now = datetime.now(timezone.utc)
-    override = db.query(TenantEntitlement).filter_by(organization_id=organization_id, entitlement_key=entitlement_key).first()
-    if override:
-        starts = override.starts_at.replace(tzinfo=timezone.utc) if override.starts_at and override.starts_at.tzinfo is None else override.starts_at
-        ends = override.expires_at.replace(tzinfo=timezone.utc) if override.expires_at and override.expires_at.tzinfo is None else override.expires_at
-        if starts and starts.tzinfo is None:
-            starts = starts.replace(tzinfo=timezone.utc)
-        if ends and ends.tzinfo is None:
-            ends = ends.replace(tzinfo=timezone.utc)
-        if (starts and starts > now) or (ends and ends <= now):
-            return {"enabled": False, "limit": override.limit_value, "source": "expired_override"}
-        return {"enabled": bool(override.enabled), "limit": override.limit_value, "source": override.source}
-    subscription = db.query(OrganizationSubscription).filter(
-        OrganizationSubscription.organization_id == organization_id,
-        OrganizationSubscription.status.in_(("active", "trialing")),
-    ).order_by(OrganizationSubscription.created_at.desc()).first()
-    if not subscription:
-        return {"enabled": False, "limit": None, "source": "no_active_subscription"}
-    starts = subscription.starts_at
-    ends = subscription.ends_at
-    if starts and starts.tzinfo is None:
-        starts = starts.replace(tzinfo=timezone.utc)
-    if ends and ends.tzinfo is None:
-        ends = ends.replace(tzinfo=timezone.utc)
-    if (starts and starts > now) or (ends and ends <= now):
-        return {"enabled": False, "limit": None, "source": "subscription_outside_term"}
-    plan = db.get(SubscriptionPlan, subscription.plan_id)
-    if not plan or not plan.is_active:
-        return {"enabled": False, "limit": None, "source": "inactive_plan"}
-    entitlements = plan.entitlements or {}
-    raw = entitlements.get(entitlement_key, False)
-    module_values = entitlements.get("modules", entitlements.get("module_keys", []))
-    if isinstance(module_values, list) and entitlement_key in module_values:
-        raw = True
-    if isinstance(module_values, dict):
-        raw = module_values.get(entitlement_key, raw)
-    if module_values == "*":
-        from app.core.authorization import ALL_TENANT_MODULES
-        raw = entitlement_key in ALL_TENANT_MODULES
-    product_values = entitlements.get("products", entitlements.get("product_keys", []))
-    catalog_module = db.query(PlatformModule).filter_by(module_key=entitlement_key).first()
-    parent_product = db.get(PlatformProduct, catalog_module.product_id) if catalog_module else None
-    if parent_product:
-        if product_values == "*" or (isinstance(product_values, list) and parent_product.product_key in product_values):
-            raw = True
-        elif isinstance(product_values, dict):
-            product_value = product_values.get(parent_product.product_key, False)
-            if product_value is True or (isinstance(product_value, dict) and bool(product_value.get("enabled", True))):
-                raw = True
-    if isinstance(raw, bool):
-        return {"enabled": raw, "limit": None, "source": "plan"}
-    if isinstance(raw, dict):
-        return {"enabled": bool(raw.get("enabled", True)), "limit": raw.get("limit"), "source": "plan"}
-    return {"enabled": False, "limit": None, "source": "plan_invalid_value"}
+    """Compatibility API backed by the shared BOS entitlement resolver."""
+    from app.services.entitlement_service import resolve_tenant_entitlement
+    return resolve_tenant_entitlement(db, organization_id, entitlement_key)
 
 
 def require_tenant_entitlement(entitlement_key: str):

@@ -161,3 +161,121 @@ def test_marking_module_in_development_publishes_global_notice_and_keeps_module_
             assert duplicate.value.status_code == 409
     finally:
         engine.dispose()
+
+
+def _entitlement_test_db():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, SubscriptionPlan.__table__,
+        OrganizationSubscription.__table__, TenantEntitlement.__table__,
+        PlatformModule.__table__, PlatformProduct.__table__,
+    ])
+    return engine
+
+
+def test_manual_grant_cannot_bypass_missing_or_expired_subscription():
+    from app.services.entitlement_service import resolve_tenant_entitlement
+
+    engine = _entitlement_test_db()
+    try:
+        with Session(engine) as db:
+            actor = User(email="manual-gate@example.test", full_name="Admin", password_hash="x")
+            org = Organization(name="Tenant", slug="manual-gate-tenant", owner_user_id=None)
+            db.add_all([actor, org]); db.flush()
+            db.add(TenantEntitlement(
+                organization_id=org.id, entitlement_key="finance", enabled=True,
+                source="manual", reason="Temporary grant", created_by_user_id=actor.id,
+            ))
+            db.flush()
+            state = resolve_tenant_entitlement(db, org.id, "finance")
+            assert state["enabled"] is False
+            assert state["source"] == "no_active_subscription"
+
+            plan = SubscriptionPlan(code="manual-gate", name="Gate", amount=0, currency="KES",
+                                    interval="monthly", entitlements={}, is_active=True)
+            db.add(plan); db.flush()
+            db.add(OrganizationSubscription(
+                organization_id=org.id, plan_id=plan.id, status="active", amount=0,
+                currency="KES", billing_interval="monthly",
+                starts_at=datetime.now(timezone.utc)-timedelta(days=3),
+                ends_at=datetime.now(timezone.utc)-timedelta(seconds=1),
+                created_by=actor.id,
+            ))
+            db.flush()
+            state = resolve_tenant_entitlement(db, org.id, "finance")
+            assert state["enabled"] is False
+            assert state["source"] == "subscription_outside_term"
+    finally:
+        engine.dispose()
+
+
+def test_manual_override_extends_feature_set_only_within_active_subscription():
+    from app.services.entitlement_service import resolve_tenant_entitlement
+
+    engine = _entitlement_test_db()
+    try:
+        with Session(engine) as db:
+            actor = User(email="manual-active@example.test", full_name="Admin", password_hash="x")
+            org = Organization(name="Tenant", slug="manual-active-tenant", owner_user_id=None)
+            db.add_all([actor, org]); db.flush()
+            plan = SubscriptionPlan(code="manual-active", name="Active", amount=0, currency="KES",
+                                    interval="monthly", entitlements={"solution_categories": ["finance-accounting"]},
+                                    is_active=True)
+            db.add(plan); db.flush()
+            db.add(OrganizationSubscription(
+                organization_id=org.id, plan_id=plan.id, status="active", amount=0,
+                currency="KES", billing_interval="monthly",
+                starts_at=datetime.now(timezone.utc)-timedelta(days=1),
+                ends_at=datetime.now(timezone.utc)+timedelta(days=1),
+                created_by=actor.id,
+            ))
+            db.add(TenantEntitlement(
+                organization_id=org.id, entitlement_key="people-workforce", enabled=True,
+                source="manual", reason="Approved additional category", created_by_user_id=actor.id,
+            ))
+            db.flush()
+            state = resolve_tenant_entitlement(db, org.id, "people-workforce")
+            assert state["enabled"] is True
+            assert state["source"] == "manual_override"
+            deny = TenantEntitlement(
+                organization_id=org.id, entitlement_key="finance-accounting", enabled=False,
+                source="contract", reason="Contract exclusion", created_by_user_id=actor.id,
+            )
+            db.add(deny); db.flush()
+            state = resolve_tenant_entitlement(db, org.id, "finance-accounting")
+            assert state["enabled"] is False
+            assert state["source"] == "contract_override"
+    finally:
+        engine.dispose()
+
+
+def test_all_nine_bos_solution_categories_resolve_from_subscription_contract():
+    from app.services.entitlement_service import resolve_tenant_entitlement
+
+    categories = [
+        "finance-accounting", "people-workforce", "inventory-supply-chain",
+        "sales-customer-operations", "education-management", "healthcare-management",
+        "hospitality-property", "financial-institutions", "platform-intelligence",
+    ]
+    engine = _entitlement_test_db()
+    try:
+        with Session(engine) as db:
+            actor = User(email="nine-categories@example.test", full_name="Admin", password_hash="x")
+            org = Organization(name="Tenant", slug="nine-category-tenant", owner_user_id=None)
+            db.add_all([actor, org]); db.flush()
+            plan = SubscriptionPlan(code="all-categories", name="All Categories", amount=0,
+                                    currency="KES", interval="monthly",
+                                    entitlements={"solution_categories": categories}, is_active=True)
+            db.add(plan); db.flush()
+            db.add(OrganizationSubscription(
+                organization_id=org.id, plan_id=plan.id, status="active", amount=0,
+                currency="KES", billing_interval="monthly",
+                starts_at=datetime.now(timezone.utc)-timedelta(days=1),
+                ends_at=datetime.now(timezone.utc)+timedelta(days=1),
+                commercial_snapshot={"solution_categories": categories},
+                created_by=actor.id,
+            ))
+            db.flush()
+            assert all(resolve_tenant_entitlement(db, org.id, key)["enabled"] for key in categories)
+    finally:
+        engine.dispose()

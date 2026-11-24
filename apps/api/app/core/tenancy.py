@@ -109,54 +109,12 @@ def _plan_includes_module(entitlements: dict | None, module: str, product_key: s
 
 
 def _has_active_module_entitlement(db: Session, organization_id: int, module: str) -> bool:
-    """Enforce product lifecycle, module/product overrides and subscription at the API boundary.
-
-    A module-specific override takes precedence over its parent-product override;
-    either explicit override takes precedence over plan licensing. A disabled
-    product/module is a hard platform kill switch and cannot be overridden by a
-    tenant contract grant.
-    """
+    """Use the shared subscription/contract resolver at the API authorization boundary."""
     if module == "customer-admin":
-        return True  # tenant administration is always available to authorized admins
-    available, product_key = _catalog_module_available(db, module)
-    if not available:
-        return False
+        return True  # tenant administration remains permission-gated
+    from app.services.entitlement_service import resolve_tenant_entitlement
+    return bool(resolve_tenant_entitlement(db, organization_id, module).get("enabled"))
 
-    now = datetime.now(timezone.utc)
-    module_override = _active_override(db, organization_id, module, now)
-    if module_override is not None:
-        return module_override
-    category = bos_category_for_key(module)
-    if category:
-        category_override = _active_override(db, organization_id, category, now)
-        if category_override is not None:
-            return category_override
-    if product_key:
-        product_override = _active_override(db, organization_id, product_key, now)
-        if product_override is not None:
-            return product_override
-    rows = db.query(OrganizationSubscription).filter(
-        OrganizationSubscription.organization_id == organization_id,
-        OrganizationSubscription.status.in_(("active", "trialing")),
-    ).order_by(OrganizationSubscription.created_at.desc()).all()
-    for row in rows:
-        if not _within_entitlement_window(row.starts_at, row.ends_at, now):
-            continue
-        plan = db.get(SubscriptionPlan, row.plan_id)
-        if not plan or not plan.is_active:
-            continue
-        if not _plan_includes_module(plan.entitlements, module, product_key):
-            continue
-        activation = db.query(Record).filter_by(
-            organization_id=organization_id, module_key="customer-admin",
-            record_type="module_activation", branch_id=None,
-        ).first()
-        if activation is not None:
-            enabled = (activation.data or {}).get("enabled_modules", [])
-            if not isinstance(enabled, list) or module not in enabled:
-                continue
-        return True
-    return False
 
 def active_membership(
     request: Request,
