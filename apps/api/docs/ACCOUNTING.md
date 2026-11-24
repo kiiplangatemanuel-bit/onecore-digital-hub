@@ -442,3 +442,27 @@ Migration 0123 adds invoice-payment evidence linkage. Migration 0124 adds settle
 
 
 Supplier settlement verification also enforces maker-checker separation: the settlement creator cannot verify or post their own instruction. Direct AP invoice-payment posting is disabled; supplier payables must use the procurement settlement workflow. Customer receipts continue through the receivables payment endpoint and may optionally link a matching positive bank-statement deposit.
+
+
+## Stage 17 — Finance close reconciliation controls
+
+`GET /api/v1/accounting/industry-reconciliation` now treats posted credit-note
+refunds as reductions of gross invoice receipts when reconciling the invoice's
+net settled balance. It verifies each visible refund's posted balanced journal,
+cash/bank leg, source credit note, invoice relationship and refund ceiling.
+This prevents valid refunds from appearing as unexplained invoice-payment
+subledger variances while still blocking malformed or over-refunded sources.
+
+The same control now audits imported bank statements beyond the unmatched-line
+count. It rechecks opening balance + statement movements = closing balance,
+validates every matched line against its exact posted journal line, bank account,
+statement date window, amount/sign and branch, and flags reconciled statements
+that contain unmatched lines. Refund, statement and statement-line scans are
+bounded at 10,000 records; truncated scans are explicit blockers.
+
+The endpoint remains read-only. It does not create balancing journals, alter
+invoice balances, settle provider transactions, or infer external bank
+confirmation. The nine industry-specific source families remain explicit
+blocking adapters until their own source lifecycle implementations and tests
+are accepted. PostgreSQL concurrency, Supabase RLS, bank-file UAT and
+staging evidence remain release gates.
