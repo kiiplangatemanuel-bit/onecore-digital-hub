@@ -743,7 +743,10 @@ def reconcile_healthcare_accounting(resource_id: int, m=Depends(active_membershi
                     mapping.pharmacy_cogs_account_id, mapping.pharmacy_inventory_account_id,
                 })
         else:
-            expected_accounts = {mapping.receivables_account_id, mapping.clinical_revenue_account_id}
+            revenue_kind=_payload(source).get("revenue_kind","clinical")
+            revenue_account_id=(mapping.laboratory_revenue_account_id
+                if revenue_kind=="laboratory" else mapping.clinical_revenue_account_id)
+            expected_accounts = {mapping.receivables_account_id, revenue_account_id}
     expected_reference = (
         f"HEALTHCARE-{expected_posting_type.upper()}-{source.resource_type.upper()}-{source.id}"
     )
@@ -808,7 +811,7 @@ def create_invoice(patient_id: int, payload: dict, m=Depends(active_membership),
     currency = str(payload.get("currency", "KES")).upper()
     if len(currency) != 3 or not currency.isalpha(): raise HTTPException(422, "Currency must be an ISO 4217 code")
     row = _create(db, m, u, "invoice", {"invoice_number": _required_text(payload, "invoice_number", 80),
-        "issued_at": NOW().isoformat(), "due_date": payload.get("due_date"), "lines": clean,
+        "revenue_kind":"clinical","issued_at": NOW().isoformat(), "due_date": payload.get("due_date"), "lines": clean,
         "paid_amount": "0.00", "balance": str(total), "patient_id": patient.id},
         patient.branch_id, patient.id, status="issued", external_key=_required_text(payload, "invoice_number", 80),
         amount=total, currency=currency, idempotency_key=payload.get("idempotency_key"))
