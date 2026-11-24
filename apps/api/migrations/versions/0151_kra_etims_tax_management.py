@@ -94,6 +94,7 @@ def upgrade():
         sa.Column("status", sa.String(20), nullable=False, server_default="draft"),
         sa.Column("effective_from", sa.DateTime(timezone=True), nullable=False),
         sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
+        sa.Column("updated_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.UniqueConstraint("organization_id", "branch_id", name="uq_tax_branch_registration"),
         sa.CheckConstraint("status IN ('draft','pending_review','verified','suspended')", name="ck_tax_branch_registration_status"),
