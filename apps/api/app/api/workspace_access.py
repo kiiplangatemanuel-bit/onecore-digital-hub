@@ -152,6 +152,7 @@ def update_organization_profile(
 
 
 class OrganizationFirstLoginSetupIn(BaseModel):
+    branch_id: str | None = Field(default=None, min_length=1, max_length=80)
     branch_code: str = Field(min_length=2, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
     branch_name: str = Field(min_length=2, max_length=180)
     branch_address: str = Field(default="", max_length=500)
@@ -172,6 +173,10 @@ def get_organization_first_login_setup(
         organization_id=membership.organization_id, module_key="customer-admin",
         record_type="organization_setup", branch_id=None,
     ).order_by(Record.id.desc()).first()
+    provisioning = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key="customer-admin",
+        record_type="organization_provisioning", branch_id=None,
+    ).order_by(Record.id.asc()).first()
     branches = db.query(Branch).filter_by(
         organization_id=membership.organization_id, is_active=True
     ).order_by(Branch.created_at.asc()).all()
@@ -180,9 +185,12 @@ def get_organization_first_login_setup(
         record_type="department",
     ).order_by(Record.id.asc()).all()
     organization = db.get(Organization, membership.organization_id)
+    settings = setup.data or {} if setup else {}
+    provisioned_branch_id = (provisioning.data or {}).get("default_branch_id") if provisioning else None
     return {
-        "completed": bool((setup.data or {}).get("completed")) if setup else False,
-        "settings": (setup.data or {}) if setup else {},
+        "completed": bool(settings.get("completed")),
+        "settings": settings,
+        "provisioned_default_branch_id": provisioned_branch_id,
         "organization": {
             "currency": organization.currency, "timezone": organization.timezone,
             "mfa_required": bool(organization.mfa_required),
@@ -199,7 +207,7 @@ def save_organization_first_login_setup(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    """Atomically save first-login settings; retries do not duplicate branches or departments."""
+    """Save initial tenant configuration atomically and reuse the provisioned branch."""
     _require_org_admin(membership)
     try:
         ZoneInfo(payload.timezone)
@@ -219,31 +227,60 @@ def save_organization_first_login_setup(
             raise HTTPException(422, "Department names must produce unique department codes")
         seen.add(code)
         normalized_departments.append((clean, code))
+
     organization = db.query(Organization).filter_by(
         id=membership.organization_id, is_active=True
     ).with_for_update().first()
     if not organization:
         raise HTTPException(404, "Organization not found")
+
+    changed = (
+        organization.currency != payload.currency
+        or organization.timezone != payload.timezone
+        or bool(organization.mfa_required) != payload.mfa_required
+    )
     organization.currency = payload.currency
     organization.timezone = payload.timezone
     organization.mfa_required = payload.mfa_required
-    branch = db.query(Branch).filter_by(
-        organization_id=organization.id, code=payload.branch_code.strip()
-    ).with_for_update().first()
-    if branch is None:
-        branch = Branch(
-            id=str(uuid.uuid4()), organization_id=organization.id,
-            code=payload.branch_code.strip(), name=payload.branch_name.strip(),
-            address=payload.branch_address.strip(), is_active=True,
-        )
-        db.add(branch)
-        db.flush()
-    elif not branch.is_active:
-        raise HTTPException(409, "The selected default branch code belongs to an inactive branch")
+
+    if payload.branch_id:
+        branch = db.query(Branch).filter_by(
+            id=payload.branch_id, organization_id=organization.id
+        ).with_for_update().first()
+        if branch is None:
+            raise HTTPException(404, "Selected branch was not found in this organization")
+        if not branch.is_active:
+            raise HTTPException(409, "The selected default branch is inactive")
+    else:
+        branch = db.query(Branch).filter_by(
+            organization_id=organization.id, code=payload.branch_code.strip()
+        ).with_for_update().first()
+        if branch is None:
+            branch = Branch(
+                id=str(uuid.uuid4()), organization_id=organization.id,
+                code=payload.branch_code.strip(), name=payload.branch_name.strip(),
+                address=payload.branch_address.strip(), is_active=True,
+            )
+            db.add(branch)
+            db.flush()
+            changed = True
+        elif not branch.is_active:
+            raise HTTPException(409, "The selected default branch code belongs to an inactive branch")
+        else:
+            branch_changes = (
+                branch.name != payload.branch_name.strip()
+                or (branch.address or "") != payload.branch_address.strip()
+            )
+            if branch_changes:
+                branch.name = payload.branch_name.strip()
+                branch.address = payload.branch_address.strip()
+                changed = True
+
     existing_departments = db.query(Record).filter_by(
         organization_id=organization.id, module_key="hr", record_type="department"
     ).all()
     existing_codes = {(row.data or {}).get("code") for row in existing_departments}
+    departments_created = 0
     for name, code in normalized_departments:
         if code in existing_codes:
             continue
@@ -253,38 +290,56 @@ def save_organization_first_login_setup(
             data={"name": name, "code": code, "description": "Created during OneCore first-login setup",
                   "manager_user_ids": [], "is_active": True},
         ))
+        existing_codes.add(code)
+        departments_created += 1
+    if departments_created:
+        changed = True
+
     setup = db.query(Record).filter_by(
         organization_id=organization.id, module_key="customer-admin",
         record_type="organization_setup", branch_id=None,
     ).with_for_update().first()
-    setup_data = {
-        "completed": True, "financial_year_start_month": payload.financial_year_start_month,
+    candidate = {
+        "completed": True,
+        "financial_year_start_month": payload.financial_year_start_month,
         "financial_year_start_day": payload.financial_year_start_day,
-        "default_branch_code": branch.code, "default_branch_id": branch.id,
+        "default_branch_code": branch.code,
+        "default_branch_id": branch.id,
         "departments": [{"name": name, "code": code} for name, code in normalized_departments],
-        "updated_at": datetime.now(timezone.utc).isoformat(),
     }
-    if setup is None:
-        setup = Record(
-            organization_id=organization.id, module_key="customer-admin",
-            record_type="organization_setup", branch_id=None, created_by=user.id,
-            data=setup_data,
-        )
-        db.add(setup)
-    else:
-        setup.data = setup_data
-    db.add(AuditEvent(
-        actor_user_id=user.id, organization_id=organization.id,
-        action="workspace.organization_first_login_setup_completed",
-        resource_type="organization", resource_id=str(organization.id),
-        detail=f"branch={branch.code};currency={organization.currency};financial_year={payload.financial_year_start_month:02d}-{payload.financial_year_start_day:02d};departments={len(normalized_departments)};mfa_required={organization.mfa_required}",
-    ))
+    previous = dict(setup.data or {}) if setup else {}
+    previous_comparable = {key: value for key, value in previous.items() if key != "updated_at"}
+    if previous_comparable != candidate:
+        changed = True
+    if changed:
+        candidate["updated_at"] = datetime.now(timezone.utc).isoformat()
+        if setup is None:
+            setup = Record(
+                organization_id=organization.id, module_key="customer-admin",
+                record_type="organization_setup", branch_id=None, created_by=user.id,
+                data=candidate,
+            )
+            db.add(setup)
+        else:
+            setup.data = candidate
+        db.add(AuditEvent(
+            actor_user_id=user.id, organization_id=organization.id,
+            action="workspace.organization_first_login_setup_completed",
+            resource_type="organization", resource_id=str(organization.id),
+            detail=f"branch={branch.code};currency={organization.currency};financial_year={payload.financial_year_start_month:02d}-{payload.financial_year_start_day:02d};departments_created={departments_created};mfa_required={organization.mfa_required}",
+        ))
     db.commit()
-    return {"completed": True, "branch": {"id": branch.id, "code": branch.code, "name": branch.name},
-            "currency": organization.currency, "timezone": organization.timezone,
-            "financial_year_start_month": payload.financial_year_start_month,
-            "financial_year_start_day": payload.financial_year_start_day,
-            "departments_created": len(normalized_departments), "mfa_required": organization.mfa_required}
+    return {
+        "completed": True,
+        "updated": changed,
+        "branch": {"id": branch.id, "code": branch.code, "name": branch.name},
+        "currency": organization.currency,
+        "timezone": organization.timezone,
+        "financial_year_start_month": payload.financial_year_start_month,
+        "financial_year_start_day": payload.financial_year_start_day,
+        "departments_created": departments_created,
+        "mfa_required": organization.mfa_required,
+    }
 
 
 class ModuleActivationIn(BaseModel):
