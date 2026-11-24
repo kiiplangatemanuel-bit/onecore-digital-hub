@@ -165,3 +165,40 @@ def recover_stale_dispatches(db: Session, lease_seconds: int = 120):
             row.provider_correlation_id,
         ))
     return recovered
+
+
+
+def normalize_oscu_sales_response(response: dict, scu_id: str) -> dict:
+    """Normalize the documented OSCU /saveTrnsSalesOsdc response without inventing receipt data."""
+    if not isinstance(response, dict):
+        raise TaxTransmissionStateError("OSCU response must be a JSON object")
+    result_code = str(response.get("resultCd") or "").strip()
+    if result_code != "000":
+        # Until the tenant's KRA error-code catalogue is loaded, non-success codes
+        # are unknown outcomes rather than assumed business rejections.
+        return {
+            "status": "unknown",
+            "correlation_id": str(response.get("resultDt") or "")[:120],
+            "rejection_reason": f"OSCU result {result_code or 'missing'}: {str(response.get('resultMsg') or 'No provider message')[:400]}",
+        }
+    data = response.get("data")
+    if not isinstance(data, dict):
+        raise TaxTransmissionStateError("Successful OSCU response is missing receipt data")
+    normalized = {
+        "status": "accepted",
+        "current_receipt_number": str(data.get("curRcptNo") or ""),
+        "total_receipt_number": str(data.get("totRcptNo") or ""),
+        "internal_data": str(data.get("intrlData") or ""),
+        "receipt_signature": str(data.get("rcptSign") or ""),
+        "sdc_datetime": str(data.get("sdcDateTime") or ""),
+        "scu_id": str(scu_id or ""),
+        "correlation_id": str(response.get("resultDt") or "")[:120],
+    }
+    if not all(normalized[key] for key in (
+        "current_receipt_number", "total_receipt_number", "internal_data",
+        "receipt_signature", "sdc_datetime", "scu_id",
+    )):
+        raise TaxTransmissionStateError("Successful OSCU response is missing required receipt identifiers")
+    return normalized
+
+
