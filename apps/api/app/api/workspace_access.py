@@ -252,7 +252,8 @@ def save_organization_first_login_setup(
         organization_id=organization.id, code=fiscal_code
     ).with_for_update().first()
     if coded_period and (
-        coded_period.start_date != fiscal_start_at or coded_period.end_date != fiscal_end_at
+        (coded_period.start_date.replace(tzinfo=timezone.utc) if coded_period.start_date.tzinfo is None else coded_period.start_date) != fiscal_start_at
+        or (coded_period.end_date.replace(tzinfo=timezone.utc) if coded_period.end_date.tzinfo is None else coded_period.end_date) != fiscal_end_at
     ):
         raise HTTPException(409, "The configured fiscal-year code is already assigned to a different date range")
     matching_period = db.query(AccountingFiscalPeriod).filter(
