@@ -10,9 +10,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.authorization import branch_scope_ids, can_access_branch
-from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip, PayrollAdjustment, PayrollPaymentBatchItem
+from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip, PayrollAdjustment, PayrollPaymentBatchItem, PayrollBankStatementLine
 from app.core.hr_leave_models import HRLeavePolicy, HRLeaveLedgerEntry
-from app.core.models import AuditEvent, User, Organization
+from app.core.models import AuditEvent, User, Organization, AccountingJournal
 from app.core.hr_workforce_models import HRWorkforceRecord
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -455,8 +455,21 @@ def settle_offboarding_leave_balance(payload: LeaveOffboardingSettlementIn,
     payment = db.query(PayrollPaymentBatchItem).filter_by(
         organization_id=membership.organization_id, payroll_run_id=run.id, status="paid"
     ).first()
-    if not payment or not payment.settlement_journal_id or not payment.paid_at:
-        raise HTTPException(409, "Final payroll must have bank-statement-confirmed settlement")
+    payment_statement_line = db.query(PayrollBankStatementLine).filter_by(
+        organization_id=membership.organization_id, batch_item_id=payment.id, status="matched"
+    ).first() if payment else None
+    payment_journal = db.query(AccountingJournal).filter_by(
+        id=payment.settlement_journal_id, organization_id=membership.organization_id, status="posted"
+    ).first() if payment and payment.settlement_journal_id else None
+    if (not payment or not payment.paid_at or not payment.payment_reference
+            or Decimal(str(payment.amount)) != Decimal(str(slip.net_pay))
+            or not payment_statement_line or not payment_statement_line.matched_by
+            or not payment_statement_line.matched_at
+            or payment_statement_line.reference != payment.payment_reference
+            or Decimal(str(payment_statement_line.amount)) != Decimal(str(payment.amount))
+            or payment_statement_line.currency != payment.currency
+            or not payment_journal):
+        raise HTTPException(409, "Final payroll must be exactly matched to its payslip, imported bank statement line and posted settlement journal")
     source_id = f"{employee.id}:{payload.leave_type}:{run.id}:{adjustment.id}"
     existing = db.query(HRLeaveLedgerEntry).filter_by(
         organization_id=membership.organization_id, source_type="offboarding_settlement",
