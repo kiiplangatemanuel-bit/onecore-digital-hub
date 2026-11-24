@@ -372,6 +372,15 @@ def close_break_glass(session_id:int,m=Depends(active_membership),u:User=Depends
     return {"id":row.id,"ended_at":row.ended_at.isoformat()}
 
 
+@router.post("/appointments",status_code=201)
+def create_appointment_from_directory(payload:dict,m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    try:patient_id=int(payload.get("patient_id",0))
+    except (TypeError,ValueError):patient_id=0
+    if patient_id<=0:raise HTTPException(422,"patient_id is required")
+    return create_appointment(patient_id,payload,m,u,db)
+
+
 @router.post("/patients/{patient_id}/appointments",status_code=201)
 def create_appointment(patient_id:int,payload:dict,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
     p=_patient(db,patient_id,m);_require(db,m,u,"appointment.manage",p.branch_id,p.id)
@@ -397,10 +406,14 @@ def create_appointment(patient_id:int,payload:dict,m=Depends(active_membership),
             organization_id=m.organization_id,user_id=provider_id,is_active=True,branch_id=None).all()}
     if not provider_roles.intersection({"healthcare_admin","clinician","nurse"}):
         raise HTTPException(422,"Appointment provider must have an active clinical role")
+    # Serialize bookings for this provider. A plain overlap SELECT permits two
+    # concurrent requests to both observe an empty slot under READ COMMITTED.
+    provider_user=db.query(User).filter_by(id=provider_id,is_active=True).with_for_update().first()
+    if not provider_user:raise HTTPException(404,"Active provider user not found")
     conflict=db.query(HealthcareAppointment.id).filter(
         HealthcareAppointment.organization_id==m.organization_id,
         HealthcareAppointment.provider_user_id==provider_id,
-        HealthcareAppointment.status=="scheduled",
+        HealthcareAppointment.status.in_(("scheduled","checked_in","in_progress")),
         HealthcareAppointment.starts_at<ends,
         HealthcareAppointment.ends_at>starts).first()
     if conflict:raise HTTPException(409,"Provider already has an appointment in this time window")
@@ -408,8 +421,120 @@ def create_appointment(patient_id:int,payload:dict,m=Depends(active_membership),
         provider_user_id=provider_id,starts_at=starts.astimezone(timezone.utc),
         ends_at=ends.astimezone(timezone.utc),created_by=u.id)
     db.add(row);_audit(db,m,u,p,"appointment.created");db.commit()
-    return {"id":row.id,"patient_id":p.id,"provider_user_id":provider_id,
+    return {"id":row.id,"patient_id":p.id,"provider_user_id":provider_id,"encounter_id":row.encounter_id,
         "starts_at":row.starts_at.isoformat(),"ends_at":row.ends_at.isoformat(),"status":row.status}
+
+
+@router.get("/appointments")
+def list_appointments(branch_id:str|None=None,patient_id:int|None=None,status:str|None=None,
+    limit:int=Query(100,ge=1,le=500),m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    _require(db,m,u,"appointment.manage",branch_id,allow_unscoped=branch_id is None)
+    query=db.query(HealthcareAppointment).filter_by(organization_id=m.organization_id)
+    if branch_id is not None:query=query.filter(HealthcareAppointment.branch_id==branch_id)
+    if patient_id is not None:query=query.filter(HealthcareAppointment.patient_id==patient_id)
+    if status is not None:
+        if status not in {"scheduled","checked_in","in_progress","completed","cancelled","no_show"}:
+            raise HTTPException(422,"Unsupported appointment status")
+        query=query.filter(HealthcareAppointment.status==status)
+    rows=query.order_by(HealthcareAppointment.starts_at.asc(),HealthcareAppointment.id.asc()).limit(limit).all()
+    result=[]
+    for row in rows:
+        if not can_access_branch(m,row.branch_id):continue
+        patient=_patient(db,row.patient_id,m)
+        emergency,_=_require(db,m,u,"appointment.manage",patient.branch_id,patient.id,True)
+        result.append({"id":row.id,"patient_id":row.patient_id,"provider_user_id":row.provider_user_id,
+            "encounter_id":row.encounter_id,"branch_id":row.branch_id,"starts_at":row.starts_at.isoformat(),
+            "ends_at":row.ends_at.isoformat(),"status":row.status})
+        _audit(db,m,u,patient,"appointment.listed","",emergency)
+    if result:db.commit()
+    return result
+
+
+@router.post("/appointments/{appointment_id}/status")
+def update_appointment_status(appointment_id:int,payload:dict,m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    row=db.query(HealthcareAppointment).filter_by(
+        id=appointment_id,organization_id=m.organization_id).with_for_update().first()
+    if not row or not can_access_branch(m,row.branch_id):raise HTTPException(404,"Appointment not found")
+    patient=_patient(db,row.patient_id,m)
+    emergency,roles=_require(db,m,u,"appointment.manage",patient.branch_id,patient.id,True)
+    target=str(payload.get("status",""))
+    transitions={
+        "scheduled":{"checked_in","cancelled","no_show"},
+        "checked_in":{"in_progress","cancelled","no_show"},
+        "in_progress":{"completed"},
+    }
+    if target not in transitions.get(row.status,set()):
+        raise HTTPException(409,f"Appointment cannot move from {row.status} to {target}")
+    if target in {"in_progress","completed"} and not roles.intersection({"healthcare_admin","clinician","nurse"}):
+        raise HTTPException(403,"Only clinical staff may start or complete an appointment")
+    if target=="checked_in" and not roles.intersection({"healthcare_admin","receptionist","ward_clerk"}):
+        raise HTTPException(403,"Reception or healthcare administration must check in the patient")
+    if target=="no_show" and not roles.intersection({"healthcare_admin","receptionist"}):
+        raise HTTPException(403,"Reception or healthcare administration must record a no-show")
+    if target=="cancelled" and u.id not in {row.created_by,row.provider_user_id} and "healthcare_admin" not in roles:
+        raise HTTPException(403,"Only the booking creator, assigned provider or healthcare administrator may cancel")
+    if target=="completed":
+        if not row.encounter_id:
+            raise HTTPException(409,"A linked closed clinical encounter is required before completing this appointment")
+        encounter=db.query(HealthcareEncounter).filter_by(
+            id=row.encounter_id,organization_id=m.organization_id,
+            patient_id=patient.id,status="closed").first()
+        if not encounter or encounter.clinician_user_id!=row.provider_user_id:
+            raise HTTPException(409,"Appointment must link to the assigned provider's closed encounter")
+    row.status=target
+    _audit(db,m,u,patient,f"appointment.{target}",str(payload.get("reason",""))[:500],emergency)
+    db.commit()
+    return {"id":row.id,"status":row.status,"encounter_id":row.encounter_id}
+
+
+@router.post("/encounters",status_code=201)
+def create_encounter_from_directory(payload:dict,m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    try:patient_id=int(payload.get("patient_id",0))
+    except (TypeError,ValueError):patient_id=0
+    if patient_id<=0:raise HTTPException(422,"patient_id is required")
+    note=payload.get("clinical_note")
+    if not isinstance(note,dict):
+        note={"chief_complaint":str(payload.get("chief_complaint",""))[:2000],
+            "clinical_notes":str(payload.get("clinical_notes",""))[:12000],
+            "diagnoses":payload.get("diagnoses",[])}
+    reason=str(payload.get("reason","")).strip()
+    if not reason:raise HTTPException(422,"Clinical encounter reason is required")
+    normalized={"encounter_type":payload.get("encounter_type","consultation"),"clinical_note":note,
+        "appointment_id":payload.get("appointment_id")}
+    return create_encounter(patient_id,normalized,reason,m,u,db)
+
+
+@router.get("/encounters")
+def list_encounters_directory(branch_id:str|None=None,patient_id:int|None=None,status:str|None=None,
+    reason:str="",limit:int=Query(100,ge=1,le=500),m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    _,roles=_require(db,m,u,"clinical.read",branch_id,allow_unscoped=branch_id is None)
+    if "clinical_auditor" in roles and not reason.strip():
+        raise HTTPException(422,"Audit reason required for clinical encounter directory access")
+    query=db.query(HealthcareEncounter).filter_by(organization_id=m.organization_id)
+    if patient_id is not None:query=query.filter(HealthcareEncounter.patient_id==patient_id)
+    if status is not None:
+        if status not in {"open","closed"}:raise HTTPException(422,"Unsupported encounter status")
+        query=query.filter(HealthcareEncounter.status==status)
+    if branch_id is not None:query=query.filter(HealthcareEncounter.branch_id==branch_id)
+    rows=query.order_by(HealthcareEncounter.id.desc()).limit(limit).all()
+    result=[]
+    for row in rows:
+        if not can_access_branch(m,row.branch_id):continue
+        patient=_patient(db,row.patient_id,m)
+        emergency,patient_roles=_require(db,m,u,"clinical.read",patient.branch_id,patient.id,True)
+        if "clinical_auditor" in patient_roles and not reason.strip():
+            raise HTTPException(422,"Audit reason required")
+        result.append({"id":row.id,"patient_id":row.patient_id,"type":row.encounter_type,
+            "status":row.status,"clinical_note":decrypt(row.encrypted_clinical_note),
+            "created_at":row.created_at.isoformat(),
+            "closed_at":row.closed_at.isoformat() if row.closed_at else None})
+        _audit(db,m,u,patient,"encounters.directory_read",reason,emergency)
+    if result:db.commit()
+    return result
 
 
 @router.post("/patients/{patient_id}/encounters",status_code=201)
@@ -420,11 +545,24 @@ def create_encounter(patient_id:int,payload:dict,reason:str,m=Depends(active_mem
         raise HTTPException(422,"clinical_note object (max 64 KiB) and reason are required")
     if not emergency and not _treatment_allowed(db,m.organization_id,p.id):
         raise HTTPException(403,"Current treatment consent is required for new clinical notes")
+    appointment=None
+    if payload.get("appointment_id") is not None:
+        try:appointment_id=int(payload.get("appointment_id"))
+        except (TypeError,ValueError):raise HTTPException(422,"appointment_id must be a valid record ID")
+        appointment=db.query(HealthcareAppointment).filter_by(
+            id=appointment_id,organization_id=m.organization_id,patient_id=p.id).with_for_update().first()
+        if (not appointment or appointment.provider_user_id!=u.id
+            or appointment.status not in {"checked_in","in_progress"}
+            or appointment.encounter_id is not None):
+            raise HTTPException(409,"Appointment must be checked in, assigned to this clinician and not already linked")
     row=HealthcareEncounter(organization_id=m.organization_id,patient_id=p.id,branch_id=p.branch_id,
         encounter_type=str(payload.get("encounter_type","consultation"))[:32],
         encrypted_clinical_note=encrypt(note),clinician_user_id=u.id)
-    db.add(row);_audit(db,m,u,p,"encounter.created",reason,emergency);db.commit()
-    return {"encounter_id":row.id,"status":row.status}
+    db.add(row);db.flush()
+    if appointment is not None:
+        appointment.encounter_id=row.id
+    _audit(db,m,u,p,"encounter.created",reason,emergency);db.commit()
+    return {"encounter_id":row.id,"appointment_id":appointment.id if appointment else None,"status":row.status}
 
 
 @router.get("/patients/{patient_id}/encounters")
@@ -441,7 +579,9 @@ def list_encounters(patient_id:int,reason:str="",m=Depends(active_membership),u:
 
 
 @router.post("/encounters/{encounter_id}/close")
-def close_encounter(encounter_id:int,reason:str,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+def close_encounter(encounter_id:int,reason:str="",payload:dict|None=None,
+    m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    reason=reason or str((payload or {}).get("reason",""))
     row=db.query(HealthcareEncounter).filter_by(
         id=encounter_id,organization_id=m.organization_id).first()
     if not row:raise HTTPException(404,"Encounter not found")

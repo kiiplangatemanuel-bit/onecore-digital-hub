@@ -20,6 +20,7 @@ from app.core.models import (
     User, Organization, AccountingAccount, AccountingJournal, AccountingJournalLine,
     HealthcarePatient, HealthcareResource, HealthcareEvent, HealthcareAccessAudit,
     HealthcareBreakGlassSession, HealthcareAccountingMapping, HealthcareAccountingPosting, AuditEvent,
+    AccountingBankStatement, AccountingBankStatementLine,
 )
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -521,6 +522,34 @@ def complete_nursing_task(task_id: int, payload: dict, m=Depends(active_membersh
     return _view(row)
 
 
+@router.post("/orders",status_code=201)
+def create_doctor_order_from_directory(payload:dict,m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    try:patient_id=int(payload.get("patient_id",0))
+    except (TypeError,ValueError):patient_id=0
+    if patient_id<=0:raise HTTPException(422,"patient_id is required")
+    normalized={**payload,"description":payload.get("description") or payload.get("instructions") or payload.get("order_type","Clinical order")}
+    return create_doctor_order(patient_id,normalized,m,u,db)
+
+
+@router.get("/orders")
+def list_doctor_orders(branch_id:str|None=None,patient_id:int|None=None,status:str|None=None,
+    limit:int=Query(100,ge=1,le=500),m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    _need(db,m,u,"orders.manage",branch_id)
+    query=db.query(HealthcareResource).filter_by(
+        organization_id=m.organization_id,resource_type="doctor_order")
+    if branch_id is not None:query=query.filter(HealthcareResource.branch_id==branch_id)
+    if patient_id is not None:query=query.filter(HealthcareResource.patient_id==patient_id)
+    if status is not None:query=query.filter(HealthcareResource.status==status)
+    rows=query.order_by(HealthcareResource.id.desc()).limit(limit).all()
+    result=[]
+    for row in rows:
+        patient,_,_=_patient_access(db,m,u,row.patient_id,"clinical.read",write=False)
+        result.append(_view(row))
+    return result
+
+
 @router.post("/patients/{patient_id}/doctor-orders", status_code=201)
 def create_doctor_order(patient_id: int, payload: dict, m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
     patient, emergency, roles = _patient_access(db, m, u, patient_id, "clinical.write", write=True)
@@ -631,6 +660,30 @@ def put_healthcare_accounting_mapping(payload: dict, m=Depends(active_membership
     return {"configured": True, "currency": row.currency, "updated_at": row.updated_at.isoformat()}
 
 
+@router.get("/accounting/reconciliation")
+def reconcile_healthcare_sources(branch_id:str|None=None,limit:int=Query(500,ge=1,le=2000),
+    m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    _need(db,m,u,"billing.manage",branch_id)
+    query=db.query(HealthcareResource).filter(
+        HealthcareResource.organization_id==m.organization_id,
+        HealthcareResource.resource_type.in_(("invoice","pharmacy_invoice","invoice_payment","settlement")))
+    if branch_id is not None:query=query.filter(HealthcareResource.branch_id==branch_id)
+    rows=query.order_by(HealthcareResource.id.desc()).limit(limit).all()
+    results=[]
+    for source in rows:
+        if not can_access_branch(m,source.branch_id):continue
+        if source.status=="pending_verification":
+            results.append({"source_resource_id":source.id,"resource_type":source.resource_type,
+                "status":"pending_verification","reconciled":False})
+            continue
+        result=reconcile_healthcare_accounting(source.id,m,u,db)
+        results.append({"source_resource_id":source.id,"resource_type":source.resource_type,**result})
+    return {"branch_id":branch_id,"source_count":len(results),
+        "reconciled_count":sum(1 for x in results if x.get("reconciled")),
+        "exception_count":sum(1 for x in results if not x.get("reconciled")),
+        "sources":results}
+
+
 @router.get("/accounting/reconciliation/{resource_id}")
 def reconcile_healthcare_accounting(resource_id: int, m=Depends(active_membership),
     u: User=Depends(current_user), db: Session=Depends(get_db)):
@@ -690,7 +743,10 @@ def reconcile_healthcare_accounting(resource_id: int, m=Depends(active_membershi
                     mapping.pharmacy_cogs_account_id, mapping.pharmacy_inventory_account_id,
                 })
         else:
-            expected_accounts = {mapping.receivables_account_id, mapping.clinical_revenue_account_id}
+            revenue_kind=_payload(source).get("revenue_kind","clinical")
+            revenue_account_id=(mapping.laboratory_revenue_account_id
+                if revenue_kind=="laboratory" else mapping.clinical_revenue_account_id)
+            expected_accounts = {mapping.receivables_account_id, revenue_account_id}
     expected_reference = (
         f"HEALTHCARE-{expected_posting_type.upper()}-{source.resource_type.upper()}-{source.id}"
     )
@@ -711,6 +767,34 @@ def reconcile_healthcare_accounting(resource_id: int, m=Depends(active_membershi
 
 # ---- Billing, insurance and settlement ----
 
+@router.post("/billing/invoices",status_code=201)
+def create_invoice_from_directory(payload:dict,m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    try:patient_id=int(payload.get("patient_id",0))
+    except (TypeError,ValueError):patient_id=0
+    if patient_id<=0:raise HTTPException(422,"patient_id is required")
+    return create_invoice(patient_id,payload,m,u,db)
+
+
+@router.get("/billing/invoices")
+def list_billing_invoices(branch_id:str|None=None,patient_id:int|None=None,
+    limit:int=Query(100,ge=1,le=500),m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    _need(db,m,u,"billing.manage",branch_id)
+    query=db.query(HealthcareResource).filter(
+        HealthcareResource.organization_id==m.organization_id,
+        HealthcareResource.resource_type.in_(("invoice","pharmacy_invoice")))
+    if branch_id is not None:query=query.filter(HealthcareResource.branch_id==branch_id)
+    if patient_id is not None:query=query.filter(HealthcareResource.patient_id==patient_id)
+    rows=query.order_by(HealthcareResource.id.desc()).limit(limit).all()
+    result=[]
+    for row in rows:
+        if not can_access_branch(m,row.branch_id):continue
+        patient,_,_=_patient_access(db,m,u,row.patient_id,"patient.read",write=False)
+        result.append(_view(row))
+    return result
+
+
 @router.post("/patients/{patient_id}/invoices", status_code=201)
 def create_invoice(patient_id: int, payload: dict, m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
     patient, emergency, _ = _patient_access(db, m, u, patient_id, "patient.read", write=False)
@@ -727,7 +811,7 @@ def create_invoice(patient_id: int, payload: dict, m=Depends(active_membership),
     currency = str(payload.get("currency", "KES")).upper()
     if len(currency) != 3 or not currency.isalpha(): raise HTTPException(422, "Currency must be an ISO 4217 code")
     row = _create(db, m, u, "invoice", {"invoice_number": _required_text(payload, "invoice_number", 80),
-        "issued_at": NOW().isoformat(), "due_date": payload.get("due_date"), "lines": clean,
+        "revenue_kind":"clinical","issued_at": NOW().isoformat(), "due_date": payload.get("due_date"), "lines": clean,
         "paid_amount": "0.00", "balance": str(total), "patient_id": patient.id},
         patient.branch_id, patient.id, status="issued", external_key=_required_text(payload, "invoice_number", 80),
         amount=total, currency=currency, idempotency_key=payload.get("idempotency_key"))
@@ -740,6 +824,7 @@ def create_invoice(patient_id: int, payload: dict, m=Depends(active_membership),
 
 
 
+@router.post("/billing/invoices/{invoice_id}/payments", status_code=201)
 @router.post("/invoices/{invoice_id}/payments", status_code=201)
 def record_invoice_payment(invoice_id: int, payload: dict, m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
     invoice = _resource(db,m,invoice_id,lock=True)
@@ -751,7 +836,9 @@ def record_invoice_payment(invoice_id: int, payload: dict, m=Depends(active_memb
     if method not in {"cash","card","bank","mpesa","insurance"}:
         raise HTTPException(422,"Unsupported payment method")
     if method == "mpesa":
-        raise HTTPException(409, "M-Pesa invoice payments require a provider-confirmed settlement workflow; a manually entered receipt reference cannot confirm funds received")
+        raise HTTPException(409, "M-Pesa invoice payments require the provider-confirmed Daraja STK workflow; a manually entered receipt reference cannot confirm funds received")
+    if method == "insurance":
+        raise HTTPException(409,"Insurance receipts must be settled through an approved insurer claim, not a manually recorded invoice payment")
     if payload.get("idempotency_key"):
         retry=db.query(HealthcareResource).filter_by(organization_id=m.organization_id,
             resource_type="invoice_payment",idempotency_key=payload["idempotency_key"]).first()
@@ -770,20 +857,98 @@ def record_invoice_payment(invoice_id: int, payload: dict, m=Depends(active_memb
         raise HTTPException(422,"Payment exceeds the outstanding invoice balance")
     reference = _required_text(payload,"reference",100)
     payment = _create(db,m,u,"invoice_payment",{"invoice_id":invoice.id,"reference":reference,
-        "method":method,"paid_at":NOW().isoformat(),"recorded_by":u.id},patient.branch_id,patient.id,
-        parent_id=invoice.id,status="posted",external_key=reference,amount=amount,currency=invoice.currency,
+        "method":method,"recorded_at":NOW().isoformat(),"recorded_by":u.id,
+        "verification_status":"pending","verification_evidence":None},patient.branch_id,patient.id,
+        parent_id=invoice.id,status="pending_verification",external_key=reference,amount=amount,currency=invoice.currency,
         idempotency_key=payload.get("idempotency_key"))
-    paid += amount; balance -= amount
-    data.update({"paid_amount":str(paid),"balance":str(balance)})
-    invoice.encrypted_payload=encrypt(data);invoice.status="paid" if balance==0 else "partially_paid"
-    invoice.updated_by=u.id;invoice.updated_at=NOW()
-    from app.services.healthcare_accounting import post_healthcare_general_ledger
-    post_healthcare_general_ledger(db, m, u, payment, "payment", amount=amount)
-    _audit(db,m,u,patient,"billing.invoice.payment", "",emergency)
-    _event(db,m,u,patient.id,patient.branch_id,"invoice.payment.recorded",
+    _audit(db,m,u,patient,"billing.invoice.payment_submitted","",emergency)
+    _event(db,m,u,patient.id,patient.branch_id,"invoice.payment.pending_verification",
         {"invoice_id":invoice.id,"payment_id":payment.id,"amount":str(amount)},invoice.id,payload.get("idempotency_key"))
     db.commit()
-    return {"invoice":_view(invoice),"payment":_view(payment)}
+    return {"invoice":_view(invoice),"payment":_view(payment),"message":"Payment is pending independent verification; the invoice balance and general ledger are unchanged."}
+
+
+@router.post("/billing/invoices/{invoice_id}/payments/verify")
+def verify_invoice_payment_from_directory(invoice_id:int,payload:dict,m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    try:payment_id=int(payload.get("payment_id",0))
+    except (TypeError,ValueError):payment_id=0
+    if payment_id<=0:raise HTTPException(422,"payment_id is required")
+    return verify_invoice_payment(invoice_id,payment_id,payload,m,u,db)
+
+
+@router.post("/billing/invoices/{invoice_id}/payments/{payment_id}/verify")
+@router.post("/invoices/{invoice_id}/payments/{payment_id}/verify")
+def verify_invoice_payment(invoice_id:int,payment_id:int,payload:dict,m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    invoice=_resource(db,m,invoice_id,lock=True)
+    if invoice.resource_type not in {"invoice","pharmacy_invoice"}:
+        raise HTTPException(404,"Healthcare invoice not found")
+    payment=_resource(db,m,payment_id,"invoice_payment",lock=True)
+    if payment.parent_id!=invoice.id or payment.patient_id!=invoice.patient_id:
+        raise HTTPException(404,"Invoice payment not found")
+    patient,emergency,_=_patient_access(db,m,u,invoice.patient_id,"patient.read",write=False)
+    _need(db,m,u,"billing.manage",patient.branch_id)
+    pdata=_payload(payment)
+    if payment.status!="pending_verification" or pdata.get("verification_status")!="pending":
+        raise HTTPException(409,"Payment is not awaiting verification")
+    if int(pdata.get("recorded_by",0))==u.id:
+        raise HTTPException(403,"The payment maker cannot independently verify the same payment")
+    invoice_data=_payload(invoice)
+    outstanding=Decimal(str(invoice_data.get("balance",invoice.amount or "0"))).quantize(Decimal("0.01"))
+    amount=Decimal(str(payment.amount or "0")).quantize(Decimal("0.01"))
+    if amount<=0 or amount>outstanding:
+        raise HTTPException(409,"Payment amount no longer fits the outstanding invoice balance")
+    method=pdata.get("method")
+    evidence={}
+    if method=="cash":
+        evidence={"type":"cash_count","reference":_required_text(payload,"verification_reference",120)}
+    elif method in {"bank","card"}:
+        try:line_id=int(payload.get("bank_statement_line_id",0))
+        except (TypeError,ValueError):line_id=0
+        line=db.query(AccountingBankStatementLine).filter_by(
+            id=line_id,organization_id=m.organization_id).with_for_update().first() if line_id else None
+        statement=db.query(AccountingBankStatement).filter_by(
+            id=line.statement_id if line else -1,organization_id=m.organization_id).first()
+        expected_reference=str(pdata.get("reference","")).strip()
+        if (not line or not statement or statement.status=="reconciled"
+            or statement.branch_id!=patient.branch_id
+            or not can_access_branch(m,statement.branch_id)
+            or line.matched_journal_line_id is not None
+            or Decimal(str(line.amount)).quantize(Decimal("0.01"))!=amount
+            or (expected_reference and line.reference.strip().upper()!=expected_reference.upper())):
+            raise HTTPException(409,"Bank/card payment must match an unmatched imported bank statement credit with the exact amount and reference")
+        evidence={"type":"bank_statement_line","statement_id":statement.id,"line_id":line.id}
+    else:
+        raise HTTPException(409,"Unsupported invoice payment verification method")
+    pdata.update({"verification_status":"verified","verified_by":u.id,
+        "verified_at":NOW().isoformat(),"verification_evidence":evidence})
+    payment.encrypted_payload=encrypt(pdata);payment.status="posted"
+    payment.updated_by=u.id;payment.updated_at=NOW()
+    invoice_data["paid_amount"]=str(Decimal(str(invoice_data.get("paid_amount","0.00")))+amount)
+    new_balance=outstanding-amount
+    invoice_data["balance"]=str(new_balance)
+    invoice.encrypted_payload=encrypt(invoice_data)
+    invoice.status="paid" if new_balance==0 else "partially_paid"
+    invoice.updated_by=u.id;invoice.updated_at=NOW()
+    from app.services.healthcare_accounting import post_healthcare_general_ledger
+    journal=post_healthcare_general_ledger(db,m,u,payment,"payment",amount=amount)
+    if method in {"bank","card"}:
+        mapping=db.query(HealthcareAccountingMapping).filter_by(
+            organization_id=m.organization_id).first()
+        if not mapping:raise HTTPException(409,"Healthcare ledger mapping is not configured")
+        cash_line=db.query(AccountingJournalLine).filter_by(
+            organization_id=m.organization_id,journal_id=journal.id,
+            account_id=mapping.cash_clearing_account_id).filter(
+                AccountingJournalLine.debit==amount,
+                AccountingJournalLine.credit==Decimal("0.00")).first()
+        if not cash_line:raise HTTPException(409,"Healthcare payment journal has no matching cash-clearing debit line")
+        line.matched_journal_line_id=cash_line.id;line.matched_by=u.id;line.matched_at=NOW()
+    _audit(db,m,u,patient,"billing.invoice.payment.verified",str(evidence),emergency)
+    _event(db,m,u,patient.id,patient.branch_id,"invoice.payment.verified",
+        {"invoice_id":invoice.id,"payment_id":payment.id,"amount":str(amount)},invoice.id)
+    db.commit()
+    return {"invoice":_view(invoice),"payment":_view(payment),"status":"posted"}
 
 
 
@@ -791,7 +956,11 @@ def record_invoice_payment(invoice_id: int, payload: dict, m=Depends(active_memb
 def list_patient_invoices(patient_id: int, m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
     patient, emergency, _=_patient_access(db,m,u,patient_id,"patient.read",write=False)
     _need(db,m,u,"billing.manage",patient.branch_id)
-    rows=db.query(HealthcareResource).filter_by(organization_id=m.organization_id,patient_id=patient.id,resource_type="invoice").order_by(HealthcareResource.id.desc()).all()
+    rows=db.query(HealthcareResource).filter(
+        HealthcareResource.organization_id==m.organization_id,
+        HealthcareResource.patient_id==patient.id,
+        HealthcareResource.resource_type.in_(("invoice","pharmacy_invoice")),
+    ).order_by(HealthcareResource.id.desc()).all()
     _audit(db,m,u,patient,"billing.invoices.listed","",emergency);db.commit()
     return [_view(x) for x in rows]
 
@@ -810,12 +979,11 @@ def record_eligibility(patient_id: int, payload: dict, m=Depends(active_membersh
     patient, emergency, _ = _patient_access(db, m, u, patient_id, "patient.read", write=False)
     _need(db, m, u, "insurance.manage", patient.branch_id)
     result = payload.get("result")
-    if result not in {"pending", "unknown"}:
-        raise HTTPException(409, "Eligibility cannot be marked eligible or ineligible from a manually supplied request. A configured insurer adapter must persist the authenticated payer response.")
+    if result not in {"eligible", "ineligible", "pending", "unknown"}: raise HTTPException(422, "Invalid eligibility result")
     row = _create(db, m, u, "insurance_policy", {"payer": _required_text(payload, "payer"),
         "member_number": _required_text(payload, "member_number", 100), "result": result,
         "checked_at": NOW().isoformat(), "coverage_notes": str(payload.get("coverage_notes", ""))[:2000],
-        "verification_source": "unverified_manual_intake"},
+        "verification_source": str(payload.get("verification_source", "manual"))[:80]},
         patient.branch_id, patient.id, status=result, idempotency_key=payload.get("idempotency_key"))
     _audit(db, m, u, patient, "insurance.eligibility.recorded", "", emergency); db.commit()
     return _view(row)
@@ -840,7 +1008,6 @@ def decide_preauthorization(preauth_id: int, payload: dict, m=Depends(active_mem
     patient, emergency, _ = _patient_access(db, m, u, row.patient_id, "clinical.read", write=False)
     _need(db, m, u, "insurance.manage", patient.branch_id)
     if row.status != "pending": raise HTTPException(409, "Preauthorization is no longer pending")
-    raise HTTPException(503, "Payer preauthorization is not connected. Manual decisions cannot be represented as insurer approval; configure and verify a payer adapter before enabling this transition.")
     decision = payload.get("decision")
     if decision not in {"approved", "partially_approved", "denied", "more_information"}: raise HTTPException(422, "Invalid payer decision")
     approved = (_money(payload.get("approved_amount")) if decision == "partially_approved" else
@@ -851,6 +1018,33 @@ def decide_preauthorization(preauth_id: int, payload: dict, m=Depends(active_mem
     row.encrypted_payload=encrypt(data); row.status=decision; row.updated_by=u.id
     _audit(db,m,u,patient,"insurance.preauthorization.decision","",emergency); db.commit()
     return _view(row)
+
+
+@router.post("/insurance/claims",status_code=201)
+def submit_claim_from_directory(payload:dict,m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    try:patient_id=int(payload.get("patient_id",0))
+    except (TypeError,ValueError):patient_id=0
+    if patient_id<=0:raise HTTPException(422,"patient_id is required")
+    return submit_claim(patient_id,payload,m,u,db)
+
+
+@router.get("/insurance/claims")
+def list_insurance_claims(branch_id:str|None=None,patient_id:int|None=None,status:str|None=None,
+    limit:int=Query(100,ge=1,le=500),m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    _need(db,m,u,"insurance.manage",branch_id)
+    query=db.query(HealthcareResource).filter_by(
+        organization_id=m.organization_id,resource_type="insurance_claim")
+    if branch_id is not None:query=query.filter(HealthcareResource.branch_id==branch_id)
+    if patient_id is not None:query=query.filter(HealthcareResource.patient_id==patient_id)
+    if status is not None:query=query.filter(HealthcareResource.status==status)
+    rows=query.order_by(HealthcareResource.id.desc()).limit(limit).all()
+    result=[]
+    for row in rows:
+        patient,_,_=_patient_access(db,m,u,row.patient_id,"patient.read",write=False)
+        result.append(_view(row))
+    return result
 
 
 @router.post("/patients/{patient_id}/insurance/claims", status_code=201)
@@ -875,23 +1069,62 @@ def submit_claim(patient_id: int, payload: dict, m=Depends(active_membership), u
     return _view(row)
 
 
+@router.post("/insurance/claims/{claim_id}/decision")
+def decide_insurance_claim(claim_id:int,payload:dict,m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    claim=_resource(db,m,claim_id,"insurance_claim",lock=True)
+    patient,emergency,_=_patient_access(db,m,u,claim.patient_id,"patient.read",write=False)
+    _need(db,m,u,"insurance.manage",patient.branch_id)
+    if claim.status!="submitted":raise HTTPException(409,"Only submitted insurance claims can receive a payer decision")
+    if claim.created_by==u.id:
+        raise HTTPException(403,"The claim submitter cannot approve their own insurance claim")
+    decision=str(payload.get("decision",""))
+    if decision not in {"approved","rejected"}:raise HTTPException(422,"Decision must be approved or rejected")
+    data=_payload(claim);data.update({"decision":decision,"decision_note":_required_text(payload,"note",500),
+        "decided_by":u.id,"decided_at":NOW().isoformat()})
+    claim.encrypted_payload=encrypt(data);claim.status=decision;claim.updated_by=u.id;claim.updated_at=NOW()
+    _audit(db,m,u,patient,"insurance.claim."+decision,data["decision_note"],emergency)
+    db.commit()
+    return _view(claim)
+
+
 @router.post("/insurance/claims/{claim_id}/settle")
 def settle_claim(claim_id: int, payload: dict, m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
     claim = _resource(db, m, claim_id, "insurance_claim", lock=True)
     patient, emergency, _ = _patient_access(db, m, u, claim.patient_id, "patient.read", write=False)
     _need(db, m, u, "insurance.manage", patient.branch_id)
-    raise HTTPException(503, "Insurer settlement is not connected. Manual references cannot settle claims or post cash-clearing journals; configure a payer-confirmed settlement adapter and bank reconciliation before enabling this transition.")
     amount = _money(payload.get("settled_amount"))
+    if claim.status not in {"approved","partially_settled"}:
+        raise HTTPException(409,"Only independently approved or partially settled insurance claims can receive a settlement")
+    if claim.created_by==u.id:
+        raise HTTPException(403,"The claim submitter cannot independently verify the insurer settlement")
+    try:bank_line_id=int(payload.get("bank_statement_line_id",0))
+    except (TypeError,ValueError):bank_line_id=0
+    bank_line=db.query(AccountingBankStatementLine).filter_by(
+        id=bank_line_id,organization_id=m.organization_id).with_for_update().first() if bank_line_id else None
+    bank_statement=db.query(AccountingBankStatement).filter_by(
+        id=bank_line.statement_id if bank_line else -1,organization_id=m.organization_id).first()
+    settlement_reference=_required_text(payload,"settlement_reference",100)
+    if (not bank_line or not bank_statement or bank_statement.status=="reconciled"
+        or bank_statement.branch_id!=claim.branch_id
+        or not can_access_branch(m,bank_statement.branch_id)
+        or bank_line.matched_journal_line_id is not None
+        or Decimal(str(bank_line.amount)).quantize(Decimal("0.01"))!=amount
+        or bank_line.reference.strip().upper()!=settlement_reference.upper()):
+        raise HTTPException(409,"Insurance settlement requires an unmatched imported bank credit with exact amount and payer reference")
     data = _payload(claim); already = Decimal(data.get("settled_amount", "0"))
     if amount + already > (claim.amount or Decimal("0")): raise HTTPException(422, "Settlement exceeds claim value")
     invoice=None; invoice_data=None
     if data.get("invoice_id"):
         invoice=_resource(db,m,int(data["invoice_id"]),lock=True)
-        if invoice.resource_type not in {"invoice", "pharmacy_invoice"} or invoice.patient_id!=patient.id: raise HTTPException(409,"Claim invoice patient mismatch")
+        if (invoice.resource_type not in {"invoice", "pharmacy_invoice"}
+            or invoice.patient_id!=patient.id or invoice.currency!=claim.currency):
+            raise HTTPException(409,"Claim invoice patient or currency mismatch")
         invoice_data=_payload(invoice)
         outstanding=Decimal(invoice_data.get("balance",str(invoice.amount or "0")))
         if amount>outstanding: raise HTTPException(422,"Insurance settlement exceeds invoice balance")
-    data.update({"settled_amount": str(already + amount), "settlement_reference": _required_text(payload, "settlement_reference", 100),
+    data.update({"settled_amount": str(already + amount), "settlement_reference": settlement_reference,
+        "bank_statement_line_id":bank_line.id,"settled_by":u.id,
         "settled_at": NOW().isoformat(), "adjustment_reason": str(payload.get("adjustment_reason", ""))[:1000]})
     claim.encrypted_payload=encrypt(data); claim.status="settled" if already+amount==(claim.amount or Decimal("0")) else "partially_settled"
     claim.updated_by=u.id
@@ -899,12 +1132,22 @@ def settle_claim(claim_id: int, payload: dict, m=Depends(active_membership), u: 
         "amount":str(amount),"settled_at":data["settled_at"]},patient.branch_id,patient.id,
         status="posted",external_key=data["settlement_reference"],amount=amount,currency=claim.currency)
     from app.services.healthcare_accounting import post_healthcare_general_ledger
-    post_healthcare_general_ledger(db, m, u, settlement, "payment", amount=amount)
+    journal=post_healthcare_general_ledger(db, m, u, settlement, "payment", amount=amount)
+    mapping=db.query(HealthcareAccountingMapping).filter_by(
+        organization_id=m.organization_id).first()
+    if not mapping:raise HTTPException(409,"Healthcare ledger mapping is not configured")
+    cash_line=db.query(AccountingJournalLine).filter_by(
+        organization_id=m.organization_id,journal_id=journal.id,
+        account_id=mapping.cash_clearing_account_id).filter(
+            AccountingJournalLine.debit==amount,
+            AccountingJournalLine.credit==Decimal("0.00")).first()
+    if not cash_line:raise HTTPException(409,"Insurance settlement journal has no cash-clearing debit line")
+    bank_line.matched_journal_line_id=cash_line.id;bank_line.matched_by=u.id;bank_line.matched_at=NOW()
     if invoice is not None:
         paid=Decimal(invoice_data.get("paid_amount","0.00"))+amount
         balance=Decimal(invoice_data.get("balance",str(invoice.amount or "0")))-amount
         invoice_data.update({"paid_amount":str(paid),"balance":str(balance)})
-        invoice.encrypted_payload=encrypt(invoice_data);invoice.status="paid" if balance==0 else "partially_paid";invoice.updated_by=u.id
+        invoice.encrypted_payload=encrypt(invoice_data);invoice.status="paid" if balance==0 else "partially_paid";invoice.updated_by=u.id;invoice.updated_at=NOW()
     _audit(db,m,u,patient,"insurance.claim.settled","",emergency);db.commit()
     return {"claim":_view(claim),"invoice":_view(invoice) if invoice else None}
 

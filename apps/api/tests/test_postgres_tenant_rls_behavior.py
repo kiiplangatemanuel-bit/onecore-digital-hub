@@ -6,14 +6,17 @@ actually sees and mutates only rows allowed by those policies.
 import os
 import re
 import uuid
-from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import delete, insert, select, text, update
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import sessionmaker
 
 from app.core.database import engine
-from app.core.models import AuditEvent, AccountingAccount, AccountingJournal, AccountingJournalLine, Branch, InventoryProduct, InventoryStockMovement, Membership, Organization, Record, User, WorkflowNotificationDelivery, PortalWorkflowRecord, DeveloperWebhookEndpoint, DeveloperWebhookDelivery
+from app.core.models import AuditEvent, AccountingAccount, AccountingJournal, AccountingJournalLine, Branch, InventoryProduct, InventoryStockMovement, Membership, Organization, Record, User, WorkflowNotificationDelivery, PortalWorkflowRecord, DeveloperWebhookEndpoint, DeveloperWebhookDelivery, HealthcareAppointment, HealthcarePatient
 
 
 CI_RUNTIME_ROLE = os.getenv("ONECORE_CI_RLS_ROLE", "").strip()
@@ -973,6 +976,82 @@ def test_postgres_api_enforces_two_tenant_and_multi_branch_isolation(monkeypatch
             connection.execute(delete(Branch).where(Branch.id.in_([branch_a1, branch_a2, branch_b1])))
             connection.execute(delete(Organization).where(Organization.id.in_([org_a, org_b])))
             connection.execute(delete(User).where(User.id.in_([user_a, user_b])))
+
+
+def test_healthcare_provider_booking_row_lock_prevents_concurrent_double_booking(monkeypatch):
+    """Two restricted PostgreSQL sessions cannot claim the same clinician slot."""
+    from app.core.config import settings
+    from app.core.runtime_role import apply_runtime_database_role
+    from app.core.security import set_verified_organization_context, set_verified_branch_scope
+    monkeypatch.setattr(settings,"app_env","production")
+    monkeypatch.setenv("ONECORE_DATABASE_RUNTIME_ROLE",CI_RUNTIME_ROLE)
+    suffix=uuid.uuid4().hex
+    now=datetime.now(timezone.utc)
+    Session=sessionmaker(bind=engine,expire_on_commit=False)
+    with Session.begin() as db:
+        user=User(email=f"hc-booking-{suffix}@example.test",full_name="Booking provider",
+            password_hash="not-a-real-login-hash",is_active=True)
+        db.add(user);db.flush()
+        org=Organization(name=f"Healthcare booking {suffix}",slug=f"hc-booking-{suffix}",
+            owner_user_id=user.id,currency="KES",is_active=True)
+        db.add(org);db.flush()
+        branch=Branch(id=f"hc-{suffix[:32]}",organization_id=org.id,code="HC",
+            name="Healthcare concurrency branch",is_active=True)
+        db.add(branch);db.flush()
+        patient=HealthcarePatient(organization_id=org.id,branch_id=branch.id,
+            medical_record_number=f"MRN-{suffix[:40]}",encrypted_profile="test-ciphertext",
+            status="active",created_by=user.id)
+        db.add(patient);db.flush()
+        user_id,org_id,branch_id,patient_id=user.id,org.id,branch.id,patient.id
+
+    starts=now+timedelta(days=2)
+    ends=starts+timedelta(minutes=30)
+    barrier=Barrier(2)
+
+    def book_slot():
+        with Session.begin() as db:
+            assert apply_runtime_database_role(db)==CI_RUNTIME_ROLE
+            set_verified_organization_context(db,org_id)
+            set_verified_branch_scope(db,branch_id)
+            barrier.wait(timeout=15)
+            db.query(User).filter_by(id=user_id,is_active=True).with_for_update().one()
+            conflict=db.query(HealthcareAppointment.id).filter(
+                HealthcareAppointment.organization_id==org_id,
+                HealthcareAppointment.provider_user_id==user_id,
+                HealthcareAppointment.status.in_(("scheduled","checked_in","in_progress")),
+                HealthcareAppointment.starts_at<ends,
+                HealthcareAppointment.ends_at>starts,
+            ).first()
+            if conflict:
+                return False
+            db.add(HealthcareAppointment(organization_id=org_id,patient_id=patient_id,
+                branch_id=branch_id,provider_user_id=user_id,starts_at=starts,ends_at=ends,
+                created_by=user_id))
+            db.flush()
+            return True
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results=list(pool.map(lambda _:book_slot(),range(2)))
+        assert sorted(results)==[False,True]
+        with Session() as db:
+            assert db.query(HealthcareAppointment).filter_by(
+                organization_id=org_id,provider_user_id=user_id).count()==1
+    finally:
+        with engine.begin() as connection:
+            appointment_ids=connection.execute(
+                select(HealthcareAppointment.id).where(
+                    HealthcareAppointment.organization_id==org_id
+                )
+            ).scalars().all()
+            if appointment_ids:
+                connection.execute(delete(HealthcareAppointment).where(
+                    HealthcareAppointment.id.in_(appointment_ids)
+                ))
+            connection.execute(delete(HealthcarePatient).where(HealthcarePatient.id==patient_id))
+            connection.execute(delete(Branch).where(Branch.id==branch_id))
+            connection.execute(delete(Organization).where(Organization.id==org_id))
+            connection.execute(delete(User).where(User.id==user_id))
 
 
 
