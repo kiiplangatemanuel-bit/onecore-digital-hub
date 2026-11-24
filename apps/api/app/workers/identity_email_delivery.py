@@ -1,6 +1,5 @@
 """Dedicated least-privilege worker for encrypted identity email delivery."""
 import logging
-import os
 import signal
 import time
 from datetime import datetime, timedelta, timezone
