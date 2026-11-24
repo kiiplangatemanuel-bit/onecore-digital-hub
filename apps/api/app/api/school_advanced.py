@@ -1409,8 +1409,10 @@ def enrol_approved_admission_application(application_id: int,
         guardian_phone=data["guardian_phone"],status="active",created_by=u.id)
     db.add(learner);db.flush()
     history=SchoolEnrollmentHistory(organization_id=m.organization_id,learner_id=learner.id,
-        class_id=cls.id,effective_from=date.today(),change_type="admission",
-        reason=f"Approved application {data['application_reference']}",created_by=u.id)
+        from_class_id=cls.id,to_class_id=cls.id,
+        effective_date=datetime.combine(date.today(),datetime.min.time(),tzinfo=timezone.utc),
+        change_type="admission",reason=f"Approved application {data['application_reference']}",
+        changed_by=u.id)
     db.add(history)
     data.update(status="enrolled",learner_id=learner.id,enrolled_by=u.id,
         enrolled_at=datetime.now(timezone.utc).isoformat(),admission_number=admission_number)
