@@ -259,11 +259,12 @@ def _settle_registration_callback(db: Session, token: str, body: dict) -> bool:
     if email_verified and company_verified:
         try:
             provision_organization(db, organization.id, user.id)
-        except ValueError:
-            order.payment_status = "exception"
-            order.result_description = "Organization provisioning could not be completed."
-            db.commit()
-            return True
+        except ValueError as exc:
+            # Keep the provider settlement and activation gate in one transaction.
+            # A failed provisioning attempt must not consume the callback as an
+            # exception or leave a paid subscription without its payment record.
+            db.rollback()
+            raise HTTPException(503, "Payment was confirmed but organization setup could not finish. Retry the callback or contact OneCore support.") from exc
         user.is_active = True
         organization.is_active = True
     request_hash = _hash(f"registration:{order.id}:{receipt}:{order.amount}")
