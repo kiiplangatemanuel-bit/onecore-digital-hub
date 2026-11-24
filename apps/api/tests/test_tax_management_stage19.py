@@ -150,7 +150,7 @@ def test_oscu_response_normalization_uses_actual_kra_receipt_evidence():
     assert "999" in failed["rejection_reason"]
 
 def test_oscu_sales_payload_uses_tax_types_and_reconciled_item_mappings():
-    taxpayer = SimpleNamespace(kra_pin="A123456789Z", legal_name="Example Limited")
+    taxpayer = SimpleNamespace(kra_pin="A123456789Z", legal_name="Example Limited", trade_name="Example")
     branch = SimpleNamespace(kra_branch_code="00", kra_scu_id="SCU0000000000001")
     invoice = SimpleNamespace(
         id=101, tax_direction="output", currency="KES", invoice_reference="INV-101",
