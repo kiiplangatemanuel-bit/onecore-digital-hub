@@ -508,6 +508,9 @@ for compatibility with older consumers, but allocation rows are authoritative.
   exception codes, adapter status and readiness. Missing or unposted journals
   fail closed as exceptions; a zero-variance result is not inferred from a missing
   source link.
+- Foreign-currency invoice, payment and credit-note rows are reported as
+  `not_comparable` until an approved FX source-to-base-currency adapter exists;
+  they are not incorrectly compared as if invoice currency were ledger currency.
 - Payroll, inventory/COGS, POS, procurement supplier settlement, industry
   subledgers and FX revaluation/settlement adapters remain explicitly
   `not_implemented`. The report must not be treated as full Finance readiness
