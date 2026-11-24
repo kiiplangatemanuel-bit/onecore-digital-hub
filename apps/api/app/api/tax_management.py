@@ -692,6 +692,11 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
             raise HTTPException(409, "Invoice line tax code is not approved or not effective on the invoice date")
         if _decimal(code.rate) != _decimal(line["tax_rate"]):
             raise HTTPException(409, "Invoice line tax rate does not match its approved KRA tax code")
+        if code.calculation_mode != "exclusive":
+            raise HTTPException(409, "POS and accounting source invoices currently supply tax-exclusive amounts; inclusive tax codes require a source workflow that records inclusive totals")
+        expected_tax = money(_decimal(line["subtotal"]) * _decimal(code.rate) / Decimal("100"))
+        if expected_tax != money(line["tax_amount"]):
+            raise HTTPException(409, "Source invoice tax amount does not match the approved tax code calculation")
         line.update({"tax_code": code.code, "kra_tax_category": code.kra_tax_category,
                      "kra_tax_type": code.kra_tax_type, "treatment": code.treatment,
                      "calculation_mode": code.calculation_mode})
