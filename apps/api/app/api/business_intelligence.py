@@ -206,7 +206,8 @@ def _report_rows(key, membership, db, start, end, branch_id):
     if key == "hr":
         _authorize(membership, db, "hr")
         q = db.query(HREmployee).filter(HREmployee.organization_id == org,
-                                        HREmployee.created_at >= start, HREmployee.created_at < end)
+                                        HREmployee.hire_date < end).filter(
+            HREmployee.termination_date.is_(None) | (HREmployee.termination_date >= start))
         q = _scope(q, HREmployee, membership, branch_id)
         rows = q.with_entities(HREmployee.employment_status, HREmployee.department,
                                func.count(HREmployee.id)).group_by(
