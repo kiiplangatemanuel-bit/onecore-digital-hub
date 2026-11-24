@@ -897,6 +897,7 @@ def verify_invoice_payment(invoice_id:int,payment_id:int,payload:dict,m=Depends(
     pdata.update({"verification_status":"verified","verified_by":u.id,
         "verified_at":NOW().isoformat(),"verification_evidence":evidence})
     payment.encrypted_payload=encrypt(pdata);payment.status="posted"
+    payment.updated_by=u.id;payment.updated_at=NOW()
     invoice_data["paid_amount"]=str(Decimal(str(invoice_data.get("paid_amount","0.00")))+amount)
     new_balance=outstanding-amount
     invoice_data["balance"]=str(new_balance)
@@ -1073,7 +1074,7 @@ def settle_claim(claim_id: int, payload: dict, m=Depends(active_membership), u: 
         paid=Decimal(invoice_data.get("paid_amount","0.00"))+amount
         balance=Decimal(invoice_data.get("balance",str(invoice.amount or "0")))-amount
         invoice_data.update({"paid_amount":str(paid),"balance":str(balance)})
-        invoice.encrypted_payload=encrypt(invoice_data);invoice.status="paid" if balance==0 else "partially_paid";invoice.updated_by=u.id
+        invoice.encrypted_payload=encrypt(invoice_data);invoice.status="paid" if balance==0 else "partially_paid";invoice.updated_by=u.id;invoice.updated_at=NOW()
     _audit(db,m,u,patient,"insurance.claim.settled","",emergency);db.commit()
     return {"claim":_view(claim),"invoice":_view(invoice) if invoice else None}
 
