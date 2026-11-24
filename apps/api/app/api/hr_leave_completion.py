@@ -435,6 +435,8 @@ def settle_offboarding_leave_balance(payload: LeaveOffboardingSettlementIn,
     expected_label = f"Leave encashment: {payload.leave_type}"
     if not adjustment or (adjustment.description or "").strip().casefold() != expected_label.casefold():
         raise HTTPException(409, "An approved and applied final-pay earning explicitly labelled for this leave type is required")
+    if user.id in {adjustment.submitted_by, adjustment.decided_by}:
+        raise HTTPException(409, "The leave settlement reviewer must be independent of the payroll adjustment maker and approver")
     snapshot_adjustments = (slip.snapshot or {}).get("one_off_adjustments") or []
     if not any(
         int(item.get("id", 0)) == adjustment.id and item.get("type") == "earning"
