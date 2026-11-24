@@ -166,7 +166,7 @@ def accounting_source_reconciliation(
         if not link:
             results.append({
                 "source_type": "payroll_accrual", "source_id": run.id,
-                "journal_id": None, "source_amount": str(run.gross_total),
+                "journal_id": None, "source_amount": str(Decimal(run.gross_total) + Decimal(run.employer_cost_total)),
                 "source_currency": run.currency, "ledger_currency": currency,
                 "status": "missing_journal", "exceptions": ["payroll_accounting_link_missing"],
             })
@@ -174,7 +174,7 @@ def accounting_source_reconciliation(
         if link.reversal_journal_id:
             results.append({
                 "source_type": "payroll_accrual", "source_id": run.id,
-                "journal_id": link.journal_id, "source_amount": str(run.gross_total),
+                "journal_id": link.journal_id, "source_amount": str(Decimal(run.gross_total) + Decimal(run.employer_cost_total)),
                 "source_currency": run.currency, "ledger_currency": currency,
                 "status": "reversed", "exceptions": ["payroll_accrual_has_reversal"],
                 "reversal_journal_id": link.reversal_journal_id,
@@ -183,7 +183,7 @@ def accounting_source_reconciliation(
         if run.currency.upper() != currency:
             results.append({
                 "source_type": "payroll_accrual", "source_id": run.id,
-                "journal_id": link.journal_id, "source_amount": str(run.gross_total),
+                "journal_id": link.journal_id, "source_amount": str(Decimal(run.gross_total) + Decimal(run.employer_cost_total)),
                 "source_currency": run.currency, "ledger_currency": currency,
                 "status": "not_comparable", "exceptions": ["payroll_foreign_currency_requires_fx_adapter"],
             })
@@ -272,7 +272,7 @@ def accounting_source_reconciliation(
             exceptions.append("payroll_journal_unbalanced")
         results.append({
             "source_type": "payroll_accrual", "source_id": run.id,
-            "journal_id": link.journal_id, "source_amount": str(run.gross_total),
+            "journal_id": link.journal_id, "source_amount": str(Decimal(run.gross_total) + Decimal(run.employer_cost_total)),
             "source_currency": run.currency, "ledger_currency": currency,
             "debits": str(debits), "credits": str(credits_total),
             "status": "reconciled" if not exceptions else "variance",
