@@ -106,7 +106,7 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Approve KRA item mapping (different reviewer)",path:"/api/v1/tax/items/mappings/{id}/approve"}
     ]),
     resource("tax-invoices","Tax Invoice Snapshots — Sales, POS & AP","/api/v1/tax/invoices",undefined,undefined,[
-      {label:"Create immutable snapshot from posted accounting invoice or POS sale",method:"POST",path:"/api/v1/tax/invoices/from-source",body:json({source_type:"accounting_invoice",source_id:1,customer_pin:""})},
+      {label:"Create immutable snapshot from posted accounting invoice or POS sale",method:"POST",path:"/api/v1/tax/invoices/from-source",body:json({source_type:"accounting_invoice",source_id:1,customer_pin:"",customer_name:"",payment_type_code:""})},
       {label:"Queue snapshot for eTIMS (idempotent)",method:"POST",path:"/api/v1/tax/invoices/{id}/enqueue",body:json({})}
     ]),
     resource("tax-notes","Tax Credit & Debit Notes","/api/v1/tax/credit-debit-notes",undefined,undefined,[
