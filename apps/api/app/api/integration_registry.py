@@ -5,6 +5,7 @@ probe providers or activate production connections.
 """
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -12,7 +13,7 @@ from app.core.integration_registry_models import (
     IntegrationProvider, OrganizationIntegrationAssignment,
     OrganizationIntegration, IntegrationVerificationEvent,
 )
-from app.core.models import AuditEvent, User
+from app.core.models import AuditEvent, DeveloperWebhookDelivery, User
 from app.core.security import current_user, require_platform_permission
 from app.core.tenancy import active_membership
 
@@ -450,12 +451,19 @@ def integration_registry_health(
         latest = db.query(IntegrationVerificationEvent).filter(
             IntegrationVerificationEvent.integration_id.in_([item.id for item in configs] or [-1])
         ).order_by(IntegrationVerificationEvent.id.desc()).first()
+        webhook_counts = {}
+        if provider.provider_key == "outbound_webhooks":
+            delivery_rows = db.query(DeveloperWebhookDelivery.status,
+                func.count(DeveloperWebhookDelivery.id)).group_by(
+                DeveloperWebhookDelivery.status).all()
+            webhook_counts = {status: int(count) for status, count in delivery_rows}
         output.append({
             "provider_key": provider.provider_key, "catalogue_status": provider.status,
             "available": bool(provider.is_available), "assigned_organizations": int(assignments),
             "configured_organizations": len(configs),
             "sandbox_evidence": latest.outcome if latest else "not_tested",
             "last_evidence_at": latest.created_at.isoformat() if latest else None,
+            "webhook_delivery_counts": webhook_counts if provider.provider_key == "outbound_webhooks" else None,
             "live_connectivity": "not_asserted",
         })
     return {"providers": output, "note": "Registry health summarizes recorded evidence and lifecycle state; it does not imply a live provider probe."}
