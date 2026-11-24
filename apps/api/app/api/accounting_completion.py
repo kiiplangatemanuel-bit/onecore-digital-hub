@@ -1225,11 +1225,13 @@ def accounting_industry_reconciliation(
                     or journal.organization_id != membership.organization_id
                     or journal_line.organization_id != membership.organization_id
                     or journal_line.account_id != statement.bank_account_id
-                    or journal.branch_id != statement.branch_id
+                    or journal_line.branch_id != journal.branch_id
+                    or (statement.branch_id is not None
+                        and (journal.branch_id != statement.branch_id
+                             or journal_line.branch_id != statement.branch_id))
                     or journal.entry_date < statement.start_date
                     or journal.entry_date > statement.end_date
                     or movement != Decimal(bank_line.amount)
-                    or journal_line.branch_id != statement.branch_id
                     or bank_line.matched_by is None or bank_line.matched_at is None):
                 bank_statement_mismatches.append({
                     "statement_id": statement.id, "line_id": bank_line.id,
