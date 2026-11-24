@@ -964,8 +964,10 @@ def learner_fee_statement(learner_id:int,m=Depends(active_membership),db:Session
     total_charged=sum((Decimal(x.data["amount"]) for x in charges),Decimal("0"))
     outstanding=sum((Decimal(x.data["balance"]) for x in charges),Decimal("0"))
     verified_payments=[x for x in payments if x.data.get("status") in {"verified","posted"}]
-    received=sum((Decimal(x.data["amount"]) for x in verified_payments),Decimal("0"))
-    pending=sum((Decimal(x.data["amount"]) for x in payments if x.data.get("status")=="pending_verification"),Decimal("0"))
+    gross_received=sum((Decimal(x.data["amount"]) for x in verified_payments),Decimal("0"))
+    refunded=sum((Decimal(x.data.get("refunded_total","0")) for x in verified_payments),Decimal("0"))
+    received=gross_received-refunded
+    pending=sum((Decimal(x.data["amount"]) for x in payments if x.data.get("status") in {"pending_verification","pending_provider"}),Decimal("0"))
     allocated=sum((sum((Decimal(a["amount"]) for a in x.data.get("allocations",[])),Decimal("0")) for x in verified_payments),Decimal("0"))
     return {"learner_id":learner_id,"currency":"KES","charges":[_data(x) for x in charges],
             "payments":[_data(x) for x in payments],"adjustments":[_data(x) for x in adjustments],
@@ -1220,19 +1222,20 @@ def school_reconciliation(m=Depends(active_membership),db:Session=Depends(get_db
     charge_balance=sum((Decimal(x.data["balance"]) for x in charges),Decimal("0"))
     verified_payments=[x for x in payments if x.data.get("status") in {"verified","posted"}]
     pending_payments=[x for x in payments if x.data.get("status") in {"pending_verification","pending_provider"}]
-    payment_total=sum((Decimal(x.data["amount"]) for x in verified_payments),Decimal("0"))
+    payment_gross=sum((Decimal(x.data["amount"]) for x in verified_payments),Decimal("0"))
     pending_total=sum((Decimal(x.data["amount"]) for x in pending_payments),Decimal("0"))
     unallocated=sum((Decimal(x.data["unallocated"]) for x in verified_payments),Decimal("0"))
     allocated=sum((sum((Decimal(a["amount"]) for a in x.data.get("allocations",[])),Decimal("0")) for x in verified_payments),Decimal("0"))
     posted_refunds=[x for x in refunds if x.data.get("status")=="posted"]
     refund_total=sum((Decimal(x.data["amount"]) for x in posted_refunds),Decimal("0"))
+    payment_total=payment_gross-refund_total
     applied_adjustments=[x for x in adjustments if x.data.get("status")=="applied"]
     credits=sum((Decimal(x.data["amount"]) for x in applied_adjustments if x.data.get("direction")=="credit"),Decimal("0"))
     debits=sum((Decimal(x.data["amount"]) for x in applied_adjustments if x.data.get("direction")=="debit"),Decimal("0"))
     if charge_balance<0 or unallocated<0: errors.append("Negative fee balance detected")
     if allocated+unallocated!=payment_total: errors.append("Verified receipts do not reconcile to allocations plus unallocated cash")
     if allocated>charge_total: errors.append("Allocated payments exceed gross billed charges")
-    expected_outstanding=charge_total-allocated+refund_total
+    expected_outstanding=charge_total-allocated
     balance_difference=charge_balance-expected_outstanding
     if balance_difference!=0: errors.append("Student receivable balances do not reconcile to charges, allocations, refunds and approved adjustments")
     for kind,rows,prefix in (("charge",charges,"SCH-FEE-CHG-"),("payment",verified_payments,"SCH-FEE-PAY-"),("refund",posted_refunds,"SCH-FEE-REF-")):
@@ -1880,7 +1883,11 @@ def post_school_fee_refund(refund_id: int,payload: SchoolRefundPostIn,
         restored.append({"charge_id":cid,"amount":str(take)})
         remaining-=take
         if remaining==0:break
-    if remaining>0:raise HTTPException(409,"Refund amount cannot be mapped to original fee allocations")
+    unallocated=Decimal(str(payment.data.get("unallocated","0"))).quantize(Decimal("0.01"))
+    restored_unallocated=min(remaining,unallocated)
+    remaining-=restored_unallocated
+    if remaining>0:
+        raise HTTPException(409,"Refund exceeds the remaining allocated and unallocated receipt balance")
     journal=_accounting_make_journal(db,m,u,payload.effective_date,
         f"SCH-FEE-REF-{refund.id}",f"School fee refund {refund.id}",[
         {"account_id":ar_id,"description":"Restore student fee receivable on refund","debit":amount,"credit":Decimal("0.00")},
@@ -1895,9 +1902,24 @@ def post_school_fee_refund(refund_id: int,payload: SchoolRefundPostIn,
             raise HTTPException(409,"Refund bank evidence was already reconciled or journal link is missing")
         line.matched_journal_line_id=cash_line.id;line.matched_by=u.id;line.matched_at=datetime.now(timezone.utc)
     data.update(status="posted",journal_id=journal.id,posted_by=u.id,
-        posted_at=datetime.now(timezone.utc).isoformat(),restored_allocations=restored)
+        posted_at=datetime.now(timezone.utc).isoformat(),restored_allocations=restored,
+        restored_unallocated=str(restored_unallocated))
     refund.data=data
-    pdata=dict(payment.data);pdata["refunded_total"]=str(previous+amount);payment.data=pdata
+    pdata=dict(payment.data)
+    restored_by_charge={}
+    for item in restored:
+        cid=int(item["charge_id"])
+        restored_by_charge[cid]=restored_by_charge.get(cid,Decimal("0"))+Decimal(str(item["amount"]))
+    net_allocations=[]
+    for item in pdata.get("allocations",[]):
+        cid=int(item["charge_id"])
+        remaining_allocation=Decimal(str(item["amount"]))-restored_by_charge.get(cid,Decimal("0"))
+        if remaining_allocation>0:
+            net_allocations.append({**item,"amount":str(remaining_allocation)})
+    pdata["allocations"]=net_allocations
+    pdata["unallocated"]=str(unallocated-restored_unallocated)
+    pdata["refunded_total"]=str(previous+amount)
+    payment.data=pdata
     _audit(db,m,u,"school.fee.refund_posted","fee_refund",refund.id,f"journal_id={journal.id};amount={amount}")
     _commit(db)
     return {"refund":_data(refund),"journal_id":journal.id,"restored_allocations":restored}
