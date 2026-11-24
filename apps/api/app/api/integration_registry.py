@@ -459,3 +459,28 @@ def integration_registry_health(
             "live_connectivity": "not_asserted",
         })
     return {"providers": output, "note": "Registry health summarizes recorded evidence and lifecycle state; it does not imply a live provider probe."}
+
+@router.get("/api/v1/admin/platform/integrations/instances")
+def list_platform_integration_instances(
+    organization_id: int = Query(gt=0),
+    user: User = Depends(require_platform_permission("integrations.read")),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(OrganizationIntegration, IntegrationProvider).join(
+        IntegrationProvider, IntegrationProvider.id == OrganizationIntegration.provider_id
+    ).filter(OrganizationIntegration.organization_id == organization_id).order_by(
+        IntegrationProvider.category, IntegrationProvider.name).limit(500).all()
+    items = []
+    for integration, provider in rows:
+        latest = db.query(IntegrationVerificationEvent).filter_by(
+            organization_id=organization_id, integration_id=integration.id
+        ).order_by(IntegrationVerificationEvent.id.desc()).first()
+        items.append({
+            "id": integration.id, "organization_id": organization_id,
+            "provider_key": provider.provider_key, "provider_name": provider.name,
+            "environment": integration.environment, "status": integration.status,
+            "secret_manager_ref_configured": bool(integration.secret_manager_ref),
+            "last_verification_outcome": latest.outcome if latest else "not_tested",
+            "last_verification_at": latest.created_at.isoformat() if latest else None,
+        })
+    return {"items": items, "count": len(items)}
