@@ -181,3 +181,4 @@ def test_provider_catalogue_and_production_approval_routes_are_mounted():
     assert "/api/v1/admin/platform/integrations/instances/{integration_id}/sandbox-verification" in paths
     assert "/api/v1/admin/platform/integrations/instances/{integration_id}/production-approval" in paths
     assert "/api/v1/workspace/integrations/{integration_id}/production-request" in paths
+    assert "/api/v1/workspace/integrations/{integration_id}/events" in paths
