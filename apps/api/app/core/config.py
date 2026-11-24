@@ -80,6 +80,7 @@ class Settings(BaseSettings):
 
     integration_email_enabled: bool = False
     resend_api_key: str = ""
+    resend_webhook_secret: str = ""
     email_host: str = ""
     email_port: int = 587
     email_username: str = ""
