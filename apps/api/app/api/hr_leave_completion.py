@@ -398,7 +398,7 @@ def reverse_leave_ledger_entry(entry_id: int, payload: LeaveReversalIn,
         organization_id=source.organization_id, branch_id=source.branch_id,
         employee_id=source.employee_id, policy_id=source.policy_id, leave_type=source.leave_type,
         entry_type="reversal", days_delta=-Decimal(str(source.days_delta)),
-        effective_date=date.today(), source_type="reversal", source_id=str(source.id),
+        effective_date=max(date.today(), source.effective_date), source_type="reversal", source_id=str(source.id),
         idempotency_key=f"leave-reversal:{source.id}", reverses_entry_id=source.id,
         reason=payload.reason, created_by=user.id,
     )
