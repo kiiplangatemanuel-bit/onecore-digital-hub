@@ -52,8 +52,6 @@ class _DB:
 
 
 def test_onboarding_readiness_reports_all_nine_categories_and_only_requires_purchased_ones(monkeypatch):
-    from app.core.platform_commerce_models import OrganizationSubscription
-
     selected = ["finance-accounting", "people-workforce", "healthcare-management"]
     organization = SimpleNamespace(id=12, owner_user_id=44)
     db = _DB(organization)
