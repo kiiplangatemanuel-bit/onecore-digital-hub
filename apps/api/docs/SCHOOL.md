@@ -234,3 +234,34 @@ Admission supporting evidence is linked to existing organization-owned ManagedFi
 
 
 Provider callbacks are looked up through `MpesaPaymentIntent` / `MpesaRefundIntent` under the existing `app.provider_callback_token_hash` policy; the callback handler sets a temporary broad branch scope only for that token-bound lookup, then narrows to the intent's tenant and branch before touching the school receipt/refund record.
+
+
+## Stage 21 completion hardening — 24 November 2026
+
+### Admissions and safeguarding
+- Application evidence must be uploaded first to the organization's private managed-file store, malware-scanned, restricted/confidential and within the 15 MB PDF/JPEG/PNG limit.
+- Evidence verification is a separate action from upload; the uploader cannot verify their own file.
+- Birth-certificate and guardian-consent evidence must be independently verified. A separate safeguarding reviewer must clear the case before approval.
+- The approver must differ from the application creator, evidence verifier and safeguarding reviewer. Enrolment is a separate action and cannot be performed by the approver.
+- Class capacity is locked during approval/enrolment; the last available place cannot be assigned twice. Waitlist order is priority, then submission time.
+
+### Fees and accounting
+- Bursary, scholarship, waiver, adjustment and refund requests require private malware-cleared supporting evidence.
+- Assistance and adjustments require independent approval and a previously posted fee charge. Each approval writes a balanced, source-referenced journal to the shared accounting ledger and updates the student receivable in the same transaction.
+- Refunds require independent approval, provider-confirmed M-Pesa B2C success or separately verified bank/cash settlement, then a distinct ledger poster. The refund journal restores the student receivable and credits the payout account; cumulative refunds cannot exceed the verified receipt.
+- School bank matching requires an unmatched line, same tenant/branch/account, exact positive amount, exact non-empty receipt reference and a settlement date within seven days. Reconciliation exposes verified receipts missing journals, unmatched posted receipts and unmatched incoming statement lines.
+- Learner statements include charges, verified and pending receipts, adjustments, refunds and current balances. School reconciliation validates source journals and student receivable totals.
+
+### Academic documents and guardian communication
+- PDF report cards and transcripts contain published results only, are streamed as private/no-store attachments and include SHA-256 integrity headers.
+- Guardian SMS/WhatsApp delivery uses the encrypted retrying notification outbox. The delivery endpoint reports pending, delivered, partially delivered, failed or in-app-only; queued/accepted is never represented as delivered.
+
+### Acceptance evidence still required
+- Run `pytest apps/api/tests/test_school.py` and the backend CI suite.
+- Run `pytest apps/api/tests/test_school_postgres_acceptance.py` against a migrated disposable PostgreSQL database named `onecore_test` or explicitly suffixed `_test`, `_staging` or `_acceptance`, with `ONECORE_POSTGRES_ACCEPTANCE_URL` set. This test races two applicants for one remaining class place and requires exactly one enrolment.
+- Run the existing PostgreSQL tenant/branch RLS and concurrency acceptance suites. Do not use production credentials or a production database URL.
+- Perform browser-to-API-to-PostgreSQL acceptance with two test tenants and at least two branches per tenant.
+- Obtain registrar, safeguarding officer, teacher, bursar and guardian UAT sign-off. Verify private evidence access, guardian permissions, published PDF downloads, bank/M-Pesa exceptions and audit history.
+- Safaricom sandbox callbacks and settlement statement imports must be tested with provider sandbox credentials. Live transactions remain disabled until explicit release approval.
+
+**Status boundary:** implementation and regression coverage are committed to the Stage 21 completion branch. CI, PostgreSQL acceptance, real provider sandbox callbacks and human UAT are not claimed as passed until their run evidence and sign-offs exist.
