@@ -59,6 +59,7 @@ from app.api.ai_usage_admin_routes import router as ai_usage_admin_router
 from app.api.white_label_admin import router as white_label_admin_router
 from app.api.hr_payroll import router as hr_payroll_router
 from app.api.hr_workforce import router as hr_workforce_router
+from app.api.hr_leave_completion import router as hr_leave_completion_router
 from app.api.support import router as support_router
 from app.api.auth_workflows import router as auth_workflows_router
 from app.api.organization_registration import router as organization_registration_router
@@ -93,6 +94,7 @@ from app.api.workspace_permissions import router as workspace_permissions_router
 from app.api.workspace_dashboard import router as workspace_dashboard_router
 from app.core import hr_payroll_models  # noqa: F401 - register HR/payroll tables
 from app.core import hr_workforce_models  # noqa: F401 - register HR workforce lifecycle tables
+from app.core import hr_leave_models  # noqa: F401 - register HR leave entitlement ledger tables
 from app.core import models_status_alerts  # noqa: F401 - register Status alert outbox model
 from app.core import mpesa_settlement_models  # noqa: F401 - register M-Pesa settlement models
 from app.core import mpesa_accounting_models  # noqa: F401 - register M-Pesa accounting models
@@ -361,6 +363,7 @@ app.include_router(ai_usage_admin_router)
 app.include_router(white_label_admin_router)
 app.include_router(hr_payroll_router)
 app.include_router(hr_workforce_router)
+app.include_router(hr_leave_completion_router)
 app.include_router(finance_payroll_ops_router)
 app.include_router(sacco_router)
 app.include_router(sacco_loans_router)
