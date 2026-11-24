@@ -1,0 +1,755 @@
+"""Stage 19 tenant-scoped tax configuration, source snapshots and VAT workpapers.
+
+KRA transmission is deliberately fail-closed until the taxpayer-specific
+authorized OSCU/VSCU contract and credentials have been onboarded and tested.
+"""
+import hashlib
+import json
+from datetime import date, datetime, time, timezone
+from decimal import Decimal
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field, field_validator, model_validator
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.security import current_user
+from app.core.tenancy import active_membership
+from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
+from app.core.models import (
+    AccountingInvoice, AccountingInvoiceLine, AccountingJournal, AccountingJournalLine,
+    AuditEvent, Branch, Organization, POSSale, POSSaleLine,
+)
+from app.core.tax_models import (
+    TaxRegistration, TaxBranchRegistration, TaxCode, TaxInvoiceSnapshot,
+    TaxTransmission, TaxTransmissionAttempt, TaxCreditDebitNote, TaxPeriod,
+)
+from app.services.tax_calculation import calculate_tax_line, money
+
+router = APIRouter(prefix="/api/v1/tax", tags=["KRA eTIMS and Tax Management"])
+CENT = Decimal("0.01")
+
+
+def _admin(membership):
+    if (membership.role or "").lower() not in {"org_admin", "finance_controller"}:
+        raise HTTPException(403, "Organization or finance administrator role required")
+
+
+def _branch(membership, branch_id):
+    if branch_id and not can_access_branch(membership, branch_id):
+        raise HTTPException(404, "Tax record not found")
+
+
+def _audit(db, user, membership, action, kind, ident, detail=""):
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=membership.organization_id,
+                      action=action, resource_type=kind, resource_id=str(ident), detail=detail))
+
+
+def _hash(value):
+    encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _decimal(value):
+    return Decimal(str(value or 0))
+
+
+class TaxRegistrationIn(BaseModel):
+    kra_pin: str = Field(pattern=r"^[A-Z][0-9]{9}[A-Z]$", min_length=11, max_length=11)
+    legal_name: str = Field(min_length=2, max_length=200)
+    vat_registered: bool = False
+    vat_registration_number: str = Field(default="", max_length=40)
+    effective_from: datetime
+
+    @field_validator("kra_pin")
+    @classmethod
+    def normalize_pin(cls, value):
+        return value.strip().upper()
+
+
+class TaxBranchIn(BaseModel):
+    branch_id: str = Field(min_length=1, max_length=36)
+    kra_branch_code: str = Field(min_length=1, max_length=40)
+    device_serial: str = Field(default="", max_length=100)
+    effective_from: datetime
+
+
+class TaxCodeIn(BaseModel):
+    code: str = Field(min_length=2, max_length=40, pattern=r"^[A-Za-z0-9._-]+$")
+    name: str = Field(min_length=2, max_length=120)
+    kra_tax_category: str = Field(min_length=2, max_length=80)
+    treatment: str = Field(pattern=r"^(standard_rated|zero_rated|exempt|out_of_scope)$")
+    rate: Decimal = Field(ge=0, le=100, decimal_places=4)
+    calculation_mode: str = Field(default="exclusive", pattern=r"^(exclusive|inclusive)$")
+    effective_from: datetime
+    effective_to: datetime | None = None
+    exemption_reason: str = Field(default="", max_length=500)
+    output_tax_account_id: int | None = Field(default=None, gt=0)
+    input_tax_account_id: int | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def validate_treatment(self):
+        if self.treatment == "standard_rated" and self.rate <= 0:
+            raise ValueError("Standard-rated tax requires a positive rate")
+        if self.treatment != "standard_rated" and self.rate != 0:
+            raise ValueError("Zero-rated, exempt and out-of-scope tax codes must have a zero rate")
+        if self.treatment == "exempt" and not self.exemption_reason.strip():
+            raise ValueError("An exemption reason is required for exempt tax codes")
+        if self.effective_to and self.effective_to <= self.effective_from:
+            raise ValueError("Tax-code effective_to must be after effective_from")
+        return self
+
+
+class TaxCalculateLineIn(BaseModel):
+    quantity: Decimal = Field(gt=0)
+    unit_price: Decimal = Field(ge=0)
+    discount: Decimal = Field(default=Decimal("0"), ge=0)
+    tax_code_id: int = Field(gt=0)
+
+
+class TaxCalculateIn(BaseModel):
+    lines: list[TaxCalculateLineIn] = Field(min_length=1, max_length=200)
+
+
+class TaxSourceInvoiceIn(BaseModel):
+    source_type: str = Field(pattern=r"^(accounting_invoice|pos_sale)$")
+    source_id: int = Field(gt=0)
+    customer_pin: str = Field(default="", max_length=16)
+
+
+class TaxNoteIn(BaseModel):
+    invoice_snapshot_id: int = Field(gt=0)
+    note_type: str = Field(pattern=r"^(credit|debit)$")
+    note_number: str = Field(min_length=2, max_length=80)
+    reason: str = Field(min_length=5, max_length=500)
+    subtotal: Decimal = Field(gt=0, decimal_places=2)
+    tax_total: Decimal = Field(ge=0, decimal_places=2)
+    idempotency_key: str = Field(min_length=8, max_length=100)
+
+
+class TaxPeriodIn(BaseModel):
+    period_code: str = Field(min_length=4, max_length=20)
+    start_date: date
+    end_date: date
+
+    @model_validator(mode="after")
+    def valid_dates(self):
+        if self.end_date < self.start_date:
+            raise ValueError("Tax period end date must not precede start date")
+        return self
+
+
+def _tax_codes(db, org_id, at):
+    return db.query(TaxCode).filter(
+        TaxCode.organization_id == org_id, TaxCode.is_active.is_(True),
+        TaxCode.effective_from <= at,
+        (TaxCode.effective_to.is_(None) | (TaxCode.effective_to > at)),
+    ).order_by(TaxCode.id).all()
+
+
+def _code_for_rate(codes, rate):
+    matches = [row for row in codes if _decimal(row.rate) == _decimal(rate)]
+    if len(matches) != 1:
+        raise HTTPException(409, "Each source tax rate must map to exactly one active, effective-dated tax code")
+    return matches[0]
+
+
+@router.get("/registration")
+def get_tax_registration(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    row = db.query(TaxRegistration).filter_by(organization_id=membership.organization_id).first()
+    if not row:
+        return {"configured": False}
+    return {"configured": True, "id": row.id, "kra_pin": row.kra_pin,
+            "legal_name": row.legal_name, "vat_registered": row.vat_registered,
+            "vat_registration_number": row.vat_registration_number,
+            "effective_from": row.effective_from.isoformat(), "status": row.status}
+
+
+@router.put("/registration")
+def save_tax_registration(payload: TaxRegistrationIn, membership=Depends(active_membership),
+                          user=Depends(current_user), db: Session = Depends(get_db)):
+    _admin(membership)
+    row = db.query(TaxRegistration).filter_by(
+        organization_id=membership.organization_id
+    ).with_for_update().first()
+    if row is None:
+        row = TaxRegistration(organization_id=membership.organization_id,
+                              created_by=user.id, updated_by=user.id, status="pending_review",
+                              **payload.model_dump())
+        db.add(row)
+    else:
+        for key, value in payload.model_dump().items():
+            setattr(row, key, value)
+        row.status = "pending_review"
+        row.updated_by = user.id
+    db.flush()
+    _audit(db, user, membership, "tax.registration.submitted", "tax_registration", row.id)
+    db.commit()
+    return {"id": row.id, "status": row.status, "message": "Registration submitted for independent review"}
+
+
+@router.post("/registration/{registration_id}/approve")
+def approve_tax_registration(registration_id: int, membership=Depends(active_membership),
+                             user=Depends(current_user), db: Session = Depends(get_db)):
+    _admin(membership)
+    row = db.query(TaxRegistration).filter_by(
+        id=registration_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Tax registration not found")
+    if row.created_by == user.id:
+        raise HTTPException(409, "Maker-checker control: the submitter cannot approve their own registration")
+    row.status = "verified"
+    row.updated_by = user.id
+    _audit(db, user, membership, "tax.registration.approved", "tax_registration", row.id)
+    db.commit()
+    return {"id": row.id, "status": row.status}
+
+
+@router.post("/branches")
+def register_tax_branch(payload: TaxBranchIn, membership=Depends(active_membership),
+                        user=Depends(current_user), db: Session = Depends(get_db)):
+    _admin(membership)
+    _branch(membership, payload.branch_id)
+    branch = db.query(Branch).filter_by(
+        id=payload.branch_id, organization_id=membership.organization_id, is_active=True
+    ).first()
+    if not branch:
+        raise HTTPException(404, "Branch not found")
+    row = db.query(TaxBranchRegistration).filter_by(
+        organization_id=membership.organization_id, branch_id=payload.branch_id
+    ).with_for_update().first()
+    if row is None:
+        row = TaxBranchRegistration(organization_id=membership.organization_id,
+                                    created_by=user.id, status="pending_review",
+                                    **payload.model_dump())
+        db.add(row)
+    else:
+        row.kra_branch_code = payload.kra_branch_code
+        row.device_serial = payload.device_serial
+        row.effective_from = payload.effective_from
+        row.status = "pending_review"
+    db.flush()
+    _audit(db, user, membership, "tax.branch.submitted", "tax_branch_registration", row.id)
+    db.commit()
+    return {"id": row.id, "status": row.status}
+
+
+@router.post("/branches/{registration_id}/approve")
+def approve_tax_branch(registration_id: int, membership=Depends(active_membership),
+                       user=Depends(current_user), db: Session = Depends(get_db)):
+    _admin(membership)
+    row = db.query(TaxBranchRegistration).filter_by(
+        id=registration_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Tax branch registration not found")
+    if row.created_by == user.id:
+        raise HTTPException(409, "Maker-checker control: the submitter cannot approve their own registration")
+    _branch(membership, row.branch_id)
+    row.status = "verified"
+    _audit(db, user, membership, "tax.branch.approved", "tax_branch_registration", row.id)
+    db.commit()
+    return {"id": row.id, "status": row.status}
+
+
+@router.get("/branches")
+def list_tax_branches(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    q = db.query(TaxBranchRegistration).filter_by(organization_id=membership.organization_id)
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        q = q.filter(TaxBranchRegistration.branch_id.in_(allowed))
+    return [{"id": r.id, "branch_id": r.branch_id, "kra_branch_code": r.kra_branch_code,
+             "device_serial": r.device_serial, "status": r.status} for r in q.order_by(TaxBranchRegistration.id).all()]
+
+
+@router.post("/codes")
+def create_tax_code(payload: TaxCodeIn, membership=Depends(active_membership),
+                    user=Depends(current_user), db: Session = Depends(get_db)):
+    _admin(membership)
+    if payload.output_tax_account_id:
+        from app.core.models import AccountingAccount
+        account = db.query(AccountingAccount).filter_by(
+            id=payload.output_tax_account_id, organization_id=membership.organization_id,
+            account_type="liability", is_active=True
+        ).first()
+        if not account:
+            raise HTTPException(422, "Output tax account must be an active tenant liability account")
+    if payload.input_tax_account_id:
+        from app.core.models import AccountingAccount
+        account = db.query(AccountingAccount).filter_by(
+            id=payload.input_tax_account_id, organization_id=membership.organization_id,
+            account_type="asset", is_active=True
+        ).first()
+        if not account:
+            raise HTTPException(422, "Input tax account must be an active tenant asset account")
+    row = TaxCode(organization_id=membership.organization_id, created_by=user.id,
+                  approved_by=None, is_active=False, **payload.model_dump())
+    db.add(row)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Tax code version already exists") from None
+    _audit(db, user, membership, "tax.code.created", "tax_code", row.id)
+    db.commit()
+    return {"id": row.id, "code": row.code, "is_active": False, "status": "pending_approval"}
+
+
+@router.post("/codes/{tax_code_id}/approve")
+def approve_tax_code(tax_code_id: int, membership=Depends(active_membership),
+                     user=Depends(current_user), db: Session = Depends(get_db)):
+    _admin(membership)
+    row = db.query(TaxCode).filter_by(
+        id=tax_code_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Tax code not found")
+    if row.created_by == user.id:
+        raise HTTPException(409, "Maker-checker control: the creator cannot approve their own tax code")
+    row.approved_by = user.id
+    row.is_active = True
+    _audit(db, user, membership, "tax.code.approved", "tax_code", row.id)
+    db.commit()
+    return {"id": row.id, "code": row.code, "is_active": True}
+
+
+@router.get("/codes")
+def list_tax_codes(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    rows = db.query(TaxCode).filter_by(organization_id=membership.organization_id).order_by(TaxCode.code, TaxCode.effective_from.desc()).all()
+    return [{"id": r.id, "code": r.code, "name": r.name, "kra_tax_category": r.kra_tax_category,
+             "treatment": r.treatment, "rate": str(r.rate), "calculation_mode": r.calculation_mode,
+             "effective_from": r.effective_from.isoformat(), "effective_to": r.effective_to.isoformat() if r.effective_to else None,
+             "is_active": r.is_active, "approved_by": r.approved_by} for r in rows]
+
+
+@router.post("/calculate")
+def calculate_tax(payload: TaxCalculateIn, membership=Depends(active_membership),
+                  db: Session = Depends(get_db)):
+    require_permission(membership, "create")
+    codes = {row.id: row for row in _tax_codes(db, membership.organization_id, datetime.now(timezone.utc))}
+    result, subtotal, tax_total, total = [], Decimal("0.00"), Decimal("0.00"), Decimal("0.00")
+    for line in payload.lines:
+        code = codes.get(line.tax_code_id)
+        if not code:
+            raise HTTPException(422, "Tax code is inactive or outside its effective period")
+        try:
+            calc = calculate_tax_line(quantity=line.quantity, unit_price=line.unit_price,
+                                      discount=line.discount, rate=code.rate,
+                                      calculation_mode=code.calculation_mode)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        subtotal += _decimal(calc["taxable_amount"])
+        tax_total += _decimal(calc["tax"])
+        total += _decimal(calc["total"])
+        result.append({"tax_code_id": code.id, "code": code.code, "treatment": code.treatment,
+                       "rate": str(code.rate), **calc})
+    return {"lines": result, "subtotal": str(money(subtotal)),
+            "tax_total": str(money(tax_total)), "total": str(money(total)),
+            "currency": "KES", "statutory_status": "calculation_workpaper_not_tax_advice"}
+
+
+@router.post("/invoices/from-source", status_code=201)
+def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(active_membership),
+                                user=Depends(current_user), db: Session = Depends(get_db)):
+    require_permission(membership, "create")
+    registration = db.query(TaxRegistration).filter_by(
+        organization_id=membership.organization_id, status="verified"
+    ).first()
+    if not registration:
+        raise HTTPException(409, "A verified organization tax registration is required")
+    now = datetime.now(timezone.utc)
+    lines, branch_id, currency, issue_date, invoice_ref, direction = [], None, "KES", now, "", "output"
+    if payload.source_type == "accounting_invoice":
+        source = db.query(AccountingInvoice).filter_by(
+            id=payload.source_id, organization_id=membership.organization_id, status="posted"
+        ).first()
+        if not source:
+            raise HTTPException(404, "Posted accounting invoice not found")
+        branch_id = source.branch_id
+        _branch(membership, branch_id)
+        currency, issue_date, invoice_ref = source.currency, source.issue_date, source.invoice_number
+        direction = "input" if source.invoice_type == "payable" else "output"
+        source_lines = db.query(AccountingInvoiceLine).filter_by(
+            invoice_id=source.id, organization_id=membership.organization_id
+        ).order_by(AccountingInvoiceLine.id).all()
+        for line in source_lines:
+            lines.append({"description": line.description, "quantity": str(line.quantity),
+                          "unit_price": str(line.unit_price), "subtotal": str(line.subtotal),
+                          "tax_rate": str(line.tax_rate), "tax_amount": str(line.tax_amount),
+                          "total": str(line.total)})
+        source_subtotal, source_tax, source_total = _decimal(source.subtotal), _decimal(source.tax_total), _decimal(source.total)
+    else:
+        source = db.query(POSSale).filter_by(
+            id=payload.source_id, organization_id=membership.organization_id, status="posted"
+        ).first()
+        if not source:
+            raise HTTPException(404, "Posted POS sale not found")
+        branch_id = source.branch_id
+        _branch(membership, branch_id)
+        branch_reg = db.query(TaxBranchRegistration).filter_by(
+            organization_id=membership.organization_id, branch_id=branch_id, status="verified"
+        ).first()
+        if not branch_reg:
+            raise HTTPException(409, "A verified KRA branch/till/device registration is required for this POS branch")
+        currency, issue_date, invoice_ref = source.currency, source.created_at, f"POS-{source.id}"
+        source_lines = db.query(POSSaleLine).filter_by(
+            sale_id=source.id, organization_id=membership.organization_id
+        ).order_by(POSSaleLine.id).all()
+        for line in source_lines:
+            lines.append({"description": f"Product {line.product_id}", "quantity": str(line.quantity),
+                          "unit_price": str(line.unit_price),
+                          "subtotal": str(money(_decimal(line.line_total) - _decimal(line.tax_amount))),
+                          "tax_rate": str(line.tax_rate), "tax_amount": str(line.tax_amount),
+                          "total": str(line.line_total)})
+        source_subtotal, source_tax, source_total = _decimal(source.subtotal_amount), _decimal(source.tax_amount), _decimal(source.total_amount)
+    if not lines:
+        raise HTTPException(409, "Source invoice has no tax lines")
+    calculated_subtotal = sum((_decimal(x["subtotal"]) for x in lines), Decimal("0.00"))
+    calculated_tax = sum((_decimal(x["tax_amount"]) for x in lines), Decimal("0.00"))
+    calculated_total = sum((_decimal(x["total"]) for x in lines), Decimal("0.00"))
+    if (money(calculated_subtotal) != money(source_subtotal)
+            or money(calculated_tax) != money(source_tax)
+            or money(calculated_total) != money(source_total)):
+        raise HTTPException(409, "Source invoice line totals do not reconcile to its posted header")
+    codes = _tax_codes(db, membership.organization_id, issue_date)
+    for line in lines:
+        code = _code_for_rate(codes, line["tax_rate"])
+        line.update({"tax_code_id": code.id, "tax_code": code.code,
+                     "kra_tax_category": code.kra_tax_category, "treatment": code.treatment,
+                     "calculation_mode": code.calculation_mode})
+    snapshot_payload = {"organization_id": membership.organization_id, "source_type": payload.source_type,
+                        "source_id": payload.source_id, "source_revision": 1, "branch_id": branch_id,
+                        "invoice_reference": invoice_ref, "issue_date": issue_date.isoformat(),
+                        "currency": currency, "customer_pin": payload.customer_pin, "lines": lines,
+                        "subtotal": str(money(source_subtotal)), "tax_total": str(money(source_tax)),
+                        "total": str(money(source_total)), "tax_direction": direction}
+    snapshot_hash = _hash(snapshot_payload)
+    prior = db.query(TaxInvoiceSnapshot).filter_by(
+        organization_id=membership.organization_id, source_type=payload.source_type,
+        source_id=payload.source_id, source_revision=1
+    ).first()
+    if prior:
+        if prior.snapshot_hash != snapshot_hash:
+            raise HTTPException(409, "Source invoice has changed since its immutable tax snapshot was created")
+        return {"id": prior.id, "snapshot_hash": prior.snapshot_hash, "status": prior.etims_status, "idempotent_replay": True}
+    row = TaxInvoiceSnapshot(organization_id=membership.organization_id, branch_id=branch_id,
+        source_type=payload.source_type, source_id=payload.source_id, source_revision=1,
+        tax_direction=direction, invoice_reference=invoice_ref, issue_date=issue_date,
+        currency=currency, customer_pin=payload.customer_pin, lines=lines,
+        subtotal=money(source_subtotal), tax_total=money(source_tax), total=money(source_total),
+        snapshot_hash=snapshot_hash, created_by=user.id)
+    db.add(row)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "A tax snapshot already exists for this source invoice") from None
+    _audit(db, user, membership, "tax.invoice.snapshot_created", "tax_invoice_snapshot", row.id,
+           f"source={payload.source_type}:{payload.source_id}; hash={snapshot_hash}")
+    db.commit()
+    return {"id": row.id, "snapshot_hash": row.snapshot_hash, "status": row.etims_status,
+            "source_type": row.source_type, "source_id": row.source_id, "total": str(row.total)}
+
+
+@router.get("/invoices")
+def list_tax_invoices(start_date: date | None = None, end_date: date | None = None,
+                      membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    q = db.query(TaxInvoiceSnapshot).filter_by(organization_id=membership.organization_id)
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        q = q.filter(TaxInvoiceSnapshot.branch_id.in_(allowed))
+    if start_date:
+        q = q.filter(TaxInvoiceSnapshot.issue_date >= datetime.combine(start_date, time.min, tzinfo=timezone.utc))
+    if end_date:
+        q = q.filter(TaxInvoiceSnapshot.issue_date < datetime.combine(end_date, time.max, tzinfo=timezone.utc))
+    return [{"id": r.id, "source_type": r.source_type, "source_id": r.source_id,
+             "direction": r.tax_direction, "invoice_reference": r.invoice_reference,
+             "issue_date": r.issue_date.isoformat(), "subtotal": str(r.subtotal),
+             "tax_total": str(r.tax_total), "total": str(r.total),
+             "etims_status": r.etims_status, "snapshot_hash": r.snapshot_hash}
+            for r in q.order_by(TaxInvoiceSnapshot.issue_date.desc(), TaxInvoiceSnapshot.id.desc()).limit(500).all()]
+
+
+@router.post("/invoices/{snapshot_id}/enqueue", status_code=202)
+def enqueue_etims_transmission(snapshot_id: int, membership=Depends(active_membership),
+                               user=Depends(current_user), db: Session = Depends(get_db)):
+    require_permission(membership, "create")
+    row = db.query(TaxInvoiceSnapshot).filter_by(
+        id=snapshot_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Tax invoice snapshot not found")
+    _branch(membership, row.branch_id)
+    if row.etims_status in {"accepted", "rejected"}:
+        raise HTTPException(409, "A terminal KRA invoice result cannot be resubmitted")
+    registration = db.query(TaxRegistration).filter_by(
+        organization_id=membership.organization_id, status="verified"
+    ).first()
+    if not registration:
+        raise HTTPException(409, "Verified taxpayer registration is required")
+    if row.branch_id and not db.query(TaxBranchRegistration).filter_by(
+        organization_id=membership.organization_id, branch_id=row.branch_id, status="verified"
+    ).first():
+        raise HTTPException(409, "Verified KRA branch/till/device registration is required")
+    key = f"etims-invoice:{row.id}:{row.snapshot_hash}"
+    existing = db.query(TaxTransmission).filter_by(
+        organization_id=membership.organization_id, invoice_snapshot_id=row.id
+    ).first()
+    if existing:
+        return {"id": existing.id, "status": existing.status, "idempotent_replay": True}
+    transmission = TaxTransmission(organization_id=membership.organization_id,
+        invoice_snapshot_id=row.id, idempotency_key=key, request_hash=row.snapshot_hash,
+        status="queued", created_by=user.id)
+    db.add(transmission)
+    row.etims_status = "queued"
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Duplicate eTIMS transmission prevented") from None
+    _audit(db, user, membership, "tax.etims.queued", "tax_transmission", transmission.id,
+           f"invoice_snapshot={row.id}; request_hash={row.snapshot_hash}")
+    db.commit()
+    return {"id": transmission.id, "status": transmission.status, "idempotency_key": transmission.idempotency_key}
+
+
+@router.get("/transmissions")
+def list_transmissions(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    rows = db.query(TaxTransmission).filter_by(
+        organization_id=membership.organization_id
+    ).order_by(TaxTransmission.created_at.desc()).limit(500).all()
+    return [{"id": r.id, "invoice_snapshot_id": r.invoice_snapshot_id, "status": r.status,
+             "attempts": r.attempts, "provider_correlation_id": r.provider_correlation_id,
+             "last_error": r.last_error, "created_at": r.created_at.isoformat()} for r in rows]
+
+
+@router.post("/transmissions/{transmission_id}/dispatch")
+def dispatch_etims_transmission(transmission_id: int, membership=Depends(active_membership),
+                                user=Depends(current_user), db: Session = Depends(get_db)):
+    """Fail closed: do not make undocumented network calls to KRA."""
+    _admin(membership)
+    row = db.query(TaxTransmission).filter_by(
+        id=transmission_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Transmission not found")
+    if row.status in {"accepted", "rejected", "unknown"}:
+        raise HTTPException(409, "Transmission requires provider reconciliation; blind retry is prohibited")
+    raise HTTPException(503, "KRA dispatch is disabled until the authorized taxpayer-specific OSCU/VSCU contract, credentials and sandbox acceptance are configured")
+
+
+@router.post("/credit-debit-notes", status_code=201)
+def create_tax_note(payload: TaxNoteIn, membership=Depends(active_membership),
+                    user=Depends(current_user), db: Session = Depends(get_db)):
+    require_permission(membership, "create")
+    invoice = db.query(TaxInvoiceSnapshot).filter_by(
+        id=payload.invoice_snapshot_id, organization_id=membership.organization_id
+    ).first()
+    if not invoice:
+        raise HTTPException(404, "Original tax invoice not found")
+    _branch(membership, invoice.branch_id)
+    if invoice.etims_status != "accepted" or not invoice.kra_receipt_number:
+        raise HTTPException(409, "Credit/debit notes require an original KRA-accepted invoice and receipt reference")
+    total = money(payload.subtotal + payload.tax_total)
+    if payload.note_type == "credit" and total > money(invoice.total):
+        raise HTTPException(422, "Credit note cannot exceed the original invoice value")
+    prior = db.query(TaxCreditDebitNote).filter_by(
+        organization_id=membership.organization_id, idempotency_key=payload.idempotency_key
+    ).first()
+    if prior:
+        return {"id": prior.id, "status": prior.status, "idempotent_replay": True}
+    row = TaxCreditDebitNote(organization_id=membership.organization_id, branch_id=invoice.branch_id,
+        invoice_snapshot_id=invoice.id, note_type=payload.note_type, note_number=payload.note_number,
+        reason=payload.reason, lines=[{"description": payload.reason, "subtotal": str(money(payload.subtotal)),
+                                      "tax_total": str(money(payload.tax_total)), "total": str(total)}],
+        subtotal=money(payload.subtotal), tax_total=money(payload.tax_total), total=total,
+        idempotency_key=payload.idempotency_key, status="pending_review", created_by=user.id)
+    db.add(row)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Duplicate tax note prevented") from None
+    _audit(db, user, membership, "tax.note.created", "tax_credit_debit_note", row.id,
+           f"type={row.note_type}; original_invoice={invoice.id}")
+    db.commit()
+    return {"id": row.id, "status": row.status, "original_invoice_id": invoice.id}
+
+
+def _vat_report(db, membership, start_date, end_date):
+    q = db.query(TaxInvoiceSnapshot).filter(
+        TaxInvoiceSnapshot.organization_id == membership.organization_id,
+        TaxInvoiceSnapshot.issue_date >= datetime.combine(start_date, time.min, tzinfo=timezone.utc),
+        TaxInvoiceSnapshot.issue_date < datetime.combine(end_date, time.max, tzinfo=timezone.utc),
+    )
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        q = q.filter(TaxInvoiceSnapshot.branch_id.in_(allowed))
+    invoices = q.order_by(TaxInvoiceSnapshot.issue_date, TaxInvoiceSnapshot.id).all()
+    output_tax = sum((_decimal(r.tax_total) for r in invoices if r.tax_direction == "output"), Decimal("0.00"))
+    input_tax = sum((_decimal(r.tax_total) for r in invoices if r.tax_direction == "input"), Decimal("0.00"))
+    notes_q = db.query(TaxCreditDebitNote).filter(
+        TaxCreditDebitNote.organization_id == membership.organization_id,
+        TaxCreditDebitNote.created_at >= datetime.combine(start_date, time.min, tzinfo=timezone.utc),
+        TaxCreditDebitNote.created_at < datetime.combine(end_date, time.max, tzinfo=timezone.utc),
+        TaxCreditDebitNote.status.in_(("approved", "queued", "unknown", "accepted")),
+    )
+    if allowed is not None:
+        notes_q = notes_q.filter(TaxCreditDebitNote.branch_id.in_(allowed))
+    notes = notes_q.all()
+    for note in notes:
+        invoice = next((r for r in invoices if r.id == note.invoice_snapshot_id), None)
+        if not invoice:
+            continue
+        sign = Decimal("-1") if note.note_type == "credit" else Decimal("1")
+        if invoice.tax_direction == "output":
+            output_tax += sign * _decimal(note.tax_total)
+        else:
+            input_tax += sign * _decimal(note.tax_total)
+    return {"period": {"start_date": start_date.isoformat(), "end_date": end_date.isoformat()},
+            "invoice_count": len(invoices), "credit_debit_note_count": len(notes),
+            "output_tax": str(money(output_tax)), "input_tax": str(money(input_tax)),
+            "net_tax_payable": str(money(output_tax - input_tax)),
+            "filing_status": "workpaper_only_not_filed",
+            "source": "immutable posted accounting invoice and POS snapshots; approved tax notes"}
+
+
+@router.get("/reports/vat")
+def vat_workpaper(start_date: date, end_date: date, membership=Depends(active_membership),
+                  db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    if end_date < start_date:
+        raise HTTPException(422, "End date must not precede start date")
+    return _vat_report(db, membership, start_date, end_date)
+
+
+@router.post("/periods", status_code=201)
+def create_tax_period(payload: TaxPeriodIn, membership=Depends(active_membership),
+                      user=Depends(current_user), db: Session = Depends(get_db)):
+    _admin(membership)
+    row = TaxPeriod(organization_id=membership.organization_id, period_code=payload.period_code,
+        start_date=datetime.combine(payload.start_date, time.min, tzinfo=timezone.utc),
+        end_date=datetime.combine(payload.end_date, time.max, tzinfo=timezone.utc),
+        created_by=user.id, status="open")
+    db.add(row)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Tax period code already exists") from None
+    _audit(db, user, membership, "tax.period.created", "tax_period", row.id)
+    db.commit()
+    return {"id": row.id, "period_code": row.period_code, "status": row.status}
+
+
+@router.get("/periods")
+def list_tax_periods(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    rows = db.query(TaxPeriod).filter_by(organization_id=membership.organization_id).order_by(TaxPeriod.start_date.desc()).all()
+    return [{"id": r.id, "period_code": r.period_code, "start_date": r.start_date.date().isoformat(),
+             "end_date": r.end_date.date().isoformat(), "status": r.status,
+             "output_tax": str(r.output_tax), "input_tax": str(r.input_tax), "net_tax": str(r.net_tax)} for r in rows]
+
+
+@router.get("/periods/{period_id}/report")
+def tax_period_report(period_id: int, membership=Depends(active_membership),
+                      db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    period = db.query(TaxPeriod).filter_by(
+        id=period_id, organization_id=membership.organization_id
+    ).first()
+    if not period:
+        raise HTTPException(404, "Tax period not found")
+    result = _vat_report(db, membership, period.start_date.date(), period.end_date.date())
+    return {**result, "period_id": period.id, "period_code": period.period_code, "period_status": period.status}
+
+
+@router.post("/periods/{period_id}/review")
+def review_tax_period(period_id: int, membership=Depends(active_membership),
+                      user=Depends(current_user), db: Session = Depends(get_db)):
+    _admin(membership)
+    period = db.query(TaxPeriod).filter_by(
+        id=period_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not period:
+        raise HTTPException(404, "Tax period not found")
+    if period.status == "locked":
+        raise HTTPException(409, "Locked tax periods cannot be changed")
+    result = _vat_report(db, membership, period.start_date.date(), period.end_date.date())
+    period.output_tax = money(result["output_tax"])
+    period.input_tax = money(result["input_tax"])
+    period.net_tax = money(result["net_tax_payable"])
+    period.status = "reviewed"
+    _audit(db, user, membership, "tax.period.reviewed", "tax_period", period.id,
+           f"output={period.output_tax}; input={period.input_tax}; net={period.net_tax}")
+    db.commit()
+    return {"id": period.id, "status": period.status, "output_tax": str(period.output_tax),
+            "input_tax": str(period.input_tax), "net_tax": str(period.net_tax),
+            "filing_status": "not_filed"}
+
+
+@router.post("/periods/{period_id}/lock")
+def lock_tax_period(period_id: int, membership=Depends(active_membership),
+                    user=Depends(current_user), db: Session = Depends(get_db)):
+    _admin(membership)
+    period = db.query(TaxPeriod).filter_by(
+        id=period_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not period:
+        raise HTTPException(404, "Tax period not found")
+    if period.status != "reviewed":
+        raise HTTPException(409, "Review and reconcile the tax period before locking")
+    period.status = "locked"
+    period.locked_by = user.id
+    period.locked_at = datetime.now(timezone.utc)
+    _audit(db, user, membership, "tax.period.locked", "tax_period", period.id)
+    db.commit()
+    return {"id": period.id, "status": period.status, "locked_at": period.locked_at.isoformat()}
+
+
+@router.get("/reconciliation")
+def tax_reconciliation(start_date: date, end_date: date, membership=Depends(active_membership),
+                       db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    if end_date < start_date:
+        raise HTTPException(422, "End date must not precede start date")
+    report = _vat_report(db, membership, start_date, end_date)
+    codes = _tax_codes(db, membership.organization_id, datetime.combine(end_date, time.max, tzinfo=timezone.utc))
+    output_ids = [c.output_tax_account_id for c in codes if c.output_tax_account_id]
+    input_ids = [c.input_tax_account_id for c in codes if c.input_tax_account_id]
+    account_ids = list(set(output_ids + input_ids))
+    ledger = Decimal("0.00")
+    if account_ids:
+        q = db.query(AccountingJournalLine).join(
+            AccountingJournal, AccountingJournal.id == AccountingJournalLine.journal_id
+        ).filter(
+            AccountingJournalLine.organization_id == membership.organization_id,
+            AccountingJournal.organization_id == membership.organization_id,
+            AccountingJournal.status == "posted",
+            AccountingJournal.entry_date >= datetime.combine(start_date, time.min, tzinfo=timezone.utc),
+            AccountingJournal.entry_date < datetime.combine(end_date, time.max, tzinfo=timezone.utc),
+            AccountingJournalLine.account_id.in_(account_ids),
+        )
+        allowed = branch_scope_ids(membership)
+        if allowed is not None:
+            q = q.filter((AccountingJournalLine.branch_id.is_(None)) |
+                         (AccountingJournalLine.branch_id.in_(allowed)))
+        for line in q.all():
+            account = next((c for c in codes if line.account_id in {c.output_tax_account_id, c.input_tax_account_id}), None)
+            if account:
+                if line.account_id == account.output_tax_account_id:
+                    ledger += _decimal(line.credit) - _decimal(line.debit)
+                else:
+                    ledger -= _decimal(line.debit) - _decimal(line.credit)
+    expected = _decimal(report["net_tax_payable"])
+    return {**report, "gl_net_tax_movement": str(money(ledger)),
+            "difference": str(money(expected - ledger)),
+            "reconciliation_status": "matched" if money(expected - ledger) == 0 else "difference_requires_review",
+            "warning": "Ledger comparison uses currently effective tax-code account mappings; review historical mapping changes and source postings."}
