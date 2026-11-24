@@ -20,6 +20,7 @@ from app.core.sacco_loan_models import (
     SaccoLoanInstallment, SaccoLoanRepayment, SaccoLoanRepaymentAllocation,
     SaccoLoanRepaymentJournalLine,
 )
+from app.core.sacco_models import SaccoFinancialTransaction, SaccoLedgerEntry, SaccoMember
 from app.main import app
 
 
@@ -135,6 +136,8 @@ def _mpesa_test_session():
         SaccoLoanDisbursement.__table__, SaccoLoanInstallment.__table__,
         SaccoLoanRepayment.__table__, SaccoLoanRepaymentAllocation.__table__,
         SaccoLoanRepaymentJournalLine.__table__,
+        SaccoMember.__table__, SaccoFinancialTransaction.__table__,
+        SaccoLedgerEntry.__table__,
     ]
     Base.metadata.create_all(engine, tables=tables)
     return sessionmaker(bind=engine)()
@@ -887,6 +890,87 @@ def test_healthcare_invoice_callback_rejects_unmatched_checkout_request(monkeypa
     assert db.query(HealthcareResource).filter_by(
         organization_id=1, resource_type="invoice_payment", parent_id=invoice.id
     ).count() == 0
+    db.close()
+
+
+
+def _seed_sacco_savings_mpesa_callback(db, *, amount=Decimal("300.00"), branch_id="branch-1"):
+    member = SaccoMember(
+        id=700, organization_id=1, branch_id=branch_id, member_number="MEM-700",
+        full_name="Test Savings Member", phone="254712345678",
+        identity_fingerprint="c" * 64, identity_ciphertext="encrypted-test-kyc",
+        status="active", created_by=11, idempotency_key="member-700",
+        request_fingerprint="d" * 64,
+    )
+    transaction = SaccoFinancialTransaction(
+        id=701, organization_id=1, member_id=700, branch_id=branch_id,
+        account_type="savings", transaction_type="deposit", amount=amount,
+        currency="KES", reference="Awaiting provider confirmation",
+        status="pending_approval", idempotency_key="mpesa-savings-701",
+        request_fingerprint="e" * 64, created_by=11,
+    )
+    token = "sacco-savings-stk-token"
+    intent = MpesaPaymentIntent(
+        id=702, organization_id=1, branch_id=branch_id,
+        payment_id=None, healthcare_invoice_id=None,
+        sacco_loan_application_id=None, sacco_financial_transaction_id=701,
+        requested_by=11, phone_number="254712345678", amount=amount,
+        checkout_request_id="ws_SACCO_SAVINGS_701",
+        callback_token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        status="pending",
+    )
+    db.add_all([member, transaction, intent])
+    db.commit()
+    return token, intent, transaction
+
+
+def test_sacco_savings_stk_callback_posts_member_ledger_once():
+    from app.api.mpesa import _stk_callback
+    db = _mpesa_test_session()
+    token, intent, transaction = _seed_sacco_savings_mpesa_callback(db)
+    body = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_SACCO_SAVINGS_701", "ResultCode": 0,
+        "ResultDesc": "Success", "CallbackMetadata": {"Item": [
+            {"Name": "Amount", "Value": 300},
+            {"Name": "MpesaReceiptNumber", "Value": "SACCO-SAVE-701"},
+            {"Name": "PhoneNumber", "Value": 254712345678},
+        ]},
+    }}}
+    assert _stk_callback(db, token, body) is True
+    db.refresh(intent)
+    db.refresh(transaction)
+    ledger = db.query(SaccoLedgerEntry).filter_by(transaction_id=transaction.id).all()
+    assert intent.status == "success"
+    assert intent.mpesa_receipt_number == "SACCO-SAVE-701"
+    assert transaction.status == "posted"
+    assert transaction.reference == "SACCO-SAVE-701"
+    assert len(ledger) == 1
+    assert ledger[0].signed_amount == Decimal("300.00")
+    assert ledger[0].account_type == "savings"
+    assert _stk_callback(db, token, body) is True
+    assert db.query(SaccoLedgerEntry).filter_by(transaction_id=transaction.id).count() == 1
+    db.close()
+
+
+def test_sacco_savings_stk_callback_quarantines_amount_mismatch():
+    from app.api.mpesa import _stk_callback
+    db = _mpesa_test_session()
+    token, intent, transaction = _seed_sacco_savings_mpesa_callback(db)
+    body = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_SACCO_SAVINGS_701", "ResultCode": 0,
+        "ResultDesc": "Success", "CallbackMetadata": {"Item": [
+            {"Name": "Amount", "Value": 250},
+            {"Name": "MpesaReceiptNumber", "Value": "SACCO-SAVE-BAD"},
+            {"Name": "PhoneNumber", "Value": 254712345678},
+        ]},
+    }}}
+    assert _stk_callback(db, token, body) is True
+    db.refresh(intent)
+    db.refresh(transaction)
+    assert intent.status == "exception"
+    assert "Callback amount does not match" in intent.result_description
+    assert transaction.status == "pending_approval"
+    assert db.query(SaccoLedgerEntry).filter_by(transaction_id=transaction.id).count() == 0
     db.close()
 
 
