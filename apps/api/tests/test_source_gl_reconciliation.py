@@ -78,3 +78,16 @@ def test_report_is_deterministic_and_does_not_hide_unimplemented_adapters():
 def test_invalid_or_non_finite_source_amount_is_rejected():
     with pytest.raises(ValueError):
         source(amount="NaN")
+
+
+def test_report_keeps_currency_totals_separate():
+    kes = reconcile_source_evidence(source(), ledger(), expected_accounts={1, 2})
+    usd_source = source(source_type="invoice", source_id=13, source_reference="INV-13", amount=Decimal("10.00"), currency="USD")
+    usd_ledger = ledger(journal_id=45, debit=Decimal("10.00"), credit=Decimal("10.00"), currency="USD")
+    usd = reconcile_source_evidence(usd_source, usd_ledger, expected_accounts={1, 2})
+    report = build_reconciliation_report(
+        [kes, usd], organization_id=9, period_start="2026-11-01", period_end="2026-11-30"
+    )
+    totals = report["summary"]["totals_by_currency"]
+    assert totals["KES"]["source_total"] == "125.00"
+    assert totals["USD"]["source_total"] == "10.00"
