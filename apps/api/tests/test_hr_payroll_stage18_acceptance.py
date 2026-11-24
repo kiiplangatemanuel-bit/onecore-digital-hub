@@ -120,3 +120,10 @@ def test_payroll_snapshot_serializes_employee_leave_and_attendance_sources():
 def test_offboarding_binds_final_payment_to_configured_bank_account():
     source = (Path(__file__).resolve().parents[1] / "app" / "api" / "hr_workforce.py").read_text()
     assert "payment_statement.bank_account_id == payment_mapping.bank_account_id" in source
+
+
+def test_offboarding_final_settlement_accounts_are_tenant_owned_and_typed():
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "hr_workforce.py").read_text()
+    assert "AccountingAccount.organization_id == membership.organization_id" in source
+    assert 'account_type == "liability"' in source
+    assert 'account_type == "asset"' in source
