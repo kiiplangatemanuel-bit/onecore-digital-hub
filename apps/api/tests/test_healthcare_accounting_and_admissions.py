@@ -487,3 +487,22 @@ def test_stage22_insurance_settlement_requires_approval_and_imported_bank_credit
     assert 'bank_line.matched_journal_line_id is not None' in settlement
     assert 'bank_line.reference.strip()!=settlement_reference' in settlement
     assert 'bank_line.matched_journal_line_id=cash_line.id' in settlement
+
+
+def test_stage22_healthcare_workspace_uses_real_api_request_contracts():
+    root=Path(__file__).resolve().parents[2]
+    source=(root/"apps"/"web"/"src"/"routes"/"app.$module.tsx").read_text(encoding="utf-8")
+    for route in (
+        '"/healthcare/appointments"',
+        '"/healthcare/appointments/{id}/status"',
+        '"/healthcare/encounters"',
+        '"/healthcare/orders"',
+        '"/healthcare/billing/invoices"',
+        '"/integrations/mpesa/healthcare/invoices/{id}/stk-push"',
+        '"/pharmacy/prescriptions/{id}/dispense"',
+        '"/lab/orders/{id}/results"',
+    ):
+        assert route in source
+    assert 'line_index:0,result_value:' in source
+    assert 'decision:"accepted"' in source
+    assert 'verification_reference:' in source
