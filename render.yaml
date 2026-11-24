@@ -186,13 +186,12 @@ services:
         generateValue: true
       - key: ONECORE_PROCESS_ROLE
         value: identity_email_worker
-      # Scheduler connection: use the existing restricted onecore_login URL.
-      # ALEMBIC_DATABASE_URL is validated by settings but never runs migrations.
+      # Use the dedicated email-worker login here as well as below. It must be
+      # a member of onecore_identity_email_worker; never use the migration-owner URL.
       - key: DATABASE_URL
         sync: false
-      - key: ALEMBIC_DATABASE_URL
-        sync: false
-      # Dedicated login with SELECT/UPDATE only on identity_email_deliveries.
+      # Dedicated login with narrowly scoped outbox access; no migration URL is
+      # supplied to this worker. Its effective Alembic URL falls back to DATABASE_URL.
       - key: IDENTITY_EMAIL_WORKER_DATABASE_URL
         sync: false
       - key: ONECORE_DATABASE_RUNTIME_ROLE
