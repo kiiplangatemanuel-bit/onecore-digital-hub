@@ -23,6 +23,7 @@ from app.core.platform_catalog_models import PlatformProduct, PlatformModule, Pl
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan, SubscriptionChangeRequest, OrganizationRegistrationOrder
 from app.core.models import EmailVerification
 from app.core.security import (current_user, require_root_superadmin, require_platform_permission, require_any_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
+from app.services.organization_provisioning import provision_organization
 
 router = APIRouter(prefix="/api/v1/admin/platform", tags=["platform administration"])
 
@@ -1349,6 +1350,11 @@ def review_company_verification(
         email_verified = bool(verification and verification.consumed_at is not None)
         payment_complete = bool(order and order.payment_status == "paid")
         if email_verified and payment_complete:
+            try:
+                provision_organization(db, organization.id, owner.id)
+            except ValueError as exc:
+                db.rollback()
+                raise HTTPException(503, "Organization provisioning could not be completed. The account remains inactive.") from exc
             owner.is_active = True
             organization.is_active = True
             activated = True

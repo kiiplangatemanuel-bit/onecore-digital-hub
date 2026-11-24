@@ -9,12 +9,12 @@ from pydantic import ValidationError
 
 from app.core.database import Base
 from app.core.identity_models import IdentityEmailDelivery
-from app.core.platform_catalog_models import PlatformProduct, PlatformModule
+from app.core.platform_catalog_models import PlatformProduct, PlatformModule, TenantEntitlement
 from app.core.platform_commerce_models import OrganizationRegistrationOrder, OrganizationSubscription, SubscriptionPlan, SubscriptionPayment
 from app.services.identity_email import decrypt_identity_email_payload
 from app.core.models import (
     AuditEvent, EmailVerification, Membership, Organization, MpesaPaymentIntent, Record, SupportMessage,
-    SupportTicket, User, OrganizationInvitation,
+    SupportTicket, User, OrganizationInvitation, Branch, OrganizationRolePermission,
 )
 from app.core.schemas import (
     ApplicantRegistrationIn, EmailVerificationIn, OrganizationRegistrationIn, SupportMessageIn,
@@ -109,6 +109,7 @@ def test_registration_requires_paid_modules_and_verification_before_activation(m
         EmailVerification.__table__, IdentityEmailDelivery.__table__, AuditEvent.__table__, Record.__table__,
         PlatformProduct.__table__, PlatformModule.__table__, SubscriptionPlan.__table__,
         OrganizationSubscription.__table__, SubscriptionPayment.__table__,
+        Branch.__table__, OrganizationRolePermission.__table__, TenantEntitlement.__table__,
         OrganizationRegistrationOrder.__table__, MpesaPaymentIntent.__table__,
     ])
     with Session(engine) as db:
@@ -199,6 +200,21 @@ def test_registration_requires_paid_modules_and_verification_before_activation(m
         db.refresh(user); db.refresh(organization)
         assert review["organization_activated"] is True
         assert user.is_active is True and organization.is_active is True
+        default_branch = db.query(Branch).filter_by(
+            organization_id=organization.id, code="MAIN"
+        ).one()
+        assert default_branch.name == "Head Office"
+        assert db.query(OrganizationRolePermission).filter_by(
+            organization_id=organization.id, role_code="org_admin", permission_key="finance.manage", allowed=True
+        ).count() == 1
+        finance_entitlement = db.query(TenantEntitlement).filter_by(
+            organization_id=organization.id, entitlement_key="finance"
+        ).one()
+        assert finance_entitlement.enabled is True and finance_entitlement.source == "plan"
+        provisioning = db.query(Record).filter_by(
+            organization_id=organization.id, record_type="organization_provisioning"
+        ).one()
+        assert provisioning.data["completed"] is True
         db.refresh(verification_email)
         assert verification_email.status == "cancelled"
     engine.dispose()

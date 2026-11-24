@@ -16,6 +16,7 @@ from app.core.platform_commerce_models import (
     OrganizationRegistrationOrder, OrganizationSubscription, SubscriptionPayment, SubscriptionPlan,
 )
 from app.core.security import set_verified_user_context
+from app.services.organization_provisioning import provision_organization
 from app.api.mpesa import _enabled, _post, _callback_url, _timestamp, stk_password, normalize_phone
 
 router = APIRouter(prefix="/api/v1/organization-registration", tags=["organization registration payments"])
@@ -256,6 +257,14 @@ def _settle_registration_callback(db: Session, token: str, body: dict) -> bool:
     ).order_by(Record.id.desc()).first()
     company_verified = bool(company_review and (company_review.data or {}).get("status") == "verified")
     if email_verified and company_verified:
+        try:
+            provision_organization(db, organization.id, user.id)
+        except ValueError as exc:
+            # Keep the provider settlement and activation gate in one transaction.
+            # A failed provisioning attempt must not consume the callback as an
+            # exception or leave a paid subscription without its payment record.
+            db.rollback()
+            raise HTTPException(503, "Payment was confirmed but organization setup could not finish. Retry the callback or contact OneCore support.") from exc
         user.is_active = True
         organization.is_active = True
     request_hash = _hash(f"registration:{order.id}:{receipt}:{order.amount}")
