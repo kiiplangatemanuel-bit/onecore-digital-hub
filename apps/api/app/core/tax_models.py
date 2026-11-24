@@ -20,6 +20,7 @@ class TaxRegistration(Base):
     kra_pin: Mapped[str] = mapped_column(String(16), nullable=False)
     legal_name: Mapped[str] = mapped_column(String(200), nullable=False)
     vat_registered: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    integration_mode: Mapped[str] = mapped_column(String(8), nullable=False, default="oscu")
     vat_registration_number: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     effective_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")
@@ -55,6 +56,7 @@ class TaxCode(Base):
     code: Mapped[str] = mapped_column(String(40), nullable=False)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     kra_tax_category: Mapped[str] = mapped_column(String(80), nullable=False)
+    kra_tax_type: Mapped[str] = mapped_column(String(1), nullable=False)
     treatment: Mapped[str] = mapped_column(String(24), nullable=False)
     rate: Mapped[Decimal] = mapped_column(Numeric(7, 4), nullable=False)
     calculation_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="exclusive")
@@ -70,6 +72,7 @@ class TaxCode(Base):
     __table_args__ = (
         UniqueConstraint("organization_id", "code", "effective_from", name="uq_tax_code_effective_version"),
         CheckConstraint("treatment IN ('standard_rated','zero_rated','exempt','out_of_scope')", name="ck_tax_code_treatment"),
+        CheckConstraint("kra_tax_type IN ('A','B','C','D','E')", name="ck_tax_code_kra_tax_type"),
         CheckConstraint("calculation_mode IN ('exclusive','inclusive')", name="ck_tax_code_calculation_mode"),
         CheckConstraint("rate >= 0 AND rate <= 100", name="ck_tax_code_rate_range"),
         CheckConstraint("effective_to IS NULL OR effective_to > effective_from", name="ck_tax_code_effective_window"),
@@ -199,4 +202,34 @@ class TaxPeriod(Base):
         UniqueConstraint("organization_id", "period_code", name="uq_tax_period_code"),
         CheckConstraint("end_date >= start_date", name="ck_tax_period_dates"),
         CheckConstraint("status IN ('open','reviewed','locked')", name="ck_tax_period_status"),
+    )
+
+
+class TaxItemMapping(Base):
+    """Approved link from OneCore POS/GL source items to KRA eTIMS item master codes."""
+    __tablename__ = "tax_item_mappings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
+    source_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    source_id: Mapped[int] = mapped_column(nullable=False)
+    kra_item_code: Mapped[str] = mapped_column(String(20), nullable=False)
+    item_classification_code: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    item_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    product_type: Mapped[str] = mapped_column(String(12), nullable=False)
+    packaging_unit_code: Mapped[str] = mapped_column(String(5), nullable=False)
+    package_quantity: Mapped[Decimal] = mapped_column(Numeric(13, 2), nullable=False, default=Decimal("1"))
+    quantity_unit_code: Mapped[str] = mapped_column(String(5), nullable=False)
+    country_code: Mapped[str] = mapped_column(String(5), nullable=False, default="KE")
+    effective_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    effective_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now)
+    __table_args__ = (
+        UniqueConstraint("organization_id", "source_type", "source_id", "effective_from", name="uq_tax_item_mapping_version"),
+        CheckConstraint("source_type IN ('pos_product','accounting_account')", name="ck_tax_item_mapping_source_type"),
+        CheckConstraint("product_type IN ('goods','service')", name="ck_tax_item_mapping_product_type"),
+        CheckConstraint("package_quantity > 0", name="ck_tax_item_mapping_package_quantity"),
+        CheckConstraint("effective_to IS NULL OR effective_to > effective_from", name="ck_tax_item_mapping_effective_window"),
     )
