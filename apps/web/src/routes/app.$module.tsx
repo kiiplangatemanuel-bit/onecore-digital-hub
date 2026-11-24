@@ -696,7 +696,8 @@ function SourceToGLReconciliationPanel({org}:{org:string}) {
   const report=useQuery({
     queryKey:["finance-source-to-gl",org,startDate,endDate],
     queryFn:()=>{const params=new URLSearchParams();if(startDate)params.set("start_date",startDate);if(endDate)params.set("end_date",endDate);
-      return apiRequest<SourceReconciliationReport>("/accounting/source-reconciliation"+(params.size?"?"+params.toString():""));},
+      const query=params.toString();
+      return apiRequest<SourceReconciliationReport>("/accounting/source-reconciliation"+(query?"?"+query:""));},
     enabled:!!org,retry:false,
   });
   const adapters=Object.entries(report.data?.adapter_status??{});
