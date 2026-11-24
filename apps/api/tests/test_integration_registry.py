@@ -144,3 +144,29 @@ def test_bank_integration_catalog_is_bank_agnostic_and_supports_standard_stateme
     assert '"mt940"' in migration
     assert '"csv"' in migration
     assert "cooperative_bank" in migration  # Legacy catalogue entry remains metadata only.
+
+
+def test_registry_exposes_evidenced_sandbox_and_production_approval_lifecycle():
+    from pathlib import Path
+    source = (Path(__file__).parents[1] / "app" / "api" / "integration_registry.py").read_text()
+    assert "sandbox-verification" in source
+    assert "production-request" in source
+    assert "production-approval" in source
+    assert "provider_probe_performed": False" in source
+    assert "Latest sandbox verification must have passed" in source
+    assert "An approved secret-manager reference is required before production activation" in source
+
+
+def test_registry_health_does_not_claim_live_connectivity_without_provider_probe():
+    from pathlib import Path
+    source = (Path(__file__).parents[1] / "app" / "api" / "integration_registry.py").read_text()
+    assert '"live_connectivity": "not_asserted"' in source
+    assert "does not imply a live provider probe" in source
+
+
+def test_generic_bank_provider_configuration_requires_bank_and_standard_statement_format():
+    from pathlib import Path
+    source = (Path(__file__).parents[1] / "app" / "api" / "integration_registry.py").read_text()
+    assert 'provider.provider_key == "bank_statement_api"' in source
+    assert 'statement_format not in {"camt053", "mt940", "csv"}' in source
+    assert 'connection_mode not in {"statement_file", "api"}' in source
