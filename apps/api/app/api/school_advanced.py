@@ -1539,7 +1539,7 @@ def review_admission_evidence_from_body(application_id: int,
         payload: AdmissionEvidenceReviewIn, m=Depends(active_membership),
         u: User=Depends(current_user), db: Session=Depends(get_db)):
     return review_admission_evidence(application_id,payload.managed_file_id,
-        AdmissionEvidenceReviewIn(decision=payload.decision,reason=payload.reason),
+        AdmissionEvidenceReviewIn(managed_file_id=payload.managed_file_id,decision=payload.decision,reason=payload.reason),
         m,u,db)
 
 
