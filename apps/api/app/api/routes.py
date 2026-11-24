@@ -5575,6 +5575,12 @@ def allocate_accounting_bank_statement_line(statement_id: int, payload: Accounti
     replay=db.query(AccountingBankMatchAllocation).filter_by(
         organization_id=membership.organization_id,idempotency_key=payload.idempotency_key).first()
     if replay:
+        replay_statement=db.query(AccountingBankStatement).filter_by(
+            id=replay.statement_id,organization_id=membership.organization_id).first()
+        if (not replay_statement
+            or (replay_statement.branch_id is None and branch_scope_ids(membership) is not None)
+            or (replay_statement.branch_id and not can_access_branch(membership,replay_statement.branch_id))):
+            raise HTTPException(404,"Bank allocation not found")
         if (replay.statement_id==statement_id and replay.statement_line_id==payload.statement_line_id
             and replay.journal_line_id==payload.journal_line_id and Decimal(replay.amount)==payload.amount):
             return {"id":replay.id,"status":"already_applied","statement_line_id":replay.statement_line_id,
