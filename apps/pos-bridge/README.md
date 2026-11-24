@@ -4,7 +4,8 @@ This is a local companion service for OneCore POS. It runs on the cashier workst
 
 ## Supported printer paths
 
-- **USB / office printer:** install the vendor driver and OS print queue; configure a CUPS queue on Linux/macOS or a Windows spool queue.
+- **USB on Windows:** connect the printer, install the manufacturer-supplied Windows driver, and configure its Windows print queue. Set `type: "windows"`, `queue` to the exact queue name, and `transport: "usb"`. The bridge submits RAW ESC/POS bytes through the Windows spooler; it does not replace the vendor USB driver or install an unsafe generic USB filter. Use a vendor driver/queue that supports RAW pass-through. Windows queue discovery: `python bridge.py --discover-windows`.
+- **USB on Linux/macOS:** install the vendor driver and OS print queue; configure a CUPS queue (`type: "cups"`).
 - **Ethernet receipt printer:** configure a fixed private LAN IP on TCP 9100. The bridge rejects public IPs and other ports.
 - **Bluetooth SPP receipt printer:** pair the printer in the operating system, then configure its assigned COM port or Linux \`/dev/rfcomm*\` serial port. Install pyserial. The bridge does not support Bluetooth Low Energy (BLE) receipt printers where the vendor documents a writable GATT service and characteristic UUID. The UUIDs and chunk size must be configured for the exact printer model; proprietary BLE protocols are not universal.
 - **Cash drawer:** connect to the configured receipt printer's drawer-kick port. The bridge sends the standard ESC/POS pulse only when the drawer mapping is explicitly configured.
@@ -41,7 +42,7 @@ Protect the config file with OS user-only permissions (POSIX mode 0600). Do not 
 ## Troubleshooting
 
 - CUPS: confirm \`lpstat -p\` and test \`lp -d QUEUE -o raw\`.
-- Windows: confirm the configured printer appears in Devices and Printers; install optional pywin32 for raw ESC/POS jobs.
+- Windows USB: run `python bridge.py --discover-windows`; confirm the queue has a USB port and a RAW-capable vendor driver. Windows Bluetooth SPP: confirm a paired outgoing COM port appears. Ethernet: verify the reserved printer IP and TCP 9100 are reachable. Install pywin32 and pyserial from the pinned requirements.
 - Bluetooth: pair using the OS first, then confirm the COM/rfcomm serial port exists. A Bluetooth pairing alone is not proof of print support.
 - Network: check the printer has a reserved private LAN IP and raw printing is enabled on TCP 9100.
 - Duplicate receipt: inspect command state before retrying; an acknowledgement timeout can occur after the printer physically printed.
@@ -49,12 +50,12 @@ Protect the config file with OS user-only permissions (POSIX mode 0600). Do not 
 
 ## Model certification
 
-A model is supported only after a real test of pairing, restart/reconnect, receipt layout, Unicode, cut, paper-out, drawer pulse, timeout, network loss, duplicate acknowledgement and revocation on the declared OS/driver/firmware combination. This repository does not claim universal Bluetooth, USB or printer model support.
+A model is supported only after a real test of pairing, restart/reconnect, receipt layout, Unicode, cut, paper-out, drawer pulse, timeout, network loss, duplicate acknowledgement and revocation on the declared OS/driver/firmware combination. Windows supports USB-connected printers through their installed Windows spooler queue, Bluetooth SPP through paired COM ports, Bluetooth LE through model-specific GATT settings, and Ethernet through private-LAN TCP 9100. USB direct-to-device access without a Windows printer queue is intentionally not supported. This repository does not claim universal Bluetooth, USB or printer model support.
 
 
 ## Install as a workstation service
 
 - Linux: run bash install_linux.sh from this directory. On first run it creates a protected config file and exits; edit the file, then rerun the installer to enable the per-user systemd service with restart-on-failure.
-- Windows 10/11: run PowerShell as the signed-in cashier user and execute install_windows.ps1. First run creates the config and exits; edit it, then rerun the installer to protect the config ACL and register a task at user logon. It does not install vendor printer drivers or pair Bluetooth devices; install/pair those using the OS first.
+- Windows 10/11: run PowerShell as the signed-in cashier user and execute install_windows.ps1. First run creates the config and exits; edit it, then rerun the installer to protect the config ACL and register a task at user logon. It does not install vendor printer drivers or pair Bluetooth devices; install/pair those using Windows first. Run `python bridge.py --discover-windows` to inspect installed queues and COM ports before configuring. BLE scanning is available with `python bridge.py --discover-ble`.
 
 After editing the config, run python bridge.py --check-config --config PATH with the service virtual environment, restart the user service/task, and test the bridge health and a non-financial receipt.
