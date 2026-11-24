@@ -2,6 +2,7 @@ from datetime import date, datetime, time, timezone
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -143,7 +144,13 @@ def accounting_source_reconciliation(
     # employee profiles or current accounting mappings.
     payroll_query = db.query(PayrollRun).filter(
         PayrollRun.organization_id == organization_id,
-        PayrollRun.status == "approved",
+        or_(
+            PayrollRun.status == "approved",
+            PayrollRun.id.in_(db.query(PayrollAccountingLink.payroll_run_id).filter(
+                PayrollAccountingLink.organization_id == organization_id,
+                PayrollAccountingLink.reversal_journal_id.isnot(None),
+            )),
+        ),
         in_period(PayrollRun.period_end),
     )
     if allowed is not None:
@@ -197,6 +204,10 @@ def accounting_source_reconciliation(
             exceptions.append("payroll_accrual_journal_missing_or_unposted")
         if journal and journal.branch_id != run.branch_id:
             exceptions.append("payroll_journal_branch_mismatch")
+        if journal and journal.entry_date.date() != run.period_end.date():
+            exceptions.append("payroll_journal_date_mismatch")
+        if any(s.currency.upper() != run.currency.upper() for s in slips):
+            exceptions.append("payroll_payslip_currency_mismatch")
         if any(line.branch_id != run.branch_id for line in lines):
             exceptions.append("payroll_journal_line_branch_mismatch")
         mapping = link.mapping_snapshot or {}
@@ -209,6 +220,7 @@ def accounting_source_reconciliation(
             exceptions.append("payroll_accounting_mapping_snapshot_incomplete")
         slip_gross = sum((Decimal(s.gross_pay) for s in slips), Decimal("0.00"))
         slip_net = sum((Decimal(s.net_pay) for s in slips), Decimal("0.00"))
+        slip_deductions = sum((Decimal(s.total_deductions) for s in slips), Decimal("0.00"))
         nssf_employee = sum((Decimal(s.nssf_employee) for s in slips), Decimal("0.00"))
         nssf_employer = sum((Decimal(s.nssf_employer) for s in slips), Decimal("0.00"))
         paye = sum((Decimal(s.paye) for s in slips), Decimal("0.00"))
@@ -222,6 +234,8 @@ def accounting_source_reconciliation(
             exceptions.append("payroll_gross_total_differs_from_payslips")
         if slip_net != Decimal(run.net_total):
             exceptions.append("payroll_net_total_differs_from_payslips")
+        if slip_deductions != Decimal(run.deductions_total):
+            exceptions.append("payroll_deductions_total_differs_from_payslips")
         if employer_contributions != Decimal(run.employer_cost_total):
             exceptions.append("payroll_employer_cost_differs_from_payslips")
         expected = {}
