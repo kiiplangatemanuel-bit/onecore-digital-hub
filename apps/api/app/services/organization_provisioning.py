@@ -93,16 +93,19 @@ def provision_organization(db: Session, organization_id: int, owner_user_id: int
     # Snapshot the existing least-privilege role matrix into the tenant's
     # permission table. Explicit allow rows preserve current defaults while
     # making the initial organization permission set inspectable and editable.
+    existing_permissions = {
+        (role_code, permission_key)
+        for role_code, permission_key in db.query(
+            OrganizationRolePermission.role_code,
+            OrganizationRolePermission.permission_key,
+        ).filter_by(organization_id=organization_id).all()
+    }
     for role_code, modules in ROLE_MODULES.items():
         actions = ROLE_PERMISSIONS.get(role_code, set())
         for module in sorted(modules):
             for action in sorted(actions):
                 permission_key = f"{module}.{action}"
-                existing = db.query(OrganizationRolePermission).filter_by(
-                    organization_id=organization_id, role_code=role_code,
-                    permission_key=permission_key,
-                ).first()
-                if existing is None:
+                if (role_code, permission_key) not in existing_permissions:
                     db.add(OrganizationRolePermission(
                         organization_id=organization_id, role_code=role_code,
                         permission_key=permission_key, allowed=True,
@@ -122,10 +125,12 @@ def provision_organization(db: Session, organization_id: int, owner_user_id: int
         raise ValueError("The purchased subscription contains no provisionable entitlements")
 
     now = datetime.now(timezone.utc)
+    existing_entitlements = {
+        row.entitlement_key: row
+        for row in db.query(TenantEntitlement).filter_by(organization_id=organization_id).all()
+    }
     for key in entitlement_keys:
-        row = db.query(TenantEntitlement).filter_by(
-            organization_id=organization_id, entitlement_key=key
-        ).first()
+        row = existing_entitlements.get(key)
         if row is None:
             db.add(TenantEntitlement(
                 organization_id=organization_id, entitlement_key=key,
