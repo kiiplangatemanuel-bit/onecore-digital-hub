@@ -5,8 +5,8 @@ some deployed databases, so this revision deliberately performs no DDL.
 """
 revision = "0148_merge_workflow_inventory_cost_heads"
 down_revision = (
+    "0148_inventory_adjustment_transfer_costs",
     "0147_workflow_notification_dead_letter",
-    "0147_inventory_cost_allocations",
 )
 branch_labels = None
 depends_on = None
