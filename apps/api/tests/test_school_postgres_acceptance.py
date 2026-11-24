@@ -20,6 +20,9 @@ from app.core.models import (
     AuditEvent, Membership, Organization, Record, SchoolClass,
     SchoolEnrollmentHistory, SchoolLearner, User,
 )
+from app.core.security import (
+    set_verified_organization_context, set_verified_branch_scope, set_verified_user_context,
+)
 
 
 POSTGRES_URL = os.getenv("ONECORE_POSTGRES_ACCEPTANCE_URL", "").strip()
@@ -81,6 +84,9 @@ def test_concurrent_admissions_cannot_overbook_last_school_place():
 
         def enrol(application_id):
             with SessionLocal() as session:
+                set_verified_organization_context(session,state["org_id"])
+                set_verified_branch_scope(session,"*")
+                set_verified_user_context(session,state["user_id"])
                 actor=session.query(User).filter_by(id=state["user_id"]).one()
                 member=session.query(Membership).filter_by(id=state["membership_id"]).one()
                 try:
@@ -95,6 +101,9 @@ def test_concurrent_admissions_cannot_overbook_last_school_place():
         assert sum(result[0]=="success" for result in results)==1, results
         assert sum(result==("http",409) for result in results)==1, results
         with SessionLocal() as verify:
+            set_verified_organization_context(verify,state["org_id"])
+            set_verified_branch_scope(verify,"*")
+            set_verified_user_context(verify,state["user_id"])
             learners=verify.query(SchoolLearner).filter_by(
                 organization_id=state["org_id"],class_id=state["class_id"],status="active").all()
             assert len(learners)==1
@@ -109,6 +118,9 @@ def test_concurrent_admissions_cannot_overbook_last_school_place():
         try:
             db.rollback()
             if state.get("org_id"):
+                set_verified_organization_context(db,state["org_id"])
+                set_verified_branch_scope(db,"*")
+                set_verified_user_context(db,state["user_id"])
                 db.query(SchoolEnrollmentHistory).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
                 db.query(SchoolLearner).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
                 db.query(Record).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
