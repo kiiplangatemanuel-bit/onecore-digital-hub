@@ -372,6 +372,15 @@ def close_break_glass(session_id:int,m=Depends(active_membership),u:User=Depends
     return {"id":row.id,"ended_at":row.ended_at.isoformat()}
 
 
+@router.post("/appointments",status_code=201)
+def create_appointment_from_directory(payload:dict,m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    try:patient_id=int(payload.get("patient_id",0))
+    except (TypeError,ValueError):patient_id=0
+    if patient_id<=0:raise HTTPException(422,"patient_id is required")
+    return create_appointment(patient_id,payload,m,u,db)
+
+
 @router.post("/patients/{patient_id}/appointments",status_code=201)
 def create_appointment(patient_id:int,payload:dict,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
     p=_patient(db,patient_id,m);_require(db,m,u,"appointment.manage",p.branch_id,p.id)
