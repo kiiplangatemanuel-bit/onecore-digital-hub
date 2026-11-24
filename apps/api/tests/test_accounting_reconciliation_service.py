@@ -1,0 +1,63 @@
+from decimal import Decimal
+from types import SimpleNamespace
+
+from app.services.accounting_reconciliation import evaluate_source_journal
+
+
+def line(account_id, debit="0.00", credit="0.00"):
+    return SimpleNamespace(account_id=account_id, debit=Decimal(debit), credit=Decimal(credit))
+
+
+def journal(status="posted", journal_id=91):
+    return SimpleNamespace(id=journal_id, status=status)
+
+
+def test_source_journal_reconciles_amount_and_control_account():
+    result = evaluate_source_journal(
+        source_type="receivable_invoice", source_id=12,
+        expected_amount=Decimal("115.00"), journal=journal(),
+        journal_lines=[line(1100, "115.00"), line(4000, credit="100.00"), line(2100, credit="15.00")],
+        control_account_id=1100, expected_control_movement=Decimal("115.00"),
+    )
+    assert result["status"] == "reconciled"
+    assert result["journal_amount_variance"] == "0.00"
+    assert result["control_variance"] == "0.00"
+
+
+def test_source_journal_reports_unbalanced_and_control_variance():
+    result = evaluate_source_journal(
+        source_type="receivable_invoice", source_id=13,
+        expected_amount=Decimal("115.00"), journal=journal(),
+        journal_lines=[line(1100, "110.00"), line(4000, credit="100.00")],
+        control_account_id=1100, expected_control_movement=Decimal("115.00"),
+    )
+    assert result["status"] == "variance"
+    assert "journal_unbalanced" in result["exceptions"]
+    assert "source_amount_does_not_match_journal" in result["exceptions"]
+    assert "control_account_movement_mismatch" in result["exceptions"]
+
+
+def test_source_journal_fails_closed_when_missing_or_unposted():
+    missing = evaluate_source_journal(
+        source_type="payment", source_id=7, expected_amount=Decimal("10.00"),
+        journal=None, journal_lines=[],
+    )
+    draft = evaluate_source_journal(
+        source_type="payment", source_id=7, expected_amount=Decimal("10.00"),
+        journal=journal("draft"), journal_lines=[],
+    )
+    assert missing["status"] == "missing_journal"
+    assert draft["status"] == "journal_not_posted"
+
+
+def test_source_journal_checks_cash_and_control_accounts_separately():
+    result = evaluate_source_journal(
+        source_type="invoice_payment", source_id=22,
+        expected_amount=Decimal("40.00"), journal=journal(),
+        journal_lines=[line(1000, "40.00"), line(1100, credit="40.00")],
+        control_account_id=1100, expected_control_movement=Decimal("-40.00"),
+        cash_account_id=1000, expected_cash_movement=Decimal("40.00"),
+    )
+    assert result["status"] == "reconciled"
+    assert result["cash_variance"] == "0.00"
+    assert result["control_variance"] == "0.00"
