@@ -78,7 +78,7 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Approve tax classification (different reviewer)",path:"/api/v1/tax/codes/{id}/approve"}
     ]),
     resource("tax-item-mappings","KRA Product & Service Item Mappings","/api/v1/tax/items/mappings",undefined,undefined,[
-      {label:"Map POS product or GL account to KRA item code",method:"POST",path:"/api/v1/tax/items/mappings",body:json({source_type:"pos_product",source_id:1,kra_item_code:"KRA-ITEM-CODE",item_classification_code:"",item_name:"Mapped product or service",product_type:"goods",packaging_unit_code:"NT",package_quantity:"1",quantity_unit_code:"U",country_code:"KE",effective_from:new Date().toISOString(),effective_to:null})},
+      {label:"Map POS product or GL account to KRA item code",method:"POST",path:"/api/v1/tax/items/mappings",body:json({source_type:"pos_product",source_id:1,tax_code_id:1,kra_item_code:"KRA-ITEM-CODE",item_classification_code:"",item_name:"Mapped product or service",product_type:"goods",packaging_unit_code:"NT",package_quantity:"1",quantity_unit_code:"U",country_code:"KE",effective_from:new Date().toISOString(),effective_to:null})},
       {label:"Approve KRA item mapping (different reviewer)",path:"/api/v1/tax/items/mappings/{id}/approve"}
     ]),
     resource("tax-invoices","Tax Invoice Snapshots — Sales, POS & AP","/api/v1/tax/invoices",undefined,undefined,[
