@@ -484,6 +484,7 @@ class AccountingBankAllocationIn(BaseModel):
     journal_line_id: int = Field(gt=0)
     amount: Decimal = Field(gt=Decimal("-9999999999999999"), lt=Decimal("9999999999999999"),
                             multiple_of=Decimal("0.01"))
+    idempotency_key: str = Field(min_length=8, max_length=100)
 
 
 
