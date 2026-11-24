@@ -170,3 +170,14 @@ def test_generic_bank_provider_configuration_requires_bank_and_standard_statemen
     assert 'provider.provider_key == "bank_statement_api"' in source
     assert 'statement_format not in {"camt053", "mt940", "csv"}' in source
     assert 'connection_mode not in {"statement_file", "api"}' in source
+
+
+def test_provider_catalogue_and_production_approval_routes_are_mounted():
+    from app.main import app
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/admin/platform/integrations/catalog" in paths
+    assert "/api/v1/admin/platform/integrations/health" in paths
+    assert "/api/v1/admin/platform/integrations/instances" in paths
+    assert "/api/v1/admin/platform/integrations/instances/{integration_id}/sandbox-verification" in paths
+    assert "/api/v1/admin/platform/integrations/instances/{integration_id}/production-approval" in paths
+    assert "/api/v1/workspace/integrations/{integration_id}/production-request" in paths
