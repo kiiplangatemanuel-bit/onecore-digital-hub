@@ -21,11 +21,14 @@ def upgrade():
         sa.Column("statement_line_id", sa.Integer(), sa.ForeignKey("accounting_bank_statement_lines.id"), nullable=False),
         sa.Column("journal_line_id", sa.Integer(), sa.ForeignKey("accounting_journal_lines.id"), nullable=False),
         sa.Column("amount", sa.Numeric(18, 2), nullable=False),
+        sa.Column("idempotency_key", sa.String(100), nullable=False),
         sa.Column("allocated_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
         sa.Column("allocated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.CheckConstraint("amount <> 0", name="ck_accounting_bank_allocation_nonzero"),
         sa.UniqueConstraint("organization_id", "statement_line_id", "journal_line_id",
                             name="uq_accounting_bank_allocation_pair"),
+        sa.UniqueConstraint("organization_id", "idempotency_key",
+                            name="uq_accounting_bank_allocation_idempotency"),
     )
     op.create_index("ix_accounting_bank_match_allocations_organization_id",
                     "accounting_bank_match_allocations", ["organization_id"])
@@ -45,9 +48,11 @@ def upgrade():
             (organization_id, statement_id, statement_line_id, journal_line_id,
              amount, allocated_by, allocated_at)
         SELECT organization_id, statement_id, id, matched_journal_line_id,
-               amount, matched_by, COALESCE(matched_at, created_at)
+               amount, 'legacy-bank-match-' || id::text || '-' || matched_journal_line_id::text,
+               COALESCE(matched_by, s.created_by), COALESCE(matched_at, accounting_bank_statement_lines.created_at)
         FROM accounting_bank_statement_lines
-        WHERE matched_journal_line_id IS NOT NULL AND matched_by IS NOT NULL
+        JOIN accounting_bank_statements s ON s.id = accounting_bank_statement_lines.statement_id
+        WHERE matched_journal_line_id IS NOT NULL
         ON CONFLICT (organization_id, statement_line_id, journal_line_id) DO NOTHING
     """)
 
