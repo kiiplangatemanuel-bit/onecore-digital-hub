@@ -161,6 +161,25 @@ def _bos_category(module, category_capabilities=None):
     return None
 
 
+def _bos_explicit_price(pricing, interval):
+    """Use only an explicit Superadmin price; never legacy heuristic defaults for BOS."""
+    if not isinstance(pricing, dict) or pricing.get("enabled") is not True:
+        return None
+    if str(pricing.get("currency", "KES")).upper() != "KES":
+        return None
+    value = pricing.get("annual_amount" if interval == "annual" else "monthly_amount")
+    if value in (None, ""):
+        return None
+    try:
+        amount = Decimal(str(value))
+        if (not amount.is_finite() or amount <= 0
+                or amount != amount.quantize(Decimal("1"))):
+            return None
+        return amount
+    except Exception:
+        return None
+
+
 def build_bos_packages(eligible, selected_categories=None, category_pricing=None, category_settings=None, category_capabilities=None, category_names=None, starter_categories=None, enterprise_categories=None, enterprise_discount_percent=10, category_required_capabilities=None):
     """Compose only complete, fully priced Starter, Custom and Enterprise packages."""
     rows = list(eligible)
@@ -224,7 +243,7 @@ def build_bos_packages(eligible, selected_categories=None, category_pricing=None
         for module, product, _m, _a, _deps in selected:
             metadata = module.metadata_json if isinstance(module.metadata_json, dict) else {}
             pricing = metadata.get("registration_pricing") if isinstance(metadata.get("registration_pricing"), dict) else {}
-            monthly, annual = _price(module, pricing, "monthly"), _price(module, pricing, "annual")
+            monthly, annual = _bos_explicit_price(pricing, "monthly"), _bos_explicit_price(pricing, "annual")
             module_category = category_for(module)
             category_priced = module_category in overridden_categories
             if category_priced:

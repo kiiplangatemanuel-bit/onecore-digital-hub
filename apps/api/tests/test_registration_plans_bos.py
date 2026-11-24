@@ -176,3 +176,19 @@ def test_custom_category_is_not_offered_when_its_required_core_capability_is_mis
     eligible = [_eligible("inventory", "Inventory", 200, 2000)]
     packages = build_bos_packages(eligible, selected_categories=["inventory-supply-chain"])
     assert not any(item["code"] == "custom" for item in packages)
+
+
+def test_bos_packages_never_use_legacy_heuristic_prices_when_superadmin_price_is_missing():
+    module = SimpleNamespace(
+        module_key="finance", name="General Ledger", description="",
+        metadata_json={}, dependencies=[],
+    )
+    product = SimpleNamespace(product_key="onecore-suite", name="OneCore")
+    packages = build_bos_packages(
+        [(module, product, Decimal("100"), Decimal("1000"), [])],
+        selected_categories=["finance-accounting"],
+        category_capabilities={"finance-accounting": {"finance"}},
+        category_names={"finance-accounting": "Finance & Accounting"},
+        starter_categories=(), enterprise_categories=(),
+    )
+    assert not any(item["code"] == "custom" for item in packages)
