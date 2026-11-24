@@ -1,5 +1,5 @@
 """SACCO member onboarding, protected KYC review and savings/share ledger."""
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
@@ -398,6 +398,106 @@ def member_balances(
         "currency": organization.currency,
         "savings_balance": format(_ledger_balance(db, membership.organization_id, member.id, "savings"), ".2f"),
         "share_balance": format(_ledger_balance(db, membership.organization_id, member.id, "shares"), ".2f"),
+    }
+
+
+@router.get("/members/{member_id}/statement")
+def get_member_statement(
+    member_id: int,
+    from_date: date | None = Query(default=None),
+    to_date: date | None = Query(default=None),
+    membership: Membership = Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Return a tenant/branch-scoped, immutable-ledger member statement."""
+    _require_sacco_permission(membership, "read")
+    member = _member_for_membership(db, membership, member_id)
+    if from_date and to_date and from_date > to_date:
+        raise HTTPException(422, "Statement start date must not be after its end date")
+
+    start_at = datetime.combine(from_date, time.min, tzinfo=timezone.utc) if from_date else None
+    end_exclusive = (
+        datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=timezone.utc)
+        if to_date else None
+    )
+    base = db.query(SaccoLedgerEntry).filter(
+        SaccoLedgerEntry.organization_id == membership.organization_id,
+        SaccoLedgerEntry.member_id == member.id,
+    )
+    opening = {"savings": Decimal("0.00"), "shares": Decimal("0.00")}
+    if start_at:
+        opening_totals = base.with_entities(
+            SaccoLedgerEntry.account_type,
+            func.coalesce(func.sum(SaccoLedgerEntry.signed_amount), 0),
+        ).filter(SaccoLedgerEntry.created_at < start_at).group_by(
+            SaccoLedgerEntry.account_type
+        ).all()
+        for account_type, amount in opening_totals:
+            opening[account_type] = Decimal(str(amount or "0")).quantize(Decimal("0.01"))
+
+    entries_query = base
+    period_totals_query = base
+    if start_at:
+        entries_query = entries_query.filter(SaccoLedgerEntry.created_at >= start_at)
+        period_totals_query = period_totals_query.filter(SaccoLedgerEntry.created_at >= start_at)
+    if end_exclusive:
+        entries_query = entries_query.filter(SaccoLedgerEntry.created_at < end_exclusive)
+        period_totals_query = period_totals_query.filter(SaccoLedgerEntry.created_at < end_exclusive)
+    period_totals = period_totals_query.with_entities(
+        SaccoLedgerEntry.account_type,
+        func.coalesce(func.sum(SaccoLedgerEntry.signed_amount), 0),
+    ).group_by(SaccoLedgerEntry.account_type).all()
+    closing = dict(opening)
+    for account_type, amount in period_totals:
+        closing[account_type] += Decimal(str(amount or "0")).quantize(Decimal("0.01"))
+
+    entries = entries_query.order_by(
+        SaccoLedgerEntry.created_at.asc(), SaccoLedgerEntry.id.asc()
+    ).limit(5001).all()
+    truncated = len(entries) > 5000
+    entries = entries[:5000]
+    transaction_ids = [entry.transaction_id for entry in entries]
+    transactions = {
+        row.id: row for row in db.query(SaccoFinancialTransaction).filter(
+            SaccoFinancialTransaction.organization_id == membership.organization_id,
+            SaccoFinancialTransaction.id.in_(transaction_ids or [-1]),
+        ).all()
+    }
+    activity = []
+    for entry in entries:
+        transaction = transactions.get(entry.transaction_id)
+        activity.append({
+            "ledger_entry_id": entry.id,
+            "transaction_id": entry.transaction_id,
+            "date": entry.created_at.isoformat(),
+            "account_type": entry.account_type,
+            "transaction_type": transaction.transaction_type if transaction else "adjustment",
+            "description": transaction.reference if transaction and transaction.reference else entry.reference,
+            "reference": entry.reference,
+            "debit": format(max(-entry.signed_amount, Decimal("0.00")), ".2f"),
+            "credit": format(max(entry.signed_amount, Decimal("0.00")), ".2f"),
+            "signed_amount": format(entry.signed_amount, ".2f"),
+            "currency": entry.currency,
+        })
+    organization = db.get(Organization, membership.organization_id)
+    if not organization:
+        raise HTTPException(404, "Organization not found")
+    return {
+        "member": {
+            "id": member.id, "member_number": member.member_number,
+            "full_name": member.full_name, "branch_id": member.branch_id,
+        },
+        "currency": organization.currency,
+        "period": {
+            "from": from_date.isoformat() if from_date else None,
+            "to": to_date.isoformat() if to_date else None,
+        },
+        "opening_balances": {key: format(value, ".2f") for key, value in opening.items()},
+        "closing_balances": {key: format(value, ".2f") for key, value in closing.items()},
+        "entries": activity,
+        "entry_count": len(activity),
+        "truncated": truncated,
+        "source": "append_only_member_ledger",
     }
 
 

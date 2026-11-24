@@ -14,7 +14,7 @@ This increment implements a limited member financial subledger for master-specif
 - Pending withdrawal requests are not reserved against the available balance. Each approval rechecks the current balance under a member-row lock; competing approvals cannot spend the same balance concurrently on PostgreSQL.
 - A posted ledger entry is immutable. Corrections must be designed as compensating entries in a later reviewed increment; direct mutation/deletion is blocked by a PostgreSQL trigger and the API runtime role has no UPDATE/DELETE grant on the ledger table.
 
-These endpoints record an internal accounting subledger event. They do NOT prove that cash was received, a bank transfer settled, or an M-Pesa payment succeeded. Do not treat a browser redirect or a typed reference as payment verification. Provider callbacks, settlement reconciliation, cash controls and general-ledger journal integration remain separate work.
+Manual staff-entered transactions record internal subledger events and do NOT prove cash receipt or bank settlement. The Daraja STK endpoint below is different: it creates a pending savings transaction and posts it only after a valid provider callback matches the callback token, checkout/merchant correlation, payer phone, exact amount and globally unused receipt. A client redirect or initiation response is never settlement evidence.
 
 ## Roles
 
@@ -31,7 +31,11 @@ SACCO roles remain module-scoped; they do not inherit generic permissions for ot
 - POST /api/v1/sacco/members/{member_id}/transactions — record a savings deposit, request a savings withdrawal or record a share contribution. Requires an idempotency key.
 - GET /api/v1/sacco/members/{member_id}/transactions — tenant/branch-scoped transaction history, with optional account/status filters.
 - GET /api/v1/sacco/members/{member_id}/balances — derived savings and share balances in the organization's base currency.
+- GET /api/v1/sacco/members/{member_id}/statement — inclusive date-filtered statement with opening/closing savings and share balances, immutable ledger activity, debit/credit columns and a 5,000-row display cap. Balance totals are calculated independently of the activity cap.
+- The SACCO workspace provides a statement form and renders the returned ledger activity and period balances for the selected member.
 - POST /api/v1/sacco/transactions/{transaction_id}/decision — approve or reject a pending savings withdrawal with a mandatory note.
+- POST /api/v1/integrations/mpesa/sacco/members/{member_id}/savings/stk-push — initiate a KES savings collection. The transaction remains pending until the provider callback confirms it.
+- Provider callback /api/v1/integrations/mpesa/callbacks/stk/{token} — validates the exact amount, payer phone, receipt uniqueness and tenant/branch-bound member transaction before posting one immutable savings ledger entry. A provider failure rejects the pending transaction; an uncertain provider outcome must be reconciled before retry.
 
 Idempotency keys are unique per organization. Replaying the same key and payload returns the original transaction; reusing it for a different request returns HTTP 409. Ledger balances are derived from signed entries, not from mutable cached balance columns.
 
@@ -63,6 +67,6 @@ The migration only applies grants when onecore_api exists. Production Supabase r
 - Compensating reversals, corrections, maker-checker cashbook controls and full GL posting.
 - Group/chama membership, group contributions, meetings, attendance, voting and resolutions.
 - Verified loan disbursement and settlement, repayment allocation, interest/penalty accrual, arrears, collections, restructuring, write-offs, member statements and portfolio/risk reporting. Loan products, applications, affordability screening, staff-recorded guarantor consent, collateral verification, independent approval and projected schedules are now documented in docs/SACCO_LOAN_ORIGINATION.md.
-- Member statements, portals, notifications and portfolio/risk reports.
-- M-Pesa/bank adapters, verified callbacks, settlement reconciliation, provider UAT and production approval.
+- Consolidated statements including loan balances and schedules, member self-service portals, notifications and portfolio/risk reports.
+- Bank collection adapters and statement settlement reconciliation for savings/share collections; Daraja savings STK is implemented in this branch but still requires sandbox callback, settlement statement and staging UAT evidence before acceptance.
 - Production role rehearsal, queue/ledger monitoring, backup/restore, security review, load testing and member UAT.

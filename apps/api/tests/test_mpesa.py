@@ -13,13 +13,14 @@ from fastapi import HTTPException
 
 from app.api.mpesa import normalize_phone, stk_password
 from app.core.database import Base
-from app.core.models import (AuditEvent, HealthcareResource, MpesaPaymentIntent, MpesaRefundIntent, POSPayment, POSSale, POSRefund, POSReturn)
+from app.core.models import (AuditEvent, Organization, HealthcareResource, MpesaPaymentIntent, MpesaRefundIntent, POSPayment, POSSale, POSRefund, POSReturn)
 from app.core.schemas import POSPaymentIn, POSRefundIn
 from app.core.sacco_loan_models import (
     SaccoLoanApplication, SaccoLoanProduct, SaccoLoanDisbursement,
     SaccoLoanInstallment, SaccoLoanRepayment, SaccoLoanRepaymentAllocation,
     SaccoLoanRepaymentJournalLine,
 )
+from app.core.sacco_models import SaccoFinancialTransaction, SaccoLedgerEntry, SaccoMember
 from app.main import app
 
 
@@ -84,6 +85,7 @@ def test_mpesa_intent_models_and_api_routes_are_registered():
     paths = set(app.openapi()["paths"])
     assert "/api/v1/integrations/mpesa/healthcare/invoices/{invoice_id}/stk-push" in paths
     assert "/api/v1/integrations/mpesa/sacco/loan-applications/{application_id}/stk-push" in paths
+    assert "/api/v1/integrations/mpesa/sacco/members/{member_id}/savings/stk-push" in paths
     assert "/api/v1/integrations/mpesa/pos/sales/{sale_id}/payments/{payment_id}/stk-push" in paths
     assert "/api/v1/integrations/mpesa/callbacks/stk/{token}" in paths
     assert "/api/v1/integrations/mpesa/pos/returns/{return_id}/refunds/{refund_id}/b2c" in paths
@@ -128,13 +130,15 @@ def test_pos_workspace_keeps_safe_retry_for_mpesa_payout():
 def _mpesa_test_session():
     engine = create_engine("sqlite://")
     tables = [
-        AuditEvent.__table__, POSSale.__table__, POSPayment.__table__,
+        AuditEvent.__table__, Organization.__table__, POSSale.__table__, POSPayment.__table__,
         MpesaPaymentIntent.__table__, HealthcareResource.__table__, POSReturn.__table__, POSRefund.__table__,
         MpesaRefundIntent.__table__,
         SaccoLoanProduct.__table__, SaccoLoanApplication.__table__,
         SaccoLoanDisbursement.__table__, SaccoLoanInstallment.__table__,
         SaccoLoanRepayment.__table__, SaccoLoanRepaymentAllocation.__table__,
         SaccoLoanRepaymentJournalLine.__table__,
+        SaccoMember.__table__, SaccoFinancialTransaction.__table__,
+        SaccoLedgerEntry.__table__,
     ]
     Base.metadata.create_all(engine, tables=tables)
     return sessionmaker(bind=engine)()
@@ -890,6 +894,87 @@ def test_healthcare_invoice_callback_rejects_unmatched_checkout_request(monkeypa
     db.close()
 
 
+
+def _seed_sacco_savings_mpesa_callback(db, *, amount=Decimal("300.00"), branch_id="branch-1"):
+    member = SaccoMember(
+        id=700, organization_id=1, branch_id=branch_id, member_number="MEM-700",
+        full_name="Test Savings Member", phone="254712345678",
+        identity_fingerprint="c" * 64, identity_ciphertext="encrypted-test-kyc",
+        status="active", created_by=11, idempotency_key="member-700",
+        request_fingerprint="d" * 64,
+    )
+    transaction = SaccoFinancialTransaction(
+        id=701, organization_id=1, member_id=700, branch_id=branch_id,
+        account_type="savings", transaction_type="deposit", amount=amount,
+        currency="KES", reference="Awaiting provider confirmation",
+        status="pending_approval", idempotency_key="mpesa-savings-701",
+        request_fingerprint="e" * 64, created_by=11,
+    )
+    token = "sacco-savings-stk-token"
+    intent = MpesaPaymentIntent(
+        id=702, organization_id=1, branch_id=branch_id,
+        payment_id=None, healthcare_invoice_id=None,
+        sacco_loan_application_id=None, sacco_financial_transaction_id=701,
+        requested_by=11, phone_number="254712345678", amount=amount,
+        checkout_request_id="ws_SACCO_SAVINGS_701",
+        callback_token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        status="pending",
+    )
+    db.add_all([member, transaction, intent])
+    db.commit()
+    return token, intent, transaction
+
+
+def test_sacco_savings_stk_callback_posts_member_ledger_once():
+    from app.api.mpesa import _stk_callback
+    db = _mpesa_test_session()
+    token, intent, transaction = _seed_sacco_savings_mpesa_callback(db)
+    body = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_SACCO_SAVINGS_701", "ResultCode": 0,
+        "ResultDesc": "Success", "CallbackMetadata": {"Item": [
+            {"Name": "Amount", "Value": 300},
+            {"Name": "MpesaReceiptNumber", "Value": "SACCO-SAVE-701"},
+            {"Name": "PhoneNumber", "Value": 254712345678},
+        ]},
+    }}}
+    assert _stk_callback(db, token, body) is True
+    db.refresh(intent)
+    db.refresh(transaction)
+    ledger = db.query(SaccoLedgerEntry).filter_by(transaction_id=transaction.id).all()
+    assert intent.status == "success"
+    assert intent.mpesa_receipt_number == "SACCO-SAVE-701"
+    assert transaction.status == "posted"
+    assert transaction.reference == "SACCO-SAVE-701"
+    assert len(ledger) == 1
+    assert ledger[0].signed_amount == Decimal("300.00")
+    assert ledger[0].account_type == "savings"
+    assert _stk_callback(db, token, body) is True
+    assert db.query(SaccoLedgerEntry).filter_by(transaction_id=transaction.id).count() == 1
+    db.close()
+
+
+def test_sacco_savings_stk_callback_quarantines_amount_mismatch():
+    from app.api.mpesa import _stk_callback
+    db = _mpesa_test_session()
+    token, intent, transaction = _seed_sacco_savings_mpesa_callback(db)
+    body = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_SACCO_SAVINGS_701", "ResultCode": 0,
+        "ResultDesc": "Success", "CallbackMetadata": {"Item": [
+            {"Name": "Amount", "Value": 250},
+            {"Name": "MpesaReceiptNumber", "Value": "SACCO-SAVE-BAD"},
+            {"Name": "PhoneNumber", "Value": 254712345678},
+        ]},
+    }}}
+    assert _stk_callback(db, token, body) is True
+    db.refresh(intent)
+    db.refresh(transaction)
+    assert intent.status == "exception"
+    assert "Callback amount does not match" in intent.result_description
+    assert transaction.status == "pending_approval"
+    assert db.query(SaccoLedgerEntry).filter_by(transaction_id=transaction.id).count() == 0
+    db.close()
+
+
 def _seed_sacco_mpesa_callback(db, *, intent_status="pending", branch_id="branch-1"):
     today = datetime.now(ZoneInfo("Africa/Nairobi")).date()
     product = SaccoLoanProduct(
@@ -1200,3 +1285,60 @@ def test_mpesa_receipts_are_unique_across_collection_and_refund_flows():
             )
     finally:
         engine.dispose()
+
+
+def test_sacco_savings_failed_provider_callback_rejects_without_fake_approval():
+    from app.api.mpesa import _stk_callback
+    db = _mpesa_test_session()
+    token, intent, transaction = _seed_sacco_savings_mpesa_callback(db)
+    body = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_SACCO_SAVINGS_701",
+        "ResultCode": 1032,
+        "ResultDesc": "Request cancelled by user",
+    }}}
+    assert _stk_callback(db, token, body) is True
+    db.refresh(intent)
+    db.refresh(transaction)
+    assert intent.status == "failed"
+    assert transaction.status == "rejected"
+    assert transaction.decided_by is None
+    assert transaction.decided_at is None
+    assert db.query(SaccoLedgerEntry).filter_by(transaction_id=transaction.id).count() == 0
+    db.close()
+
+
+def test_pos_stk_definitive_provider_failure_does_not_touch_sacco_transaction(monkeypatch):
+    from app.api import mpesa
+    db = _mpesa_test_session()
+    db.add(Organization(id=1, name="Test Org", slug="test-org", currency="KES"))
+    sale = POSSale(
+        id=770, organization_id=1, branch_id="branch-1", shift_id=2,
+        cashier_user_id=10, client_transaction_id="txn-00000770",
+        request_hash="f" * 64, total_amount=Decimal("100.00"),
+        currency="KES", status="posted",
+    )
+    payment = POSPayment(
+        id=880, organization_id=1, sale_id=770, method="mpesa",
+        amount=Decimal("100.00"), status="unsettled",
+    )
+    db.add_all([sale, payment])
+    db.commit()
+    monkeypatch.setattr(mpesa, "require_permission", lambda *args: None)
+    monkeypatch.setattr(mpesa, "_enabled", lambda: None)
+    monkeypatch.setattr(mpesa, "can_access_branch", lambda *args: True)
+    def reject(*args, **kwargs):
+        raise HTTPException(502, "Daraja rejected the request")
+    monkeypatch.setattr(mpesa, "_post", reject)
+    with pytest.raises(HTTPException) as exc:
+        mpesa.initiate_stk_push(
+            770, 880, mpesa.STKPushIn(phone_number="254712345678"),
+            membership=SimpleNamespace(organization_id=1),
+            user=SimpleNamespace(id=10), db=db,
+        )
+    assert exc.value.status_code == 502
+    db.refresh(payment)
+    intent = db.query(MpesaPaymentIntent).filter_by(payment_id=payment.id).one()
+    assert intent.status == "failed"
+    assert payment.status == "unsettled"
+    assert db.query(SaccoFinancialTransaction).count() == 0
+    db.close()

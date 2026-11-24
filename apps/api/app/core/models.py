@@ -1280,6 +1280,7 @@ class MpesaPaymentIntent(Base):
     payment_id: Mapped[int | None] = mapped_column(ForeignKey("pos_payments.id"), unique=True, nullable=True)
     healthcare_invoice_id: Mapped[int | None] = mapped_column(ForeignKey("healthcare_resources.id", ondelete="RESTRICT"), nullable=True, index=True)
     sacco_loan_application_id: Mapped[int | None] = mapped_column(ForeignKey("sacco_loan_applications.id", ondelete="RESTRICT"), nullable=True, index=True)
+    sacco_financial_transaction_id: Mapped[int | None] = mapped_column(ForeignKey("sacco_financial_transactions.id", ondelete="RESTRICT"), nullable=True, index=True)
     school_fee_payment_id: Mapped[int | None] = mapped_column(ForeignKey("records.id", ondelete="RESTRICT"), nullable=True, index=True)
     requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     phone_number: Mapped[str] = mapped_column(String(16))
@@ -1294,13 +1295,17 @@ class MpesaPaymentIntent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     __table_args__ = (
-        CheckConstraint("((CASE WHEN payment_id IS NOT NULL THEN 1 ELSE 0 END) + (CASE WHEN healthcare_invoice_id IS NOT NULL THEN 1 ELSE 0 END) + (CASE WHEN sacco_loan_application_id IS NOT NULL THEN 1 ELSE 0 END) + (CASE WHEN school_fee_payment_id IS NOT NULL THEN 1 ELSE 0 END)) = 1",
+        CheckConstraint("((CASE WHEN payment_id IS NOT NULL THEN 1 ELSE 0 END) + (CASE WHEN healthcare_invoice_id IS NOT NULL THEN 1 ELSE 0 END) + (CASE WHEN sacco_loan_application_id IS NOT NULL THEN 1 ELSE 0 END) + (CASE WHEN sacco_financial_transaction_id IS NOT NULL THEN 1 ELSE 0 END) + (CASE WHEN school_fee_payment_id IS NOT NULL THEN 1 ELSE 0 END)) = 1",
                         name="ck_mpesa_payment_intent_one_source"),
         Index("ix_mpesa_healthcare_invoice_status", "healthcare_invoice_id", "status"),
         Index("uq_mpesa_school_fee_active_intent", "organization_id", "school_fee_payment_id", unique=True,
               postgresql_where=text("school_fee_payment_id IS NOT NULL AND status IN ('initiating', 'pending', 'unknown')"),
               sqlite_where=text("school_fee_payment_id IS NOT NULL AND status IN ('initiating', 'pending', 'unknown')")),
         Index("ix_mpesa_sacco_application_status", "sacco_loan_application_id", "status"),
+        Index("ix_mpesa_sacco_financial_transaction_status", "sacco_financial_transaction_id", "status"),
+        Index("uq_mpesa_sacco_financial_active_intent", "organization_id", "sacco_financial_transaction_id", unique=True,
+              postgresql_where=text("sacco_financial_transaction_id IS NOT NULL AND status IN ('initiating', 'pending', 'unknown')"),
+              sqlite_where=text("sacco_financial_transaction_id IS NOT NULL AND status IN ('initiating', 'pending', 'unknown')")),
         Index("uq_mpesa_sacco_active_intent", "organization_id", "sacco_loan_application_id", unique=True,
               postgresql_where=text("sacco_loan_application_id IS NOT NULL AND status IN ('initiating', 'pending', 'unknown')"),
               sqlite_where=text("sacco_loan_application_id IS NOT NULL AND status IN ('initiating', 'pending', 'unknown')")),
