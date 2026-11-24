@@ -289,6 +289,15 @@ def create_tax_code(payload: TaxCodeIn, membership=Depends(active_membership),
         ).first()
         if not account:
             raise HTTPException(422, "Input tax account must be an active tenant asset account")
+    existing_versions = db.query(TaxCode).filter_by(
+        organization_id=membership.organization_id, code=payload.code
+    ).all()
+    for existing in existing_versions:
+        existing_end = existing.effective_to
+        if (existing_end is None or existing_end > payload.effective_from) and (
+            payload.effective_to is None or existing.effective_from < payload.effective_to
+        ):
+            raise HTTPException(409, "Tax-code effective periods for the same code cannot overlap")
     row = TaxCode(organization_id=membership.organization_id, created_by=user.id,
                   approved_by=None, is_active=False, **payload.model_dump())
     db.add(row)
@@ -668,6 +677,17 @@ def _vat_report(db, membership, start_date, end_date):
     invoices = q.order_by(TaxInvoiceSnapshot.issue_date, TaxInvoiceSnapshot.id).all()
     output_tax = sum((_decimal(r.tax_total) for r in invoices if r.tax_direction == "output"), Decimal("0.00"))
     input_tax = sum((_decimal(r.tax_total) for r in invoices if r.tax_direction == "input"), Decimal("0.00"))
+    breakdown = {}
+    for invoice in invoices:
+        for line in (invoice.lines or []):
+            key = (invoice.tax_direction, str(line.get("tax_code") or "unmapped"),
+                   str(line.get("treatment") or "unknown"), str(line.get("tax_rate") or "0"))
+            item = breakdown.setdefault(key, {"direction": key[0], "tax_code": key[1],
+                "treatment": key[2], "rate": key[3], "invoice_lines": 0,
+                "taxable_base": Decimal("0.00"), "tax": Decimal("0.00")})
+            item["invoice_lines"] += 1
+            item["taxable_base"] += _decimal(line.get("subtotal"))
+            item["tax"] += _decimal(line.get("tax_amount"))
     notes_q = db.query(TaxCreditDebitNote).filter(
         TaxCreditDebitNote.organization_id == membership.organization_id,
         TaxCreditDebitNote.created_at >= datetime.combine(start_date, time.min, tzinfo=timezone.utc),
@@ -692,6 +712,8 @@ def _vat_report(db, membership, start_date, end_date):
             input_tax += sign * _decimal(note.tax_total)
     return {"period": {"start_date": start_date.isoformat(), "end_date": end_date.isoformat()},
             "invoice_count": len(invoices), "credit_debit_note_count": len(notes),
+            "tax_breakdown": [{**item, "taxable_base": str(money(item["taxable_base"])),
+                               "tax": str(money(item["tax"]))} for item in breakdown.values()],
             "output_tax": str(money(output_tax)), "input_tax": str(money(input_tax)),
             "net_tax_payable": str(money(output_tax - input_tax)),
             "filing_status": "workpaper_only_not_filed",
