@@ -448,3 +448,42 @@ def test_healthcare_mpesa_stk_is_provider_callback_confirmed_not_manual_referenc
     assert 'intent.status = "success"' in mpesa
     assert 'mpesa.healthcare.stk.succeeded' in mpesa
     assert 'a manually entered receipt reference cannot confirm funds received' in hospital
+
+
+def test_stage22_workspace_directory_routes_are_registered():
+    paths=set(app.openapi()["paths"])
+    expected={
+        "/api/v1/healthcare/appointments",
+        "/api/v1/healthcare/appointments/{appointment_id}/status",
+        "/api/v1/healthcare/encounters",
+        "/api/v1/healthcare/orders",
+        "/api/v1/healthcare/billing/invoices",
+        "/api/v1/healthcare/billing/invoices/{invoice_id}/payments",
+        "/api/v1/healthcare/billing/invoices/{invoice_id}/payments/verify",
+        "/api/v1/integrations/mpesa/healthcare/invoices/{invoice_id}/stk-push",
+    }
+    assert expected.issubset(paths)
+
+
+def test_stage22_payment_verification_posts_only_after_independent_evidence():
+    source=(Path(__file__).resolve().parents[1]/"app"/"api"/"healthcare_hospital.py").read_text(encoding="utf-8")
+    create=source[source.index('def record_invoice_payment'):source.index('def verify_invoice_payment_from_directory')]
+    verify=source[source.index('def verify_invoice_payment('):source.index('def list_patient_invoices')]
+    assert 'status="pending_verification"' in create
+    assert 'post_healthcare_general_ledger' not in create
+    assert 'invoice.encrypted_payload' not in create
+    assert 'if int(pdata.get("recorded_by",0))==u.id' in verify
+    assert 'line.matched_journal_line_id=cash_line.id' in verify
+    assert 'post_healthcare_general_ledger(db,m,u,payment,"payment",amount=amount)' in verify
+
+
+def test_stage22_insurance_settlement_requires_approval_and_imported_bank_credit():
+    source=(Path(__file__).resolve().parents[1]/"app"/"api"/"healthcare_hospital.py").read_text(encoding="utf-8")
+    start=source.index('def settle_claim(')
+    end=source.index('# ---- Pharmacy and laboratory integration queue ----')
+    settlement=source[start:end]
+    assert 'claim.status not in {"approved","partially_settled"}' in settlement
+    assert 'claim.created_by==u.id' in settlement
+    assert 'bank_line.matched_journal_line_id is not None' in settlement
+    assert 'bank_line.reference.strip()!=settlement_reference' in settlement
+    assert 'bank_line.matched_journal_line_id=cash_line.id' in settlement
