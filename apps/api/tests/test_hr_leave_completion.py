@@ -72,6 +72,8 @@ def test_leave_ledger_migration_enables_force_rls_and_unique_replay_guards():
     assert "onecore_branch_scope_restrictive" in source
     assert "uq_hr_leave_ledger_idempotency" in source
     assert "uq_hr_leave_ledger_source" in source
+    assert "trg_hr_leave_ledger_append_only" in source
+    assert "REVOKE UPDATE, DELETE" in source
 
 
 def test_leave_proration_handles_leap_years_and_only_complete_full_months():
