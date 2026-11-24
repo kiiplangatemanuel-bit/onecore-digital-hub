@@ -53,17 +53,17 @@ def test_tax_calculation_rejects_invalid_discount_and_mode():
 def test_tax_code_requires_coherent_treatment_and_exemption_reason():
     with pytest.raises(ValidationError):
         TaxCodeIn(
-            code="EXEMPT", name="Exempt", kra_tax_category="EXEMPT",
+            code="EXEMPT", name="Exempt", kra_tax_category="EXEMPT", kra_tax_type="D",
             treatment="exempt", rate="0", effective_from="2026-01-01T00:00:00Z",
         )
     with pytest.raises(ValidationError):
         TaxCodeIn(
-            code="STD", name="Standard", kra_tax_category="STANDARD",
-            treatment="standard_rated", rate="0", effective_from="2026-01-01T00:00:00Z",
+            code="STD", name="Standard", kra_tax_category="STANDARD", kra_tax_type="A",
+            treatment="standard_rated", rate="0", output_tax_account_id=1, input_tax_account_id=2, effective_from="2026-01-01T00:00:00Z",
         )
     valid = TaxCodeIn(
-        code="STD16", name="Standard rated", kra_tax_category="STANDARD",
-        treatment="standard_rated", rate="16", effective_from="2026-01-01T00:00:00Z",
+        code="STD16", name="Standard rated", kra_tax_category="STANDARD", kra_tax_type="A",
+        treatment="standard_rated", rate="16", output_tax_account_id=1, input_tax_account_id=2, effective_from="2026-01-01T00:00:00Z",
     )
     assert valid.rate == Decimal("16")
 
@@ -86,6 +86,7 @@ def test_taxpayer_pin_and_source_payload_validation():
 def test_tax_api_routes_are_registered():
     paths = {route.path for route in app.routes}
     assert "/api/v1/tax/registration" in paths
+    assert "/api/v1/tax/branches/{registration_id}/initialize" in paths
     assert "/api/v1/tax/codes" in paths
     assert "/api/v1/tax/items/mappings" in paths
     assert "/api/v1/tax/invoices/from-source" in paths
@@ -112,3 +113,13 @@ def test_stage19_migration_enforces_tenant_branch_and_immutability_controls():
     assert "onecore_branch_scope_restrictive" in source
     assert "trg_tax_invoice_snapshot_immutable" in source
     assert "trg_tax_transmission_attempt_immutable" in source
+
+def test_etims_cmc_key_is_encrypted_at_rest(monkeypatch):
+    from cryptography.fernet import Fernet
+    from app.core.config import settings
+    from app.services.etims_crypto import encrypt_cmc_key, decrypt_cmc_key
+
+    monkeypatch.setattr(settings, "etims_encryption_key", Fernet.generate_key().decode("ascii"))
+    ciphertext = encrypt_cmc_key("test-cmc-key-value")
+    assert ciphertext != "test-cmc-key-value"
+    assert decrypt_cmc_key(ciphertext) == "test-cmc-key-value"
