@@ -717,7 +717,9 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
         currency=currency, customer_pin=payload.customer_pin,
         customer_name=payload.customer_name, payment_type_code=payload.payment_type_code, lines=lines,
         subtotal=money(source_subtotal), tax_total=money(source_tax), total=money(source_total),
-        snapshot_hash=snapshot_hash, created_by=user.id)
+        snapshot_hash=snapshot_hash,
+        etims_status="not_applicable_input" if direction == "input" else "not_submitted",
+        created_by=user.id)
     db.add(row)
     try:
         db.flush()
@@ -950,8 +952,16 @@ def create_tax_note(payload: TaxNoteIn, membership=Depends(active_membership),
             TaxCreditDebitNote.note_type == "credit",
             TaxCreditDebitNote.status.in_(("pending_review", "approved", "queued", "unknown", "accepted")),
         ).scalar() or 0
+        prior_credit_tax = db.query(func.coalesce(func.sum(TaxCreditDebitNote.tax_total), 0)).filter(
+            TaxCreditDebitNote.organization_id == membership.organization_id,
+            TaxCreditDebitNote.invoice_snapshot_id == invoice.id,
+            TaxCreditDebitNote.note_type == "credit",
+            TaxCreditDebitNote.status.in_(("pending_review", "approved", "queued", "unknown", "accepted")),
+        ).scalar() or 0
         if money(_decimal(prior_credits) + total) > money(invoice.total):
             raise HTTPException(422, "Cumulative credit notes cannot exceed the original invoice value")
+        if money(_decimal(prior_credit_tax) + _decimal(payload.tax_total)) > money(invoice.tax_total):
+            raise HTTPException(422, "Cumulative credit-note tax cannot exceed the original invoice tax")
         if money(payload.tax_total) > money(invoice.tax_total):
             raise HTTPException(422, "Credit-note tax cannot exceed the original invoice tax")
     prior = db.query(TaxCreditDebitNote).filter_by(
@@ -1043,11 +1053,20 @@ def _vat_report(db, membership, start_date, end_date):
         TaxCreditDebitNote.organization_id == membership.organization_id,
         TaxCreditDebitNote.created_at >= datetime.combine(start_date, time.min, tzinfo=timezone.utc),
         TaxCreditDebitNote.created_at < datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=timezone.utc),
-        TaxCreditDebitNote.status.in_(("approved", "queued", "unknown", "accepted")),
+        TaxCreditDebitNote.status == "accepted",
     )
     if allowed is not None:
         notes_q = notes_q.filter(TaxCreditDebitNote.branch_id.in_(allowed))
     notes = notes_q.all()
+    pending_notes_q = db.query(TaxCreditDebitNote).filter(
+        TaxCreditDebitNote.organization_id == membership.organization_id,
+        TaxCreditDebitNote.created_at >= datetime.combine(start_date, time.min, tzinfo=timezone.utc),
+        TaxCreditDebitNote.created_at < datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=timezone.utc),
+        TaxCreditDebitNote.status.in_(("pending_review", "approved", "queued", "unknown")),
+    )
+    if allowed is not None:
+        pending_notes_q = pending_notes_q.filter(TaxCreditDebitNote.branch_id.in_(allowed))
+    pending_note_count = pending_notes_q.count()
     for note in notes:
         invoice = next((r for r in invoices if r.id == note.invoice_snapshot_id), None)
         if invoice is None:
@@ -1061,8 +1080,15 @@ def _vat_report(db, membership, start_date, end_date):
             output_tax += sign * _decimal(note.tax_total)
         else:
             input_tax += sign * _decimal(note.tax_total)
+    status_counts = {}
+    for invoice in invoices:
+        status_counts[invoice.etims_status] = status_counts.get(invoice.etims_status, 0) + 1
+    pending_sales = sum(count for status, count in status_counts.items() if status not in {"accepted", "not_applicable_input"})
     return {"period": {"start_date": start_date.isoformat(), "end_date": end_date.isoformat()},
             "invoice_count": len(invoices), "credit_debit_note_count": len(notes),
+            "pending_credit_debit_note_count": pending_note_count,
+            "etims_status_counts": status_counts,
+            "filing_readiness": "ready_for_tax_review" if pending_sales == 0 and pending_note_count == 0 else "blocked_by_pending_etims_or_notes",
             "tax_breakdown": [{**item, "taxable_base": str(money(item["taxable_base"])),
                                "tax": str(money(item["tax"]))} for item in breakdown.values()],
             "output_tax": str(money(output_tax)), "input_tax": str(money(input_tax)),
@@ -1161,6 +1187,9 @@ def lock_tax_period(period_id: int, membership=Depends(active_membership),
         raise HTTPException(409, "Review and reconcile the tax period before locking")
     if period.reviewed_by == user.id:
         raise HTTPException(409, "Maker-checker control: the period reviewer cannot lock their own review")
+    readiness = _vat_report(db, membership, period.start_date.date(), period.end_date.date())
+    if readiness["filing_readiness"] != "ready_for_tax_review":
+        raise HTTPException(409, "Resolve unaccepted eTIMS sales invoices and pending tax notes before locking the VAT period")
     period.status = "locked"
     period.locked_by = user.id
     period.locked_at = datetime.now(timezone.utc)
