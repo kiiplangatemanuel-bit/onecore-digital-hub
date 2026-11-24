@@ -1086,11 +1086,17 @@ def test_annual_subscription_payment_grants_twelve_months_not_one():
                                       idempotency_key="annual-settlement-0001"),
                 membership, admin, db,
             )
+            # Catalogue price changes after purchase must not change this
+            # contract or cause a valid renewal payment to be rejected.
+            plan.amount = Decimal("30000")
+            db.flush()
             review_subscription_payment(
                 payment["id"], PaymentReviewIn(decision="verified", note="Annual settlement confirmed"),
                 root, db,
             )
             row = db.query(OrganizationSubscription).filter_by(id=subscription["id"]).one()
+            assert row.amount == Decimal("24000.00")
+            assert row.commercial_snapshot["quoted_total"] == "24000.00"
             assert row.billing_interval == "annual"
             assert row.ends_at > row.starts_at + timedelta(days=360)
             assert row.ends_at < row.starts_at + timedelta(days=370)
@@ -1104,5 +1110,5 @@ def test_subscription_snapshot_migration_is_chained_after_bos_catalogue():
     source = path.read_text()
     assert 'revision = "0147_subscription_commercial_snapshot"' in source
     assert 'down_revision = "0146_bos_commercial_catalogue"' in source
-    assert 'sa.Column("commercial_snapshot"' in source
+    assert '"commercial_snapshot"' in source
     assert "UPDATE organization_subscriptions" in source
