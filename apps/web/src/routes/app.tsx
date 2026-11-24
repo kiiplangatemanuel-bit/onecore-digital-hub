@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, Outlet, useRouterState } from "@tanstack/react-router";
+import { createFileRoute, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, ShieldAlert, Home, Search, Bell, Settings, LifeBuoy, BookOpen, ChartNoAxesCombined, Wallet, Users, Package, GraduationCap, HeartPulse, HandCoins, ShoppingCart, ClipboardCheck, FileText, CalendarCheck, ArrowUpRight, Truck, Activity, Boxes, GitBranch, Workflow, LayoutDashboard, Headset, ChevronRight, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { EmptyNotice } from "@/components/site/blocks";
-import { api, describeApiError, getAccessToken, getActiveOrganizationId, setActiveOrganizationId, getActiveBranchId, setActiveBranchId, resolveActiveOrganizationId, resolveActiveBranchId, type WorkspaceAccess, type WorkspaceDashboard } from "@/lib/api";
+import { api, apiRequest, describeApiError, getAccessToken, getActiveOrganizationId, setActiveOrganizationId, getActiveBranchId, setActiveBranchId, resolveActiveOrganizationId, resolveActiveBranchId, type WorkspaceAccess, type WorkspaceDashboard } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { WorkspaceDashboardError } from "@/components/workspace/WorkspaceDashboardError";
 
@@ -39,6 +39,34 @@ export function getWorkspaceDashboardState(activeOrg: string, isPending: boolean
 
 function Workspace() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const navigate = useNavigate();
+  const token = getAccessToken();
+  const organizationId = getActiveOrganizationId();
+  const access = useQuery({
+    queryKey: ["workspace-access", organizationId],
+    queryFn: api.workspaceAccess,
+    enabled: !!token && !!organizationId,
+    retry: 1,
+  });
+  const setup = useQuery({
+    queryKey: ["organization-first-login-setup", organizationId],
+    queryFn: () => apiRequest<{ completed: boolean }>("/workspace/setup"),
+    enabled: !!token && !!organizationId && access.data?.role === "org_admin" && pathname !== "/app/setup",
+    retry: false,
+  });
+
+  useEffect(() => {
+    if (setup.data && !setup.data.completed && pathname !== "/app/setup") {
+      void navigate({ to: "/app/setup" });
+    }
+  }, [navigate, pathname, setup.data]);
+
+  if (pathname !== "/app/setup" && access.data?.role === "org_admin" && setup.isPending) {
+    return <SiteLayout><div className="mx-auto max-w-3xl p-6 text-sm text-muted-foreground">Checking your organisation's first-time setup…</div></SiteLayout>;
+  }
+  if (pathname !== "/app/setup" && access.data?.role === "org_admin" && setup.isError) {
+    return <SiteLayout><div className="mx-auto max-w-3xl p-6"><EmptyNotice title="Organisation setup could not be verified" body={describeApiError(setup.error)} action={<Button variant="outline" onClick={() => void setup.refetch()}>Retry setup check</Button>} /></div></SiteLayout>;
+  }
   return pathname === "/app" ? <WorkspaceDashboard /> : <Outlet />;
 }
 
