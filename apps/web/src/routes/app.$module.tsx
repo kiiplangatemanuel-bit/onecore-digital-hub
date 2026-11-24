@@ -129,6 +129,13 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Activate signed contract",path:"/hr/workforce/contracts/{id}/transition",body:json({status:"active",reason:"Signature evidence checked and approved."})}
     ]),
     resource("leave","Leave Requests","/hr/leave-requests","",{},[{label:"Approve or reject leave",path:"/hr/leave-requests/{id}/decision",body:json({decision:"approved",note:"Approved"})}]),
+    resource("leave-policies","Leave Entitlement Policies","/hr/leave/policies","/hr/leave/policies",{branch_id:null,leave_type:"annual",annual_entitlement_days:"24",carry_forward_limit_days:"6",maximum_balance_days:null,allow_negative_balance:false,effective_from:"2026-01-01",effective_to:null,proration_basis:"calendar_days"},[
+      {label:"Submit policy for independent approval",path:"/hr/leave/policies/{id}/submit"},
+      {label:"Approve submitted policy",path:"/hr/leave/policies/{id}/approve"}
+    ]),
+    resource("leave-accruals","Post Leave Accruals","/hr/leave/balances","/hr/leave/accruals",{period_start:"2026-11-01",period_end:"2026-11-30",idempotency_key:"replace-with-unique-leave-period-key"}),
+    resource("leave-balances","Leave Balance Ledger","/hr/leave/balances"),
+    resource("leave-settlements","Final Leave Encashment & Offboarding Settlement","/hr/leave/offboarding-settlements","/hr/leave/offboarding-settlements",{employee_id:1,leave_type:"annual",final_payroll_run_id:1,payroll_adjustment_id:1,reason:"Approved final payroll leave encashment with bank settlement evidence"}),
     resource("attendance","Attendance","/hr/attendance","/hr/attendance",{employee_id:1,work_date:"2026-11-13",clock_in:"2026-11-13T08:00:00+03:00",clock_out:"2026-11-13T17:00:00+03:00",break_minutes:60,scheduled_minutes:480,idempotency_key:"attendance-001"},[{label:"Approve or reject attendance",path:"/hr/attendance/{id}/decision",body:json({decision:"approved",note:"Reviewed"})}]),
     resource("rule-sets","Payroll Rule Sets","/payroll/rule-sets","/payroll/rule-sets",{effective_from:"2026-01-01",effective_to:null,currency:"KES",paye_bands:[],personal_relief:"0",pension_tax_deductible_limit:"0",nssf_tiers:[],shif_rate:"0",shif_minimum:"",housing_levy_employee_rate:"0",housing_levy_employer_rate:"0",insurance_relief_rate:"",insurance_relief_monthly_limit:"",mortgage_interest_monthly_limit:"",post_retirement_medical_monthly_limit:"",source_evidence:[]},[
       {label:"Submit rule set",path:"/payroll/rule-sets/{id}/submit"},{label:"Approve rule set",path:"/payroll/rule-sets/{id}/approve"}
@@ -140,7 +147,8 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"View payslip email delivery status",method:"GET",path:"/payroll/runs/{id}/payslips/email-status"},
       {label:"Retry a failed payslip email (enter payslip ID)",method:"POST",path:"/payroll/runs/{id}/payslips/retry-email",body:json({payslip_id:0})},
       {label:"Payment status is confirmed only after bank statement reconciliation",method:"GET",path:"/payroll/bank-statements"},
-      {label:"Post to accounting",path:"/payroll/runs/{id}/post-to-accounting"}
+      {label:"Post to accounting",path:"/payroll/runs/{id}/post-to-accounting"},
+      {label:"Reconcile payroll, payslips, GL, bank and statutory evidence",method:"GET",path:"/payroll/runs/{id}/source-reconciliation"}
     ]),
     resource("payment-batches","Payroll Payment Batches","/payroll/payment-batches","/payroll/payment-batches",{payroll_run_ids:[1],idempotency_key:"payroll-batch-001"},[
       {label:"Submit batch",path:"/payroll/payment-batches/{id}/submit"},{label:"Approve batch",path:"/payroll/payment-batches/{id}/approve"},
@@ -155,7 +163,7 @@ export const modules: Record<string, ModuleConfig> = {
     resource("statutory","Statutory Remittance Batches","/api/v1/payroll/statutory-batches","/api/v1/payroll/statutory-batches",{payroll_run_ids:[1],idempotency_key:"statutory-batch-001"},[
       {label:"Submit batch",path:"/api/v1/payroll/statutory-batches/{id}/submit"},{label:"Approve batch",path:"/api/v1/payroll/statutory-batches/{id}/approve"},
       {label:"Download statutory return schedule",method:"GET",path:"/api/v1/payroll/statutory-batches/{id}/return"},
-      {label:"Record confirmed payment",path:"/api/v1/payroll/statutory-batches/{id}/record-payment",body:json({payment_reference:"BANK-REF",payment_date:"2026-11-30",paid_amount:"1000.00",bank_account_id:1,paye_payable_account_id:2,nssf_payable_account_id:3,shif_payable_account_id:4,housing_levy_payable_account_id:5,pension_payable_account_id:6})}
+      {label:"Reconcile statutory remittance against imported bank statement evidence",path:"/api/v1/payroll/statutory-batches/{id}/record-payment",body:json({payment_reference:"BANK-REF",payment_date:"2026-11-30",paid_amount:"1000.00",bank_account_id:1,bank_statement_line_id:1,paye_payable_account_id:2,nssf_payable_account_id:3,shif_payable_account_id:4,housing_levy_payable_account_id:5,pension_payable_account_id:6})}
     ])
   ]},
   crm: { title:"CRM & Sales", description:"Manage contacts, leads, activities, quotes, orders, campaigns and sales forecasts.", resources:[
