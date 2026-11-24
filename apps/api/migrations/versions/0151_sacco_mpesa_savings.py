@@ -33,6 +33,11 @@ def upgrade():
         "mpesa_payment_intents", ["sacco_financial_transaction_id"],
     )
     op.create_index(
+        "ix_mpesa_sacco_financial_transaction_status",
+        "mpesa_payment_intents",
+        ["sacco_financial_transaction_id", "status"],
+    )
+    op.create_index(
         "uq_mpesa_sacco_financial_active_intent",
         "mpesa_payment_intents",
         ["organization_id", "sacco_financial_transaction_id"],
@@ -50,6 +55,10 @@ def upgrade():
 
 def downgrade():
     op.drop_index("uq_mpesa_sacco_financial_active_intent", table_name="mpesa_payment_intents")
+    op.drop_index(
+        "ix_mpesa_sacco_financial_transaction_status",
+        table_name="mpesa_payment_intents",
+    )
     op.drop_index(
         "ix_mpesa_payment_intents_sacco_financial_transaction_id",
         table_name="mpesa_payment_intents",
