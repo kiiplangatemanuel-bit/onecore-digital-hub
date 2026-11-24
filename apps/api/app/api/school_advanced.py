@@ -1227,8 +1227,8 @@ def school_reconciliation(m=Depends(active_membership),db:Session=Depends(get_db
     debits=sum((Decimal(x.data["amount"]) for x in applied_adjustments if x.data.get("direction")=="debit"),Decimal("0"))
     if charge_balance<0 or unallocated<0: errors.append("Negative fee balance detected")
     if allocated+unallocated!=payment_total: errors.append("Verified receipts do not reconcile to allocations plus unallocated cash")
-    if allocated>charge_total+debits: errors.append("Allocated payments exceed gross billed charges and approved debits")
-    expected_outstanding=charge_total-allocated+refund_total-credits+debits
+    if allocated>charge_total: errors.append("Allocated payments exceed gross billed charges")
+    expected_outstanding=charge_total-allocated+refund_total-credits
     balance_difference=charge_balance-expected_outstanding
     if balance_difference!=0: errors.append("Student receivable balances do not reconcile to charges, allocations, refunds and approved adjustments")
     for kind,rows,prefix in (("charge",charges,"SCH-FEE-CHG-"),("payment",verified_payments,"SCH-FEE-PAY-"),("refund",posted_refunds,"SCH-FEE-REF-")):
@@ -1571,6 +1571,8 @@ def approve_school_fee_adjustment(adjustment_id: int,
     if new_balance<0:
         raise HTTPException(409,"Adjustment would create a negative student balance")
     charge_data=dict(charge.data); charge_data["balance"]=str(new_balance)
+    if data["direction"]=="debit":
+        charge_data["amount"]=str(Decimal(str(charge_data.get("amount","0")))+amount)
     charge.data=charge_data
     data.update(status="applied",approved_by=u.id,approved_at=datetime.now(timezone.utc).isoformat())
     row.data=data
