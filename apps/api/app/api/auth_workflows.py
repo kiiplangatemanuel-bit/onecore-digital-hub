@@ -319,6 +319,24 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
         total = Decimal(str(selected_plan["annual_amount" if payload.billing_interval == "annual" else "monthly_amount"]))
     else:
         total = (total * (Decimal("1") - plan_discount)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    if selected_plan and payload.plan_code in {"starter", "custom", "enterprise"}:
+        pricing_snapshot["_commercial_snapshot"] = {
+            "package_code": payload.plan_code,
+            "solution_categories": sorted(selected_categories),
+            "category_prices": {
+                key: {
+                    "version": value.get("version"),
+                    "monthly_amount": str(value.get("monthly_amount")),
+                    "annual_amount": str(value.get("annual_amount")),
+                    "currency": str(value.get("currency") or "KES"),
+                }
+                for key, value in category_pricing.items()
+                if key in selected_categories or key in selected_plan.get("solution_categories", [])
+            },
+            "discount_percent": int(selected_plan.get("discount_percent", 0)),
+            "quoted_total": str(total),
+            "currency": "KES",
+        }
     if total <= 0 or total != total.quantize(Decimal("1")):
         raise HTTPException(422, "The selected module total is invalid for M-Pesa.")
     now = datetime.now(timezone.utc)
