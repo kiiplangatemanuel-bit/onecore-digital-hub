@@ -33,4 +33,5 @@ In progress. The first source-backed API increment is mounted in the existing Fa
 - Industry-specific report packs and deeper sales/procurement/stock valuation metrics.
 - Export audit records, query performance limits and retention policy.
 - Tests against disposable PostgreSQL fixtures, cross-tenant and branch-denial cases, report-total tie-outs to source records and the GL.
-- Frontend report builder/dashboard workflows and UAT.
+- Saved report definitions and timezone-aware scheduled delivery with delivery receipts/retries.
+- Broader industry-specific report packs and UAT.
