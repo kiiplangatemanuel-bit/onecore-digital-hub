@@ -823,12 +823,17 @@ def accounting_industry_reconciliation(
             AccountingBankStatement,
             AccountingBankStatement.id == AccountingBankStatementLine.statement_id,
         ).filter(AccountingBankStatement.branch_id.in_(allowed)) if allowed else bank_query.filter(False)
-    bank_lines = bank_query.limit(10000).all()
+    bank_lines = bank_query.limit(10001).all()
+    bank_scan_truncated = len(bank_lines) > 10000
+    bank_lines = bank_lines[:10000]
+    bank_line_ids = [line.id for line in bank_lines]
     allocation_totals = dict(db.query(
         AccountingBankMatchAllocation.statement_line_id,
         func.coalesce(func.sum(AccountingBankMatchAllocation.amount), 0),
-    ).filter_by(organization_id=membership.organization_id).group_by(
-        AccountingBankMatchAllocation.statement_line_id).all())
+    ).filter(
+        AccountingBankMatchAllocation.organization_id == membership.organization_id,
+        AccountingBankMatchAllocation.statement_line_id.in_(bank_line_ids or [-1]),
+    ).group_by(AccountingBankMatchAllocation.statement_line_id).all())
     unmatched_bank_lines = sum(
         1 for line in bank_lines
         if Decimal(str(allocation_totals.get(line.id, 0))) != Decimal(line.amount)
@@ -840,6 +845,7 @@ def accounting_industry_reconciliation(
             ("posted_journals", journals_truncated),
             ("posted_invoices", invoices_truncated),
             ("procurement_supplier_invoices", source_invoices_truncated),
+            ("bank_statement_lines", bank_scan_truncated),
         ) if truncated
     ]
     if truncated_scans:
