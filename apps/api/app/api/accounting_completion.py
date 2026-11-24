@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.models import (
-    AccountingAccount, AccountingBankStatementLine, AccountingCreditNote, AccountingInvoice,
+    AccountingAccount, AccountingBankStatementLine, AccountingBankMatchAllocation, AccountingCreditNote, AccountingInvoice,
     AccountingInvoiceLine, AccountingInvoicePayment, AccountingJournal, AccountingJournalLine,
     AccountingProcurementLink, AccountingRefund, AccountingFiscalPeriod, AccountingInvoiceApproval,
     AuditEvent, Organization, ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine,
@@ -808,7 +808,7 @@ def accounting_industry_reconciliation(
 
     bank_query = db.query(AccountingBankStatementLine).filter_by(
         organization_id=membership.organization_id
-    ).filter(AccountingBankStatementLine.matched_journal_line_id.is_(None))
+    )
     if start_date:
         bank_query = bank_query.filter(
             AccountingBankStatementLine.transaction_date >= datetime.combine(start_date, time.min, tzinfo=timezone.utc)
@@ -823,7 +823,16 @@ def accounting_industry_reconciliation(
             AccountingBankStatement,
             AccountingBankStatement.id == AccountingBankStatementLine.statement_id,
         ).filter(AccountingBankStatement.branch_id.in_(allowed)) if allowed else bank_query.filter(False)
-    unmatched_bank_lines = bank_query.count()
+    bank_lines = bank_query.limit(10000).all()
+    allocation_totals = dict(db.query(
+        AccountingBankMatchAllocation.statement_line_id,
+        func.coalesce(func.sum(AccountingBankMatchAllocation.amount), 0),
+    ).filter_by(organization_id=membership.organization_id).group_by(
+        AccountingBankMatchAllocation.statement_line_id).all())
+    unmatched_bank_lines = sum(
+        1 for line in bank_lines
+        if Decimal(str(allocation_totals.get(line.id, 0))) != Decimal(line.amount)
+    )
 
     blockers = []
     truncated_scans = [
