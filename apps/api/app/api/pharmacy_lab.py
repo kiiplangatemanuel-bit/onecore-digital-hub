@@ -1575,6 +1575,7 @@ def create_pharmacy_lab_invoice(payload:dict,m=Depends(active_membership),
     if len(currency)!=3 or not currency.isalpha():
         raise HTTPException(422,"Currency must be a three-letter ISO code")
     data={"patient_id":patient.id,"source_type":source_type,"source_id":source_id,
+        "revenue_kind":"laboratory" if source_type=="laboratory_order" else "pharmacy",
         "invoice_number":str(payload.get("invoice_number") or f"CLIN-{source_type[:3].upper()}-{source_id}"),
         "amount":str(amount),"currency":currency,"status":"unpaid",
         "created_at":NOW().isoformat()}
