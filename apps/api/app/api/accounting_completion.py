@@ -81,6 +81,13 @@ def _visible_branch(membership, branch_id):
         raise HTTPException(404, "Accounting record not found")
 
 
+def _net_settled_amount(gross_receipts, posted_refunds):
+    """Return net cash settled after posted credit-note refunds."""
+    return (Decimal(gross_receipts or 0) - Decimal(posted_refunds or 0)).quantize(
+        CENT, rounding=ROUND_HALF_UP
+    )
+
+
 @router.get("/cash-flow")
 def accounting_cash_flow(
     start_date: date,
@@ -815,7 +822,7 @@ def accounting_industry_reconciliation(
         recorded = Decimal(invoice.amount_paid or 0)
         gross_receipts = payment_totals.get(invoice.id, Decimal("0.00"))
         refunded = refund_totals.get(invoice.id, Decimal("0.00"))
-        evidenced = gross_receipts - refunded
+        evidenced = _net_settled_amount(gross_receipts, refunded)
         if recorded != evidenced or recorded < 0 or recorded > Decimal(invoice.total):
             invoice_payment_mismatches.append({
                 "invoice_id": invoice.id, "invoice_number": invoice.invoice_number,
