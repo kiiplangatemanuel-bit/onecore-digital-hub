@@ -366,3 +366,5 @@ The new source-contract tests cover the new route contracts, signature verificat
 - `POST /api/v1/hr/leave/offboarding-settlements` clears a positive final leave balance only when a paid final payroll run contains an approved/applied earning adjustment explicitly labelled `Leave encashment: <leave_type>`, the bank-settlement evidence exists, and the reviewer is independent of the offboarding and payroll makers/approvers. It appends a ledger adjustment; it does not edit prior balances.
 
 - Statutory remittance posting now requires an unmatched imported accounting bank-statement line: exact bank account, outgoing signed amount, transaction date, payment reference, statement period and branch must match. The line is locked and linked to the resulting statutory settlement journal. A typed reference alone cannot mark a batch remitted.
+
+- Migration 0153 persists the exact statutory remittance bank statement line on the batch with a unique reference. The source-reconciliation endpoint now cross-checks that statement debit, matched journal line, posted remittance journal and provider filing receipt records.
