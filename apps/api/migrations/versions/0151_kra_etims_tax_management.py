@@ -219,6 +219,7 @@ def upgrade():
         sa.Column("idempotency_key", sa.String(100), nullable=False),
         sa.Column("status", sa.String(24), nullable=False, server_default="draft"),
         sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
+        sa.Column("reviewed_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.UniqueConstraint("organization_id", "note_number", name="uq_tax_note_number"),
         sa.UniqueConstraint("organization_id", "idempotency_key", name="uq_tax_note_idempotency"),
