@@ -368,3 +368,5 @@ The new source-contract tests cover the new route contracts, signature verificat
 - Statutory remittance posting now requires an unmatched imported accounting bank-statement line: exact bank account, outgoing signed amount, transaction date, payment reference, statement period and branch must match. The line is locked and linked to the resulting statutory settlement journal. A typed reference alone cannot mark a batch remitted.
 
 - Migration 0153 persists the exact statutory remittance bank statement line on the batch with a unique reference. The source-reconciliation endpoint now cross-checks that statement debit, matched journal line, posted remittance journal and provider filing receipt records.
+
+- `POST /api/v1/hr/leave/rollovers` posts a year-end carry-forward expiry entry under the approved policy cap. It uses the policy's carry-forward limit, branch override precedence, employee locks and unique source/idempotency keys; original ledger entries are never edited. The rollover requires a separate HR administrator from the policy maker/approver.
