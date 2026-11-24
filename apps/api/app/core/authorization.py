@@ -173,6 +173,7 @@ MODULE_PATH_PREFIXES = (
     ("/api/v1/developer", "developer"),
     ("/api/v1/documents", "documents"),
     ("/api/v1/files", "documents"),
+    ("/api/v1/bi", "reports"),
     ("/api/v1/reports", "reports"),
     ("/api/v1/operations/audit", "reports"),
 )
