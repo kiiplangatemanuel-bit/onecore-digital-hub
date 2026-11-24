@@ -355,6 +355,7 @@ export const modules: Record<string, ModuleConfig> = {
     resource("school-bank-reconciliation","School Bank Reconciliation","/school/reconciliation/bank","/school/reconciliation/bank/match",{statement_line_id:1,payment_id:1}),
     resource("school-transcripts","Published Report Cards & PDF Transcripts","/school/dashboard","/school/transcripts/1/pdf"),
     resource("guardians","Guardian Links","/school/guardian/portal","/school/guardians/links",{learner_id:1,guardian_user_id:1,relationship:"parent"}),
+     resource("guardian-notifications","Guardian Communications & Delivery","/school/guardian/portal","/school/notifications",{learner_id:1,message:"Term results are now available in the guardian portal.",category:"academic"},[{label:"Check provider delivery receipts",method:"GET",path:"/school/notifications/{id}/deliveries"}]),
     resource("staff","School Staff Profiles","/school/staff/portal","/school/staff/profiles",{user_id:1,staff_number:"TCH-001",role:"teacher",subjects:[],classes:[]}),
     resource("curriculum","Curriculum & Learning Outcomes","/school/curriculum/nodes","/school/curriculum/nodes",{code:"MATH-G1",name:"Number concepts",level:"Grade 1",parent_id:null}),
     resource("competencies","Learner Competencies","/school/dashboard","/school/competencies",{learner_id:1,competency_code:"NUM-01",level:"achieved",assessed_on:"2027-03-10",evidence:"Assessment rubric"}),
