@@ -105,3 +105,124 @@ def test_pos_reconciliation_report_is_tenant_and_branch_scoped_and_surfaces_ledg
     assert "POSPayment.status == \"unsettled\"" in section
     assert "POSRefund.status == \"pending\"" in section
     assert 'status": "reconciled" if not exceptions else "exceptions"' in section
+
+
+def test_inventory_cost_accounts_are_optional_but_must_be_configured_as_a_pair():
+    payload = POSAccountingMappingIn(
+        cash_account_id=1, card_clearing_account_id=2,
+        bank_clearing_account_id=3, credit_receivable_account_id=4,
+        sales_revenue_account_id=5, sales_discount_account_id=6,
+        output_tax_account_id=7, sales_returns_account_id=8,
+        inventory_asset_account_id=9, cogs_expense_account_id=10,
+    )
+    assert payload.inventory_asset_account_id == 9
+    assert payload.cogs_expense_account_id == 10
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "accounting_pos.py").read_text()
+    assert "Configure both inventory asset and COGS expense accounts together" in source
+    assert "batch.quantity_on_hand = available - take" in source
+    assert "InventoryCostAllocation(" in source
+    assert "original_allocation_id=original.id" in source
+    assert "POS-COGS-RETURN" in source
+
+
+def test_inventory_cost_allocation_schema_is_tenant_branch_and_idempotency_scoped():
+    from app.core.inventory_models import InventoryCostAllocation
+    assert InventoryCostAllocation.__tablename__ == "inventory_cost_allocations"
+    indexes = {index.name for index in InventoryCostAllocation.__table__.indexes}
+    assert "uq_inventory_cost_allocation_org_key" in indexes
+    assert "ix_inventory_cost_allocation_sale_line" in indexes
+    assert "organization_id" in InventoryCostAllocation.__table__.c
+    assert "branch_id" in InventoryCostAllocation.__table__.c
+
+
+def test_inventory_valuation_reconciliation_endpoint_is_registered_and_read_only():
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/inventory/valuation/reconciliation" in paths
+    operation = app.openapi()["paths"]["/api/v1/inventory/valuation/reconciliation"]["get"]
+    assert operation["responses"]["200"]
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "inventory_completion.py").read_text(
+        encoding="utf-8"
+    )
+    section = source.split('def inventory_valuation_reconciliation(', 1)[1].split(
+        '@router.get("/warehouses/{warehouse_id}/stock")', 1
+    )[0]
+    assert "branch_scope_ids(membership)" in section
+    assert "InventoryStockMovement.quantity_delta" in section
+    assert "InventoryBatch.quantity_on_hand * InventoryBatch.unit_cost" in section
+    assert "AccountingJournal.status == \"posted\"" in section
+    assert '"quantity_reconciled"' in section
+    assert '"valuation_reconciled"' in section
+
+
+def test_inventory_account_mapping_exposes_writeoff_adjustment_and_transit_accounts():
+    payload = POSAccountingMappingIn(
+        cash_account_id=1, card_clearing_account_id=2,
+        bank_clearing_account_id=3, credit_receivable_account_id=4,
+        sales_revenue_account_id=5, sales_discount_account_id=6,
+        sales_returns_account_id=8, inventory_asset_account_id=9,
+        cogs_expense_account_id=10, writeoff_expense_account_id=11,
+        inventory_adjustment_account_id=12, inventory_in_transit_account_id=13,
+    )
+    assert payload.writeoff_expense_account_id == 11
+    assert payload.inventory_adjustment_account_id == 12
+    assert payload.inventory_in_transit_account_id == 13
+
+
+def test_inventory_adjustment_and_transfer_cost_evidence_models_are_registered():
+    from app.core.inventory_models import (
+        InventoryAdjustmentCostAllocation, InventoryTransferCostAllocation,
+    )
+    assert InventoryAdjustmentCostAllocation.__tablename__ == "inventory_adjustment_cost_allocations"
+    assert InventoryTransferCostAllocation.__tablename__ == "inventory_transfer_cost_allocations"
+    assert "uq_inventory_adjustment_org_key" in {
+        index.name for index in InventoryAdjustmentCostAllocation.__table__.indexes
+    }
+    assert "uq_inventory_transfer_cost_org_key" in {
+        index.name for index in InventoryTransferCostAllocation.__table__.indexes
+    }
+
+
+def test_stocktake_writeoff_and_transfer_paths_post_costed_gl_entries():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "inventory_completion.py").read_text(
+        encoding="utf-8"
+    )
+    assert "def post_inventory_adjustment_journal" in source
+    assert 'f"INV-WRITEOFF:{row.id}"' in source
+    assert 'adjustment_type="writeoff"' in source
+    assert 'adjustment_type=kind' in source
+    assert 'f"INV-TRANSFER-OUT-{row.id}"' in source
+    assert 'f"INV-TRANSFER-IN-{row.id}"' in source
+    assert "InventoryTransferCostAllocation(" in source
+    assert 'allocation.destination_batch_id=destination_batch.id' in source
+    assert 'mapping.inventory_in_transit_account_id' in source
+
+
+def test_inventory_valuation_reconciliation_includes_quarantine_and_in_transit_value():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "inventory_completion.py").read_text(
+        encoding="utf-8"
+    )
+    section = source.split('def inventory_valuation_reconciliation(', 1)[1].split(
+        '@router.get("/warehouses/{warehouse_id}/stock")', 1
+    )[0]
+    assert 'InventoryBatch.status.in_(["available", "quarantined"])' in section
+    assert 'InventoryTransferCostAllocation.status=="in_transit"' in section
+    assert '"gl_in_transit_balance"' in section
+    assert '"subledger_total_value"' in section
+
+
+def test_accounting_ui_exposes_inventory_account_mapping_fields():
+    from pathlib import Path
+    html = (Path(__file__).resolve().parents[1] / "app" / "web" / "accounting.html").read_text(
+        encoding="utf-8"
+    )
+    for field in (
+        "pos_inventory_asset_account_id", "pos_cogs_expense_account_id",
+        "pos_inventory_adjustment_account_id", "pos_writeoff_expense_account_id",
+        "pos_inventory_in_transit_account_id",
+    ):
+        assert f'id="{field}"' in html
+    assert "inventory_in_transit_account_id" in html

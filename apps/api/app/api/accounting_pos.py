@@ -15,12 +15,12 @@ from app.core.models import (
     AccountingAccount, AccountingJournal, AccountingJournalLine,
     AccountingFiscalPeriod, AuditEvent, Organization, POSAccountingMapping, POSAccountingLink,
     POSSale, POSSaleLine, POSPayment, POSReturn, POSReturnLine, POSRefund,
-    AccountingJournalLine, POSSaleLine, POSReturnLine,
 )
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids
 from app.core.inventory_models import InventoryBatch, InventoryWarehouse, InventoryCostAllocation
+from app.core.models import InventoryStockMovement
 
 router = APIRouter(prefix="/api/v1/accounting", tags=["POS accounting"])
 CENT = Decimal("0.01")
@@ -42,6 +42,9 @@ class POSAccountingMappingIn(BaseModel):
     sales_returns_account_id: int = Field(gt=0)
     inventory_asset_account_id: int | None = Field(default=None, gt=0)
     cogs_expense_account_id: int | None = Field(default=None, gt=0)
+    writeoff_expense_account_id: int | None = Field(default=None, gt=0)
+    inventory_adjustment_account_id: int | None = Field(default=None, gt=0)
+    inventory_in_transit_account_id: int | None = Field(default=None, gt=0)
 
 
 def _mapping_dict(mapping):
@@ -51,7 +54,8 @@ def _mapping_dict(mapping):
         "cash_account_id", "card_clearing_account_id", "bank_clearing_account_id",
         "credit_receivable_account_id", "sales_revenue_account_id",
         "sales_discount_account_id", "output_tax_account_id", "sales_returns_account_id",
-        "inventory_asset_account_id", "cogs_expense_account_id"
+        "inventory_asset_account_id", "cogs_expense_account_id", "writeoff_expense_account_id",
+        "inventory_adjustment_account_id", "inventory_in_transit_account_id"
     )}
 
 
@@ -75,6 +79,9 @@ def _mapping_error(db, org_id, values):
         "sales_returns_account_id": {"revenue", "expense"},
         "inventory_asset_account_id": {"asset"},
         "cogs_expense_account_id": {"expense"},
+        "writeoff_expense_account_id": {"expense"},
+        "inventory_adjustment_account_id": {"expense", "revenue"},
+        "inventory_in_transit_account_id": {"asset"},
     }
     for field, account_id in values.items():
         if account_id is None:
@@ -341,35 +348,55 @@ def _post_inventory_cost_journal(db, organization_id, branch_id, source_type,
         sale_lines = db.query(POSSaleLine).filter_by(
             organization_id=organization_id, sale_id=source_id
         ).order_by(POSSaleLine.id).all()
+        # Use the exact warehouse issue movements committed by checkout. Never
+        # cost a sale from a different warehouse merely because it has stock.
+        issue_rows = db.query(InventoryStockMovement).filter(
+            InventoryStockMovement.organization_id == organization_id,
+            InventoryStockMovement.reference == source.client_transaction_id,
+            InventoryStockMovement.movement_type == "issue",
+        ).order_by(InventoryStockMovement.id).with_for_update().all()
+        issued_by_product = {}
+        for movement in issue_rows:
+            key = (movement.product_id, movement.warehouse_id)
+            issued_by_product[key] = issued_by_product.get(key, Decimal("0")) + abs(Decimal(str(movement.quantity_delta)))
         allocations = []
         for sale_line in sale_lines:
             remaining = Decimal(str(sale_line.quantity))
-            warehouses = db.query(InventoryWarehouse).filter_by(
-                organization_id=organization_id, branch_id=branch_id, is_active=True
-            ).order_by(InventoryWarehouse.id).all()
-            if not warehouses:
-                raise HTTPException(409, "No active warehouse exists for batch cost allocation")
-            batches = db.query(InventoryBatch).filter(
-                InventoryBatch.organization_id == organization_id,
-                InventoryBatch.product_id == sale_line.product_id,
-                InventoryBatch.warehouse_id.in_([w.id for w in warehouses]),
-                InventoryBatch.status == "available",
-                InventoryBatch.quantity_on_hand > 0,
-            ).order_by(InventoryBatch.created_at, InventoryBatch.id).with_for_update().all()
-            for batch in batches:
-                available = Decimal(str(batch.quantity_on_hand))
-                take = min(remaining, available)
-                if take <= 0:
+            matching = [key for key, qty in issued_by_product.items()
+                        if key[0] == sale_line.product_id and qty > 0]
+            for product_id, warehouse_id in matching:
+                if warehouse_id is None:
                     continue
-                unit_cost = Decimal(str(batch.unit_cost))
-                cost = (take * unit_cost).quantize(CENT, rounding=ROUND_HALF_UP)
-                batch.quantity_on_hand = available - take
-                allocations.append((sale_line, batch, take, unit_cost, cost))
-                remaining -= take
+                issued = issued_by_product[(product_id, warehouse_id)]
+                target = min(remaining, issued)
+                batches = db.query(InventoryBatch).filter(
+                    InventoryBatch.organization_id == organization_id,
+                    InventoryBatch.product_id == sale_line.product_id,
+                    InventoryBatch.warehouse_id == warehouse_id,
+                    InventoryBatch.status == "available",
+                    InventoryBatch.quantity_on_hand > 0,
+                ).order_by(InventoryBatch.created_at, InventoryBatch.id).with_for_update().all()
+                warehouse_remaining = target
+                for batch in batches:
+                    available = Decimal(str(batch.quantity_on_hand))
+                    take = min(warehouse_remaining, available)
+                    if take <= 0:
+                        continue
+                    unit_cost = Decimal(str(batch.unit_cost))
+                    cost = (take * unit_cost).quantize(CENT, rounding=ROUND_HALF_UP)
+                    batch.quantity_on_hand = available - take
+                    allocations.append((sale_line, batch, take, unit_cost, cost))
+                    warehouse_remaining -= take
+                    if warehouse_remaining == 0:
+                        break
+                if warehouse_remaining > 0:
+                    raise HTTPException(409, f"Insufficient costed batch quantity in warehouse {warehouse_id} for sale line {sale_line.id}")
+                issued_by_product[(product_id, warehouse_id)] -= target
+                remaining -= target
                 if remaining == 0:
                     break
             if remaining > 0:
-                raise HTTPException(409, f"Insufficient costed batch stock for sale line {sale_line.id}; unallocated {remaining}")
+                raise HTTPException(409, f"Sale line {sale_line.id} has no matching costed warehouse issue movements")
         total = _money(sum((row[4] for row in allocations), Decimal("0")))
         if total <= 0:
             raise HTTPException(409, "Inventory cost allocations must have positive total value")
@@ -478,6 +505,16 @@ def post_pos_source(db: Session, organization_id: int, branch_id: str,
         organization_id=organization_id, source_type=source_type, source_id=source_id
     ).with_for_update().first()
     if link and link.status == "posted":
+        existing_mapping = db.query(POSAccountingMapping).filter_by(
+            organization_id=organization_id
+        ).first()
+        if existing_mapping and bool(existing_mapping.inventory_asset_account_id) != bool(existing_mapping.cogs_expense_account_id):
+            raise HTTPException(409, "Configure both inventory asset and COGS expense accounts together")
+        if existing_mapping and existing_mapping.inventory_asset_account_id and existing_mapping.cogs_expense_account_id:
+            _post_inventory_cost_journal(
+                db, organization_id, branch_id, source_type, source_id,
+                actor_user_id, existing_mapping,
+            )
         return link
     if not link:
         link = POSAccountingLink(
@@ -551,6 +588,8 @@ def post_pos_source(db: Session, organization_id: int, branch_id: str,
             account_id=account_id, branch_id=branch_id,
             description=description, debit=debit_amount, credit=credit_amount,
         ))
+    if bool(mapping.inventory_asset_account_id) != bool(mapping.cogs_expense_account_id):
+        raise HTTPException(409, "Configure both inventory asset and COGS expense accounts together")
     if mapping.inventory_asset_account_id and mapping.cogs_expense_account_id:
         _post_inventory_cost_journal(db, organization_id, branch_id, source_type,
                                      source_id, actor_user_id, mapping)
@@ -586,6 +625,14 @@ def put_pos_accounting_mapping(payload: POSAccountingMappingIn,
     mapping_error = _mapping_error(db, membership.organization_id, payload.model_dump())
     if mapping_error:
         raise HTTPException(422, mapping_error)
+    values = payload.model_dump()
+    if bool(values.get("inventory_asset_account_id")) != bool(values.get("cogs_expense_account_id")):
+        raise HTTPException(422, "Inventory asset and COGS accounts must be configured together")
+    asset_id=values.get("inventory_asset_account_id")
+    for field in ("cogs_expense_account_id","writeoff_expense_account_id",
+                  "inventory_adjustment_account_id","inventory_in_transit_account_id"):
+        if asset_id and values.get(field)==asset_id:
+            raise HTTPException(422, f"Inventory asset account must differ from {field}")
     mapping = db.query(POSAccountingMapping).filter_by(
         organization_id=membership.organization_id
     ).with_for_update().first()

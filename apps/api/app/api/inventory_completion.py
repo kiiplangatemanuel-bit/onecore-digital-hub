@@ -10,10 +10,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.config import settings
-from app.core.models import User, Branch, InventoryProduct, InventoryStockMovement, AuditEvent, ProcurementRequisition, ProcurementRequisitionLine
+from app.core.models import (User, Branch, InventoryProduct, InventoryStockMovement, AuditEvent, ProcurementRequisition, ProcurementRequisitionLine, AccountingAccount, AccountingJournal, AccountingJournalLine, POSAccountingMapping)
 from app.core.inventory_models import (InventoryWarehouse, InventoryTransfer, InventoryTransferLine,
     InventoryReservation, InventoryBatch, InventoryStocktake, InventoryStocktakeLine,
-    InventoryReorderRule, InventoryPriceList, InventoryPrice, InventoryReplenishmentRun)
+    InventoryReorderRule, InventoryPriceList, InventoryPrice, InventoryReplenishmentRun,
+    InventoryAdjustmentCostAllocation, InventoryTransferCostAllocation)
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
@@ -290,6 +291,50 @@ def create_warehouse(payload:WarehouseIn,membership=Depends(active_membership),u
     return {"id":row.id,"branch_id":row.branch_id,"code":row.code,"name":row.name}
 
 
+def post_inventory_transfer_journal(db, organization_id, journal_number, reference, memo,
+                                     entry_date, actor_user_id, lines):
+    """Post a balanced transfer journal with explicit branch attribution per leg."""
+    existing=db.query(AccountingJournal).filter_by(
+        organization_id=organization_id,journal_number=journal_number).with_for_update().first()
+    if existing:
+        if existing.status!="posted" or existing.reference!=reference:
+            raise HTTPException(409,"Existing inventory transfer journal conflicts with transfer")
+        return existing
+    account_ids={item[0] for item in lines}
+    if len(account_ids)<2:
+        raise HTTPException(409,"Inventory asset and in-transit accounts must be different")
+    accounts=db.query(AccountingAccount).filter(
+        AccountingAccount.organization_id==organization_id,
+        AccountingAccount.id.in_(account_ids),
+        AccountingAccount.is_active.is_(True),
+        AccountingAccount.allow_posting.is_(True),
+        AccountingAccount.account_type=="asset").all()
+    if len(accounts)!=len(account_ids):
+        raise HTTPException(409,"Transfer accounts must be active posting asset accounts in this organization")
+    moment=datetime.combine(entry_date,datetime.min.time(),tzinfo=timezone.utc)
+    closed=db.query(AccountingFiscalPeriod).filter(
+        AccountingFiscalPeriod.organization_id==organization_id,
+        AccountingFiscalPeriod.status=="closed",
+        AccountingFiscalPeriod.start_date<=moment,
+        AccountingFiscalPeriod.end_date>=moment).first()
+    if closed:raise HTTPException(409,f"Transfer date falls in closed fiscal period {closed.code}")
+    debit=sum((dec(item[2]) for item in lines),Decimal("0.00"))
+    credit=sum((dec(item[3]) for item in lines),Decimal("0.00"))
+    if debit<=0 or debit!=credit:raise HTTPException(409,"Inventory transfer journal must balance")
+    journal=AccountingJournal(
+        organization_id=organization_id,branch_id=lines[0][1],
+        journal_number=journal_number,reference=reference,memo=memo,status="posted",
+        entry_date=moment,created_by=actor_user_id,posted_by=actor_user_id,
+        posted_at=datetime.now(timezone.utc))
+    db.add(journal);db.flush()
+    for account_id,branch_id,debit_amount,credit_amount,description in lines:
+        db.add(AccountingJournalLine(
+            organization_id=organization_id,journal_id=journal.id,account_id=account_id,
+            branch_id=branch_id,debit=debit_amount,credit=credit_amount,description=description))
+    db.flush()
+    return journal
+
+
 @router.post("/transfers",status_code=201)
 def create_transfer(payload:TransferIn,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"create")
@@ -315,19 +360,59 @@ def dispatch_transfer(transfer_id:int,payload:DispatchIn,membership=Depends(acti
     if not row: raise HTTPException(404,"Transfer not found")
     if row.status!="draft": raise HTTPException(409,"Only draft transfers can be dispatched")
     src=get_warehouse(db,membership.organization_id,row.source_warehouse_id,membership)
+    dst=get_warehouse(db,membership.organization_id,row.destination_warehouse_id,membership)
     lines=db.query(InventoryTransferLine).filter_by(transfer_id=row.id,organization_id=membership.organization_id).order_by(InventoryTransferLine.product_id.asc()).all()
+    mapping=db.query(POSAccountingMapping).filter_by(organization_id=membership.organization_id).first()
+    if not mapping or not mapping.inventory_asset_account_id or not mapping.inventory_in_transit_account_id:
+        raise HTTPException(409,"Configure inventory asset and inventory in-transit accounts before dispatch")
+    planned=[]
     for line in lines:
         product=db.query(InventoryProduct).filter_by(id=line.product_id,organization_id=membership.organization_id).with_for_update().first()
         if not product: raise HTTPException(404,"Product not found")
         available=warehouse_qty(db,membership.organization_id,src,line.product_id)-active_reserved(db,membership.organization_id,src.id,line.product_id)
         if available < dec(line.quantity): raise HTTPException(409,f"Insufficient available stock for product {line.product_id}")
+        batches=db.query(InventoryBatch).filter(
+            InventoryBatch.organization_id==membership.organization_id,
+            InventoryBatch.warehouse_id==src.id,InventoryBatch.product_id==line.product_id,
+            InventoryBatch.status=="available",InventoryBatch.quantity_on_hand>0
+        ).order_by(InventoryBatch.created_at,InventoryBatch.id).with_for_update().all()
+        remaining=dec(line.quantity)
+        for batch in batches:
+            take=min(remaining,dec(batch.quantity_on_hand))
+            if take<=0:continue
+            unit_cost=dec(batch.unit_cost)
+            if batch.serial_number and (take!=Decimal("1") or dec(batch.quantity_on_hand)!=Decimal("1")):
+                raise HTTPException(409,f"Serialized batch {batch.id} must be transferred as one complete unit")
+            amount=(take*unit_cost).quantize(MONEY,rounding=ROUND_HALF_UP)
+            if amount<=0:raise HTTPException(409,f"Transfer batch {batch.id} has no positive evidenced carrying value")
+            planned.append((line,batch,take,unit_cost,amount))
+            remaining-=take
+            if remaining==0:break
+        if remaining>0:raise HTTPException(409,f"Insufficient costed batch quantity for product {line.product_id}")
+    total=sum((x[4] for x in planned),Decimal("0.00"))
+    journal=post_inventory_transfer_journal(db,membership.organization_id,
+        f"INV-TRANSFER-OUT-{row.id}",f"INV-TRANSFER:DISPATCH:{row.id}",
+        f"Move inventory transfer {row.transfer_number} into transit",
+        datetime.now(timezone.utc).date(),user.id,[
+            (mapping.inventory_in_transit_account_id,src.branch_id,total,Decimal("0.00"),"Inventory in transit"),
+            (mapping.inventory_asset_account_id,src.branch_id,Decimal("0.00"),total,"Inventory dispatched")])
+    for index,(line,batch,quantity,unit_cost,amount) in enumerate(planned):
+        batch.quantity_on_hand=dec(batch.quantity_on_hand)-quantity
+        db.add(InventoryTransferCostAllocation(
+            organization_id=membership.organization_id,transfer_id=row.id,transfer_line_id=line.id,
+            source_batch_id=batch.id,quantity=quantity,unit_cost=unit_cost,cost_amount=amount,
+            dispatch_journal_id=journal.id,status="in_transit",
+            idempotency_key=f"transfer:{row.id}:line:{line.id}:batch:{batch.id}:{index}"))
     for line in lines:
         db.add(InventoryStockMovement(organization_id=membership.organization_id,product_id=line.product_id,branch_id=src.branch_id,warehouse_id=src.id,
             quantity_delta=-dec(line.quantity),movement_type="transfer_out",reference=row.transfer_number,
             idempotency_key=f"transfer-{row.id}-{line.product_id}-out",created_by=user.id))
     row.status="in_transit";row.tracking_reference=payload.tracking_reference;row.dispatched_at=datetime.now(timezone.utc)
-    audit(db,user,membership.organization_id,"inventory.transfer.dispatched","inventory_transfer",row.id);db.commit()
-    return {"id":row.id,"status":row.status,"tracking_reference":row.tracking_reference}
+    audit(db,user,membership.organization_id,"inventory.transfer.dispatched","inventory_transfer",row.id,
+        f"cost={total};journal_id={journal.id}")
+    db.commit()
+    return {"id":row.id,"status":row.status,"tracking_reference":row.tracking_reference,
+            "carrying_value":str(total),"journal_id":journal.id}
 
 
 @router.post("/transfers/{transfer_id}/receive")
@@ -336,22 +421,59 @@ def receive_transfer(transfer_id:int,membership=Depends(active_membership),user:
     row=db.query(InventoryTransfer).filter_by(id=transfer_id,organization_id=membership.organization_id).with_for_update().first()
     if not row: raise HTTPException(404,"Transfer not found")
     if row.status!="in_transit": raise HTTPException(409,"Only dispatched transfers can be received")
+    src=get_warehouse(db,membership.organization_id,row.source_warehouse_id,membership)
     dst=get_warehouse(db,membership.organization_id,row.destination_warehouse_id,membership)
     lines=db.query(InventoryTransferLine).filter_by(transfer_id=row.id,organization_id=membership.organization_id).order_by(InventoryTransferLine.product_id.asc()).all()
-    # Transfers, reservations and stock movements share product-row locks.
-    # Acquire them in ascending product order before adding destination ledger rows.
     for line in lines:
         product=db.query(InventoryProduct).filter_by(
             id=line.product_id,organization_id=membership.organization_id,is_active=True
         ).with_for_update().first()
         if not product: raise HTTPException(404,"Product not found")
+    allocations=db.query(InventoryTransferCostAllocation).filter_by(
+        organization_id=membership.organization_id,transfer_id=row.id,status="in_transit"
+    ).order_by(InventoryTransferCostAllocation.id).with_for_update().all()
+    if not allocations:raise HTTPException(409,"Transfer has no persisted in-transit batch cost allocations")
+    mapping=db.query(POSAccountingMapping).filter_by(organization_id=membership.organization_id).first()
+    if not mapping or not mapping.inventory_asset_account_id or not mapping.inventory_in_transit_account_id:
+        raise HTTPException(409,"Inventory asset and in-transit accounts must remain configured through receipt")
+    total=sum((dec(x.cost_amount) for x in allocations),Decimal("0.00"))
+    journal=post_inventory_transfer_journal(db,membership.organization_id,
+        f"INV-TRANSFER-IN-{row.id}",f"INV-TRANSFER:RECEIPT:{row.id}",
+        f"Receive inventory transfer {row.transfer_number}",
+        datetime.now(timezone.utc).date(),user.id,[
+            (mapping.inventory_asset_account_id,dst.branch_id,total,Decimal("0.00"),"Inventory received at destination"),
+            (mapping.inventory_in_transit_account_id,src.branch_id,Decimal("0.00"),total,"Clear inventory in transit")])
+    for allocation in allocations:
+        source_batch=db.query(InventoryBatch).filter_by(
+            id=allocation.source_batch_id,organization_id=membership.organization_id
+        ).with_for_update().first()
+        if not source_batch:raise HTTPException(409,"Original transfer batch is missing")
+        remaining_source=dec(source_batch.quantity_on_hand)
+        if remaining_source==0:
+            source_batch.warehouse_id=dst.id
+            source_batch.quantity_on_hand=dec(allocation.quantity)
+            source_batch.status="available"
+            destination_batch=source_batch
+        else:
+            destination_batch=InventoryBatch(
+                organization_id=membership.organization_id,warehouse_id=dst.id,
+                product_id=source_batch.product_id,lot_number=source_batch.lot_number,
+                expiry_date=source_batch.expiry_date,quantity_on_hand=dec(allocation.quantity),
+                unit_cost=dec(allocation.unit_cost),status="available")
+            db.add(destination_batch);db.flush()
+        allocation.destination_batch_id=destination_batch.id
+        allocation.receipt_journal_id=journal.id
+        allocation.status="received"
     for line in lines:
         db.add(InventoryStockMovement(organization_id=membership.organization_id,product_id=line.product_id,branch_id=dst.branch_id,warehouse_id=dst.id,
             quantity_delta=dec(line.quantity),movement_type="transfer_in",reference=row.transfer_number,
             idempotency_key=f"transfer-{row.id}-{line.product_id}-in",created_by=user.id))
     row.status="received";row.received_at=datetime.now(timezone.utc)
-    audit(db,user,membership.organization_id,"inventory.transfer.received","inventory_transfer",row.id);db.commit()
-    return {"id":row.id,"status":row.status,"received_at":row.received_at.isoformat()}
+    audit(db,user,membership.organization_id,"inventory.transfer.received","inventory_transfer",row.id,
+        f"cost={total};journal_id={journal.id}")
+    db.commit()
+    return {"id":row.id,"status":row.status,"received_at":row.received_at.isoformat(),
+            "carrying_value":str(total),"journal_id":journal.id}
 
 
 @router.get("/transfers")
@@ -569,6 +691,59 @@ def quarantine_batch(batch_id:int,reason:str=Query(min_length=3,max_length=300),
     return {"id":row.id,"status":row.status}
 
 
+def post_inventory_adjustment_journal(db, organization_id, branch_id, reference, entry_date,
+                                     debit_account_id, credit_account_id, amount, actor_user_id, memo):
+    """Post a balanced, idempotent inventory valuation adjustment in the caller transaction."""
+    amount = dec(amount).quantize(MONEY, rounding=ROUND_HALF_UP)
+    if debit_account_id == credit_account_id:
+        raise HTTPException(409, "Inventory adjustment accounts must be different")
+    if amount <= 0:
+        raise HTTPException(409, "Inventory adjustment value must be positive")
+    if debit_account_id == credit_account_id:
+        raise HTTPException(409, "Inventory adjustment accounts must be different")
+    existing = db.query(AccountingJournal).filter_by(
+        organization_id=organization_id, reference=reference
+    ).with_for_update().first()
+    if existing:
+        if existing.status != "posted" or existing.branch_id != branch_id:
+            raise HTTPException(409, "Existing inventory adjustment journal conflicts with source")
+        return existing
+    accounts = db.query(AccountingAccount).filter(
+        AccountingAccount.organization_id == organization_id,
+        AccountingAccount.id.in_([debit_account_id, credit_account_id]),
+        AccountingAccount.is_active.is_(True), AccountingAccount.allow_posting.is_(True),
+    ).all()
+    if len(accounts) != 2:
+        raise HTTPException(409, "Inventory adjustment accounts must be active posting accounts in this organization")
+    moment = datetime.combine(entry_date, datetime.min.time(), tzinfo=timezone.utc)
+    closed = db.query(AccountingFiscalPeriod).filter(
+        AccountingFiscalPeriod.organization_id == organization_id,
+        AccountingFiscalPeriod.status == "closed",
+        AccountingFiscalPeriod.start_date <= moment,
+        AccountingFiscalPeriod.end_date >= moment,
+    ).first()
+    if closed:
+        raise HTTPException(409, f"Inventory adjustment date falls in closed fiscal period {closed.code}")
+    journal = AccountingJournal(
+        organization_id=organization_id, branch_id=branch_id,
+        journal_number=f"INV-{reference[-24:].replace(':', '-')}",
+        reference=reference, memo=memo, status="posted", entry_date=moment,
+        created_by=actor_user_id, posted_by=actor_user_id, posted_at=datetime.now(timezone.utc),
+    )
+    db.add(journal)
+    db.flush()
+    db.add_all([
+        AccountingJournalLine(organization_id=organization_id, journal_id=journal.id,
+            account_id=debit_account_id, branch_id=branch_id, description=memo,
+            debit=amount, credit=Decimal("0.00")),
+        AccountingJournalLine(organization_id=organization_id, journal_id=journal.id,
+            account_id=credit_account_id, branch_id=branch_id, description=memo,
+            debit=Decimal("0.00"), credit=amount),
+    ])
+    db.flush()
+    return journal
+
+
 @router.patch("/batches/{batch_id}/status")
 def update_batch_status(batch_id:int,payload:BatchStatusIn,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"manage")
@@ -585,12 +760,32 @@ def update_batch_status(batch_id:int,payload:BatchStatusIn,membership=Depends(ac
         if not row.expiry_date: raise HTTPException(422,"An expiry date is required before marking a batch expired")
         exp=row.expiry_date if row.expiry_date.tzinfo else row.expiry_date.replace(tzinfo=timezone.utc)
         if exp>=datetime.combine(datetime.now(timezone.utc).date(),datetime.min.time(),tzinfo=timezone.utc): raise HTTPException(422,"Batch has not reached the day after its expiry date")
-    if row.status=="available" and payload.status in ("damaged","expired","quarantined") and dec(row.quantity_on_hand)>0:
+    if row.status in ("available","quarantined") and payload.status in ("damaged","expired","quarantined") and dec(row.quantity_on_hand)>0:
         wh=get_warehouse(db,membership.organization_id,row.warehouse_id,membership)
-        db.add(InventoryStockMovement(organization_id=membership.organization_id,product_id=row.product_id,
-            branch_id=wh.branch_id,warehouse_id=wh.id,quantity_delta=-dec(row.quantity_on_hand),
-            movement_type="batch_disposition",reference=f"batch:{row.id}:{payload.status}",
-            idempotency_key=f"batch-{row.id}-disposition",created_by=user.id))
+        quantity=dec(row.quantity_on_hand)
+        was_available=row.status=="available"
+        if payload.status in ("damaged","expired"):
+            mapping=db.query(POSAccountingMapping).filter_by(organization_id=membership.organization_id).first()
+            if not mapping or not mapping.inventory_asset_account_id or not mapping.writeoff_expense_account_id:
+                raise HTTPException(409,"Configure inventory asset and write-off expense accounts before writing off stock")
+            amount=(quantity*dec(row.unit_cost)).quantize(MONEY,rounding=ROUND_HALF_UP)
+            if amount>0:
+                journal=post_inventory_adjustment_journal(
+                    db,membership.organization_id,wh.branch_id,f"INV-WRITEOFF:{row.id}",
+                    datetime.now(timezone.utc).date(),mapping.writeoff_expense_account_id,
+                    mapping.inventory_asset_account_id,amount,user.id,
+                    f"Inventory write-off batch {row.id}: {payload.reason}")
+                db.add(InventoryAdjustmentCostAllocation(
+                    organization_id=membership.organization_id,branch_id=wh.branch_id,
+                    batch_id=row.id,product_id=row.product_id,adjustment_type="writeoff",
+                    quantity=quantity,unit_cost=dec(row.unit_cost),cost_amount=amount,
+                    journal_id=journal.id,idempotency_key=f"batch-writeoff:{row.id}"))
+            row.quantity_on_hand=Decimal("0")
+        if was_available:
+            db.add(InventoryStockMovement(organization_id=membership.organization_id,product_id=row.product_id,
+                branch_id=wh.branch_id,warehouse_id=wh.id,quantity_delta=-quantity,
+                movement_type="batch_disposition",reference=f"batch:{row.id}:{payload.status}",
+                idempotency_key=f"batch-{row.id}-disposition",created_by=user.id))
     row.status=payload.status
     audit(db,user,membership.organization_id,"inventory.batch.dispositioned","inventory_batch",row.id,payload.reason)
     db.commit()
@@ -639,6 +834,8 @@ def approve_stocktake(stocktake_id:int,membership=Depends(active_membership),use
     lines=db.query(InventoryStocktakeLine).filter_by(
         organization_id=membership.organization_id,stocktake_id=row.id
     ).order_by(InventoryStocktakeLine.product_id).all()
+    mapping=db.query(POSAccountingMapping).filter_by(organization_id=membership.organization_id).first()
+    pending_adjustments=[]
     for line in lines:
         product=db.query(InventoryProduct).filter_by(
             id=line.product_id,organization_id=membership.organization_id
@@ -651,13 +848,76 @@ def approve_stocktake(stocktake_id:int,membership=Depends(active_membership),use
         if dec(line.counted_quantity)<reserved_quantity:
             raise HTTPException(409,f"Counted stock for product {line.product_id} is below active reservations")
         delta=dec(line.counted_quantity)-dec(line.expected_quantity)
-        if delta:
-            db.add(InventoryStockMovement(organization_id=membership.organization_id,product_id=line.product_id,branch_id=wh.branch_id,warehouse_id=wh.id,
-                quantity_delta=delta,movement_type="stocktake_adjustment",reference=f"stocktake:{row.id}",
-                idempotency_key=f"stocktake-{row.id}-{line.product_id}",created_by=user.id))
+        if not delta:
+            continue
+        if not mapping or not mapping.inventory_asset_account_id or not mapping.inventory_adjustment_account_id:
+            raise HTTPException(409,"Configure inventory asset and inventory adjustment accounts before approving stocktake variances")
+        batches=db.query(InventoryBatch).filter(
+            InventoryBatch.organization_id==membership.organization_id,
+            InventoryBatch.warehouse_id==wh.id,InventoryBatch.product_id==line.product_id,
+            InventoryBatch.status=="available",InventoryBatch.quantity_on_hand>0,
+        ).order_by(InventoryBatch.created_at,InventoryBatch.id).with_for_update().all()
+        if delta>0:
+            quantity=sum((dec(batch.quantity_on_hand) for batch in batches),Decimal("0"))
+            if quantity<=0:
+                raise HTTPException(409,f"Cannot value stocktake gain for product {line.product_id}: no costed batch evidence exists")
+            total_value=sum((dec(batch.quantity_on_hand)*dec(batch.unit_cost) for batch in batches),Decimal("0"))
+            unit_cost=(total_value/quantity).quantize(Decimal("0.0001"),rounding=ROUND_HALF_UP)
+            amount=(delta*unit_cost).quantize(MONEY,rounding=ROUND_HALF_UP)
+            if amount<=0:
+                raise HTTPException(409,f"Stocktake gain for product {line.product_id} has no positive evidenced carrying value")
+            gain_batch=InventoryBatch(
+                organization_id=membership.organization_id,warehouse_id=wh.id,product_id=line.product_id,
+                lot_number=f"ST-{row.id}-{line.product_id}",quantity_on_hand=delta,
+                unit_cost=unit_cost,status="available")
+            db.add(gain_batch);db.flush()
+            pending_adjustments.append((line,"stocktake_gain",gain_batch,delta,unit_cost,amount,
+                mapping.inventory_asset_account_id,mapping.inventory_adjustment_account_id))
+        else:
+            remaining=abs(delta)
+            allocations=[]
+            for batch in batches:
+                take=min(remaining,dec(batch.quantity_on_hand))
+                if take<=0:continue
+                unit_cost=dec(batch.unit_cost)
+                amount=(take*unit_cost).quantize(MONEY,rounding=ROUND_HALF_UP)
+                batch.quantity_on_hand=dec(batch.quantity_on_hand)-take
+                allocations.append((batch,take,unit_cost,amount))
+                remaining-=take
+                if remaining==0:break
+            if remaining>0:
+                raise HTTPException(409,f"Insufficient costed batch quantity for stocktake loss on product {line.product_id}")
+            total_amount=sum((item[3] for item in allocations),Decimal("0.00"))
+            if total_amount<=0:
+                raise HTTPException(409,f"Stocktake loss for product {line.product_id} has no positive evidenced carrying value")
+            for batch,take,unit_cost,amount in allocations:
+                pending_adjustments.append((line,"stocktake_loss",batch,take,unit_cost,amount,
+                    mapping.inventory_adjustment_account_id,mapping.inventory_asset_account_id))
+        db.add(InventoryStockMovement(organization_id=membership.organization_id,product_id=line.product_id,
+            branch_id=wh.branch_id,warehouse_id=wh.id,quantity_delta=delta,movement_type="stocktake_adjustment",
+            reference=f"stocktake:{row.id}",idempotency_key=f"stocktake-{row.id}-{line.product_id}",created_by=user.id))
+    # Each line is journalled independently so gains and losses retain their proper direction.
+    by_line={}
+    for item in pending_adjustments:
+        by_line.setdefault(item[0].id,[]).append(item)
+    for stocktake_line_id,items in by_line.items():
+        first=items[0]
+        amount=sum((x[5] for x in items),Decimal("0.00"))
+        journal=post_inventory_adjustment_journal(
+            db,membership.organization_id,wh.branch_id,
+            f"INV-STOCKTAKE:{row.id}:LINE:{stocktake_line_id}",
+            datetime.now(timezone.utc).date(),first[6],first[7],amount,user.id,
+            f"Stocktake {row.id} valuation adjustment for product {first[0].product_id}")
+        for line,kind,batch,quantity,unit_cost,cost,_,_ in items:
+            db.add(InventoryAdjustmentCostAllocation(
+                organization_id=membership.organization_id,branch_id=wh.branch_id,
+                stocktake_id=row.id,batch_id=batch.id,product_id=line.product_id,
+                adjustment_type=kind,quantity=quantity,unit_cost=unit_cost,cost_amount=cost,
+                journal_id=journal.id,idempotency_key=f"stocktake:{row.id}:line:{line.id}:batch:{batch.id}:{kind}"))
     row.status="approved";row.approved_by=user.id;row.approved_at=datetime.now(timezone.utc)
-    audit(db,user,membership.organization_id,"inventory.stocktake.approved","inventory_stocktake",row.id);db.commit()
-    return {"id":row.id,"status":row.status}
+    audit(db,user,membership.organization_id,"inventory.stocktake.approved","inventory_stocktake",row.id)
+    db.commit()
+    return {"id":row.id,"status":row.status,"adjustment_journals":len(by_line)}
 
 
 @router.get("/stocktakes")
@@ -816,6 +1076,179 @@ def update_product_cost_price(product_id:int,payload:CostPriceIn,membership=Depe
         f"previous:{previous};new:{product.cost_price}")
     db.commit()
     return {"id":product.id,"sku":product.sku,"cost_price":str(product.cost_price)}
+
+
+@router.get("/valuation/reconciliation")
+def inventory_valuation_reconciliation(
+    membership=Depends(active_membership), db: Session=Depends(get_db)
+):
+    """Read-only quantity -> batch valuation -> posted GL control reconciliation."""
+    require_permission(membership, "read")
+    organization_id = membership.organization_id
+    allowed = branch_scope_ids(membership)
+
+    warehouse_query = db.query(InventoryWarehouse).filter_by(
+        organization_id=organization_id, is_active=True
+    )
+    if allowed is not None:
+        warehouse_query = warehouse_query.filter(
+            InventoryWarehouse.branch_id.in_(allowed)
+        ) if allowed else warehouse_query.filter(False)
+    warehouses = warehouse_query.all()
+    warehouse_ids = [row.id for row in warehouses]
+    branch_ids = sorted({row.branch_id for row in warehouses})
+    if not warehouse_ids:
+        return {
+            "organization_id": organization_id, "currency": "KES",
+            "quantity_reconciled": True, "valuation_reconciled": None,
+            "movement_quantity": "0.000", "batch_quantity": "0.000",
+            "batch_value": "0.00", "gl_inventory_balance": None,
+            "difference": None, "status": "no_visible_warehouses",
+            "products": [],
+        }
+
+    movement_rows = db.query(
+        InventoryStockMovement.product_id,
+        func.coalesce(func.sum(InventoryStockMovement.quantity_delta), 0),
+    ).filter(
+        InventoryStockMovement.organization_id == organization_id,
+        InventoryStockMovement.warehouse_id.in_(warehouse_ids),
+    ).group_by(InventoryStockMovement.product_id).all()
+    movement_qty = {int(pid): dec(qty or 0) for pid, qty in movement_rows}
+
+    batch_rows = db.query(
+        InventoryBatch.product_id,
+        func.coalesce(func.sum(InventoryBatch.quantity_on_hand), 0),
+    ).filter(
+        InventoryBatch.organization_id == organization_id,
+        InventoryBatch.warehouse_id.in_(warehouse_ids),
+        InventoryBatch.status == "available",
+    ).group_by(InventoryBatch.product_id).all()
+    batch_qty = {int(pid): dec(qty or 0) for pid, qty in batch_rows}
+    value_rows = db.query(
+        InventoryBatch.product_id,
+        func.coalesce(func.sum(InventoryBatch.quantity_on_hand * InventoryBatch.unit_cost), 0),
+    ).filter(
+        InventoryBatch.organization_id == organization_id,
+        InventoryBatch.warehouse_id.in_(warehouse_ids),
+        InventoryBatch.status.in_(["available", "quarantined"]),
+    ).group_by(InventoryBatch.product_id).all()
+    batch_value = {int(pid): dec(value or 0) for pid, value in value_rows}
+
+    products = db.query(InventoryProduct).filter_by(
+        organization_id=organization_id, is_active=True
+    ).order_by(InventoryProduct.sku).all()
+    product_report = []
+    for product in products:
+        movement = movement_qty.get(product.id, Decimal("0"))
+        quantity = batch_qty.get(product.id, Decimal("0"))
+        product_report.append({
+            "product_id": product.id, "sku": product.sku, "name": product.name,
+            "movement_quantity": str(movement.quantize(Q3)),
+            "batch_quantity": str(quantity.quantize(Q3)),
+            "quantity_difference": str((movement - quantity).quantize(Q3)),
+            "batch_value": str(batch_value.get(product.id, Decimal("0")).quantize(MONEY, rounding=ROUND_HALF_UP)),
+            "quantity_status": "reconciled" if movement == quantity else "mismatch",
+        })
+
+    mapping = db.query(POSAccountingMapping).filter_by(
+        organization_id=organization_id
+    ).first()
+    if not mapping or not mapping.inventory_asset_account_id:
+        return {
+            "organization_id": organization_id, "currency": "KES",
+            "quantity_reconciled": all(x["quantity_status"] == "reconciled" for x in product_report),
+            "valuation_reconciled": None,
+            "movement_quantity": str(sum(movement_qty.values(), Decimal("0")).quantize(Q3)),
+            "batch_quantity": str(sum(batch_qty.values(), Decimal("0")).quantize(Q3)),
+            "batch_value": str(sum(batch_value.values(), Decimal("0")).quantize(MONEY, rounding=ROUND_HALF_UP)),
+            "gl_inventory_balance": None, "difference": None,
+            "status": "inventory_asset_account_not_configured",
+            "products": product_report,
+        }
+
+    asset = db.query(AccountingAccount).filter_by(
+        id=mapping.inventory_asset_account_id, organization_id=organization_id,
+        is_active=True, allow_posting=True, account_type="asset",
+    ).first()
+    if not asset:
+        raise HTTPException(409, "Configured inventory asset account is not an active posting asset account")
+    gl_query = db.query(
+        func.coalesce(func.sum(AccountingJournalLine.debit - AccountingJournalLine.credit), 0)
+    ).join(
+        AccountingJournal, AccountingJournal.id == AccountingJournalLine.journal_id
+    ).filter(
+        AccountingJournalLine.organization_id == organization_id,
+        AccountingJournalLine.account_id == asset.id,
+        AccountingJournal.status == "posted",
+    )
+    if branch_ids:
+        gl_query = gl_query.filter(AccountingJournalLine.branch_id.in_(branch_ids))
+    gl_balance = dec(gl_query.scalar() or 0).quantize(MONEY, rounding=ROUND_HALF_UP)
+    transit_gl_balance=Decimal("0.00")
+    transit_value=Decimal("0.00")
+    transit_qty=Decimal("0.000")
+    transit_qty_by_product={}
+    transit_value_by_product={}
+    if mapping.inventory_in_transit_account_id:
+        transit_gl_balance=dec(db.query(
+            func.coalesce(func.sum(AccountingJournalLine.debit-AccountingJournalLine.credit),0)
+        ).join(AccountingJournal,AccountingJournal.id==AccountingJournalLine.journal_id).filter(
+            AccountingJournalLine.organization_id==organization_id,
+            AccountingJournalLine.account_id==mapping.inventory_in_transit_account_id,
+            AccountingJournal.status=="posted",
+            AccountingJournalLine.branch_id.in_(branch_ids or ["__none__"]),
+        ).scalar() or 0).quantize(MONEY,rounding=ROUND_HALF_UP)
+        transit_rows=db.query(
+            InventoryTransferLine.product_id,
+            func.coalesce(func.sum(InventoryTransferCostAllocation.quantity),0),
+            func.coalesce(func.sum(InventoryTransferCostAllocation.cost_amount),0),
+        ).join(InventoryTransferCostAllocation,
+            InventoryTransferCostAllocation.transfer_line_id==InventoryTransferLine.id
+        ).join(InventoryTransfer,
+            InventoryTransfer.id==InventoryTransferCostAllocation.transfer_id
+        ).join(InventoryWarehouse,
+            InventoryWarehouse.id==InventoryTransfer.source_warehouse_id
+        ).filter(
+            InventoryTransferCostAllocation.organization_id==organization_id,
+            InventoryTransferCostAllocation.status=="in_transit",
+            InventoryWarehouse.branch_id.in_(branch_ids or ["__none__"]),
+            db.query(InventoryWarehouse.id).filter(
+                InventoryWarehouse.id==InventoryTransfer.destination_warehouse_id,
+                InventoryWarehouse.branch_id.in_(branch_ids or ["__none__"]),
+            ).exists(),
+        ).group_by(InventoryTransferLine.product_id).all()
+        transit_qty_by_product={int(pid):dec(qty or 0) for pid,qty,_ in transit_rows}
+        transit_value_by_product={int(pid):dec(value or 0) for pid,_,value in transit_rows}
+        transit_qty=sum(transit_qty_by_product.values(),Decimal("0")).quantize(Q3)
+        transit_value=sum(transit_value_by_product.values(),Decimal("0")).quantize(MONEY,rounding=ROUND_HALF_UP)
+        for item in product_report:
+            product_id=item["product_id"]
+            item["in_transit_quantity"]=str(transit_qty_by_product.get(product_id,Decimal("0")).quantize(Q3))
+            item["in_transit_value"]=str(transit_value_by_product.get(product_id,Decimal("0")).quantize(MONEY,rounding=ROUND_HALF_UP))
+            item["total_quantity_including_transit"]=str(
+                (movement_qty.get(product_id,Decimal("0"))+transit_qty_by_product.get(product_id,Decimal("0"))).quantize(Q3)
+            )
+    subledger_value = sum(batch_value.values(), Decimal("0")).quantize(MONEY, rounding=ROUND_HALF_UP)
+    total_subledger_value=(subledger_value+transit_value).quantize(MONEY,rounding=ROUND_HALF_UP)
+    total_gl_balance=(gl_balance+transit_gl_balance).quantize(MONEY,rounding=ROUND_HALF_UP)
+    difference = (total_gl_balance - total_subledger_value).quantize(MONEY, rounding=ROUND_HALF_UP)
+    quantity_ok = all(x["quantity_status"] == "reconciled" for x in product_report)
+    return {
+        "organization_id": organization_id, "currency": "KES",
+        "inventory_asset_account_id": asset.id, "inventory_asset_account_code": asset.code,
+        "quantity_reconciled": quantity_ok,
+        "valuation_reconciled": difference == 0,
+        "movement_quantity": str(sum(movement_qty.values(), Decimal("0")).quantize(Q3)),
+        "batch_quantity": str(sum(batch_qty.values(), Decimal("0")).quantize(Q3)),
+        "batch_value": str(subledger_value), "in_transit_quantity": str(transit_qty), "in_transit_value": str(transit_value),
+        "total_quantity_including_transit": str((sum(movement_qty.values(),Decimal("0"))+transit_qty).quantize(Q3)),
+        "gl_inventory_balance": str(gl_balance), "gl_in_transit_balance": str(transit_gl_balance),
+        "gl_total_inventory_value": str(total_gl_balance), "subledger_total_value": str(total_subledger_value),
+        "difference": str(difference),
+        "status": "reconciled" if quantity_ok and difference == 0 else "discrepancy_detected",
+        "products": product_report,
+    }
 
 
 @router.get("/warehouses/{warehouse_id}/stock")

@@ -167,3 +167,48 @@ class InventoryCostAllocation(Base):
         Index("uq_inventory_cost_allocation_org_key", "organization_id", "idempotency_key", unique=True),
         Index("ix_inventory_cost_allocation_sale_line", "organization_id", "sale_line_id", "allocation_type"),
     )
+
+
+class InventoryTransferCostAllocation(Base):
+    """Immutable batch-cost custody while inventory is in transit between warehouses."""
+    __tablename__ = "inventory_transfer_cost_allocations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    transfer_id: Mapped[int] = mapped_column(ForeignKey("inventory_transfers.id"), index=True)
+    transfer_line_id: Mapped[int] = mapped_column(ForeignKey("inventory_transfer_lines.id"), index=True)
+    source_batch_id: Mapped[int] = mapped_column(ForeignKey("inventory_batches.id"), index=True)
+    destination_batch_id: Mapped[int | None] = mapped_column(ForeignKey("inventory_batches.id"), nullable=True)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 3))
+    unit_cost: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    cost_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    dispatch_journal_id: Mapped[int | None] = mapped_column(ForeignKey("accounting_journals.id"), nullable=True)
+    receipt_journal_id: Mapped[int | None] = mapped_column(ForeignKey("accounting_journals.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="in_transit")
+    idempotency_key: Mapped[str] = mapped_column(String(140))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+    __table_args__ = (
+        Index("uq_inventory_transfer_cost_org_key", "organization_id", "idempotency_key", unique=True),
+        Index("ix_inventory_transfer_cost_transfer", "organization_id", "transfer_id", "status"),
+    )
+
+
+class InventoryAdjustmentCostAllocation(Base):
+    """Cost evidence for stocktake gains/losses and damaged/expired write-offs."""
+    __tablename__ = "inventory_adjustment_cost_allocations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    branch_id: Mapped[str] = mapped_column(ForeignKey("branches.id"), index=True)
+    stocktake_id: Mapped[int | None] = mapped_column(ForeignKey("inventory_stocktakes.id"), nullable=True, index=True)
+    batch_id: Mapped[int | None] = mapped_column(ForeignKey("inventory_batches.id"), nullable=True, index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("inventory_products.id"), index=True)
+    adjustment_type: Mapped[str] = mapped_column(String(16))
+    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 3))
+    unit_cost: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    cost_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    journal_id: Mapped[int] = mapped_column(ForeignKey("accounting_journals.id"), index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(140))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+    __table_args__ = (
+        Index("uq_inventory_adjustment_org_key", "organization_id", "idempotency_key", unique=True),
+        Index("ix_inventory_adjustment_stocktake", "organization_id", "stocktake_id"),
+    )
