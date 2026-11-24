@@ -64,6 +64,12 @@ def validate_config(config: dict[str, Any]) -> None:
     for name, printer in config["printers"].items():
         if not isinstance(printer, dict) or printer.get("type") not in {"cups", "windows", "network", "serial", "ble"}:
             raise ValueError(f"Unsupported printer configuration: {name}")
+        if printer["type"] == "windows":
+            if not str(printer.get("queue", "")).strip():
+                raise ValueError("Windows printer requires the installed Windows spool queue name")
+            transport = str(printer.get("transport", "usb")).lower()
+            if transport not in {"usb", "bluetooth", "network", "other"}:
+                raise ValueError("Windows transport must be usb, bluetooth, network or other")
         if printer["type"] == "network":
             ip = ipaddress.ip_address(str(printer.get("host", "")))
             if not ip.is_private or ip.is_multicast or ip.is_unspecified:
