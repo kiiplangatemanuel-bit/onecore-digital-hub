@@ -43,6 +43,7 @@ from app.api.mpesa_accounting import router as mpesa_accounting_router
 from app.api.crm_campaigns import router as crm_campaigns_router
 from app.api.crm_automation import router as crm_automation_router
 from app.api.crm_analytics import router as crm_analytics_router
+from app.api.business_intelligence import router as business_intelligence_router
 from app.api.healthcare_privacy import router as healthcare_privacy_router
 from app.api.healthcare_hospital import router as healthcare_hospital_router
 from app.api.pharmacy_lab import router as pharmacy_lab_router
@@ -344,6 +345,7 @@ app.include_router(mpesa_accounting_router)
 app.include_router(crm_campaigns_router)
 app.include_router(crm_automation_router)
 app.include_router(crm_analytics_router)
+app.include_router(business_intelligence_router)
 app.include_router(healthcare_privacy_router)
 app.include_router(healthcare_hospital_router)
 app.include_router(pharmacy_lab_router)
