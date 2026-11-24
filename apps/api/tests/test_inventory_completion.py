@@ -226,7 +226,7 @@ def test_quarantined_batches_remain_in_physical_reconciliation_until_written_off
 
     # Quarantine is a quality hold, not a disposal: physical stock remains on
     # the ledger and must be included in the batch-side reconciliation total.
-    assert 'status.in_(("available", "quarantined"))' in reconciliation
+    assert 'InventoryBatch.status.in_(("available", "quarantined"))' in reconciliation
     # A write-off from either available or quarantined state must remove the
     # quantity from physical on-hand ledger exactly once.
     assert 'if payload.status in ("damaged", "expired"):' in disposition
