@@ -740,6 +740,34 @@ def reconcile_healthcare_accounting(resource_id: int, m=Depends(active_membershi
 
 # ---- Billing, insurance and settlement ----
 
+@router.post("/billing/invoices",status_code=201)
+def create_invoice_from_directory(payload:dict,m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    try:patient_id=int(payload.get("patient_id",0))
+    except (TypeError,ValueError):patient_id=0
+    if patient_id<=0:raise HTTPException(422,"patient_id is required")
+    return create_invoice(patient_id,payload,m,u,db)
+
+
+@router.get("/billing/invoices")
+def list_billing_invoices(branch_id:str|None=None,patient_id:int|None=None,
+    limit:int=Query(100,ge=1,le=500),m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    _need(db,m,u,"billing.manage",branch_id)
+    query=db.query(HealthcareResource).filter(
+        HealthcareResource.organization_id==m.organization_id,
+        HealthcareResource.resource_type.in_(("invoice","pharmacy_invoice")))
+    if branch_id is not None:query=query.filter(HealthcareResource.branch_id==branch_id)
+    if patient_id is not None:query=query.filter(HealthcareResource.patient_id==patient_id)
+    rows=query.order_by(HealthcareResource.id.desc()).limit(limit).all()
+    result=[]
+    for row in rows:
+        if not can_access_branch(m,row.branch_id):continue
+        patient,_,_=_patient_access(db,m,u,row.patient_id,"patient.read",write=False)
+        result.append(_view(row))
+    return result
+
+
 @router.post("/patients/{patient_id}/invoices", status_code=201)
 def create_invoice(patient_id: int, payload: dict, m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
     patient, emergency, _ = _patient_access(db, m, u, patient_id, "patient.read", write=False)
@@ -769,6 +797,7 @@ def create_invoice(patient_id: int, payload: dict, m=Depends(active_membership),
 
 
 
+@router.post("/billing/invoices/{invoice_id}/payments", status_code=201)
 @router.post("/invoices/{invoice_id}/payments", status_code=201)
 def record_invoice_payment(invoice_id: int, payload: dict, m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
     invoice = _resource(db,m,invoice_id,lock=True)
@@ -812,6 +841,7 @@ def record_invoice_payment(invoice_id: int, payload: dict, m=Depends(active_memb
     return {"invoice":_view(invoice),"payment":_view(payment),"message":"Payment is pending independent verification; the invoice balance and general ledger are unchanged."}
 
 
+@router.post("/billing/invoices/{invoice_id}/payments/{payment_id}/verify")
 @router.post("/invoices/{invoice_id}/payments/{payment_id}/verify")
 def verify_invoice_payment(invoice_id:int,payment_id:int,payload:dict,m=Depends(active_membership),
     u:User=Depends(current_user),db:Session=Depends(get_db)):
