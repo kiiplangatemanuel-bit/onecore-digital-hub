@@ -105,6 +105,30 @@ def upgrade():
                 )
             )
         """)
+        op.execute(f"""
+            CREATE POLICY onecore_branch_scope_restrictive
+            ON public.accounting_bank_match_allocations
+            AS RESTRICTIVE
+            FOR ALL TO {policy_roles}
+            USING (
+                (branch_id IS NULL AND NULLIF(current_setting('app.branch_scope', true), '') = '*')
+                OR (branch_id IS NOT NULL AND (
+                    NULLIF(current_setting('app.branch_scope', true), '') = '*'
+                    OR branch_id::text = ANY(string_to_array(
+                        NULLIF(current_setting('app.branch_scope', true), ''), ','
+                    ))
+                ))
+            )
+            WITH CHECK (
+                (branch_id IS NULL AND NULLIF(current_setting('app.branch_scope', true), '') = '*')
+                OR (branch_id IS NOT NULL AND (
+                    NULLIF(current_setting('app.branch_scope', true), '') = '*'
+                    OR branch_id::text = ANY(string_to_array(
+                        NULLIF(current_setting('app.branch_scope', true), ''), ','
+                    ))
+                ))
+            )
+        """)
         op.execute("REVOKE UPDATE, DELETE ON public.accounting_bank_match_allocations FROM onecore_api")
         op.execute("GRANT SELECT, INSERT ON public.accounting_bank_match_allocations TO onecore_api")
         if "onecore_ci_runtime" in roles:
@@ -122,6 +146,7 @@ def upgrade():
 def downgrade():
     bind = op.get_bind()
     if bind.dialect.name == "postgresql":
+        op.execute("DROP POLICY IF EXISTS onecore_branch_scope_restrictive ON public.accounting_bank_match_allocations")
         op.execute("DROP POLICY IF EXISTS onecore_bank_allocation_tenant_scope ON public.accounting_bank_match_allocations")
     op.drop_index("ix_accounting_bank_match_org_journal",
                   table_name="accounting_bank_statement_lines")
