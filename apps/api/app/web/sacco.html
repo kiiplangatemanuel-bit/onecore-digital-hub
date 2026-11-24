@@ -78,6 +78,8 @@
 </form>
 <div id="memberStatementSummary" class="muted" aria-live="polite">Generate a statement for the selected member.</div>
 <div class="table-wrap"><table><thead><tr><th>Date</th><th>Description</th><th>Account</th><th>Debit</th><th>Credit</th><th>Reference</th></tr></thead><tbody id="memberStatementEntries"><tr><td colspan="6">No statement generated.</td></tr></tbody></table></div>
+<div class="actions"><button id="generateConsolidatedStatement" type="button">Generate consolidated member statement</button></div>
+<pre id="consolidatedMemberStatement" aria-live="polite">Consolidated statement includes savings, shares and current loan balances.</pre>
 <form id="withdrawalDecision">
 <label>Pending withdrawal ID<input name="transaction_id" type="number" min="1" required></label>
 <label>Decision<select name="decision"><option value="approve">Approve</option><option value="reject">Reject</option></select></label>
@@ -355,6 +357,20 @@ $('memberStatement').addEventListener('submit',async event=>{
   });
   status('Statement generated from the immutable member ledger.');
  }catch(error){$('memberStatementSummary').textContent='Statement unavailable.';status(error.message);}
+});
+$('generateConsolidatedStatement').addEventListener('click',async()=>{
+ if(!token)return status('Sign in first.');
+ const id=selectedFinancialMemberId||Number($('financial').elements.member_id.value);
+ if(!Number.isInteger(id)||id<1)return status('Select a valid member before generating a consolidated statement.');
+ try{
+  const form=new FormData($('memberStatement')),params=new URLSearchParams();
+  if(form.get('from_date'))params.set('from_date',String(form.get('from_date')));
+  if(form.get('to_date'))params.set('to_date',String(form.get('to_date')));
+  const query=params.toString();
+  const result=await api('/sacco/members/'+id+'/consolidated-statement'+(query?'?'+query:''));
+  $('consolidatedMemberStatement').textContent=JSON.stringify(result,null,2);
+  status('Consolidated member statement generated. Loan balances are current, not historical period balances.');
+ }catch(error){$('consolidatedMemberStatement').textContent='Consolidated statement unavailable.';status(error.message);}
 });
 $('withdrawalDecision').addEventListener('submit',async event=>{
  event.preventDefault();if(!token)return status('Sign in first.');
