@@ -120,3 +120,14 @@ The valuation endpoint method parameter is applied to batch-managed stock:
 - FIFO values the remaining newest receipt layers when legacy, non-batch issues have reduced ledger quantity (the oldest layers are treated as consumed first).
 - Weighted average calculates a quantity-weighted unit cost across available receipt layers and applies it to the remaining batch-managed quantity.
 - Unbatched/legacy quantity continues to use the product configured cost price. Capitalized landed costs are included for batch-managed stock and prorated as remaining units are issued. Valuation does not post to the general ledger.
+
+
+## Inventory-to-GL operational acceptance — Stage 12
+
+POS sale and return inventory-cost posting is implemented by the accounting POS service as a separate balanced journal from the tender/revenue journal. The source reconciliation report now checks each POS sale and return against immutable sale-line-to-batch cost allocations, the posted COGS/inventory-relief journal, account-level movements, branch, journal date and source quantities. Returns must reverse the original batch cost and cannot allocate beyond the unreturned original cost quantity.
+
+COGS now includes approved, capitalized landed cost on a per-accepted-unit basis, using the same capitalized landed-cost allocations used by inventory valuation. Draft/unapproved landed costs are excluded. The cost journal and allocation records are created in the POS transaction; a failure aborts the source transaction rather than silently posting a sale without its cost evidence.
+
+The shared report fails closed for missing allocations/journals, multiple journals for one source, unbalanced or one-cent-different journals, wrong account movements, invalid allocation quantities, wrong branch, wrong journal date and source-line quantity mismatches. It also reports scan truncation and does not claim readiness when no source rows are present.
+
+Still outstanding before inventory acceptance: PostgreSQL RLS and concurrent checkout/return/GRN/transfer/stocktake tests; source-to-GL adapters for supplier GRNs/AP capitalization, stocktake adjustments, write-offs and transfer custody; valuation method policy consistency (the POS cost allocator currently uses FIFO); and staging reconciliation across stock ledger, batches, landed costs and the general ledger. No external tax/payment or supplier-provider confirmation is implied by these accounting controls.

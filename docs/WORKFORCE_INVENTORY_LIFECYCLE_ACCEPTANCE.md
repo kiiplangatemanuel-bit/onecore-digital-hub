@@ -64,14 +64,14 @@ This register is an execution contract, not a claim that tests have passed. Run 
 4. Sales: multiple line/tender checkout, server-side price, confirmed payment, sale idempotency, final-unit concurrent checkout, return/refund limits and stock restoration.
 5. Valuation: compare FIFO and weighted average with multiple receipts, partial issues, returns, expiry/write-off, legacy unbatched residuals and capitalized landed costs; prove valuation equals remaining receipt-layer cost.
 6. Landed cost: value/quantity/equal allocation, rounding remainder, tax/freight/discount handling, AP draft versus posted state, independent capitalization, duplicate key, reversal and partially consumed receipt layers.
-7. Accounting: reconcile procurement/AP and POS sale, inventory relief and COGS to balanced journals; prove that valuation reports alone do not post to the general ledger. Current POS source journal builder posts tenders, discounts, gross revenue and output tax; it does not add batch-cost-derived COGS and inventory relief lines. This is a confirmed implementation gap, not a passed acceptance item. Add immutable sale-line-to-batch cost allocations and an idempotent balanced COGS/inventory journal (with return reversal) before claiming full stock-to-GL integration. Define equivalent posting contracts for stocktake adjustments, write-offs and transfers.
+7. Accounting: reconcile procurement/AP and POS sale, inventory relief and COGS to balanced journals; prove that valuation reports alone do not post to the general ledger. POS source accounting includes a separate balanced COGS/inventory-relief journal with immutable sale-line-to-batch cost allocations and original-cost return reversal. Stage 12 extends the shared source-to-GL report to validate these allocations, quantities, journal lines, branch and date; it also includes capitalized landed cost in COGS. This is code-level implementation, not yet PostgreSQL/staging acceptance. Define equivalent posting contracts for stocktake adjustments, write-offs and transfers.
 8. Concurrency: simultaneous GRN inspections, issue/reservation, transfers, returns, invoice allocation and landed-cost capitalization; prove no negative stock, double allocation or duplicate journal. Include FIFO/weighted-average batch cost allocation races and ensure stock movement, batch decrement and journal posting commit or roll back atomically.
 9. Isolation: two organizations and multiple branches; deny cross-tenant and unauthorized branch reads/writes for suppliers, POs, GRNs, batches, stock, POS sales and valuation.
 10. UI: guided forms for RFQs, multi-line requisitions/POs/GRNs, stock adjustments and landed costs; no advanced JSON editor for routine operations.
 
 ### Explicit known boundary
 
-The inventory valuation endpoint calculates a value report; it does not post to the general ledger. The procurement documentation also identifies incomplete tax/freight/discount/landed-cost accounting treatment and PostgreSQL concurrency acceptance as release risks. Do not claim full inventory-to-GL acceptance until source-specific inventory/COGS postings and reconciliation have passing PostgreSQL evidence.
+The inventory valuation endpoint remains a read-only value report. POS sale/return COGS postings are performed by the accounting POS service, but inventory acceptance remains blocked until source-to-GL reconciliation covers supplier GRNs/AP capitalization, stocktake adjustments, write-offs and transfer custody, and PostgreSQL concurrency/RLS evidence passes. Do not claim full inventory-to-GL acceptance before staging evidence.
 
 ## 3. Test evidence required before promotion
 
@@ -85,3 +85,11 @@ Attach a machine-readable JSON result and test-run metadata containing:
 - test command, runner, timestamp, pass/fail and sanitized failure output.
 
 Promotion is blocked by any failed test, skipped test, empty CI job, missing PostgreSQL run, unresolved migration head, tenant/branch leak, unbalanced journal, duplicate financial/stock posting or unverified statutory/provider claim.
+
+
+### Stage 12 inventory-to-GL implementation update
+
+- Shared source reconciliation includes POS sale and return cost journals from immutable batch allocations.
+- POS COGS now includes only approved/capitalized landed cost on a per-accepted-unit basis, matching the valuation basis.
+- Added pure reconciliation tests for sale, return, one-cent variance and branch/quantity mismatch.
+- Automated test execution, PostgreSQL RLS/concurrency and full staging acceptance are still pending.
