@@ -250,6 +250,7 @@ def test_inventory_valuation_reconciliation_counts_quarantined_physical_stock():
 
 def test_inventory_source_reconciliation_is_registered_and_fail_closed():
     from pathlib import Path
+    from app.main import app
 
     paths = set(app.openapi()["paths"])
     assert "/api/v1/inventory/source-reconciliation" in paths
