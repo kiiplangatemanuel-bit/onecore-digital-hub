@@ -85,3 +85,10 @@ Attach a machine-readable JSON result and test-run metadata containing:
 - test command, runner, timestamp, pass/fail and sanitized failure output.
 
 Promotion is blocked by any failed test, skipped test, empty CI job, missing PostgreSQL run, unresolved migration head, tenant/branch leak, unbalanced journal, duplicate financial/stock posting or unverified statutory/provider claim.
+
+
+## Stage 18 implementation update — leave entitlement ledger
+
+The Stage 18 branch adds configurable, effective-dated leave policies and an append-only balance ledger. HR configures entitlement, carry-forward, maximum balance, negative-balance policy and proration; policies require independent approval. Accrual posting is idempotent and branch-aware, approved leave can be consumed against the configured balance, and reversals append compensating entries. Migration 0151 adds tenant RLS, FORCE RLS, branch-scope policy and uniqueness constraints.
+
+This is a partial runtime fix only. The full payroll source-to-GL reconciliation, provider-confirmed statutory filing/payment callbacks, payslip delivery webhook/bounce verification, automated offboarding balance gate, and PostgreSQL/RLS/concurrency/browser acceptance still need implementation and evidence.
