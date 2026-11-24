@@ -265,3 +265,15 @@ Provider callbacks are looked up through `MpesaPaymentIntent` / `MpesaRefundInte
 - Safaricom sandbox callbacks and settlement statement imports must be tested with provider sandbox credentials. Live transactions remain disabled until explicit release approval.
 
 **Status boundary:** implementation and regression coverage are committed to the Stage 21 completion branch. CI, PostgreSQL acceptance, real provider sandbox callbacks and human UAT are not claimed as passed until their run evidence and sign-offs exist.
+
+
+### Role-based staging acceptance script (must be signed, not simulated as passed)
+| Persona | Required browser workflow | Acceptance evidence |
+|---|---|---|
+| Registrar | Submit an application, upload scanned birth certificate and signed guardian consent, review the priority waitlist, request missing information, enrol an approved applicant | Application audit trail, private-file access checks, one-place capacity race and learner placement history |
+| Safeguarding officer | Independently verify evidence, clear/refer safeguarding review, attempt to approve own uploaded evidence | Self-verification and self-approval denied; only cleared applications can proceed |
+| Teacher | Record attendance and marks, submit report cards, download published PDFs/transcripts | Teacher class/branch scope, moderated marks, publication maker-checker, private PDF integrity headers |
+| Bursar | Post charges, receive bank and Daraja payments, import bank and Safaricom statements, allocate receipts, approve bursaries/adjustments/refunds, reconcile accounts | Balanced source journals, provider receipt and settlement line, no over-allocation/refund, zero unexplained ledger/student balance differences |
+| Guardian | Sign in through linked guardian account, view only linked learner's attendance/results/fees, receive a school notification | Cross-learner and cross-tenant denial, delivery provider receipt, no access to unlinked learner documents |
+
+For each persona capture the test tenant, branch, test account, request IDs, audit event IDs, screenshots, statement/journal references and signed acceptance result. A successful HTTP response alone is not UAT evidence.
