@@ -19,7 +19,7 @@ from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.models import (
     AccountingInvoice, AccountingInvoiceLine, AccountingJournal, AccountingJournalLine,
-    AuditEvent, Branch, Organization, POSSale, POSSaleLine,
+    AuditEvent, Branch, Organization, POSSale, POSSaleLine, ProcurementSupplier,
 )
 from app.core.tax_models import (
     TaxRegistration, TaxBranchRegistration, TaxCode, TaxInvoiceSnapshot,
@@ -386,6 +386,13 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
         _branch(membership, branch_id)
         currency, issue_date, invoice_ref = source.currency, source.issue_date, source.invoice_number
         direction = "input" if source.invoice_type == "payable" else "output"
+        if direction == "input":
+            supplier = db.query(ProcurementSupplier).filter_by(
+                id=source.supplier_id, organization_id=membership.organization_id, is_active=True
+            ).first()
+            if not supplier or not supplier.tax_pin:
+                raise HTTPException(409, "Supplier KRA PIN is required on the tenant supplier record before capturing input tax")
+            payload.customer_pin = supplier.tax_pin.strip().upper()
         source_lines = db.query(AccountingInvoiceLine).filter_by(
             invoice_id=source.id, organization_id=membership.organization_id
         ).order_by(AccountingInvoiceLine.id).all()
@@ -502,6 +509,8 @@ def enqueue_etims_transmission(snapshot_id: int, membership=Depends(active_membe
     if not row:
         raise HTTPException(404, "Tax invoice snapshot not found")
     _branch(membership, row.branch_id)
+    if row.tax_direction != "output":
+        raise HTTPException(409, "Supplier input-tax invoices are captured for VAT evidence; they must not be transmitted as your sales invoices")
     if row.etims_status in {"accepted", "rejected"}:
         raise HTTPException(409, "A terminal KRA invoice result cannot be resubmitted")
     registration = db.query(TaxRegistration).filter_by(
@@ -589,8 +598,8 @@ def create_tax_note(payload: TaxNoteIn, membership=Depends(active_membership),
     if not invoice:
         raise HTTPException(404, "Original tax invoice not found")
     _branch(membership, invoice.branch_id)
-    if invoice.etims_status != "accepted" or not invoice.kra_receipt_number:
-        raise HTTPException(409, "Credit/debit notes require an original KRA-accepted invoice and receipt reference")
+    if invoice.tax_direction != "output" or invoice.etims_status != "accepted" or not invoice.kra_receipt_number:
+        raise HTTPException(409, "Credit/debit notes require an original KRA-accepted sales invoice and receipt reference")
     total = money(payload.subtotal + payload.tax_total)
     if payload.note_type == "credit":
         prior_credits = db.query(func.coalesce(func.sum(TaxCreditDebitNote.total), 0)).filter(
