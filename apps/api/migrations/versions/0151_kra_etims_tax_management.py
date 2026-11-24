@@ -278,6 +278,7 @@ def upgrade():
         sa.Column("organization_id", sa.Integer(), sa.ForeignKey("organizations.id"), nullable=False),
         sa.Column("source_type", sa.String(24), nullable=False),
         sa.Column("source_id", sa.Integer(), nullable=False),
+        sa.Column("tax_code_id", sa.Integer(), sa.ForeignKey("tax_codes.id"), nullable=False),
         sa.Column("kra_item_code", sa.String(20), nullable=False),
         sa.Column("item_classification_code", sa.String(10), nullable=False, server_default=""),
         sa.Column("item_name", sa.String(200), nullable=False),
