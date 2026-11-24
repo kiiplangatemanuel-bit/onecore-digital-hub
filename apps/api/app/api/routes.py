@@ -814,8 +814,15 @@ def post_accounting_journal(payload: AccountingJournalIn,
             ),
         ))
         db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
+        # Only the journal idempotency constraint is a recoverable duplicate
+        # submission. Do not disguise unrelated FK/check/unique failures as
+        # successful replay or a generic client conflict.
+        constraint_name = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+        if not idempotency_key or constraint_name != "uq_accounting_journal_org_idempotency":
+            raise
+
         # PostgreSQL tenant/user/branch GUCs are transaction-local. Rebind the
         # already verified request context before the RLS-protected winner lookup.
         set_verified_user_context(db, user.id)
@@ -826,20 +833,20 @@ def post_accounting_journal(payload: AccountingJournalIn,
         # A concurrent request may have won the unique-key race. Resolve it
         # only after rollback, then return the original result for an exact
         # semantic replay; never create a second journal or audit event.
-        if idempotency_key:
-            existing = db.query(AccountingJournal).filter_by(
-                organization_id=membership.organization_id,
-                idempotency_key=idempotency_key,
-            ).first()
-            if existing and existing.request_fingerprint == request_fingerprint:
-                return {
-                    "id": existing.id, "journal_number": existing.journal_number,
-                    "status": existing.status, "entry_date": existing.entry_date.date().isoformat(),
-                    "replayed": True,
-                }
-            if existing:
-                raise HTTPException(409, "Idempotency key was already used for a different journal request")
-        raise HTTPException(409, "Journal could not be posted due to a conflicting request")
+        existing = db.query(AccountingJournal).filter_by(
+            organization_id=membership.organization_id,
+            idempotency_key=idempotency_key,
+        ).first()
+        if existing and existing.request_fingerprint == request_fingerprint:
+            return {
+                "id": existing.id, "journal_number": existing.journal_number,
+                "status": existing.status, "entry_date": existing.entry_date.date().isoformat(),
+                "replayed": True,
+            }
+        if existing:
+            raise HTTPException(409, "Idempotency key was already used for a different journal request")
+        # Constraint collision without a visible winner is not safe to
+        # reinterpret. Surface it to the normal server error handler.
     db.refresh(journal)
     return {"id": journal.id, "journal_number": journal.journal_number,
             "status": journal.status, "entry_date": payload.entry_date.isoformat(),
