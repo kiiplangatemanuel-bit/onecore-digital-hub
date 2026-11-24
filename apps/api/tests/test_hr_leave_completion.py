@@ -1,0 +1,72 @@
+from datetime import date
+from decimal import Decimal
+import pytest
+from pydantic import ValidationError
+
+from app.api.hr_leave_completion import LeavePolicyIn, LeaveAccrualIn
+from app.core.hr_leave_models import HRLeavePolicy, HRLeaveLedgerEntry
+from app.main import app
+
+
+def test_leave_entitlement_models_have_idempotent_append_only_ledger_keys():
+    assert HRLeavePolicy.__tablename__ == "hr_leave_policies"
+    assert HRLeaveLedgerEntry.__tablename__ == "hr_leave_ledger_entries"
+    indexes = {item.name for item in HRLeaveLedgerEntry.__table__.indexes}
+    assert "uq_hr_leave_ledger_idempotency" in indexes
+    assert "uq_hr_leave_ledger_source" in indexes
+
+
+def test_leave_policy_requires_valid_entitlement_and_effective_window():
+    valid = LeavePolicyIn(
+        leave_type="annual", annual_entitlement_days="24",
+        carry_forward_limit_days="6", effective_from="2026-01-01",
+        effective_to="2026-12-31", proration_basis="calendar_days",
+    )
+    assert valid.annual_entitlement_days == Decimal("24")
+    with pytest.raises(ValidationError):
+        LeavePolicyIn(
+            leave_type="annual", annual_entitlement_days="0",
+            effective_from="2026-01-01",
+        )
+    with pytest.raises(ValidationError):
+        LeavePolicyIn(
+            leave_type="annual", annual_entitlement_days="24",
+            effective_from="2026-12-31", effective_to="2026-01-01",
+        )
+
+
+def test_leave_accrual_period_is_bounded_and_idempotent_key_required():
+    payload = LeaveAccrualIn(
+        period_start="2026-11-01", period_end="2026-11-30",
+        idempotency_key="annual-leave-2026-11",
+    )
+    assert payload.period_end == date(2026, 11, 30)
+    with pytest.raises(ValidationError):
+        LeaveAccrualIn(
+            period_start="2025-01-01", period_end="2026-12-31",
+            idempotency_key="annual-leave-too-long",
+        )
+
+
+def test_stage18_leave_routes_are_registered():
+    paths = set(app.openapi()["paths"])
+    assert {
+        "/api/v1/hr/leave/policies",
+        "/api/v1/hr/leave/policies/{policy_id}/submit",
+        "/api/v1/hr/leave/policies/{policy_id}/approve",
+        "/api/v1/hr/leave/accruals",
+        "/api/v1/hr/leave/requests/{request_id}/consume",
+        "/api/v1/hr/leave/ledger/{entry_id}/reverse",
+        "/api/v1/hr/leave/balances",
+    } <= paths
+
+
+def test_leave_ledger_migration_enables_force_rls_and_unique_replay_guards():
+    from pathlib import Path
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0151_hr_leave_entitlement_ledger.py"
+    source = migration.read_text(encoding="utf-8")
+    assert "ENABLE ROW LEVEL SECURITY" in source
+    assert "FORCE ROW LEVEL SECURITY" in source
+    assert "onecore_branch_scope_restrictive" in source
+    assert "uq_hr_leave_ledger_idempotency" in source
+    assert "uq_hr_leave_ledger_source" in source
