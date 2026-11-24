@@ -4578,10 +4578,14 @@ def list_accounting_bank_statements(membership=Depends(active_membership),db:Ses
     for x in rows:
         total=db.query(AccountingBankStatementLine).filter_by(
             organization_id=membership.organization_id,statement_id=x.id).count()
-        matched=db.query(AccountingBankStatementLine).filter(
-            AccountingBankStatementLine.organization_id==membership.organization_id,
-            AccountingBankStatementLine.statement_id==x.id,
-            AccountingBankStatementLine.matched_journal_line_id.isnot(None)).count()
+        statement_lines=db.query(AccountingBankStatementLine).filter_by(
+            organization_id=membership.organization_id,statement_id=x.id).all()
+        totals=dict(db.query(AccountingBankMatchAllocation.statement_line_id,
+            func.coalesce(func.sum(AccountingBankMatchAllocation.amount),0)).filter_by(
+            organization_id=membership.organization_id,statement_id=x.id).group_by(
+            AccountingBankMatchAllocation.statement_line_id).all())
+        matched=sum(1 for line in statement_lines
+            if Decimal(str(totals.get(line.id,0)))==Decimal(line.amount))
         result.append({"id":x.id,"statement_reference":x.statement_reference,
             "bank_account_id":x.bank_account_id,"start_date":x.start_date.date().isoformat(),
             "end_date":x.end_date.date().isoformat(),"opening_balance":str(x.opening_balance),
@@ -4596,33 +4600,34 @@ def list_unmatched_accounting_bank_evidence(
 ):
     require_permission(membership, "read")
     query = db.query(AccountingBankStatementLine, AccountingBankStatement).join(
-        AccountingBankStatement,
-        AccountingBankStatement.id == AccountingBankStatementLine.statement_id,
+        AccountingBankStatement, AccountingBankStatement.id == AccountingBankStatementLine.statement_id,
     ).filter(
         AccountingBankStatementLine.organization_id == membership.organization_id,
         AccountingBankStatement.organization_id == membership.organization_id,
-        AccountingBankStatementLine.matched_journal_line_id.is_(None),
         AccountingBankStatement.status != "reconciled",
     )
     if bank_account_id is not None:
         query = query.filter(AccountingBankStatement.bank_account_id == bank_account_id)
     allowed = branch_scope_ids(membership)
     if allowed is not None:
-        if not allowed:
-            return []
+        if not allowed: return []
         query = query.filter(AccountingBankStatement.branch_id.in_(allowed))
     rows = query.order_by(AccountingBankStatementLine.transaction_date.desc(),
-                          AccountingBankStatementLine.id.desc()).limit(250).all()
-    return [{
-        "id": line.id, "statement_id": statement.id,
-        "statement_reference": statement.statement_reference,
-        "bank_account_id": statement.bank_account_id,
-        "branch_id": statement.branch_id,
-        "transaction_date": line.transaction_date.date().isoformat(),
-        "description": line.description, "reference": line.reference,
-        "amount": str(line.amount),
-    } for line, statement in rows]
-
+                          AccountingBankStatementLine.id.desc()).limit(500).all()
+    output=[]
+    for line, statement in rows:
+        allocated=Decimal(str(db.query(func.coalesce(func.sum(AccountingBankMatchAllocation.amount),0)).filter_by(
+            organization_id=membership.organization_id,statement_line_id=line.id).scalar() or 0))
+        remaining=Decimal(line.amount)-allocated
+        if remaining==0: continue
+        output.append({
+            "id":line.id,"statement_id":statement.id,"statement_reference":statement.statement_reference,
+            "bank_account_id":statement.bank_account_id,"branch_id":statement.branch_id,
+            "transaction_date":line.transaction_date.date().isoformat(),"description":line.description,
+            "reference":line.reference,"amount":str(line.amount),
+            "allocated_amount":str(allocated),"remaining_amount":str(remaining),
+        })
+    return output
 
 @router.get("/accounting/bank-statements/{statement_id}")
 def get_accounting_bank_statement(statement_id:int,membership=Depends(active_membership),db:Session=Depends(get_db)):
@@ -4640,7 +4645,16 @@ def get_accounting_bank_statement(statement_id:int,membership=Depends(active_mem
         "opening_balance":str(statement.opening_balance),"closing_balance":str(statement.closing_balance),
         "lines":[{"id":x.id,"line_number":x.line_number,"transaction_date":x.transaction_date.date().isoformat(),
             "description":x.description,"reference":x.reference,"amount":str(x.amount),
-            "matched_journal_line_id":x.matched_journal_line_id} for x in lines]}
+            "allocated_amount":str(sum((Decimal(a.amount) for a in db.query(AccountingBankMatchAllocation).filter_by(
+                organization_id=membership.organization_id,statement_line_id=x.id).all()),Decimal("0.00"))),
+            "remaining_amount":str(Decimal(x.amount)-sum((Decimal(a.amount) for a in db.query(
+                AccountingBankMatchAllocation).filter_by(organization_id=membership.organization_id,
+                statement_line_id=x.id).all()),Decimal("0.00"))),
+            "matched_journal_line_id":x.matched_journal_line_id,
+            "allocations":[{"id":a.id,"journal_line_id":a.journal_line_id,"amount":str(a.amount)}
+                for a in db.query(AccountingBankMatchAllocation).filter_by(
+                    organization_id=membership.organization_id,statement_line_id=x.id).order_by(
+                    AccountingBankMatchAllocation.id).all()]} for x in lines]}
 
 
 @router.get("/accounting/bank-statements/{statement_id}/candidates")
