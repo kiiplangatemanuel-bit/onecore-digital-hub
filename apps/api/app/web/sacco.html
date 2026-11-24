@@ -205,6 +205,10 @@
 <h3>Loan balance and repayment schedule</h3>
 <pre id="loanBalance" aria-live="polite">Select an application to view its scheduled balance.</pre>
 <pre id="loanSchedule" aria-live="polite">Select an application to view its repayment schedule.</pre>
+<h3>Portfolio arrears ageing</h3>
+<p class="muted">Read-only ageing of unpaid contractual installments for active, verified-disbursement loans. Due-today amounts are separated from overdue ageing; waived and future installments are excluded.</p>
+<div class="actions"><button id="refreshLoanArrears" type="button">Refresh arrears report</button></div>
+<pre id="loanArrears" aria-live="polite">Sign in and refresh to load arrears ageing.</pre>
 </section>
 
 <p id="status" role="status" aria-live="polite"></p>
@@ -607,6 +611,14 @@ $('loanRepayment').elements.idempotency_key.value=crypto.randomUUID();
 $('refreshLoans').addEventListener('click',async()=>{
  if(!token)return status('Sign in first.');
  try{await refreshLoans();status('Loan products and applications refreshed.');}catch(error){status(error.message);}
+});
+$('refreshLoanArrears').addEventListener('click',async()=>{
+ if(!token)return status('Sign in first.');
+ try{
+  const report=await api('/sacco/loan-arrears');
+  $('loanArrears').textContent=JSON.stringify(report,null,2);
+  status('Loan arrears ageing refreshed as of '+report.as_of_date+'.');
+ }catch(error){$('loanArrears').textContent='Arrears report unavailable.';status(error.message);}
 });
 
 })();
