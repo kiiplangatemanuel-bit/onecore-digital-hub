@@ -290,6 +290,48 @@ def create_warehouse(payload:WarehouseIn,membership=Depends(active_membership),u
     return {"id":row.id,"branch_id":row.branch_id,"code":row.code,"name":row.name}
 
 
+def post_inventory_transfer_journal(db, organization_id, journal_number, reference, memo,
+                                     entry_date, actor_user_id, lines):
+    """Post a balanced transfer journal with explicit branch attribution per leg."""
+    existing=db.query(AccountingJournal).filter_by(
+        organization_id=organization_id,journal_number=journal_number).with_for_update().first()
+    if existing:
+        if existing.status!="posted" or existing.reference!=reference:
+            raise HTTPException(409,"Existing inventory transfer journal conflicts with transfer")
+        return existing
+    account_ids={item[0] for item in lines}
+    accounts=db.query(AccountingAccount).filter(
+        AccountingAccount.organization_id==organization_id,
+        AccountingAccount.id.in_(account_ids),
+        AccountingAccount.is_active.is_(True),
+        AccountingAccount.allow_posting.is_(True),
+        AccountingAccount.account_type=="asset").all()
+    if len(accounts)!=len(account_ids):
+        raise HTTPException(409,"Transfer accounts must be active posting asset accounts in this organization")
+    moment=datetime.combine(entry_date,datetime.min.time(),tzinfo=timezone.utc)
+    closed=db.query(AccountingFiscalPeriod).filter(
+        AccountingFiscalPeriod.organization_id==organization_id,
+        AccountingFiscalPeriod.status=="closed",
+        AccountingFiscalPeriod.start_date<=moment,
+        AccountingFiscalPeriod.end_date>=moment).first()
+    if closed:raise HTTPException(409,f"Transfer date falls in closed fiscal period {closed.code}")
+    debit=sum((dec(item[2]) for item in lines),Decimal("0.00"))
+    credit=sum((dec(item[3]) for item in lines),Decimal("0.00"))
+    if debit<=0 or debit!=credit:raise HTTPException(409,"Inventory transfer journal must balance")
+    journal=AccountingJournal(
+        organization_id=organization_id,branch_id=lines[0][1],
+        journal_number=journal_number,reference=reference,memo=memo,status="posted",
+        entry_date=moment,created_by=actor_user_id,posted_by=actor_user_id,
+        posted_at=datetime.now(timezone.utc))
+    db.add(journal);db.flush()
+    for account_id,branch_id,debit_amount,credit_amount,description in lines:
+        db.add(AccountingJournalLine(
+            organization_id=organization_id,journal_id=journal.id,account_id=account_id,
+            branch_id=branch_id,debit=debit_amount,credit=credit_amount,description=description))
+    db.flush()
+    return journal
+
+
 @router.post("/transfers",status_code=201)
 def create_transfer(payload:TransferIn,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"create")
@@ -315,19 +357,57 @@ def dispatch_transfer(transfer_id:int,payload:DispatchIn,membership=Depends(acti
     if not row: raise HTTPException(404,"Transfer not found")
     if row.status!="draft": raise HTTPException(409,"Only draft transfers can be dispatched")
     src=get_warehouse(db,membership.organization_id,row.source_warehouse_id,membership)
+    dst=get_warehouse(db,membership.organization_id,row.destination_warehouse_id,membership)
     lines=db.query(InventoryTransferLine).filter_by(transfer_id=row.id,organization_id=membership.organization_id).order_by(InventoryTransferLine.product_id.asc()).all()
+    mapping=db.query(POSAccountingMapping).filter_by(organization_id=membership.organization_id).first()
+    if not mapping or not mapping.inventory_asset_account_id or not mapping.inventory_in_transit_account_id:
+        raise HTTPException(409,"Configure inventory asset and inventory in-transit accounts before dispatch")
+    planned=[]
     for line in lines:
         product=db.query(InventoryProduct).filter_by(id=line.product_id,organization_id=membership.organization_id).with_for_update().first()
         if not product: raise HTTPException(404,"Product not found")
         available=warehouse_qty(db,membership.organization_id,src,line.product_id)-active_reserved(db,membership.organization_id,src.id,line.product_id)
         if available < dec(line.quantity): raise HTTPException(409,f"Insufficient available stock for product {line.product_id}")
+        batches=db.query(InventoryBatch).filter(
+            InventoryBatch.organization_id==membership.organization_id,
+            InventoryBatch.warehouse_id==src.id,InventoryBatch.product_id==line.product_id,
+            InventoryBatch.status=="available",InventoryBatch.quantity_on_hand>0
+        ).order_by(InventoryBatch.created_at,InventoryBatch.id).with_for_update().all()
+        remaining=dec(line.quantity)
+        for batch in batches:
+            take=min(remaining,dec(batch.quantity_on_hand))
+            if take<=0:continue
+            unit_cost=dec(batch.unit_cost)
+            amount=(take*unit_cost).quantize(MONEY,rounding=ROUND_HALF_UP)
+            if amount<=0:raise HTTPException(409,f"Transfer batch {batch.id} has no positive evidenced carrying value")
+            planned.append((line,batch,take,unit_cost,amount))
+            remaining-=take
+            if remaining==0:break
+        if remaining>0:raise HTTPException(409,f"Insufficient costed batch quantity for product {line.product_id}")
+    total=sum((x[4] for x in planned),Decimal("0.00"))
+    journal=post_inventory_transfer_journal(db,membership.organization_id,
+        f"INV-TRANSFER-OUT-{row.id}",f"INV-TRANSFER:DISPATCH:{row.id}",
+        f"Move inventory transfer {row.transfer_number} into transit",
+        datetime.now(timezone.utc).date(),user.id,[
+            (mapping.inventory_in_transit_account_id,src.branch_id,total,Decimal("0.00"),"Inventory in transit"),
+            (mapping.inventory_asset_account_id,src.branch_id,Decimal("0.00"),total,"Inventory dispatched")])
+    for index,(line,batch,quantity,unit_cost,amount) in enumerate(planned):
+        batch.quantity_on_hand=dec(batch.quantity_on_hand)-quantity
+        db.add(InventoryTransferCostAllocation(
+            organization_id=membership.organization_id,transfer_id=row.id,transfer_line_id=line.id,
+            source_batch_id=batch.id,quantity=quantity,unit_cost=unit_cost,cost_amount=amount,
+            dispatch_journal_id=journal.id,status="in_transit",
+            idempotency_key=f"transfer:{row.id}:line:{line.id}:batch:{batch.id}:{index}"))
     for line in lines:
         db.add(InventoryStockMovement(organization_id=membership.organization_id,product_id=line.product_id,branch_id=src.branch_id,warehouse_id=src.id,
             quantity_delta=-dec(line.quantity),movement_type="transfer_out",reference=row.transfer_number,
             idempotency_key=f"transfer-{row.id}-{line.product_id}-out",created_by=user.id))
     row.status="in_transit";row.tracking_reference=payload.tracking_reference;row.dispatched_at=datetime.now(timezone.utc)
-    audit(db,user,membership.organization_id,"inventory.transfer.dispatched","inventory_transfer",row.id);db.commit()
-    return {"id":row.id,"status":row.status,"tracking_reference":row.tracking_reference}
+    audit(db,user,membership.organization_id,"inventory.transfer.dispatched","inventory_transfer",row.id,
+        f"cost={total};journal_id={journal.id}")
+    db.commit()
+    return {"id":row.id,"status":row.status,"tracking_reference":row.tracking_reference,
+            "carrying_value":str(total),"journal_id":journal.id}
 
 
 @router.post("/transfers/{transfer_id}/receive")
