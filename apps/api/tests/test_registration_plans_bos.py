@@ -70,7 +70,10 @@ def test_superadmin_category_settings_control_custom_and_enterprise_composition(
         "finance-accounting": {"enabled": True, "starter_included": False, "enterprise_included": True},
         "inventory-supply-chain": {"enabled": False, "starter_included": False, "enterprise_included": False},
     }
-    packages = build_bos_packages(eligible, category_settings=settings)
+    packages = build_bos_packages(
+        eligible, category_settings=settings,
+        category_required_capabilities={"finance-accounting": {"finance"}},
+    )
     enterprise = next(item for item in packages if item["code"] == "enterprise")
     assert enterprise["module_keys"] == ["finance"]
     assert enterprise["solution_categories"] == ["finance-accounting"]
@@ -157,3 +160,19 @@ def test_enterprise_discount_rejects_non_finite_and_out_of_range_values():
     for discount in (-1, 100, 101, "NaN", "Infinity"):
         with pytest.raises(ValueError, match="Enterprise discount"):
             build_bos_packages(eligible, enterprise_discount_percent=discount)
+
+
+def test_enterprise_is_not_offered_when_only_some_categories_have_core_capabilities():
+    eligible = [
+        _eligible("hr", "People & Workforce", 100, 1000),
+        _eligible("inventory", "Inventory", 200, 2000),
+    ]
+    packages = build_bos_packages(eligible)
+    assert not any(item["code"] == "enterprise" for item in packages)
+    assert not any(item["code"] == "starter" for item in packages)
+
+
+def test_custom_category_is_not_offered_when_its_required_core_capability_is_missing():
+    eligible = [_eligible("inventory", "Inventory", 200, 2000)]
+    packages = build_bos_packages(eligible, selected_categories=["inventory-supply-chain"])
+    assert not any(item["code"] == "custom" for item in packages)

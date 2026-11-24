@@ -126,6 +126,17 @@ BOS_CATEGORY_NAMES = {
     "platform-intelligence": "Platform & Intelligence",
 }
 BOS_STARTER_CATEGORIES = ("finance-accounting", "sales-customer-operations")
+BOS_REQUIRED_CAPABILITIES = {
+    "finance-accounting": {"finance", "billing"},
+    "people-workforce": {"hr"},
+    "inventory-supply-chain": {"inventory", "procurement"},
+    "sales-customer-operations": {"crm", "pos"},
+    "education-management": {"school"},
+    "healthcare-management": {"hospital", "pharmacy", "laboratory"},
+    "hospitality-property": {"hotel", "restaurant", "property"},
+    "financial-institutions": {"sacco"},
+    "platform-intelligence": {"ai", "developer"},
+}
 
 
 def _normalize_capability_key(value):
@@ -150,14 +161,16 @@ def _bos_category(module, category_capabilities=None):
     return None
 
 
-def build_bos_packages(eligible, selected_categories=None, category_pricing=None, category_settings=None, category_capabilities=None, category_names=None, starter_categories=None, enterprise_categories=None, enterprise_discount_percent=10):
-    """Compose the fixed Starter, selected-category Custom, and full Enterprise packages."""
+def build_bos_packages(eligible, selected_categories=None, category_pricing=None, category_settings=None, category_capabilities=None, category_names=None, starter_categories=None, enterprise_categories=None, enterprise_discount_percent=10, category_required_capabilities=None):
+    """Compose only complete, fully priced Starter, Custom and Enterprise packages."""
     rows = list(eligible)
     by_key = {row[0].module_key: row for row in rows}
+    uses_default_capabilities = not isinstance(category_capabilities, dict)
     enterprise_discount = Decimal(str(enterprise_discount_percent))
     if not enterprise_discount.is_finite() or enterprise_discount < 0 or enterprise_discount >= 100:
         raise ValueError("Enterprise discount must be a finite percentage from 0 up to, but not including, 100")
     category_capabilities = category_capabilities if isinstance(category_capabilities, dict) else BOS_CATEGORIES
+    required_capabilities = category_required_capabilities if isinstance(category_required_capabilities, dict) else (BOS_REQUIRED_CAPABILITIES if uses_default_capabilities else category_capabilities)
     category_names = category_names if isinstance(category_names, dict) else BOS_CATEGORY_NAMES
     starter_categories = tuple(starter_categories if starter_categories is not None else BOS_STARTER_CATEGORIES)
     enterprise_categories = tuple(enterprise_categories if enterprise_categories is not None else category_capabilities.keys())
@@ -198,6 +211,13 @@ def build_bos_packages(eligible, selected_categories=None, category_pricing=None
                                    and setting(key).get("enterprise_included", True) is not False)
 
     def pack(code, name, description, category_keys, discount=Decimal("0")):
+        # A package cannot silently omit the core capability that makes a
+        # solution category a complete integrated business system.
+        for category in category_keys:
+            required = set(required_capabilities.get(category, ()))
+            available = {row[0].module_key for row in by_category.get(category, [])}
+            if required - available:
+                return None
         selected = close([row for category in category_keys for row in by_category.get(category, [])])
         modules, monthly_total, annual_total = [], Decimal("0"), Decimal("0")
         overridden_categories = {category for category in category_keys if by_category.get(category) and isinstance(category_pricing.get(category), dict) and category_pricing[category].get("enabled") is True}
