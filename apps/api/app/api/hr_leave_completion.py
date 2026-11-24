@@ -501,8 +501,8 @@ def settle_offboarding_leave_balance(payload: LeaveOffboardingSettlementIn,
         HRWorkforceRecord.record_type == "offboarding",
         HRWorkforceRecord.status == "approved",
     ).order_by(HRWorkforceRecord.id.desc()).with_for_update().first()
-    if not offboarding:
-        raise HTTPException(409, "An approved offboarding request is required")
+    if not offboarding or offboarding.branch_id != employee.branch_id:
+        raise HTTPException(409, "An approved offboarding request for this employee branch is required")
     final_date = date.fromisoformat((offboarding.payload or {})["final_working_date"])
     run = db.query(PayrollRun).filter_by(
         id=payload.final_payroll_run_id, organization_id=membership.organization_id
