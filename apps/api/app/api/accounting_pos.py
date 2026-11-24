@@ -498,6 +498,16 @@ def post_pos_source(db: Session, organization_id: int, branch_id: str,
         organization_id=organization_id, source_type=source_type, source_id=source_id
     ).with_for_update().first()
     if link and link.status == "posted":
+        existing_mapping = db.query(POSAccountingMapping).filter_by(
+            organization_id=organization_id
+        ).first()
+        if existing_mapping and bool(existing_mapping.inventory_asset_account_id) != bool(existing_mapping.cogs_expense_account_id):
+            raise HTTPException(409, "Configure both inventory asset and COGS expense accounts together")
+        if existing_mapping and existing_mapping.inventory_asset_account_id and existing_mapping.cogs_expense_account_id:
+            _post_inventory_cost_journal(
+                db, organization_id, branch_id, source_type, source_id,
+                actor_user_id, existing_mapping,
+            )
         return link
     if not link:
         link = POSAccountingLink(
