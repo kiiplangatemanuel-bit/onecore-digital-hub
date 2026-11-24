@@ -479,6 +479,14 @@ class AccountingBankMatchIn(BaseModel):
     journal_line_id: int = Field(gt=0)
 
 
+class AccountingBankAllocationIn(BaseModel):
+    statement_line_id: int = Field(gt=0)
+    journal_line_id: int = Field(gt=0)
+    amount: Decimal = Field(gt=Decimal("-9999999999999999"), lt=Decimal("9999999999999999"),
+                            multiple_of=Decimal("0.01"))
+
+
+
 class CRMQuoteLineIn(BaseModel):
     description: str = Field(min_length=2, max_length=240)
     quantity: Decimal = Field(gt=0, le=Decimal("999999999"), multiple_of=Decimal("0.001"))
