@@ -839,13 +839,28 @@ def review_subscription_payment(payment_id: int, payload: PaymentReviewIn,
         plan = requested_change_plan or db.get(SubscriptionPlan, subscription.plan_id)
         if not plan or not plan.is_active:
             raise HTTPException(409, "The subscription plan is inactive; payment cannot activate or renew it")
-        if payment.amount != plan.amount or payment.currency != plan.currency:
-            raise HTTPException(409, "Verified payment does not match the target plan amount and currency")
+        # Renewals settle against the immutable subscription contract, not
+        # today's mutable plan catalogue price. Approved plan changes settle
+        # against the explicitly requested target plan price.
+        expected_amount = plan.amount if change_request else subscription.amount
+        expected_currency = plan.currency if change_request else subscription.currency
+        if payment.amount != expected_amount or payment.currency != expected_currency:
+            raise HTTPException(409, "Verified payment does not match the frozen subscription or approved change amount and currency")
         if change_request:
             subscription.plan_id = plan.id
             subscription.amount = plan.amount
             subscription.currency = plan.currency
             subscription.billing_interval = plan.interval
+            subscription.commercial_snapshot = {
+                "schema_version": 1, "package_code": plan.code,
+                "package_version": None, "solution_categories": [],
+                "category_prices": {}, "discount_percent": 0,
+                "quoted_total": str(plan.amount), "currency": plan.currency,
+                "billing_interval": plan.interval,
+                "capability_keys": sorted((plan.entitlements or {}).get("modules", [])),
+                "entitlements": dict(plan.entitlements or {}),
+                "change_request_id": change_request.id,
+            }
         now = _utc()
         months = 12 if subscription.billing_interval == "annual" else 1
         effective_status = _subscription_effective_status(subscription, now)
