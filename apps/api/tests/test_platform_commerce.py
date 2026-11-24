@@ -429,7 +429,18 @@ def test_runtime_entitlement_precedence_product_grant_module_deny_and_lifecycle_
         product = PlatformProduct(product_key="onecore-school", name="School", status="active")
         db.add(product); db.flush()
         module = PlatformModule(product_id=product.id, module_key="school", name="School", status="active")
-        db.add(module); db.flush()
+        plan = SubscriptionPlan(
+            code="school-contract", name="School Contract", amount=Decimal("0"),
+            currency="KES", interval="monthly", entitlements={}, is_active=True,
+        )
+        db.add_all([module, plan]); db.flush()
+        db.add(OrganizationSubscription(
+            organization_id=org.id, plan_id=plan.id, amount=Decimal("0"),
+            currency="KES", billing_interval="monthly", status="active",
+            starts_at=datetime.now(timezone.utc)-timedelta(days=1),
+            ends_at=datetime.now(timezone.utc)+timedelta(days=30), created_by=actor.id,
+        ))
+        db.flush()
         product_grant = TenantEntitlement(
             organization_id=org.id, entitlement_key="onecore-school", enabled=True,
             source="contract", reason="Contract grant", created_by_user_id=actor.id,
