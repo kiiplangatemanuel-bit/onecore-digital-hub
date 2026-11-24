@@ -58,7 +58,7 @@
 </section>
 <section class="panel" aria-labelledby="financial-title">
 <h2 id="financial-title">Member savings and share ledger</h2>
-<p class="muted">Savings deposits and share contributions are recorded in separate member subledgers. Savings withdrawals remain pending until a different authorized manager approves them. This workspace records internal transactions; it does not verify M-Pesa or bank payments.</p>
+<p class="muted">Savings deposits and share contributions are recorded in separate member subledgers. Savings withdrawals remain pending until a different authorized manager approves them. Daraja savings collections post only after a validated provider callback; bank settlement matching remains a separate control.</p>
 <form id="financial">
 <label>Member ID<input name="member_id" type="number" min="1" required></label>
 <label>Account<select name="account_type"><option value="savings">Savings</option><option value="shares">Shares</option></select></label>
@@ -67,6 +67,12 @@
 <label>Internal receipt / reference<input name="reference" maxlength="120"></label>
 <div><button type="submit">Record transaction</button></div>
 </form>
+<form id="saccoSavingsMpesa">
+<label>M-Pesa phone number<input name="phone_number" type="tel" placeholder="0712345678 or 254712345678" required></label>
+<label>Collection amount (KES)<input name="amount" type="number" min="1" step="1" required></label>
+<div><button type="submit">Request M-Pesa savings collection</button></div>
+</form>
+<p id="saccoSavingsMpesaStatus" class="muted" aria-live="polite">A request remains pending until Safaricom confirms the payment.</p>
 <div class="actions"><button id="refreshFinancial" type="button">Refresh balances and transactions</button></div>
 <p id="balances" class="muted" aria-live="polite">Select a member to view balances.</p>
 <div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th>Account</th><th>Amount</th><th>Status</th><th>Reference</th><th>Action</th></tr></thead><tbody id="financialTransactions"><tr><td colspan="7">No member selected.</td></tr></tbody></table></div>
@@ -331,6 +337,20 @@ $('financial').addEventListener('submit',async event=>{
   status(result.transaction_type+' recorded with status '+result.status+'.');
   await refreshFinancial(memberId);
  }catch(error){status(error.message);}
+});
+$('saccoSavingsMpesa').addEventListener('submit',async event=>{
+ event.preventDefault();if(!token)return status('Sign in first.');
+ const memberId=selectedFinancialMemberId||Number($('financial').elements.member_id.value);
+ if(!Number.isInteger(memberId)||memberId<1)return status('Select a valid member before requesting M-Pesa collection.');
+ const form=new FormData(event.currentTarget);
+ try{
+  const result=await api('/integrations/mpesa/sacco/members/'+memberId+'/savings/stk-push',{
+   method:'POST',body:JSON.stringify({phone_number:String(form.get('phone_number')),amount:String(form.get('amount'))})
+  });
+  $('saccoSavingsMpesaStatus').textContent='Provider request '+result.status+' (intent '+result.intent_id+'). This is not proof of payment; refresh after the provider callback.';
+  status('M-Pesa collection request submitted. Await provider confirmation.');
+  await refreshFinancial(memberId);
+ }catch(error){$('saccoSavingsMpesaStatus').textContent='Collection request was not completed.';status(error.message);}
 });
 $('refreshFinancial').addEventListener('click',async()=>{
  const id=selectedFinancialMemberId||Number($('financial').elements.member_id.value);
