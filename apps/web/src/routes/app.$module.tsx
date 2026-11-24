@@ -104,6 +104,10 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Create immutable snapshot from posted accounting invoice or POS sale",method:"POST",path:"/api/v1/tax/invoices/from-source",body:json({source_type:"accounting_invoice",source_id:1,customer_pin:""})},
       {label:"Queue snapshot for eTIMS (idempotent)",method:"POST",path:"/api/v1/tax/invoices/{id}/enqueue",body:json({})}
     ]),
+    resource("tax-notes","Tax Credit & Debit Notes","/api/v1/tax/credit-debit-notes",undefined,undefined,[
+      {label:"Create note against a KRA-accepted original invoice",method:"POST",path:"/api/v1/tax/credit-debit-notes",body:json({invoice_snapshot_id:1,note_type:"credit",note_number:"CN-001",reason:"Documented sales return or correction",subtotal:"100.00",tax_total:"16.00",idempotency_key:"tax-note-key-0001"})},
+      {label:"Approve tax note (different reviewer)",path:"/api/v1/tax/credit-debit-notes/{id}/approve"}
+    ]),
     resource("tax-transmissions","eTIMS Transmission Outbox","/api/v1/tax/transmissions",undefined,undefined,[
       {label:"Attempt authorized KRA dispatch (currently fail-closed pending taxpayer onboarding)",method:"POST",path:"/api/v1/tax/transmissions/{id}/dispatch",body:json({})}
     ]),
