@@ -351,13 +351,15 @@ def upgrade():
               END IF;
               IF ROW(NEW.organization_id, NEW.branch_id, NEW.source_type, NEW.source_id,
                      NEW.source_revision, NEW.tax_direction, NEW.invoice_reference,
-                     NEW.issue_date, NEW.currency, NEW.customer_pin, NEW.subtotal,
+                     NEW.issue_date, NEW.currency, NEW.customer_pin, NEW.customer_name,
+                     NEW.payment_type_code, NEW.subtotal,
                      NEW.tax_total, NEW.total, NEW.snapshot_hash, NEW.created_by,
                      NEW.created_at)
                  IS DISTINCT FROM
                  ROW(OLD.organization_id, OLD.branch_id, OLD.source_type, OLD.source_id,
                      OLD.source_revision, OLD.tax_direction, OLD.invoice_reference,
-                     OLD.issue_date, OLD.currency, OLD.customer_pin, OLD.subtotal,
+                     OLD.issue_date, OLD.currency, OLD.customer_pin, OLD.customer_name,
+                     OLD.payment_type_code, OLD.subtotal,
                      OLD.tax_total, OLD.total, OLD.snapshot_hash, OLD.created_by,
                      OLD.created_at)
                  OR NEW.lines::text IS DISTINCT FROM OLD.lines::text THEN
