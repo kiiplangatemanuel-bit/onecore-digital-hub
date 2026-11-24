@@ -28,7 +28,6 @@ def upgrade():
     op.execute(
         "UPDATE organization_subscriptions "
         "SET commercial_snapshot = '{\"schema_version\":1,\"legacy\":true}' "
-        "WHERE commercial_snapshot = '{}'"
     )
 
 
