@@ -10,7 +10,7 @@ from app.core.database import get_db
 from app.core.authorization import branch_scope_ids, can_access_branch
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest
 from app.core.hr_leave_models import HRLeavePolicy, HRLeaveLedgerEntry
-from app.core.models import AuditEvent, User
+from app.core.models import AuditEvent, User, Organization
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 
@@ -153,6 +153,7 @@ def approve_leave_policy(policy_id: int, membership=Depends(active_membership),
         raise HTTPException(409, "Only submitted leave policies can be approved")
     if row.submitted_by == user.id or row.created_by == user.id:
         raise HTTPException(409, "A different authorized user must approve this leave policy")
+    db.query(Organization.id).filter_by(id=membership.organization_id).with_for_update().first()
     overlap = db.query(HRLeavePolicy).filter(
         HRLeavePolicy.organization_id == membership.organization_id,
         HRLeavePolicy.leave_type == row.leave_type,
@@ -334,6 +335,11 @@ def reverse_leave_ledger_entry(entry_id: int, payload: LeaveReversalIn,
         raise HTTPException(404, "Leave ledger entry not found")
     if source.created_by == user.id:
         raise HTTPException(409, "A different authorized user must approve the ledger reversal")
+    employee = db.query(HREmployee).filter_by(
+        id=source.employee_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not employee or employee.branch_id != source.branch_id:
+        raise HTTPException(409, "Leave ledger employee or branch no longer matches")
     if source.entry_type == "reversal":
         raise HTTPException(409, "A reversal entry cannot itself be reversed")
     prior = db.query(HRLeaveLedgerEntry).filter_by(
