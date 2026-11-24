@@ -2766,6 +2766,8 @@ async def resend_payslip_delivery_webhook(request: Request, db: Session = Depend
     if priority.get(outcome, 0) >= priority.get(current, 0):
         delivery.provider_delivery_status = outcome
         delivery.updated_at = datetime.now(timezone.utc)
+        if outcome == "delivered":
+            delivery.delivered_at = delivery.updated_at
         if outcome in {"bounced", "complained", "failed"}:
             delivery.last_error = outcome
         db.commit()
