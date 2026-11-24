@@ -1,5 +1,5 @@
 """OSCU v2.0 sales payload builder. No network or secrets are handled here."""
-from datetime import timezone
+from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
 
@@ -80,6 +80,10 @@ def build_oscu_sales_request(*, taxpayer, branch, invoice, cmc_key, register_id=
             "totAmt": float(total),
         })
     dt = _dt(invoice.issue_date)
+    validated_at = datetime.now(NAIROBI)
+    for item in items:
+        if not item["itemCd"] or not item["itemNm"] or not item["pkgUnitCd"] or not item["qtyUnitCd"]:
+            raise ValueError("Every OSCU item requires a mapped KRA item code, name, packaging unit and quantity unit")
     payload = {
         "tin": taxpayer.kra_pin,
         "bhfId": branch.kra_branch_code,
@@ -93,7 +97,7 @@ def build_oscu_sales_request(*, taxpayer, branch, invoice, cmc_key, register_id=
         "rcptTyCd": "S",
         "pmtTyCd": invoice.payment_type_code or None,
         "salesSttsCd": "02",
-        "cfmDt": dt.strftime("%Y%m%d%H%M%S"),
+        "cfmDt": validated_at.strftime("%Y%m%d%H%M%S"),
         "salesDt": dt.strftime("%Y%m%d"),
         "stockRlsDt": None,
         "cnclReqDt": None,
@@ -127,7 +131,7 @@ def build_oscu_sales_request(*, taxpayer, branch, invoice, cmc_key, register_id=
         "receipt": {
             "custTin": invoice.customer_pin or None,
             "custMblNo": None,
-            "rcptPbctDt": dt.strftime("%Y%m%d%H%M%S"),
+            "rcptPbctDt": validated_at.strftime("%Y%m%d%H%M%S"),
             "trdeNm": taxpayer.legal_name,
             "adrs": None,
             "topMsg": None,
