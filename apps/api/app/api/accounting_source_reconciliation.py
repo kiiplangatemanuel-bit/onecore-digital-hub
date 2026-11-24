@@ -668,12 +668,18 @@ def accounting_source_reconciliation(
             exceptions.append("landed_cost_AP_invoice_missing")
         elif ap_invoice.currency.upper() != landed.currency.upper():
             exceptions.append("landed_cost_AP_currency_mismatch")
+        if landed.status != "capitalized":
+            exceptions.append("landed_cost_not_capitalized")
         if landed.status == "capitalized" and (
             not ap_invoice or ap_invoice.status not in {"posted", "partially_paid", "paid"}
         ):
             exceptions.append("landed_cost_capitalized_before_AP_posting")
         if landed.status == "capitalized" and not allocations:
             exceptions.append("capitalized_landed_cost_has_no_batch_allocations")
+        if landed.status == "capitalized" and ap_invoice and not ap_invoice.journal_id:
+            exceptions.append("capitalized_landed_cost_AP_journal_missing")
+        if landed.status == "capitalized" and ap_invoice and ap_invoice.branch_id != receipt.branch_id:
+            exceptions.append("landed_cost_AP_branch_differs_from_receipt")
         if landed.status != "capitalized" and landed.capitalized_at is not None:
             exceptions.append("landed_cost_capitalization_timestamp_status_mismatch")
         results.append({
