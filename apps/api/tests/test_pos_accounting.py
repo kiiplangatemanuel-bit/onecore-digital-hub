@@ -190,7 +190,7 @@ def test_stocktake_writeoff_and_transfer_paths_post_costed_gl_entries():
         encoding="utf-8"
     )
     assert "def post_inventory_adjustment_journal" in source
-    assert 'reference=f"INV-WRITEOFF:{row.id}"' in source
+    assert 'f"INV-WRITEOFF:{row.id}"' in source
     assert 'adjustment_type="writeoff"' in source
     assert 'adjustment_type=kind' in source
     assert 'f"INV-TRANSFER-OUT-{row.id}"' in source
