@@ -45,7 +45,11 @@ def _tenant_branch_rls(table):
       USING ({branch_using})
       WITH CHECK ({branch_check})
     """)
-    op.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON public.{table} TO {policy_roles}")
+    if table == "hr_leave_ledger_entries":
+        op.execute(f"GRANT SELECT, INSERT ON public.{table} TO {policy_roles}")
+        op.execute(f"REVOKE UPDATE, DELETE ON public.{table} FROM {policy_roles}")
+    else:
+        op.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON public.{table} TO {policy_roles}")
     op.execute(f"GRANT USAGE, SELECT ON SEQUENCE public.{table}_id_seq TO {policy_roles}")
 
 
@@ -113,11 +117,26 @@ def upgrade():
             raise RuntimeError("onecore_api role must exist before HR leave ledger migration")
         _tenant_branch_rls("hr_leave_policies")
         _tenant_branch_rls("hr_leave_ledger_entries")
+        op.execute("""
+          CREATE OR REPLACE FUNCTION public.reject_hr_leave_ledger_mutation()
+          RETURNS trigger LANGUAGE plpgsql AS $
+          BEGIN
+            RAISE EXCEPTION 'HR leave ledger is append-only; post a compensating entry instead';
+          END;
+          $
+        """)
+        op.execute("""
+          CREATE TRIGGER trg_hr_leave_ledger_append_only
+          BEFORE UPDATE OR DELETE ON public.hr_leave_ledger_entries
+          FOR EACH ROW EXECUTE FUNCTION public.reject_hr_leave_ledger_mutation()
+        """)
 
 
 def downgrade():
     bind = op.get_bind()
     if bind.dialect.name == "postgresql":
+        op.execute("DROP TRIGGER IF EXISTS trg_hr_leave_ledger_append_only ON public.hr_leave_ledger_entries")
+        op.execute("DROP FUNCTION IF EXISTS public.reject_hr_leave_ledger_mutation()")
         for table in ("hr_leave_ledger_entries", "hr_leave_policies"):
             op.execute(f"DROP POLICY IF EXISTS onecore_branch_scope_restrictive ON public.{table}")
             op.execute(f"DROP POLICY IF EXISTS onecore_tenant_scope ON public.{table}")
