@@ -78,3 +78,10 @@ GitHub Actions runs for this branch are currently terminating before runner allo
 - Workspace module listing and activation now use the same effective entitlement resolver.
 - Added backend regression tests for explicit deny, contract grant, expiry, product/module lifecycle, plan licensing and activation checks.
 - CI is not yet a verification result: latest backend and frontend workflow attempts again failed before runner allocation (`runner_id=0`, no steps).
+
+## Readiness-gated catalogue publication
+- Added a Root Superadmin-only preview-and-publish endpoint for product/module catalogue entries. Preview is the default and performs no writes.
+- Publication is atomic and limited to draft/development/beta modules with active-or-publishable dependencies, a valid active/draft parent product, and positive whole-number monthly and annual KES registration prices. Missing dependencies, invalid prices and non-publishable lifecycle states are reported as blocked rather than exposed to customers.
+- Parent products are listed publicly only when at least one eligible module is ready. Publication writes include actor, timestamp, reason and audit events. This does not grant any organisation subscription or tenant entitlement.
+- Commercial solution categories and Starter/Custom/Enterprise package records remain governed by their own persisted active status, capability mapping and effective pricing; this endpoint does not activate incomplete package pricing or bypass those controls.
+- **Verification status:** implementation committed to a feature branch; CI and runtime database preview still required before execution. No production catalogue rows have been changed.
