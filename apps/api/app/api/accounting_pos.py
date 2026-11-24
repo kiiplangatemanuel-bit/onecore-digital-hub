@@ -15,12 +15,12 @@ from app.core.models import (
     AccountingAccount, AccountingJournal, AccountingJournalLine,
     AccountingFiscalPeriod, AuditEvent, Organization, POSAccountingMapping, POSAccountingLink,
     POSSale, POSSaleLine, POSPayment, POSReturn, POSReturnLine, POSRefund,
-    AccountingJournalLine, POSSaleLine, POSReturnLine,
 )
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids
 from app.core.inventory_models import InventoryBatch, InventoryWarehouse, InventoryCostAllocation
+from app.core.models import InventoryStockMovement
 
 router = APIRouter(prefix="/api/v1/accounting", tags=["POS accounting"])
 CENT = Decimal("0.01")
@@ -341,35 +341,57 @@ def _post_inventory_cost_journal(db, organization_id, branch_id, source_type,
         sale_lines = db.query(POSSaleLine).filter_by(
             organization_id=organization_id, sale_id=source_id
         ).order_by(POSSaleLine.id).all()
+        # Use the exact warehouse issue movements committed by checkout. Never
+        # cost a sale from a different warehouse merely because it has stock.
+        issue_rows = db.query(InventoryStockMovement).filter_by(
+            organization_id=organization_id, product_id=None
+        ).all() if False else db.query(InventoryStockMovement).filter(
+            InventoryStockMovement.organization_id == organization_id,
+            InventoryStockMovement.reference == source.client_transaction_id,
+            InventoryStockMovement.movement_type == "issue",
+        ).order_by(InventoryStockMovement.id).with_for_update().all()
+        issued_by_product = {}
+        for movement in issue_rows:
+            key = (movement.product_id, movement.warehouse_id)
+            issued_by_product[key] = issued_by_product.get(key, Decimal("0")) + abs(Decimal(str(movement.quantity_delta)))
         allocations = []
         for sale_line in sale_lines:
             remaining = Decimal(str(sale_line.quantity))
-            warehouses = db.query(InventoryWarehouse).filter_by(
-                organization_id=organization_id, branch_id=branch_id, is_active=True
-            ).order_by(InventoryWarehouse.id).all()
-            if not warehouses:
-                raise HTTPException(409, "No active warehouse exists for batch cost allocation")
-            batches = db.query(InventoryBatch).filter(
-                InventoryBatch.organization_id == organization_id,
-                InventoryBatch.product_id == sale_line.product_id,
-                InventoryBatch.warehouse_id.in_([w.id for w in warehouses]),
-                InventoryBatch.status == "available",
-                InventoryBatch.quantity_on_hand > 0,
-            ).order_by(InventoryBatch.created_at, InventoryBatch.id).with_for_update().all()
-            for batch in batches:
-                available = Decimal(str(batch.quantity_on_hand))
-                take = min(remaining, available)
-                if take <= 0:
+            matching = [key for key, qty in issued_by_product.items()
+                        if key[0] == sale_line.product_id and qty > 0]
+            for product_id, warehouse_id in matching:
+                if warehouse_id is None:
                     continue
-                unit_cost = Decimal(str(batch.unit_cost))
-                cost = (take * unit_cost).quantize(CENT, rounding=ROUND_HALF_UP)
-                batch.quantity_on_hand = available - take
-                allocations.append((sale_line, batch, take, unit_cost, cost))
-                remaining -= take
+                issued = issued_by_product[(product_id, warehouse_id)]
+                target = min(remaining, issued)
+                batches = db.query(InventoryBatch).filter(
+                    InventoryBatch.organization_id == organization_id,
+                    InventoryBatch.product_id == sale_line.product_id,
+                    InventoryBatch.warehouse_id == warehouse_id,
+                    InventoryBatch.status == "available",
+                    InventoryBatch.quantity_on_hand > 0,
+                ).order_by(InventoryBatch.created_at, InventoryBatch.id).with_for_update().all()
+                warehouse_remaining = target
+                for batch in batches:
+                    available = Decimal(str(batch.quantity_on_hand))
+                    take = min(warehouse_remaining, available)
+                    if take <= 0:
+                        continue
+                    unit_cost = Decimal(str(batch.unit_cost))
+                    cost = (take * unit_cost).quantize(CENT, rounding=ROUND_HALF_UP)
+                    batch.quantity_on_hand = available - take
+                    allocations.append((sale_line, batch, take, unit_cost, cost))
+                    warehouse_remaining -= take
+                    if warehouse_remaining == 0:
+                        break
+                if warehouse_remaining > 0:
+                    raise HTTPException(409, f"Insufficient costed batch quantity in warehouse {warehouse_id} for sale line {sale_line.id}")
+                issued_by_product[(product_id, warehouse_id)] -= target
+                remaining -= target
                 if remaining == 0:
                     break
             if remaining > 0:
-                raise HTTPException(409, f"Insufficient costed batch stock for sale line {sale_line.id}; unallocated {remaining}")
+                raise HTTPException(409, f"Sale line {sale_line.id} has no matching costed warehouse issue movements")
         total = _money(sum((row[4] for row in allocations), Decimal("0")))
         if total <= 0:
             raise HTTPException(409, "Inventory cost allocations must have positive total value")
