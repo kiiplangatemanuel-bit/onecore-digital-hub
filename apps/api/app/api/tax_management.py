@@ -825,9 +825,15 @@ def list_transmissions(membership=Depends(active_membership), db: Session = Depe
 def list_transmission_attempts(transmission_id: int, membership=Depends(active_membership),
                                db: Session = Depends(get_db)):
     require_permission(membership, "read")
-    transmission = db.query(TaxTransmission).filter_by(
+    transmission_q = db.query(TaxTransmission).filter_by(
         id=transmission_id, organization_id=membership.organization_id
-    ).first()
+    )
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        transmission_q = transmission_q.join(
+            TaxInvoiceSnapshot, TaxInvoiceSnapshot.id == TaxTransmission.invoice_snapshot_id
+        ).filter(TaxInvoiceSnapshot.branch_id.in_(allowed))
+    transmission = transmission_q.first()
     if not transmission:
         raise HTTPException(404, "Transmission not found")
     rows = db.query(TaxTransmissionAttempt).filter_by(
@@ -1015,6 +1021,7 @@ def approve_tax_note(note_id: int, membership=Depends(active_membership),
     ).with_for_update().first()
     if not row:
         raise HTTPException(404, "Tax credit/debit note not found")
+    _branch(membership, row.branch_id)
     if row.created_by == user.id:
         raise HTTPException(409, "Maker-checker control: the creator cannot approve their own tax note")
     if row.status != "pending_review":
