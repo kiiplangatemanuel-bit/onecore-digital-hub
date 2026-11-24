@@ -5676,14 +5676,18 @@ def accounting_source_reconciliation(start_date: date | None=Query(default=None)
     pq=db.query(AccountingInvoicePayment,AccountingInvoice).join(AccountingInvoice,
         AccountingInvoice.id==AccountingInvoicePayment.invoice_id).filter(
         AccountingInvoicePayment.organization_id==membership.organization_id,
-        AccountingInvoice.organization_id==membership.organization_id,AccountingInvoice.invoice_type=="receivable")
+        AccountingInvoice.organization_id==membership.organization_id)
     if start: pq=pq.filter(AccountingInvoicePayment.payment_date>=start)
     if end: pq=pq.filter(AccountingInvoicePayment.payment_date<=end)
     if allowed is not None: pq=pq.filter(AccountingInvoice.branch_id.in_(allowed)) if allowed else pq.filter(AccountingInvoice.branch_id=="__none__")
     for payment,inv in pq.order_by(AccountingInvoicePayment.id).all():
         if visible(inv.branch_id):
+            if inv.invoice_type == "receivable":
+                control_delta, cash_delta = -Decimal(payment.amount), Decimal(payment.amount)
+            else:
+                control_delta, cash_delta = Decimal(payment.amount), -Decimal(payment.amount)
             rows.append(evidence("invoice_payment",payment.id,payment.journal_id,payment.amount,
-                inv.control_account_id,-Decimal(payment.amount),payment.payment_account_id,Decimal(payment.amount),inv.branch_id))
+                inv.control_account_id,control_delta,payment.payment_account_id,cash_delta,inv.branch_id))
     cq=db.query(AccountingCreditNote,AccountingInvoice).join(AccountingInvoice,
         AccountingInvoice.id==AccountingCreditNote.invoice_id).filter(
         AccountingCreditNote.organization_id==membership.organization_id,AccountingCreditNote.status=="posted",
