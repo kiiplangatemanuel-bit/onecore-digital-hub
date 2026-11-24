@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.models import (
-    AccountingAccount, AccountingBankStatementLine, AccountingCreditNote, AccountingInvoice,
+    AccountingAccount, AccountingBankStatement, AccountingBankStatementLine, AccountingCreditNote, AccountingInvoice,
     AccountingInvoiceLine, AccountingInvoicePayment, AccountingJournal, AccountingJournalLine,
     AccountingProcurementLink, AccountingRefund, AccountingFiscalPeriod, AccountingInvoiceApproval,
     AuditEvent, Organization, ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine,
@@ -745,14 +745,82 @@ def accounting_industry_reconciliation(
                 AccountingJournal.status == "posted",
             ).group_by(AccountingInvoicePayment.invoice_id).all()
         }
+    # Refunds reduce the invoice's net settled amount. Comparing amount_paid
+    # with gross receipts alone incorrectly reports every valid refund as drift.
+    refund_rows = db.query(AccountingRefund, AccountingCreditNote, AccountingInvoice).join(
+        AccountingCreditNote,
+        AccountingCreditNote.id == AccountingRefund.credit_note_id,
+    ).join(
+        AccountingInvoice,
+        AccountingInvoice.id == AccountingRefund.invoice_id,
+    ).filter(
+        AccountingRefund.organization_id == membership.organization_id,
+        AccountingCreditNote.organization_id == membership.organization_id,
+        AccountingInvoice.organization_id == membership.organization_id,
+    ).order_by(AccountingRefund.id).limit(10001).all()
+    refunds_truncated = len(refund_rows) > 10000
+    refund_rows = refund_rows[:10000]
+    refund_totals = {}
+    refund_note_totals = {}
+    refund_mismatches = []
+    for refund, credit_note, refund_invoice in refund_rows:
+        refund_totals[refund.invoice_id] = refund_totals.get(
+            refund.invoice_id, Decimal("0.00")
+        ) + Decimal(refund.amount)
+        refund_note_totals[refund.credit_note_id] = refund_note_totals.get(
+            refund.credit_note_id, Decimal("0.00")
+        ) + Decimal(refund.amount)
+        if credit_note.invoice_id != refund.invoice_id or credit_note.status != "posted":
+            refund_mismatches.append({
+                "refund_id": refund.id, "issue": "credit_note_source_missing_or_mismatched"
+            })
+        if allowed is not None and refund_invoice.branch_id not in allowed:
+            # Never include a cross-branch record in a branch-scoped report.
+            continue
+        journal = db.query(AccountingJournal).filter_by(
+            id=refund.journal_id, organization_id=membership.organization_id
+        ).first()
+        lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id, journal_id=refund.journal_id
+        ).all()
+        debit = sum((Decimal(row.debit) for row in lines), Decimal("0.00"))
+        credit = sum((Decimal(row.credit) for row in lines), Decimal("0.00"))
+        cash_debit = sum((Decimal(row.debit) for row in lines
+                          if row.account_id == refund.payment_account_id), Decimal("0.00"))
+        cash_credit = sum((Decimal(row.credit) for row in lines
+                           if row.account_id == refund.payment_account_id), Decimal("0.00"))
+        expected_cash = (
+            (cash_credit == Decimal(refund.amount) and cash_debit == 0)
+            if refund_invoice.invoice_type == "receivable"
+            else (cash_debit == Decimal(refund.amount) and cash_credit == 0)
+        )
+        if (not journal or journal.status != "posted" or debit <= 0 or debit != credit
+                or debit != Decimal(refund.amount) or not expected_cash
+                or journal.branch_id != refund_invoice.branch_id):
+            refund_mismatches.append({
+                "refund_id": refund.id, "journal_id": refund.journal_id,
+                "issue": "refund_journal_or_cash_leg_mismatch",
+            })
+    for note_id, total_refunded in refund_note_totals.items():
+        note = next((row[1] for row in refund_rows if row[0].credit_note_id == note_id), None)
+        if note and total_refunded > Decimal(note.total):
+            refund_mismatches.append({
+                "credit_note_id": note_id, "issue": "refunds_exceed_credit_note_total"
+            })
+
     invoice_payment_mismatches = []
     for invoice in invoices:
         recorded = Decimal(invoice.amount_paid or 0)
-        evidenced = payment_totals.get(invoice.id, Decimal("0.00"))
+        gross_receipts = payment_totals.get(invoice.id, Decimal("0.00"))
+        refunded = refund_totals.get(invoice.id, Decimal("0.00"))
+        evidenced = gross_receipts - refunded
         if recorded != evidenced or recorded < 0 or recorded > Decimal(invoice.total):
             invoice_payment_mismatches.append({
                 "invoice_id": invoice.id, "invoice_number": invoice.invoice_number,
-                "recorded_amount_paid": str(recorded), "posted_payment_total": str(evidenced),
+                "recorded_amount_paid": str(recorded),
+                "posted_payment_total": str(gross_receipts),
+                "posted_refund_total": str(refunded),
+                "net_settled_total": str(evidenced),
                 "invoice_total": str(invoice.total),
             })
 
