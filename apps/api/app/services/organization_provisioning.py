@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.authorization import ROLE_MODULES, ROLE_PERMISSIONS
 from app.core.models import (
-    AuditEvent, Branch, Membership, Organization, OrganizationRolePermission, Record,
+    AuditEvent, Branch, Membership, Organization, OrganizationRolePermission, Record, User,
 )
 from app.core.platform_catalog_models import TenantEntitlement
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
@@ -38,7 +38,7 @@ def provision_organization(db: Session, organization_id: int, owner_user_id: int
     organization = db.query(Organization).filter_by(id=organization_id).first()
     if organization is None:
         raise ValueError("Organization does not exist")
-    owner = db.query(__import__("app.core.models", fromlist=["User"]).User).filter_by(
+    owner = db.query(User).filter_by(
         id=owner_user_id
     ).first()
     if owner is None or organization.owner_user_id != owner_user_id:
