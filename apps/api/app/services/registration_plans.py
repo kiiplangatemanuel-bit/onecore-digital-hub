@@ -128,27 +128,41 @@ BOS_CATEGORY_NAMES = {
 BOS_STARTER_CATEGORIES = ("finance-accounting", "sales-customer-operations")
 
 
+def _normalize_capability_key(value):
+    return "".join(character for character in str(value).lower() if character.isalnum())
+
+
 def bos_category_for_key(module_key, module_name=""):
-    """Resolve a legacy capability to its canonical commercial solution category."""
-    key = str(module_key).lower().replace("_", "-")
-    name = str(module_name).lower().replace("_", "-")
+    """Resolve a capability only by an explicit, exact catalogue key."""
+    key = _normalize_capability_key(module_key)
     for category, terms in BOS_CATEGORIES.items():
-        if key in terms or any(term in key or term in name for term in terms):
+        if key in {_normalize_capability_key(term) for term in terms}:
             return category
     return None
 
 
-def _bos_category(module):
-    return bos_category_for_key(module.module_key, module.name)
+def _bos_category(module, category_capabilities=None):
+    mapping = category_capabilities if isinstance(category_capabilities, dict) else BOS_CATEGORIES
+    key = _normalize_capability_key(module.module_key)
+    for category, terms in mapping.items():
+        if key in {_normalize_capability_key(term) for term in terms}:
+            return category
+    return None
 
 
-def build_bos_packages(eligible, selected_categories=None, category_pricing=None, category_settings=None):
+def build_bos_packages(eligible, selected_categories=None, category_pricing=None, category_settings=None, category_capabilities=None, category_names=None, starter_categories=None, enterprise_categories=None):
     """Compose the fixed Starter, selected-category Custom, and full Enterprise packages."""
     rows = list(eligible)
     by_key = {row[0].module_key: row for row in rows}
-    by_category = {key: [] for key in BOS_CATEGORIES}
+    category_capabilities = category_capabilities if isinstance(category_capabilities, dict) else BOS_CATEGORIES
+    category_names = category_names if isinstance(category_names, dict) else BOS_CATEGORY_NAMES
+    starter_categories = tuple(starter_categories if starter_categories is not None else BOS_STARTER_CATEGORIES)
+    enterprise_categories = tuple(enterprise_categories if enterprise_categories is not None else category_capabilities.keys())
+    by_category = {key: [] for key in category_capabilities}
+    def category_for(module):
+        return _bos_category(module, category_capabilities)
     for row in rows:
-        category = _bos_category(row[0])
+        category = category_for(row[0])
         if category:
             by_category[category].append(row)
 
@@ -174,11 +188,11 @@ def build_bos_packages(eligible, selected_categories=None, category_pricing=None
         value = category_settings.get(category)
         return value if isinstance(value, dict) else {}
 
-    enabled_categories = tuple(key for key in BOS_CATEGORIES if setting(key).get("enabled", True) is not False)
-    starter_categories = tuple(key for key in BOS_STARTER_CATEGORIES
+    enabled_categories = tuple(key for key in category_capabilities if setting(key).get("enabled", True) is not False)
+    starter_category_keys = tuple(key for key in starter_categories
                                 if key in enabled_categories and setting(key).get("starter_included", True) is not False)
-    enterprise_categories = tuple(key for key in enabled_categories
-                                   if setting(key).get("enterprise_included", True) is not False)
+    enterprise_category_keys = tuple(key for key in enterprise_categories if key in enabled_categories
+                                   and setting(key).get("enterprise_included", True) is not False)
 
     def pack(code, name, description, category_keys, discount=Decimal("0")):
         selected = close([row for category in category_keys for row in by_category.get(category, [])])
@@ -190,7 +204,7 @@ def build_bos_packages(eligible, selected_categories=None, category_pricing=None
             monthly, annual = _price(module, pricing, "monthly"), _price(module, pricing, "annual")
             if monthly is None or annual is None or monthly <= 0 or annual <= 0:
                 continue
-            module_category = _bos_category(module)
+            module_category = category_for(module)
             if module_category not in overridden_categories:
                 monthly_total += monthly
                 annual_total += annual
@@ -198,7 +212,7 @@ def build_bos_packages(eligible, selected_categories=None, category_pricing=None
                 "description": module.description or "", "product_key": product.product_key,
                 "product_name": product.name, "monthly_amount": str(monthly),
                 "annual_amount": str(annual), "currency": str(pricing.get("currency") or "KES"),
-                "solution_category": _bos_category(module)})
+                "solution_category": category_for(module)})
         if not modules:
             return None
         for category in overridden_categories:
@@ -222,20 +236,20 @@ def build_bos_packages(eligible, selected_categories=None, category_pricing=None
             "discount_percent": int(discount * 100), "modules": modules,
             "module_keys": [item["module_key"] for item in modules],
             "solution_categories": categories,
-            "category_names": [BOS_CATEGORY_NAMES[key] for key in categories],
+            "category_names": [category_names[key] for key in categories],
             "monthly_amount": str((monthly_total * factor).quantize(Decimal("1"), rounding=ROUND_HALF_UP)),
             "annual_amount": str((annual_total * factor).quantize(Decimal("1"), rounding=ROUND_HALF_UP)),
             "currency": "KES"}
 
     custom_categories = tuple(dict.fromkeys(selected_categories or ()))
-    unknown = set(custom_categories) - set(BOS_CATEGORIES)
+    unknown = set(custom_categories) - set(category_capabilities)
     if unknown:
         raise ValueError("Unknown solution category: " + ", ".join(sorted(unknown)))
     disabled = set(custom_categories) - set(enabled_categories)
     if disabled:
         raise ValueError("These solution categories are not currently available: " + ", ".join(sorted(disabled)))
     return [item for item in (
-        pack("starter", "Starter", "A fixed entry package with integrated finance and sales essentials.", starter_categories),
+        pack("starter", "Starter", "A fixed entry package with integrated finance and sales essentials.", starter_category_keys),
         pack("custom", "Custom", "Select the integrated solution categories your organisation needs.", custom_categories),
-        pack("enterprise", "Enterprise", "The complete configured OneCore solution portfolio.", enterprise_categories, Decimal("0.10")),
+        pack("enterprise", "Enterprise", "The complete configured OneCore solution portfolio.", enterprise_category_keys, Decimal("0.10")),
     ) if item]
