@@ -93,3 +93,13 @@ Promotion is blocked by any failed test, skipped test, empty CI job, missing Pos
 - POS COGS now includes only approved/capitalized landed cost on a per-accepted-unit basis, matching the valuation basis.
 - Added pure reconciliation tests for sale, return, one-cent variance and branch/quantity mismatch.
 - Automated test execution, PostgreSQL RLS/concurrency and full staging acceptance are still pending.
+
+
+### Stage 13 procurement source-reconciliation update
+
+- The shared Finance source-to-GL report now checks inspected GRNs against accepted/rejected quantities, receipt batches, tenant/branch-owned warehouses and the append-only stock movement keyed to each accepted GRN line.
+- Three-way matched supplier invoices are checked against their purchase-order lines, received quantities, unit prices, subtotal/tax total and explicit procurement-to-AP link. The AP invoice must be posted/settled for the source row to pass.
+- Landed-cost bills are checked against immutable allocations to the exact accepted GRN lines and batches. Capitalization is accepted only after the linked AP invoice is posted, its journal exists, and its branch matches the receipt.
+- Procurement source scans are bounded and report truncation; incomplete or pending records fail the report's readiness gate rather than being silently omitted.
+- These adapters do not claim that the GRN itself posts a journal: the accepted stock receipt is a subledger event, while the matched supplier bill is the AP/GL event.
+- Tests and disposable-PostgreSQL acceptance are not yet executed. Remaining work includes stocktake adjustment/write-off/transfer custody adapters, supplier settlement/bank evidence, costing-policy consistency, RLS and concurrency verification, and staging reconciliation.
