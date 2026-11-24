@@ -33,7 +33,7 @@ For that reason:
 
 ## Remaining implementation and acceptance work
 
-1. Obtain the taxpayer-specific KRA onboarding pack and approved OSCU/VSCU contract, then implement the exact adapter, authentication/signing, request/response schemas, correlation lookup and note submission.
+1. Confirm the taxpayer's approved OSCU or VSCU path from the KRA portal. Validate the public OSCU v2.0/VSCU v2.0 contract against the latest onboarding pack, then implement the selected adapter, secure device communication-key lifecycle, response mapping and reconciliation lookup.
 2. Register the adapter in the existing integration registry and implement the internal outbox worker schedule with lease recovery, bounded retries, provider lookup and dead-letter/operations visibility.
 3. Run KRA sandbox acceptance for accepted/rejected invoice, duplicate dispatch, timeout after dispatch, query/reconcile, confirmed-not-received retry, credit note, debit note and response persistence.
 4. Complete end-to-end POS/accounting/AP source-to-tax-to-GL reconciliation, including real KRA receipt and QR verification.
