@@ -71,7 +71,11 @@ def _order_out(db: Session, row: OrganizationRegistrationOrder):
         "phone_masked": registered_phone,
         "amount": str(row.amount), "currency": row.currency,
         "billing_interval": row.billing_interval,
-        "modules": list((row.pricing_snapshot or {}).values()),
+        "modules": [
+            value for key, value in (row.pricing_snapshot or {}).items()
+            if key != "_commercial_snapshot" and isinstance(value, dict)
+        ],
+        "commercial_snapshot": (row.pricing_snapshot or {}).get("_commercial_snapshot", {}),
         "expires_at": row.expires_at.isoformat(),
         "checkout_request_id": row.checkout_request_id,
         "message": message,
