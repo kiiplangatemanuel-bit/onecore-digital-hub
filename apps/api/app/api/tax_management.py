@@ -199,7 +199,7 @@ def approve_tax_registration(registration_id: int, membership=Depends(active_mem
     ).with_for_update().first()
     if not row:
         raise HTTPException(404, "Tax registration not found")
-    if row.created_by == user.id:
+    if row.updated_by == user.id:
         raise HTTPException(409, "Maker-checker control: the submitter cannot approve their own registration")
     row.status = "verified"
     row.updated_by = user.id
@@ -223,7 +223,7 @@ def register_tax_branch(payload: TaxBranchIn, membership=Depends(active_membersh
     ).with_for_update().first()
     if row is None:
         row = TaxBranchRegistration(organization_id=membership.organization_id,
-                                    created_by=user.id, status="pending_review",
+                                    created_by=user.id, updated_by=user.id, status="pending_review",
                                     **payload.model_dump())
         db.add(row)
     else:
@@ -231,6 +231,7 @@ def register_tax_branch(payload: TaxBranchIn, membership=Depends(active_membersh
         row.device_serial = payload.device_serial
         row.effective_from = payload.effective_from
         row.status = "pending_review"
+        row.updated_by = user.id
     db.flush()
     _audit(db, user, membership, "tax.branch.submitted", "tax_branch_registration", row.id)
     db.commit()
