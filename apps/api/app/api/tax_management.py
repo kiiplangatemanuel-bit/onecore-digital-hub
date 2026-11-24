@@ -96,6 +96,8 @@ class TaxCodeIn(BaseModel):
             raise ValueError("Zero-rated, exempt and out-of-scope tax codes must have a zero rate")
         if self.treatment == "exempt" and not self.exemption_reason.strip():
             raise ValueError("An exemption reason is required for exempt tax codes")
+        if self.treatment == "standard_rated" and (self.output_tax_account_id is None or self.input_tax_account_id is None):
+            raise ValueError("Standard-rated tax codes require both output-liability and input-tax asset GL mappings")
         if self.effective_to and self.effective_to <= self.effective_from:
             raise ValueError("Tax-code effective_to must be after effective_from")
         return self
@@ -247,7 +249,7 @@ def approve_tax_branch(registration_id: int, membership=Depends(active_membershi
     ).with_for_update().first()
     if not row:
         raise HTTPException(404, "Tax branch registration not found")
-    if row.created_by == user.id:
+    if row.updated_by == user.id:
         raise HTTPException(409, "Maker-checker control: the submitter cannot approve their own registration")
     _branch(membership, row.branch_id)
     row.status = "verified"
@@ -410,6 +412,10 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
         source_subtotal, source_tax, source_total = (_decimal(source.subtotal_amount) - _decimal(source.discount_amount) - _decimal(source.loyalty_discount_amount), _decimal(source.tax_amount), _decimal(source.total_amount))
     if not lines:
         raise HTTPException(409, "Source invoice has no tax lines")
+    if branch_id and not db.query(TaxBranchRegistration).filter_by(
+        organization_id=membership.organization_id, branch_id=branch_id, status="verified"
+    ).first():
+        raise HTTPException(409, "A verified KRA branch/till/device registration is required for this invoice branch")
     calculated_subtotal = sum((_decimal(x["subtotal"]) for x in lines), Decimal("0.00"))
     calculated_tax = sum((_decimal(x["tax_amount"]) for x in lines), Decimal("0.00"))
     calculated_total = sum((_decimal(x["total"]) for x in lines), Decimal("0.00"))
@@ -647,7 +653,7 @@ def _vat_report(db, membership, start_date, end_date):
     notes_q = db.query(TaxCreditDebitNote).filter(
         TaxCreditDebitNote.organization_id == membership.organization_id,
         TaxCreditDebitNote.created_at >= datetime.combine(start_date, time.min, tzinfo=timezone.utc),
-        TaxCreditDebitNote.created_at < datetime.combine(end_date, time.max, tzinfo=timezone.utc),
+        TaxCreditDebitNote.created_at < datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=timezone.utc),
         TaxCreditDebitNote.status.in_(("approved", "queued", "unknown", "accepted")),
     )
     if allowed is not None:
@@ -770,7 +776,11 @@ def tax_reconciliation(start_date: date, end_date: date, membership=Depends(acti
     if end_date < start_date:
         raise HTTPException(422, "End date must not precede start date")
     report = _vat_report(db, membership, start_date, end_date)
-    codes = _tax_codes(db, membership.organization_id, datetime.combine(end_date, time.max, tzinfo=timezone.utc))
+    codes = db.query(TaxCode).filter(
+        TaxCode.organization_id == membership.organization_id,
+        TaxCode.effective_from < datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=timezone.utc),
+        (TaxCode.effective_to.is_(None) | (TaxCode.effective_to > datetime.combine(start_date, time.min, tzinfo=timezone.utc))),
+    ).all()
     output_ids = [c.output_tax_account_id for c in codes if c.output_tax_account_id]
     input_ids = [c.input_tax_account_id for c in codes if c.input_tax_account_id]
     account_ids = list(set(output_ids + input_ids))
@@ -783,7 +793,7 @@ def tax_reconciliation(start_date: date, end_date: date, membership=Depends(acti
             AccountingJournal.organization_id == membership.organization_id,
             AccountingJournal.status == "posted",
             AccountingJournal.entry_date >= datetime.combine(start_date, time.min, tzinfo=timezone.utc),
-            AccountingJournal.entry_date < datetime.combine(end_date, time.max, tzinfo=timezone.utc),
+            AccountingJournal.entry_date < datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=timezone.utc),
             AccountingJournalLine.account_id.in_(account_ids),
         )
         allowed = branch_scope_ids(membership)
