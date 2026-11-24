@@ -240,3 +240,31 @@ def test_mark_changes_supersede_prior_approved_moderation():
     assert current.data["superseded_at"]
     assert other_assessment.data["decision"] == "approve"
     assert already_returned.data["decision"] == "return_for_revision"
+
+
+
+def test_school_fee_allocation_rejects_unverified_receipts(monkeypatch):
+    from types import SimpleNamespace
+    from app.api import school_advanced
+    from app.api.school_advanced import FeeAllocationIn
+
+    pending = SimpleNamespace(data={"status": "pending_verification", "allocations": []})
+    monkeypatch.setattr(school_advanced, "require_permission", lambda *args: None)
+    monkeypatch.setattr(school_advanced, "_get", lambda *args, **kwargs: pending)
+
+    with pytest.raises(HTTPException) as exc:
+        school_advanced.allocate_fee_payment(
+            9, FeeAllocationIn(allocations=[{"charge_id": 3, "amount": "100.00"}]),
+            SimpleNamespace(), SimpleNamespace(id=22), object()
+        )
+    assert exc.value.status_code == 409
+    assert "independently verified" in str(exc.value.detail)
+
+
+def test_school_fee_reconciliation_excludes_pending_receipts_from_collections():
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "school_advanced.py").read_text(encoding="utf-8")
+    assert 'x.data.get("status") in {"verified","posted"}' in source
+    assert '"pending_verification":str(pending_total)' in source
+    assert '"fee_pending_verification":str(pending)' in source
