@@ -574,9 +574,14 @@ def workspace_access(
         branch_query = branch_query.filter(Branch.id.in_(branch_ids)) if branch_ids else branch_query.filter(False)
     branches = branch_query.order_by(Branch.name).all()
 
+    from app.services.organization_access import resolve_organization_access
+    lifecycle = resolve_organization_access(db, membership.organization_id)
+
     return {
         "organization_id": membership.organization_id,
         "membership_id": membership.id,
+        "access_state": lifecycle["state"],
+        "access_allowed": lifecycle["allowed"],
         "role": role,
         "platform_role": user.platform_role,
         "subscription": {
