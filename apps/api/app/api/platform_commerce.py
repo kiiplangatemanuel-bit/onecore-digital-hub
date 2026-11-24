@@ -103,7 +103,8 @@ def _subscription_out(row, plan=None):
             "billing_interval": row.billing_interval, "status": _subscription_effective_status(row),
             "starts_at": row.starts_at.isoformat() if row.starts_at else None,
             "ends_at": row.ends_at.isoformat() if row.ends_at else None,
-            "auto_renew": row.auto_renew, "created_at": row.created_at.isoformat()}
+            "auto_renew": row.auto_renew, "commercial_snapshot": row.commercial_snapshot or {},
+            "created_at": row.created_at.isoformat()}
 
 
 @router.get("/subscription-plans")
@@ -147,7 +148,17 @@ def start_subscription(payload: SubscriptionStartIn, membership=Depends(active_m
         raise HTTPException(409, "An active or pending subscription already exists; contact OneCore to change plans")
     row = OrganizationSubscription(organization_id=membership.organization_id, plan_id=plan.id,
                                     status="pending_payment", amount=plan.amount, currency=plan.currency,
-                                    billing_interval=plan.interval, auto_renew=False, created_by=user.id)
+                                    billing_interval=plan.interval,
+                                    commercial_snapshot={
+                                        "schema_version": 1, "package_code": plan.code,
+                                        "package_version": None, "solution_categories": [],
+                                        "category_prices": {}, "discount_percent": 0,
+                                        "quoted_total": str(plan.amount), "currency": plan.currency,
+                                        "billing_interval": plan.interval,
+                                        "capability_keys": sorted((plan.entitlements or {}).get("modules", [])),
+                                        "entitlements": dict(plan.entitlements or {}),
+                                    },
+                                    auto_renew=False, created_by=user.id)
     db.add(row); db.flush()
     _audit(db, user.id, membership.organization_id, "subscription.started", "subscription", row.id,
            f"plan={plan.code};status=pending_payment")
