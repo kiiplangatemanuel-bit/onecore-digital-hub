@@ -27,6 +27,14 @@ After five deliveries without acknowledgement, the API marks the command failed 
 
 Send the device's terminal result (`completed` or `failed`), the exact `delivery_attempt` value returned by the poll, and a bounded result object. Acknowledgements from an earlier attempt are rejected after the command has been reclaimed. Repeated acknowledgement of an already terminal command is idempotent. Keep provider secrets and device credentials out of logs and peripheral payloads.
 
+## Local bridge idempotency and recovery
+
+The workstation bridge persists command receipts in a local SQLite journal. When the API re-leases a command because an acknowledgement was lost, the bridge replays the terminal acknowledgement with the new `delivery_attempt` and does not repeat the physical action. The acknowledgement always includes the exact attempt number returned by the current poll.
+
+If the bridge process stops while a physical print or drawer action is in progress, the device outcome cannot be proven from software alone. The bridge records an uncertain result, fails closed and requires operator inspection before a replacement command is issued. This avoids silently duplicating receipts or cash-drawer pulses.
+
+The receipt journal must remain on durable workstation storage across upgrades and restarts. It is not a cloud backup or a substitute for physical device inspection.
+
 ## Security boundaries
 
 Every poll and acknowledgement is scoped to the registered device's organization, branch and device ID. The API applies the device's approved authorization expiry and does not trust organization or branch identifiers supplied in the command body.
