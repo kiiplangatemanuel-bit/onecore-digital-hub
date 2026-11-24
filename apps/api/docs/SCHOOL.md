@@ -184,3 +184,34 @@ concurrency tests and school pilot UAT remain required before production use.
 - Workspace actions expose learner enrolment, admission approval, verified receipt workflows, fee-charge posting, sales-order invoicing, examination moderation and publication.
 - Limitations: M-Pesa/card-specific callbacks are not wired directly into school fee receipts in this change. Imported bank settlement evidence and dual-controlled cash verification are supported; provider callback certification, full safeguarding UAT and disposable-PostgreSQL concurrency/tenant-isolation acceptance remain required.
 
+
+
+
+## Stage 21 hardening — 24 November 2026
+
+The school fee lifecycle now enforces verification before allocation. A receipt remains
+pending until an independent verifier matches non-cash evidence to an imported bank
+statement line or independently verifies a cash count. Only a verified receipt can be
+allocated to student charges and posted to the shared accounting ledger. The staff
+workspace action order follows this sequence.
+
+School dashboard, learner statements and school-wide reconciliation distinguish
+verified collections from receipts awaiting verification. Pending receipts are shown
+separately and are not reported as collections or as settled cash. Reconciliation
+compares verified receipt allocations and exposes the pending receipt count and value.
+
+Report-card approval now rejects the report-card author/submitter, and publication
+requires a different actor from the approver. This preserves distinct author,
+approver and publisher controls at the API boundary.
+
+Automated regression coverage was added for rejection of allocation on an
+unverified receipt and for the pending-versus-verified reporting contract.
+
+**Release boundary:** these source changes are not a production acceptance claim.
+CI must pass on the Stage 21 branch. Remaining acceptance includes PostgreSQL
+concurrency and tenant/branch negative tests; admissions document/safeguarding
+workflow and capacity/waitlist policies; provider-certified M-Pesa/card callbacks
+and refunds; bank reconciliation of all fee receipt journals; downloadable
+PDF report cards/transcripts; delivery-provider receipts for guardian notifications;
+and school pilot UAT. Do not run these tests against production data or enable live
+payment collection during acceptance.
