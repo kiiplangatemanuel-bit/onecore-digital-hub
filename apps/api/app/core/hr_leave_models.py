@@ -1,5 +1,5 @@
 """Configured leave entitlement policies and append-only employee balance ledger."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
@@ -20,8 +20,8 @@ class HRLeavePolicy(Base):
     carry_forward_limit_days: Mapped[Decimal] = mapped_column(Numeric(8, 2), default=Decimal("0"))
     maximum_balance_days: Mapped[Decimal | None] = mapped_column(Numeric(8, 2), nullable=True)
     allow_negative_balance: Mapped[bool] = mapped_column(Boolean, default=False)
-    effective_from: Mapped[datetime] = mapped_column(Date)
-    effective_to: Mapped[datetime | None] = mapped_column(Date, nullable=True)
+    effective_from: Mapped[date] = mapped_column(Date)
+    effective_to: Mapped[date | None] = mapped_column(Date, nullable=True)
     proration_basis: Mapped[str] = mapped_column(String(24), default="calendar_days")
     status: Mapped[str] = mapped_column(String(24), default="draft")
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
@@ -44,7 +44,7 @@ class HRLeaveLedgerEntry(Base):
     leave_type: Mapped[str] = mapped_column(String(32))
     entry_type: Mapped[str] = mapped_column(String(24))
     days_delta: Mapped[Decimal] = mapped_column(Numeric(9, 2))
-    effective_date: Mapped[datetime] = mapped_column(Date)
+    effective_date: Mapped[date] = mapped_column(Date)
     source_type: Mapped[str] = mapped_column(String(32))
     source_id: Mapped[str] = mapped_column(String(100))
     idempotency_key: Mapped[str] = mapped_column(String(160))
