@@ -42,6 +42,9 @@ class POSAccountingMappingIn(BaseModel):
     sales_returns_account_id: int = Field(gt=0)
     inventory_asset_account_id: int | None = Field(default=None, gt=0)
     cogs_expense_account_id: int | None = Field(default=None, gt=0)
+    writeoff_expense_account_id: int | None = Field(default=None, gt=0)
+    inventory_adjustment_account_id: int | None = Field(default=None, gt=0)
+    inventory_in_transit_account_id: int | None = Field(default=None, gt=0)
 
 
 def _mapping_dict(mapping):
@@ -51,7 +54,8 @@ def _mapping_dict(mapping):
         "cash_account_id", "card_clearing_account_id", "bank_clearing_account_id",
         "credit_receivable_account_id", "sales_revenue_account_id",
         "sales_discount_account_id", "output_tax_account_id", "sales_returns_account_id",
-        "inventory_asset_account_id", "cogs_expense_account_id"
+        "inventory_asset_account_id", "cogs_expense_account_id", "writeoff_expense_account_id",
+        "inventory_adjustment_account_id", "inventory_in_transit_account_id"
     )}
 
 
@@ -75,6 +79,9 @@ def _mapping_error(db, org_id, values):
         "sales_returns_account_id": {"revenue", "expense"},
         "inventory_asset_account_id": {"asset"},
         "cogs_expense_account_id": {"expense"},
+        "writeoff_expense_account_id": {"expense"},
+        "inventory_adjustment_account_id": {"expense", "revenue"},
+        "inventory_in_transit_account_id": {"asset"},
     }
     for field, account_id in values.items():
         if account_id is None:
@@ -618,6 +625,9 @@ def put_pos_accounting_mapping(payload: POSAccountingMappingIn,
     mapping_error = _mapping_error(db, membership.organization_id, payload.model_dump())
     if mapping_error:
         raise HTTPException(422, mapping_error)
+    values = payload.model_dump()
+    if bool(values.get("inventory_asset_account_id")) != bool(values.get("cogs_expense_account_id")):
+        raise HTTPException(422, "Inventory asset and COGS accounts must be configured together")
     mapping = db.query(POSAccountingMapping).filter_by(
         organization_id=membership.organization_id
     ).with_for_update().first()
