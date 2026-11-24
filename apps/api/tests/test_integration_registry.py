@@ -134,3 +134,13 @@ def test_registry_scope_and_secret_references_do_not_accept_credentials_or_unver
         provider_key="mpesa_daraja",
         config={"shortcode": "600000"},
     ).environment == "sandbox"
+
+
+def test_bank_integration_catalog_is_bank_agnostic_and_supports_standard_statement_formats():
+    from pathlib import Path
+    migration = (Path(__file__).parents[1] / "migrations" / "versions" / "0086_integration_registry.py").read_text()
+    assert '("bank_statement_api", "Generic bank integration", "banking"' in migration
+    assert '"camt053"' in migration
+    assert '"mt940"' in migration
+    assert '"csv"' in migration
+    assert "cooperative_bank" in migration  # Legacy catalogue entry remains metadata only.
