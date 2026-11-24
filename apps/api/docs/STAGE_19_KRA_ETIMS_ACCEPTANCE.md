@@ -20,12 +20,19 @@ Draft PR: [#476 — Stage 19 KRA eTIMS](https://github.com/kiiplangatemanuel-bit
 - Finance workspace resources for taxpayer registration, branches/devices, tax codes, invoice snapshots, credit/debit notes, transmission queue, VAT periods, reports and reconciliation.
 - Finance entitlement mapping, API route registration and focused regression tests.
 
-## KRA integration boundary — still blocked
+## Official KRA integration references
+
+- KRA OSCU Specification Document v2.0: https://www.kra.go.ke/images/publications/OSCU_Specification_Document_v2.0.pdf
+- KRA eTIMS System-to-System Integration: https://www.kra.go.ke/business/etims-electronic-tax-invoice-management-system/learn-about-etims/etims-system-to-system-integration
+
+The public OSCU specification identifies the device initialization endpoint `/selectInitOsdcInfo`, sales submission endpoint `/saveTrnsSalesOsdc`, and the success response fields for current/total receipt number, internal data, receipt signature and control-unit time. The implementation initializes an approved OSCU device and stores its CMC key encrypted; the normalized receipt handler stores only provider-returned receipt evidence.
+
+## KRA sales integration boundary — still blocked
 
 The exact taxpayer-authorized KRA onboarding path, current OSCU/VSCU technical contract/version, approved endpoint, authentication/signing rules, device registration contract, provider query/callback semantics and sandbox credentials have not been supplied or internally approved.
 
 For that reason:
-- `POST /api/v1/tax/transmissions/{id}/dispatch` deliberately returns HTTP 503 and does not make a speculative network call.
+- `POST /api/v1/tax/transmissions/{id}/dispatch` deliberately returns HTTP 503 and does not make a speculative network call. The OSCU device-initialization route is implemented, but the sales submission adapter and VSCU adapter are not.
 - The outbox state-machine helpers accept only normalized results from a future internally approved adapter; they are not a KRA callback endpoint.
 - No KRA receipt, invoice number, QR payload, acceptance or rejection is fabricated.
 - Credit/debit notes can only be created against an invoice that has a real accepted KRA result and receipt; note transmission still requires the authorized adapter.
@@ -43,4 +50,4 @@ For that reason:
 
 ## Production safety
 
-No production database migration, production credential, Render deployment, Vercel deployment, live KRA sales invoice, filing or payment was performed by this branch. The OSCU initialization route can contact only the explicitly configured KRA endpoint and remains disabled by default through INTEGRATION_ETIMS_ENABLED=false. The Stage 19 migration is a proposed Alembic migration and must be tested in isolated staging before any release approval.
+No production database migration, production credential, Render deployment, Vercel deployment, live KRA sales invoice, filing or payment was performed by this branch. The production Supabase database was inspected read-only and reports Alembic revision `0150_bos_commercial_catalogue`; Stage 19 migration `0151_kra_etims_tax_management` has not been applied. The OSCU initialization route can contact only the explicitly configured KRA endpoint and remains disabled by default through INTEGRATION_ETIMS_ENABLED=false. The Stage 19 migration is a proposed Alembic migration and must be tested in isolated staging before any release approval.
