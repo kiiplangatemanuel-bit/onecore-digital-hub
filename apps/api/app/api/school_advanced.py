@@ -1272,6 +1272,18 @@ class SchoolRefundIn(BaseModel):
     destination_reference: str = Field(min_length=3, max_length=160)
 
 
+class SchoolRefundBankVerifyIn(BaseModel):
+    statement_line_id: int = Field(gt=0)
+
+
+class SchoolRefundCashVerifyIn(BaseModel):
+    reason: str = Field(min_length=5,max_length=500)
+
+
+class SchoolRefundPostIn(BaseModel):
+    effective_date: date
+
+
 class SchoolBankMatchIn(BaseModel):
     statement_line_id: int = Field(gt=0)
     payment_id: int = Field(gt=0)
@@ -1564,6 +1576,123 @@ def approve_school_fee_refund(refund_id: int,
     _audit(db,m,u,"school.fee.refund_approved","fee_refund",row.id)
     _commit(db)
     return _data(row)
+
+
+
+@router.post("/school/fees/refunds/{refund_id}/verify-bank")
+def verify_school_refund_bank(refund_id: int,payload: SchoolRefundBankVerifyIn,
+        m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"manage")
+    refund=_get(db,m,"fee_refund",refund_id,for_update=True)
+    data=dict(refund.data or {})
+    if data.get("status")!="approved_pending_settlement" or data.get("method")!="bank":
+        raise HTTPException(409,"Only approved bank refunds can be bank verified")
+    if refund.created_by==u.id or data.get("approved_by")==u.id:
+        raise HTTPException(403,"Refund requester and approver cannot independently verify settlement")
+    payment=_get(db,m,"fee_payment",int(data["payment_id"]))
+    line=db.query(AccountingBankStatementLine).filter_by(id=payload.statement_line_id,
+        organization_id=m.organization_id).with_for_update().first()
+    if not line or line.matched_journal_line_id is not None:
+        raise HTTPException(404,"Unmatched bank refund debit not found")
+    statement=db.query(AccountingBankStatement).filter_by(id=line.statement_id,
+        organization_id=m.organization_id).first()
+    amount=Decimal(str(data["amount"])).quantize(Decimal("0.01"))
+    if (not statement or statement.status not in {"draft","imported","open"}
+        or line.bank_account_id!=payment.data.get("cash_account_id")
+        or Decimal(str(line.amount)).quantize(Decimal("0.01"))!=-amount
+        or line.reference.strip()!=str(data["destination_reference"]).strip()):
+        raise HTTPException(409,"Bank debit does not match refund amount, bank account and reference")
+    if statement.branch_id and statement.branch_id!=refund.branch_id:
+        raise HTTPException(409,"Refund bank evidence belongs to a different branch")
+    data.update(status="settlement_verified",settlement_evidence_type="bank_statement",
+        statement_line_id=line.id,verified_by=u.id,verified_at=datetime.now(timezone.utc).isoformat())
+    refund.data=data
+    _audit(db,m,u,"school.fee.refund.bank_verified","fee_refund",refund.id,f"statement_line:{line.id}")
+    _commit(db)
+    return _data(refund)
+
+
+@router.post("/school/fees/refunds/{refund_id}/verify-cash")
+def verify_school_refund_cash(refund_id: int,payload: SchoolRefundCashVerifyIn,
+        m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"manage")
+    refund=_get(db,m,"fee_refund",refund_id,for_update=True)
+    data=dict(refund.data or {})
+    if data.get("status")!="approved_pending_settlement" or data.get("method")!="cash":
+        raise HTTPException(409,"Only approved cash refunds can be cash verified")
+    if refund.created_by==u.id or data.get("approved_by")==u.id:
+        raise HTTPException(403,"Refund requester and approver cannot independently verify cash")
+    data.update(status="settlement_verified",settlement_evidence_type="witnessed_cash",
+        verified_by=u.id,verified_at=datetime.now(timezone.utc).isoformat(),
+        verification_reason=payload.reason.strip())
+    refund.data=data
+    _audit(db,m,u,"school.fee.refund.cash_verified","fee_refund",refund.id,payload.reason)
+    _commit(db)
+    return _data(refund)
+
+
+@router.post("/school/fees/refunds/{refund_id}/post")
+def post_school_fee_refund(refund_id: int,payload: SchoolRefundPostIn,
+        m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"manage")
+    refund=_get(db,m,"fee_refund",refund_id,for_update=True)
+    data=dict(refund.data or {})
+    if data.get("status") not in {"settlement_verified","provider_confirmed_pending_ledger"}:
+        raise HTTPException(409,"Refund requires verified bank/cash settlement or successful Daraja B2C callback")
+    if refund.created_by==u.id or data.get("approved_by")==u.id or data.get("verified_by")==u.id:
+        raise HTTPException(403,"Refund maker, approver and settlement verifier must be separate")
+    payment=_get(db,m,"fee_payment",int(data["payment_id"]),for_update=True)
+    if not payment.data.get("journal_id"):
+        raise HTTPException(409,"Original school receipt must be posted before refund accounting")
+    previous=sum((Decimal(str(x.data.get("amount","0"))) for x in _rows(db,m,"fee_refund")
+        if x.data.get("payment_id")==payment.id and x.data.get("status")=="posted"),Decimal("0"))
+    amount=Decimal(str(data["amount"])).quantize(Decimal("0.01"))
+    if previous+amount>Decimal(str(payment.data["amount"])):
+        raise HTTPException(409,"Cumulative refunds exceed original receipt")
+    cash_id=int(payment.data.get("cash_account_id",0));ar_id=int(payment.data.get("receivable_account_id",0))
+    accounts=_accounting_get_accounts(db,m.organization_id,{cash_id,ar_id})
+    if accounts[cash_id].account_type!="asset" or accounts[ar_id].account_type!="asset":
+        raise HTTPException(409,"Original cash and receivables accounts are no longer valid")
+    allocations=list(payment.data.get("allocations",[]))
+    prior_restored={}
+    for prior in _rows(db,m,"fee_refund"):
+        if prior.id==refund.id or prior.data.get("payment_id")!=payment.id or prior.data.get("status")!="posted":continue
+        for item in prior.data.get("restored_allocations",[]):
+            cid=int(item["charge_id"]);prior_restored[cid]=prior_restored.get(cid,Decimal("0"))+Decimal(str(item["amount"]))
+    remaining=amount;restored=[]
+    for allocation in allocations:
+        cid=int(allocation["charge_id"])
+        original=Decimal(str(allocation["amount"]))
+        available=original-prior_restored.get(cid,Decimal("0"))
+        take=min(remaining,available)
+        if take<=0:continue
+        charge=_get(db,m,"fee_charge",cid,for_update=True)
+        charge_data=dict(charge.data);charge_data["balance"]=str(Decimal(str(charge_data["balance"]))+take)
+        charge.data=charge_data
+        restored.append({"charge_id":cid,"amount":str(take)})
+        remaining-=take
+        if remaining==0:break
+    if remaining>0:raise HTTPException(409,"Refund amount cannot be mapped to original fee allocations")
+    journal=_accounting_make_journal(db,m,u,payload.effective_date,
+        f"SCH-FEE-REF-{refund.id}",f"School fee refund {refund.id}",[
+        {"account_id":ar_id,"description":"Restore student fee receivable on refund","debit":amount,"credit":Decimal("0.00")},
+        {"account_id":cash_id,"description":"School fee refund cash/bank payout","debit":Decimal("0.00"),"credit":amount},
+        ],refund.branch_id)
+    if data.get("statement_line_id"):
+        line=db.query(AccountingBankStatementLine).filter_by(id=data["statement_line_id"],
+            organization_id=m.organization_id).with_for_update().first()
+        cash_line=db.query(AccountingJournalLine).filter_by(journal_id=journal.id,
+            organization_id=m.organization_id,account_id=cash_id,credit=amount).first()
+        if not line or line.matched_journal_line_id is not None or not cash_line:
+            raise HTTPException(409,"Refund bank evidence was already reconciled or journal link is missing")
+        line.matched_journal_line_id=cash_line.id;line.matched_by=u.id;line.matched_at=datetime.now(timezone.utc)
+    data.update(status="posted",journal_id=journal.id,posted_by=u.id,
+        posted_at=datetime.now(timezone.utc).isoformat(),restored_allocations=restored)
+    refund.data=data
+    pdata=dict(payment.data);pdata["refunded_total"]=str(previous+amount);payment.data=pdata
+    _audit(db,m,u,"school.fee.refund_posted","fee_refund",refund.id,f"journal_id={journal.id};amount={amount}")
+    _commit(db)
+    return {"refund":_data(refund),"journal_id":journal.id,"restored_allocations":restored}
 
 
 @router.post("/school/reconciliation/bank/match")
