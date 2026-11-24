@@ -1,4 +1,5 @@
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -90,6 +91,8 @@ def test_tax_api_routes_are_registered():
     assert "/api/v1/tax/transmissions/{transmission_id}/dispatch" in paths
     assert "/api/v1/tax/reports/vat" in paths
     assert "/api/v1/tax/reconciliation" in paths
+    assert "/api/v1/tax/transmissions/{transmission_id}/attempts" in paths
+    assert "/api/v1/tax/credit-debit-notes/{note_id}/approve" in paths
 
 
 def test_tax_transmission_has_database_unique_constraints():
@@ -98,3 +101,13 @@ def test_tax_transmission_has_database_unique_constraints():
     assert "uq_tax_transmission_invoice" in constraints
     snapshot_constraints = {constraint.name for constraint in TaxInvoiceSnapshot.__table__.constraints}
     assert "uq_tax_invoice_source_revision" in snapshot_constraints
+
+def test_stage19_migration_enforces_tenant_branch_and_immutability_controls():
+    migration = Path(__file__).parents[1] / "migrations" / "versions" / "0151_kra_etims_tax_management.py"
+    source = migration.read_text(encoding="utf-8")
+    assert "ENABLE ROW LEVEL SECURITY" in source
+    assert "FORCE ROW LEVEL SECURITY" in source
+    assert "onecore_tenant_scope" in source
+    assert "onecore_branch_scope_restrictive" in source
+    assert "trg_tax_invoice_snapshot_immutable" in source
+    assert "trg_tax_transmission_attempt_immutable" in source
