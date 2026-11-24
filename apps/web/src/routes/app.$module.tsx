@@ -94,7 +94,8 @@ export const modules: Record<string, ModuleConfig> = {
     ]),
     resource("tax-branches","KRA Branch, Till & Device Registration","/api/v1/tax/branches",undefined,undefined,[
       {label:"Register branch/till/device for review",method:"POST",path:"/api/v1/tax/branches",body:json({branch_id:"",kra_branch_code:"",device_serial:"",effective_from:new Date().toISOString()})},
-      {label:"Approve branch/till/device registration (different reviewer)",path:"/api/v1/tax/branches/{id}/approve"}
+      {label:"Approve branch/till/device registration (different reviewer)",path:"/api/v1/tax/branches/{id}/approve"},
+      {label:"Initialize approved OSCU device against configured KRA sandbox",method:"POST",path:"/api/v1/tax/branches/{id}/initialize",body:json({})},
     ]),
     resource("tax-codes","Tax Classifications & VAT Codes","/api/v1/tax/codes",undefined,undefined,[
       {label:"Create inactive tax classification",method:"POST",path:"/api/v1/tax/codes",body:json({code:"VAT16",name:"Standard rated VAT",kra_tax_category:"KRA_APPROVED_CATEGORY",kra_tax_type:"A",treatment:"standard_rated",rate:"16",calculation_mode:"exclusive",effective_from:new Date().toISOString(),effective_to:null,exemption_reason:"",output_tax_account_id:null,input_tax_account_id:null})},
