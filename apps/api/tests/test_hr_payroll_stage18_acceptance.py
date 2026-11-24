@@ -16,7 +16,7 @@ def test_resend_webhook_signature_accepts_valid_svix_signature_and_rejects_tampe
     body = b'{"type":"email.delivered","data":{"email_id":"re_test_123"}}'
     signed = event_id.encode() + b"." + timestamp.encode() + b"." + body
     signature = base64.b64encode(hmac.new(
-        base64.b64decode(secret.removeprefix("whsec_") + "=="),
+        base64.b64decode(secret.removeprefix("whsec_") + "=" * (-len(secret.removeprefix("whsec_")) % 4)),
         signed, hashlib.sha256,
     ).digest()).decode("ascii")
     assert _verify_resend_webhook_signature(
