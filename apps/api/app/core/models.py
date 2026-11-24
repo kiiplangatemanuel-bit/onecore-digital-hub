@@ -840,8 +840,6 @@ class AccountingBankMatchAllocation(Base):
     allocated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     allocated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (
-        UniqueConstraint("organization_id", "statement_line_id", "journal_line_id",
-                         name="uq_accounting_bank_allocation_pair"),
         UniqueConstraint("organization_id", "idempotency_key",
                          name="uq_accounting_bank_allocation_idempotency"),
         CheckConstraint("amount <> 0", name="ck_accounting_bank_allocation_nonzero"),
