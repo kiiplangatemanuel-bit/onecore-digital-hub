@@ -232,3 +232,57 @@ def test_quarantined_batches_remain_in_physical_reconciliation_until_written_off
     assert 'if payload.status in ("damaged", "expired"):' in disposition
     assert 'movement_type="batch_disposition"' in disposition
     assert 'idempotency_key=f"batch-{row.id}-disposition"' in disposition
+
+
+def test_inventory_valuation_reconciliation_counts_quarantined_physical_stock():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "inventory_completion.py"
+    code = source.read_text(encoding="utf-8")
+    section = code.split('def inventory_valuation_reconciliation(', 1)[1].split(
+        'def _inventory_source_journal_check(', 1
+    )[0]
+    assert 'InventoryBatch.status.in_(["available", "quarantined"])' in section
+    assert "InventoryBatch.status == \"available\"" not in section.split(
+        "batch_rows =", 1
+    )[1].split("value_rows =", 1)[0]
+
+
+def test_inventory_source_reconciliation_is_registered_and_fail_closed():
+    from pathlib import Path
+
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/inventory/source-reconciliation" in paths
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "inventory_completion.py"
+    code = source.read_text(encoding="utf-8")
+    section = code.split('def inventory_source_reconciliation(', 1)[1].split(
+        '@router.get("/warehouses/{warehouse_id}/stock")', 1
+    )[0]
+    for required in (
+        "InventoryAdjustmentCostAllocation.organization_id == organization_id",
+        "InventoryTransferCostAllocation",
+        "INV-WRITEOFF:",
+        "INV-STOCKTAKE:",
+        "INV-TRANSFER:DISPATCH:",
+        "INV-TRANSFER:RECEIPT:",
+        "transfer_out_movement_missing_or_mismatched",
+        "transfer_in_movement_missing_or_mismatched",
+        "journal_amount_or_balance_mismatch",
+        "truncated",
+        '"ready": not exceptions and not truncated',
+    ):
+        assert required in section
+
+
+def test_inventory_source_journal_control_requires_posted_balanced_tenant_journal():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "inventory_completion.py"
+    code = source.read_text(encoding="utf-8")
+    section = code.split("def _inventory_source_journal_check(", 1)[1].split(
+        '@router.get("/source-reconciliation")', 1
+    )[0]
+    assert 'AccountingJournal.status' not in section or 'journal.status != "posted"' in section
+    assert 'AccountingJournalLine.organization_id == organization_id' in section
+    assert 'debit != credit' in section
+    assert 'line.branch_id not in allowed_branch_ids' in section
