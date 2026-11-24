@@ -1035,7 +1035,21 @@ def _stk_callback(db: Session, token: str, body: dict):
                "pos_payment", payment.id, f"receipt:{receipt};journal_link:{link.status}")
     else:
         intent.status = "failed"
-        if intent.sacco_loan_application_id is not None:
+        if intent.sacco_financial_transaction_id is not None:
+            transaction = db.query(SaccoFinancialTransaction).filter_by(
+                id=intent.sacco_financial_transaction_id,
+                organization_id=intent.organization_id,
+            ).with_for_update().first()
+            if transaction and transaction.status == "pending_approval":
+                transaction.status = "rejected"
+                transaction.decided_by = intent.requested_by
+                transaction.decided_at = datetime.now(timezone.utc)
+                transaction.decision_note = "Provider reported that the M-Pesa collection failed"
+            _audit(db, intent.organization_id, intent.requested_by,
+                   "sacco.savings.mpesa_failed", "sacco_financial_transaction",
+                   intent.sacco_financial_transaction_id,
+                   f"result_code:{intent.result_code};{intent.result_description}")
+        elif intent.sacco_loan_application_id is not None:
             _audit(db, intent.organization_id, None, "mpesa.sacco_loan.stk.failed",
                    "sacco_loan_application", intent.sacco_loan_application_id,
                    f"result_code:{intent.result_code};{intent.result_description}")
