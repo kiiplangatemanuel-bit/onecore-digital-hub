@@ -940,9 +940,10 @@ def post_school_fee_payment(payment_id: int, payload: FeePaymentPostIn,
 
 @router.get("/school/fees/learners/{learner_id}/accounting-reconciliation")
 def reconcile_school_fee_accounting(learner_id: int, m=Depends(active_membership),
-                                    db: Session=Depends(get_db)):
+                                    u: User=Depends(current_user), db: Session=Depends(get_db)):
     require_permission(m, "read")
-    _learner(db, m, learner_id)
+    learner=_learner(db, m, learner_id, guardian_permission="fees")
+    _assert_teacher_learner_scope(db,m,u,learner)
     sources = (
         ("fee_charge", f"SCH-FEE-CHG-", "charge"),
         ("fee_payment", f"SCH-FEE-PAY-", "payment"),
@@ -1034,9 +1035,10 @@ def reconcile_school_fee_accounting(learner_id: int, m=Depends(active_membership
 
 
 @router.get("/school/fees/learners/{learner_id}/statement")
-def learner_fee_statement(learner_id:int,m=Depends(active_membership),db:Session=Depends(get_db)):
+def learner_fee_statement(learner_id:int,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(m,"read")
-    _learner(db,m,learner_id)
+    learner=_learner(db,m,learner_id,guardian_permission="fees")
+    _assert_teacher_learner_scope(db,m,u,learner)
     charges=[x for x in _rows(db,m,"fee_charge") if x.data.get("learner_id")==learner_id and can_access_branch(m,x.branch_id)]
     payments=[x for x in _rows(db,m,"fee_payment") if x.data.get("learner_id")==learner_id and can_access_branch(m,x.branch_id)]
     adjustments=[x for x in _rows(db,m,"fee_adjustment") if x.data.get("learner_id")==learner_id and x.data.get("status")=="applied" and can_access_branch(m,x.branch_id)]
@@ -1207,9 +1209,10 @@ def report_card_decision(report_card_id:int,payload:ReportCardDecisionIn,m=Depen
 
 
 @router.get("/school/transcripts/{learner_id}")
-def downloadable_transcript(learner_id:int,m=Depends(active_membership),db:Session=Depends(get_db)):
+def downloadable_transcript(learner_id:int,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(m,"read")
-    learner=_learner(db,m,learner_id)
+    learner=_learner(db,m,learner_id,guardian_permission="academic")
+    _assert_teacher_learner_scope(db,m,u,learner)
     cards=[x.data for x in _rows(db,m,"report_card") if x.data.get("learner_id")==learner_id and x.data.get("status")=="published"]
     transcript={"learner":{"admission_number":learner.admission_number,"first_name":learner.first_name,
                            "last_name":learner.last_name},"report_cards":cards}
@@ -1271,6 +1274,8 @@ def create_guardian_notification(payload:dict[str,Any],m=Depends(active_membersh
 @router.get("/school/dashboard")
 def school_dashboard(m=Depends(active_membership),db:Session=Depends(get_db)):
     require_permission(m,"read")
+    if str(getattr(m,"role","")).lower()=="guardian":
+        raise HTTPException(403,"Use the linked learner guardian portal for school information")
     learners=[x for x in db.query(SchoolLearner).filter_by(organization_id=m.organization_id).all()
               if can_access_branch(m,x.branch_id)]
     classes=[x for x in db.query(SchoolClass).filter_by(organization_id=m.organization_id,is_active=True).all()
@@ -1300,6 +1305,8 @@ def school_dashboard(m=Depends(active_membership),db:Session=Depends(get_db)):
 @router.get("/school/reconciliation")
 def school_reconciliation(m=Depends(active_membership),db:Session=Depends(get_db)):
     require_permission(m,"read")
+    if str(getattr(m,"role","")).lower()=="guardian":
+        raise HTTPException(403,"Use the linked learner guardian portal for school information")
     charges=_visible_rows(db,m,"fee_charge"); payments=_visible_rows(db,m,"fee_payment")
     refunds=_visible_rows(db,m,"fee_refund"); adjustments=_visible_rows(db,m,"fee_adjustment")
     errors=[]; source_issues=[]; bank_issues=[]; provider_issues=[]
@@ -2075,6 +2082,8 @@ def match_school_fee_bank_line(payload: SchoolBankMatchIn,
 @router.get("/school/reconciliation/bank")
 def school_bank_reconciliation(m=Depends(active_membership),db:Session=Depends(get_db)):
     require_permission(m,"read")
+    if str(getattr(m,"role","")).lower()=="guardian":
+        raise HTTPException(403,"Use the linked learner guardian portal for school information")
     payments=[x for x in _visible_rows(db,m,"fee_payment") if x.data.get("status") in {"verified","posted"}]
     missing_journals=[_data(x) for x in payments if not x.data.get("journal_id")]
     unbankmatched=[_data(x) for x in payments if x.data.get("journal_id") and not x.data.get("bank_statement_line_id")]
@@ -2118,12 +2127,13 @@ def _school_pdf(title: str, lines: list[str]) -> bytes:
 
 
 @router.get("/school/report-cards/{report_card_id}/pdf")
-def school_report_card_pdf(report_card_id: int,m=Depends(active_membership),db:Session=Depends(get_db)):
+def school_report_card_pdf(report_card_id: int,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(m,"read")
     card=_get(db,m,"report_card",report_card_id)
     if card.data.get("status")!="published":
         raise HTTPException(409,"Only published report cards can be downloaded")
-    learner=_learner(db,m,int(card.data["learner_id"]))
+    learner=_learner(db,m,int(card.data["learner_id"]),guardian_permission="academic")
+    _assert_teacher_learner_scope(db,m,u,learner)
     lines=[f"Learner: {learner.first_name} {learner.last_name}",
         f"Admission number: {learner.admission_number}",
         f"Academic year: {card.data.get('academic_year')} | Term: {card.data.get('term')}",
@@ -2150,9 +2160,10 @@ def school_report_card_pdf(report_card_id: int,m=Depends(active_membership),db:S
 
 
 @router.get("/school/transcripts/{learner_id}/pdf")
-def school_transcript_pdf(learner_id: int,m=Depends(active_membership),db:Session=Depends(get_db)):
+def school_transcript_pdf(learner_id: int,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(m,"read")
-    learner=_learner(db,m,learner_id)
+    learner=_learner(db,m,learner_id,guardian_permission="academic")
+    _assert_teacher_learner_scope(db,m,u,learner)
     cards=[x for x in _visible_rows(db,m,"report_card") if x.data.get("learner_id")==learner_id and x.data.get("status")=="published"]
     cards.sort(key=lambda x:(x.data.get("academic_year",0),x.data.get("term","")))
     lines=[f"Learner: {learner.first_name} {learner.last_name}",
@@ -2179,13 +2190,18 @@ def school_transcript_pdf(learner_id: int,m=Depends(active_membership),db:Sessio
 
 @router.get("/school/notifications/{notification_id}/deliveries")
 def school_guardian_notification_deliveries(notification_id: int,
-        m=Depends(active_membership),db:Session=Depends(get_db)):
+        m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(m,"read")
     notification=_get(db,m,"guardian_notification",notification_id)
     # Provider receipts are held in the shared notification delivery outbox;
     # return only linked recipients and never expose callback tokens or ciphertext.
     from app.core.models import WorkflowNotificationDelivery
     recipients=set(notification.data.get("guardian_user_ids",[]))
+    if str(getattr(m,"role","")).lower()=="guardian":
+        if u.id not in recipients or not _guardian_has_learner_permission(
+            db,m,int(notification.data.get("learner_id",0)),"communications"):
+            raise HTTPException(404,"Guardian notification not found")
+        recipients={u.id}
     rows=db.query(WorkflowNotificationDelivery).filter(
         WorkflowNotificationDelivery.organization_id==m.organization_id,
         WorkflowNotificationDelivery.recipient_user_id.in_(recipients or {-1}),
