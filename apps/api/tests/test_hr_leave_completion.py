@@ -55,6 +55,7 @@ def test_stage18_leave_routes_are_registered():
         "/api/v1/hr/leave/policies/{policy_id}/submit",
         "/api/v1/hr/leave/policies/{policy_id}/approve",
         "/api/v1/hr/leave/accruals",
+        "/api/v1/hr/leave/rollovers",
         "/api/v1/hr/leave/requests/{request_id}/consume",
         "/api/v1/hr/leave/ledger/{entry_id}/reverse",
         "/api/v1/hr/leave/offboarding-settlements",
@@ -89,3 +90,13 @@ def test_final_leave_settlement_requires_paid_payroll_and_encashment_snapshot():
     assert "snapshot_adjustments" in source
     assert 'source_type="offboarding_settlement"' in source
     assert "settlement reviewer must be independent" in source
+
+
+def test_leave_rollover_uses_approved_policy_cap_and_append_only_expiry():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "hr_leave_completion.py").read_text()
+    assert 'entry_type="carry_forward"' in source
+    assert 'source_type="carry_forward_expiry"' in source
+    assert "carry_limit = Decimal(str(policy.carry_forward_limit_days))" in source
+    assert "excess = max(Decimal(\"0\"), balance - carry_limit)" in source
+    assert "year_end.month != 12 or self.year_end.day != 31" in source
