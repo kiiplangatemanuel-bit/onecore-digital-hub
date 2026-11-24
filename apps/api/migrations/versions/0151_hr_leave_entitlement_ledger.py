@@ -15,15 +15,19 @@ depends_on = None
 def _tenant_branch_rls(table):
     op.execute(f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY")
     op.execute(f"ALTER TABLE public.{table} FORCE ROW LEVEL SECURITY")
+    roles = op.get_bind().execute(sa.text("SELECT rolname FROM pg_roles WHERE rolname IN ('onecore_api','onecore_ci_runtime')")).scalars().all()
+    if "onecore_api" not in roles:
+        raise RuntimeError("onecore_api role must exist before HR leave migration")
+    policy_roles = ", ".join(chr(34) + role.replace(chr(34), chr(34) * 2) + chr(34) for role in roles)
     op.execute(f"""
       CREATE POLICY onecore_tenant_scope ON public.{table}
-      FOR ALL TO onecore_api
+      FOR ALL TO {policy_roles}
       USING (organization_id = NULLIF(current_setting('app.organization_id',true),'')::bigint)
       WITH CHECK (organization_id = NULLIF(current_setting('app.organization_id',true),'')::bigint)
     """)
     op.execute(f"""
       CREATE POLICY onecore_branch_scope_restrictive ON public.{table}
-      AS RESTRICTIVE FOR ALL TO onecore_api
+      AS RESTRICTIVE FOR ALL TO {policy_roles}
       USING (branch_id IS NULL OR NULLIF(current_setting('app.branch_scope',true),'')='*'
          OR (NULLIF(current_setting('app.branch_scope',true),'') IS NOT NULL
          AND branch_id::text = ANY(string_to_array(current_setting('app.branch_scope',true),','))))
@@ -31,8 +35,8 @@ def _tenant_branch_rls(table):
          OR (NULLIF(current_setting('app.branch_scope',true),'') IS NOT NULL
          AND branch_id::text = ANY(string_to_array(current_setting('app.branch_scope',true),','))))
     """)
-    op.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON public.{table} TO onecore_api")
-    op.execute(f"GRANT USAGE, SELECT ON SEQUENCE public.{table}_id_seq TO onecore_api")
+    op.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON public.{table} TO {policy_roles}")
+    op.execute(f"GRANT USAGE, SELECT ON SEQUENCE public.{table}_id_seq TO {policy_roles}")
 
 
 def upgrade():
