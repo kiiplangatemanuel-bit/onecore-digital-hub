@@ -66,15 +66,22 @@ def _commercial_catalogue(db: Session):
                 "module_key": module.module_key, "name": module.name,
                 "description": module.description or "", "product_key": product.product_key,
             }
+    active_packages = (db.query(PlatformCommercialPackage)
+        .filter(PlatformCommercialPackage.status == "active")
+        .order_by(PlatformCommercialPackage.package_code, PlatformCommercialPackage.version.desc()).all())
+    latest_packages = {}
+    for package in active_packages:
+        latest_packages.setdefault(package.package_code, package)
+    latest_package_ids = [package.id for package in latest_packages.values()]
     package_rows = (db.query(PlatformCommercialPackage, PlatformPackageCategory, PlatformSolutionCategory)
         .join(PlatformPackageCategory, PlatformPackageCategory.package_id == PlatformCommercialPackage.id)
         .join(PlatformSolutionCategory, PlatformSolutionCategory.id == PlatformPackageCategory.category_id)
-        .filter(PlatformCommercialPackage.status == "active").all())
+        .filter(PlatformCommercialPackage.id.in_(latest_package_ids)).all()) if latest_package_ids else []
     starter_categories = tuple(category.category_key for package, _link, category in package_rows
                                 if package.package_code == "starter" and _link.selection_mode == "included")
     enterprise_categories = tuple(category.category_key for package, _link, category in package_rows
                                    if package.package_code == "enterprise" and _link.selection_mode == "included")
-    package_discounts = {package.package_code: package.discount_percent for package, _link, _category in package_rows}
+    package_discounts = {code: package.discount_percent for code, package in latest_packages.items()}
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc)
     price_rows = (db.query(PlatformSolutionCategoryPrice)
