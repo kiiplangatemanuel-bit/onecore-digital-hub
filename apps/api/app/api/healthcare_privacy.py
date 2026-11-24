@@ -421,7 +421,7 @@ def create_appointment(patient_id:int,payload:dict,m=Depends(active_membership),
         provider_user_id=provider_id,starts_at=starts.astimezone(timezone.utc),
         ends_at=ends.astimezone(timezone.utc),created_by=u.id)
     db.add(row);_audit(db,m,u,p,"appointment.created");db.commit()
-    return {"id":row.id,"patient_id":p.id,"provider_user_id":provider_id,
+    return {"id":row.id,"patient_id":p.id,"provider_user_id":provider_id,"encounter_id":row.encounter_id,
         "starts_at":row.starts_at.isoformat(),"ends_at":row.ends_at.isoformat(),"status":row.status}
 
 
@@ -444,7 +444,7 @@ def list_appointments(branch_id:str|None=None,patient_id:int|None=None,status:st
         patient=_patient(db,row.patient_id,m)
         emergency,_=_require(db,m,u,"appointment.manage",patient.branch_id,patient.id,True)
         result.append({"id":row.id,"patient_id":row.patient_id,"provider_user_id":row.provider_user_id,
-            "branch_id":row.branch_id,"starts_at":row.starts_at.isoformat(),
+            "encounter_id":row.encounter_id,"branch_id":row.branch_id,"starts_at":row.starts_at.isoformat(),
             "ends_at":row.ends_at.isoformat(),"status":row.status})
         _audit(db,m,u,patient,"appointment.listed","",emergency)
     if result:db.commit()
@@ -475,10 +475,18 @@ def update_appointment_status(appointment_id:int,payload:dict,m=Depends(active_m
         raise HTTPException(403,"Reception or healthcare administration must record a no-show")
     if target=="cancelled" and u.id not in {row.created_by,row.provider_user_id} and "healthcare_admin" not in roles:
         raise HTTPException(403,"Only the booking creator, assigned provider or healthcare administrator may cancel")
+    if target=="completed":
+        if not row.encounter_id:
+            raise HTTPException(409,"A linked closed clinical encounter is required before completing this appointment")
+        encounter=db.query(HealthcareEncounter).filter_by(
+            id=row.encounter_id,organization_id=m.organization_id,
+            patient_id=patient.id,status="closed").first()
+        if not encounter or encounter.clinician_user_id!=row.provider_user_id:
+            raise HTTPException(409,"Appointment must link to the assigned provider's closed encounter")
     row.status=target
     _audit(db,m,u,patient,f"appointment.{target}",str(payload.get("reason",""))[:500],emergency)
     db.commit()
-    return {"id":row.id,"status":row.status}
+    return {"id":row.id,"status":row.status,"encounter_id":row.encounter_id}
 
 
 @router.post("/encounters",status_code=201)
@@ -536,11 +544,24 @@ def create_encounter(patient_id:int,payload:dict,reason:str,m=Depends(active_mem
         raise HTTPException(422,"clinical_note object (max 64 KiB) and reason are required")
     if not emergency and not _treatment_allowed(db,m.organization_id,p.id):
         raise HTTPException(403,"Current treatment consent is required for new clinical notes")
+    appointment=None
+    if payload.get("appointment_id") is not None:
+        try:appointment_id=int(payload.get("appointment_id"))
+        except (TypeError,ValueError):raise HTTPException(422,"appointment_id must be a valid record ID")
+        appointment=db.query(HealthcareAppointment).filter_by(
+            id=appointment_id,organization_id=m.organization_id,patient_id=p.id).with_for_update().first()
+        if (not appointment or appointment.provider_user_id!=u.id
+            or appointment.status not in {"checked_in","in_progress"}
+            or appointment.encounter_id is not None):
+            raise HTTPException(409,"Appointment must be checked in, assigned to this clinician and not already linked")
     row=HealthcareEncounter(organization_id=m.organization_id,patient_id=p.id,branch_id=p.branch_id,
         encounter_type=str(payload.get("encounter_type","consultation"))[:32],
         encrypted_clinical_note=encrypt(note),clinician_user_id=u.id)
-    db.add(row);_audit(db,m,u,p,"encounter.created",reason,emergency);db.commit()
-    return {"encounter_id":row.id,"status":row.status}
+    db.add(row);db.flush()
+    if appointment is not None:
+        appointment.encounter_id=row.id
+    _audit(db,m,u,p,"encounter.created",reason,emergency);db.commit()
+    return {"encounter_id":row.id,"appointment_id":appointment.id if appointment else None,"status":row.status}
 
 
 @router.get("/patients/{patient_id}/encounters")
