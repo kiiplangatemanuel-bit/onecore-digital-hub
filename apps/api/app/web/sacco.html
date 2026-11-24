@@ -70,6 +70,14 @@
 <div class="actions"><button id="refreshFinancial" type="button">Refresh balances and transactions</button></div>
 <p id="balances" class="muted" aria-live="polite">Select a member to view balances.</p>
 <div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th>Account</th><th>Amount</th><th>Status</th><th>Reference</th><th>Action</th></tr></thead><tbody id="financialTransactions"><tr><td colspan="7">No member selected.</td></tr></tbody></table></div>
+<h3>Member statement</h3>
+<form id="memberStatement">
+<label>From date<input name="from_date" type="date"></label>
+<label>To date<input name="to_date" type="date"></label>
+<div><button type="submit">Generate statement</button></div>
+</form>
+<div id="memberStatementSummary" class="muted" aria-live="polite">Generate a statement for the selected member.</div>
+<div class="table-wrap"><table><thead><tr><th>Date</th><th>Description</th><th>Account</th><th>Debit</th><th>Credit</th><th>Reference</th></tr></thead><tbody id="memberStatementEntries"><tr><td colspan="6">No statement generated.</td></tr></tbody></table></div>
 <form id="withdrawalDecision">
 <label>Pending withdrawal ID<input name="transaction_id" type="number" min="1" required></label>
 <label>Decision<select name="decision"><option value="approve">Approve</option><option value="reject">Reject</option></select></label>
@@ -321,6 +329,28 @@ $('financial').addEventListener('submit',async event=>{
 $('refreshFinancial').addEventListener('click',async()=>{
  const id=selectedFinancialMemberId||Number($('financial').elements.member_id.value);
  try{await refreshFinancial(id);status('Member balances and transaction history refreshed.');}catch(error){status(error.message);}
+});
+$('memberStatement').addEventListener('submit',async event=>{
+ event.preventDefault();if(!token)return status('Sign in first.');
+ const id=selectedFinancialMemberId||Number($('financial').elements.member_id.value);
+ if(!Number.isInteger(id)||id<1)return status('Select a valid member before generating a statement.');
+ try{
+  const form=new FormData(event.currentTarget),params=new URLSearchParams();
+  if(form.get('from_date'))params.set('from_date',String(form.get('from_date')));
+  if(form.get('to_date'))params.set('to_date',String(form.get('to_date')));
+  const query=params.toString(),result=await api('/sacco/members/'+id+'/statement'+(query?'?'+query:''));
+  $('memberStatementSummary').textContent=result.member.member_number+' · '+result.currency+
+   ' · Opening savings '+result.opening_balances.savings+' · Closing savings '+result.closing_balances.savings+
+   ' · Opening shares '+result.opening_balances.shares+' · Closing shares '+result.closing_balances.shares+
+   ' · '+result.entry_count+' entries'+(result.truncated?' · Display capped at 5,000 rows':'');
+  const body=$('memberStatementEntries');body.replaceChildren();
+  if(!result.entries.length){const tr=body.insertRow();const td=tr.insertCell();td.colSpan=6;td.textContent='No ledger activity in this period.';}
+  result.entries.forEach(item=>{
+   const tr=body.insertRow();cell(tr,new Date(item.date).toLocaleString());cell(tr,item.description||item.transaction_type);
+   cell(tr,item.account_type);cell(tr,item.currency+' '+item.debit);cell(tr,item.currency+' '+item.credit);cell(tr,item.reference);
+  });
+  status('Statement generated from the immutable member ledger.');
+ }catch(error){$('memberStatementSummary').textContent='Statement unavailable.';status(error.message);}
 });
 $('withdrawalDecision').addEventListener('submit',async event=>{
  event.preventDefault();if(!token)return status('Sign in first.');
