@@ -901,6 +901,8 @@ function ModulePage() {
     if (!current?.createPath) return;
     try {
       const body = JSON.parse(payload);
+      if (module === "hospital" && current.id === "patients" && !body.branch_id) body.branch_id = getActiveBranchId();
+      if (module === "laboratory" && current.id === "quality-control" && !body.branch_id) body.branch_id = getActiveBranchId();
       if (module === "developer") body.organization_id = Number(org);
       if (module === "developer" && current.id === "keys") body.scopes = selectedScopes;
       const result = await apiRequest<unknown>(current.createPath,{method:"POST",body});
@@ -912,6 +914,10 @@ function ModulePage() {
     if (!action) return;
     try {
       const path = resolveWorkflowActionPath(action.path, targetId);
+      if (module === "pharmacy" && path.includes("/pharmacy/medicines/") && !actionPayload.includes('"branch_id"')) {
+        const batchBody = JSON.parse(actionPayload);
+        batchBody.branch_id = getActiveBranchId();
+      }
       if (path.endsWith("/payslips/send") && !window.confirm("Send a separate confidential PDF payslip to every eligible employee with a linked, active OneCore account and email notifications enabled? Employees without a valid linked email will be skipped.")) return;
       if (action.csvImport) {
         const picker = document.createElement("input");
