@@ -73,16 +73,19 @@ def evaluate_source_journal(
     cash_account_id: int | None = None,
     expected_cash_movement: Decimal | None = None,
     expected_branch_id: str | None = None,
+    expected_journal_total: Decimal | None = None,
 ) -> dict:
     """Compare an immutable source amount and account movements with its linked posted journal."""
     cent = Decimal("0.01")
     expected = Decimal(expected_amount).quantize(cent)
+    expected_total = Decimal(expected_journal_total if expected_journal_total is not None else expected_amount).quantize(cent)
     row = {
         "source_type": source_type, "source_id": source_id,
         "source_amount": str(expected), "journal_id": getattr(journal, "id", None),
         "journal_status": getattr(journal, "status", None),
         "debits": "0.00", "credits": "0.00",
-        "journal_amount_variance": str(-expected),
+        "journal_amount_expected": str(expected_total),
+        "journal_amount_variance": str(-expected_total),
         "control_account_id": control_account_id, "control_movement": None,
         "control_variance": None, "cash_account_id": cash_account_id,
         "cash_movement": None, "cash_variance": None,
@@ -109,10 +112,10 @@ def evaluate_source_journal(
     debits = sum((Decimal(line.debit or 0) for line in journal_lines), Decimal("0.00")).quantize(cent)
     credits = sum((Decimal(line.credit or 0) for line in journal_lines), Decimal("0.00")).quantize(cent)
     row["debits"], row["credits"] = str(debits), str(credits)
-    row["journal_amount_variance"] = str(debits - expected)
+    row["journal_amount_variance"] = str(debits - expected_total)
     if debits != credits:
         row["exceptions"].append("journal_unbalanced")
-    if debits != expected:
+    if debits != expected_total:
         row["exceptions"].append("source_amount_does_not_match_journal")
 
     movements = {}
