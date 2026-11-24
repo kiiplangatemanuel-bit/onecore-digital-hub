@@ -444,3 +444,17 @@ def test_school_mpesa_refund_payout_must_match_approved_destination():
     assert 'expected_phone=normalize_phone(str(data.get("destination_reference","")))' in source
     assert 'if phone!=expected_phone:' in source
     assert 'M-Pesa payout phone must match the approved refund destination' in source
+
+
+def test_school_guardian_access_is_limited_to_linked_learner_permissions():
+    from pathlib import Path
+    from app.api.school_advanced import _guardian_permission_for_record
+    assert _guardian_permission_for_record("fee_charge")=="fees"
+    assert _guardian_permission_for_record("report_card")=="academic"
+    assert _guardian_permission_for_record("guardian_notification")=="communications"
+    assert _guardian_permission_for_record("admission_application") is None
+    source=(Path(__file__).resolve().parents[1]/"app"/"api"/"school_advanced.py").read_text(encoding="utf-8")
+    assert "def _guardian_has_learner_permission" in source
+    assert "guardian_permission=\"academic\"" in source
+    assert "guardian_permission=\"fees\"" in source
+    assert 'Use the linked learner guardian portal for school information' in source
