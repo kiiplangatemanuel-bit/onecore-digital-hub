@@ -14,8 +14,8 @@ from app.core.database import get_db
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.security import current_user
 from app.core.tenancy import active_membership
-from app.core.models import AuditEvent, User, Organization, Membership, Record
-from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip, PayrollPaymentBatchItem
+from app.core.models import AuditEvent, User, Organization, Membership, Record, AccountingJournal, AccountingJournalLine
+from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip, PayrollPaymentBatchItem, PayrollBankStatementLine, PayrollAccountingMapping
 from app.api.hr_payroll import LeaveIn, EmployeeIn, _validate_employee_manager, _validate_employee_department
 from app.core.hr_workforce_models import HRWorkforceRecord, HRInterview, HRInterviewPanelist, HRInterviewEvaluation, HRInterviewEvaluationScore, HROnboardingTask, HROffer
 from app.api.hr_payroll import require_hr_read, require_hr_write, branch_or_404, is_single_member_organization
