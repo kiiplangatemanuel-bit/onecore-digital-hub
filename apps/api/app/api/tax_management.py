@@ -65,6 +65,7 @@ def _decimal(value):
 class TaxRegistrationIn(BaseModel):
     kra_pin: str = Field(pattern=r"^[A-Z][0-9]{9}[A-Z]$", min_length=11, max_length=11)
     legal_name: str = Field(min_length=2, max_length=200)
+    trade_name: str = Field(min_length=2, max_length=20)
     vat_registered: bool = False
     integration_mode: str = Field(default="oscu", pattern=r"^(oscu|vscu)$")
     vat_registration_number: str = Field(default="", max_length=40)
@@ -217,7 +218,7 @@ def get_tax_registration(membership=Depends(active_membership), db: Session = De
     if not row:
         return {"configured": False}
     return {"configured": True, "id": row.id, "kra_pin": row.kra_pin,
-            "legal_name": row.legal_name, "vat_registered": row.vat_registered,
+            "legal_name": row.legal_name, "trade_name": row.trade_name, "vat_registered": row.vat_registered,
             "vat_registration_number": row.vat_registration_number,
             "integration_mode": row.integration_mode,
             "effective_from": row.effective_from.isoformat(), "status": row.status}
