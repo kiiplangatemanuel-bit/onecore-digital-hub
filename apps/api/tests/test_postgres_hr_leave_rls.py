@@ -156,6 +156,20 @@ def test_leave_policy_inheritance_and_ledger_branch_rls_are_enforced(monkeypatch
             idempotency_key=f"leave-null-{suffix}", created_by=user_a, created_at=now,
         ).returning(HRLeaveLedgerEntry.id)).scalar_one()
 
+    lock_one = engine.connect()
+    lock_two = engine.connect()
+    lock_tx_one = lock_one.begin()
+    lock_tx_two = lock_two.begin()
+    try:
+        lock_one.execute(select(HREmployee.id).where(HREmployee.id == employee_a1).with_for_update())
+        with pytest.raises(DBAPIError):
+            lock_two.execute(select(HREmployee.id).where(HREmployee.id == employee_a1).with_for_update(nowait=True))
+    finally:
+        lock_tx_two.rollback()
+        lock_tx_one.rollback()
+        lock_two.close()
+        lock_one.close()
+
     from app.core.config import settings
     from app.core.runtime_role import apply_runtime_database_role
     monkeypatch.setattr(settings, "app_env", "production")
