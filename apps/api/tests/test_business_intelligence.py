@@ -57,3 +57,9 @@ def test_bi_enforces_source_solution_entitlements_not_only_report_permissions():
     assert "_has_active_module_entitlement(db, membership.organization_id, module)" in source
     for module in ("finance", "pos", "inventory", "hr", "procurement"):
         assert f'_has_active_module_entitlement(db, membership.organization_id, "{module}")' in source
+
+
+def test_bi_period_uses_organization_timezone_for_local_date_boundaries():
+    start, end = _period(date(2026, 1, 1), date(2026, 1, 31), "Africa/Nairobi")
+    assert start == datetime(2025, 12, 31, 21, 0, tzinfo=timezone.utc)
+    assert end == datetime(2026, 1, 31, 21, 0, tzinfo=timezone.utc)
