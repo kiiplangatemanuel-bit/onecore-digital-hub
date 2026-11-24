@@ -569,6 +569,7 @@ def record_statutory_payment(batch_id:int,payload:StatutoryPaymentIn,membership=
     bank_line.matched_by=user.id
     bank_line.matched_at=datetime.now(timezone.utc)
     row.payment_journal_id=journal.id
+    row.bank_statement_line_id=bank_line.id
     row.status="remitted";row.paid_by=user.id;row.payment_reference=payload.payment_reference;row.paid_at=datetime.now(timezone.utc)
     _audit(db,user,membership.organization_id,"payroll.statutory_batch.remitted","payroll_statutory_batch",row.id,
            f"{payload.payment_reference}; statement_line={bank_line.id}; journal {journal.id}; amount {grand_total}")
