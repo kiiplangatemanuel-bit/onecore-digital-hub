@@ -71,6 +71,9 @@ services:
         value: "7"
       - key: IDENTITY_EMAIL_ENCRYPTION_KEY
         sync: false
+      # Dedicated NOBYPASSRLS email-outbox login; used inside this API service.
+      - key: IDENTITY_EMAIL_WORKER_DATABASE_URL
+        sync: false
       - key: INTEGRATION_OBJECT_STORAGE_ENABLED
         sync: false
       - key: S3_ENDPOINT_URL
@@ -120,7 +123,9 @@ services:
       - key: INVENTORY_EXPIRY_JOB_TOKEN
         generateValue: true
       - key: ONECORE_AI_WORKER_MODE
-        value: external
+        value: embedded
+      - key: ONECORE_AI_WORKER_API_URL
+        value: https://onecore-digital-hub.onrender.com
       # Approved jobs remain disabled until staging acceptance and explicit rollout approval.
       - key: ONECORE_AI_AGENT_EXECUTION_ENABLED
         value: "false"
@@ -160,112 +165,6 @@ services:
         sync: false
       - key: AI_TERTIARY_MODEL
         sync: false
-
-  - type: worker
-    name: onecore-identity-email-worker
-    runtime: docker
-    plan: starter
-    region: ohio
-    dockerfilePath: ./apps/api/Dockerfile
-    dockerContext: ./apps/api
-    dockerCommand: python -m app.workers.identity_email_delivery
-    maxShutdownDelaySeconds: 300
-    buildFilter:
-      paths:
-        - apps/api/**
-        - render.yaml
-    autoDeployTrigger: checksPass
-    envVars:
-      - key: APP_ENV
-        value: production
-      - key: DEBUG
-        value: "false"
-      # Worker-only throwaway application secrets; the worker does not sign
-      # API tokens or decrypt MFA factors.
-      - key: SECRET_KEY
-        generateValue: true
-      - key: ONECORE_PROCESS_ROLE
-        value: identity_email_worker
-      # Scheduler connection: use the existing restricted onecore_login URL.
-      # ALEMBIC_DATABASE_URL is validated by settings but never runs migrations.
-      - key: DATABASE_URL
-        sync: false
-      - key: ALEMBIC_DATABASE_URL
-        sync: false
-      # Dedicated login with SELECT/UPDATE only on identity_email_deliveries.
-      - key: IDENTITY_EMAIL_WORKER_DATABASE_URL
-        sync: false
-      - key: ONECORE_DATABASE_RUNTIME_ROLE
-        value: onecore_identity_email_worker
-      - key: IDENTITY_EMAIL_ENCRYPTION_KEY
-        sync: false
-      - key: INTEGRATION_SMS_ENABLED
-        value: "false"
-      - key: SMS_PROVIDER
-        value: generic_rest
-      - key: SMS_BASE_URL
-        sync: false
-      - key: SMS_API_KEY
-        sync: false
-      - key: SMS_SENDER_ID
-        sync: false
-      - key: INTEGRATION_WHATSAPP_ENABLED
-        value: "false"
-      - key: WHATSAPP_BASE_URL
-        sync: false
-      - key: WHATSAPP_TOKEN
-        sync: false
-      - key: WHATSAPP_PHONE_NUMBER_ID
-        sync: false
-      - key: WHATSAPP_WEBHOOK_VERIFY_TOKEN
-        sync: false
-      - key: WHATSAPP_APP_SECRET
-        sync: false
-      - key: WORKFLOW_NOTIFICATION_CALLBACK_BASE_URL
-        sync: false
-      - key: INTEGRATION_EMAIL_ENABLED
-        value: "true"
-      - key: RESEND_API_KEY
-        sync: false
-      - key: EMAIL_FROM
-        value: onboarding@resend.dev
-      - key: PUBLIC_SITE_URL
-        value: https://onecore.co.ke
-      - key: CORS_ORIGINS
-        value: https://onecore-digital-hub.vercel.app,https://www.onecore.co.ke,https://onecore-digital-hub.vercel.app
-      - key: PORTAL_REDIRECT_ORIGINS
-        value: https://onecore-digital-hub.vercel.app,https://www.onecore.co.ke,https://onecore-digital-hub.vercel.app
-      - key: TRUSTED_HOSTS
-        value: onecore-digital-hub.onrender.com,onecore.co.ke,www.onecore.co.ke,onecore-digital-hub.vercel.app
-      - key: FORCE_HTTPS
-        value: "true"
-
-  - type: worker
-    name: onecore-ai-agent-worker
-    runtime: docker
-    plan: starter
-    region: ohio
-    dockerfilePath: ./apps/api/Dockerfile
-    dockerContext: ./apps/api
-    dockerCommand: python -m app.workers.onecore_ai_agent_worker
-    maxShutdownDelaySeconds: 300
-    buildFilter:
-      paths:
-        - apps/api/**
-        - render.yaml
-    autoDeployTrigger: checksPass
-    envVars:
-      - key: APP_ENV
-        value: production
-      - key: DEBUG
-        value: "false"
-      - key: ONECORE_AI_WORKER_TOKEN
-        fromService:
-          type: web
-          name: onecore-digital-hub
-          envVarKey: ONECORE_AI_WORKER_TOKEN
-      - key: ONECORE_AI_WORKER_API_URL
-        value: https://onecore-digital-hub.onrender.com
 
   - type: cron
     name: onecore-inventory-expiry
