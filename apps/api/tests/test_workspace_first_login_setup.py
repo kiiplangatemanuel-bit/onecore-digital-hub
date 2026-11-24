@@ -8,14 +8,14 @@ from sqlalchemy.orm import Session
 
 from app.api.workspace_access import OrganizationFirstLoginSetupIn, save_organization_first_login_setup
 from app.core.database import Base
-from app.core.models import AuditEvent, Branch, Organization, Record, User
+from app.core.models import AccountingFiscalPeriod, AuditEvent, Branch, Organization, Record, User
 
 
 def test_first_login_setup_is_tenant_scoped_and_safe_to_retry():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Branch.__table__,
-        Record.__table__, AuditEvent.__table__,
+        AccountingFiscalPeriod.__table__, Record.__table__, AuditEvent.__table__,
     ])
     try:
         with Session(engine) as db:
@@ -57,6 +57,9 @@ def test_first_login_setup_is_tenant_scoped_and_safe_to_retry():
             assert second["completed"] is True
             assert second["updated"] is False
             assert first["branch"]["id"] == provisioned_branch.id
+            assert first["fiscal_period"]["action"] == "created"
+            assert second["fiscal_period"]["action"] == "reused"
+            assert db.query(AccountingFiscalPeriod).filter_by(organization_id=organization.id).count() == 1
             assert db.query(Branch).filter_by(organization_id=organization.id).count() == 1
             departments = db.query(Record).filter_by(
                 organization_id=organization.id, module_key="hr", record_type="department"
