@@ -199,6 +199,7 @@ def get_tax_registration(membership=Depends(active_membership), db: Session = De
     return {"configured": True, "id": row.id, "kra_pin": row.kra_pin,
             "legal_name": row.legal_name, "vat_registered": row.vat_registered,
             "vat_registration_number": row.vat_registration_number,
+            "integration_mode": row.integration_mode,
             "effective_from": row.effective_from.isoformat(), "status": row.status}
 
 
@@ -367,7 +368,7 @@ def list_tax_codes(membership=Depends(active_membership), db: Session = Depends(
     require_permission(membership, "read")
     rows = db.query(TaxCode).filter_by(organization_id=membership.organization_id).order_by(TaxCode.code, TaxCode.effective_from.desc()).all()
     return [{"id": r.id, "code": r.code, "name": r.name, "kra_tax_category": r.kra_tax_category,
-             "treatment": r.treatment, "rate": str(r.rate), "calculation_mode": r.calculation_mode,
+             "treatment": r.treatment, "rate": str(r.rate), "kra_tax_type": r.kra_tax_type, "calculation_mode": r.calculation_mode,
              "effective_from": r.effective_from.isoformat(), "effective_to": r.effective_to.isoformat() if r.effective_to else None,
              "is_active": r.is_active, "approved_by": r.approved_by} for r in rows]
 
