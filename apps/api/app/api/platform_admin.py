@@ -1437,6 +1437,8 @@ def list_platform_registrations(
             "payment_confirmed": payment_confirmed,
             "payment_amount": str(order.amount),
             "payment_currency": order.currency,
+            "payment_receipt": order.mpesa_receipt_number,
+            "payment_result_description": order.result_description,
             "billing_interval": order.billing_interval,
             "paid_at": order.paid_at.isoformat() if order.paid_at else None,
             "subscription_id": subscription.id if subscription else None,
