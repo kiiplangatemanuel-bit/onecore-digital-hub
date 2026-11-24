@@ -110,3 +110,73 @@ def test_dispense_verifier_cannot_verify_outside_own_branch_scope(monkeypatch):
     with pytest.raises(HTTPException) as denied:
         pharmacy_lab._verifier_roles(object(), verifier_membership, SimpleNamespace(id=22), "branch-b")
     assert denied.value.status_code == 403
+
+
+
+def test_recipient_roles_use_recipient_own_membership_and_branch_scope(monkeypatch):
+    from types import SimpleNamespace
+    import app.api.pharmacy_lab as pharmacy_lab
+    from app.core.models import User, Membership
+
+    actor_membership = SimpleNamespace(user_id=1, organization_id=7, branch_scope="branch-a")
+    recipient_membership = SimpleNamespace(user_id=2, organization_id=7, branch_scope="branch-b")
+    recipient = SimpleNamespace(id=2, is_active=True)
+
+    class Query:
+        def __init__(self, model):
+            self.model = model
+
+        def filter_by(self, **kwargs):
+            self.kwargs = kwargs
+            return self
+
+        def first(self):
+            if self.model is User:
+                return recipient if self.kwargs == {"id": 2, "is_active": True} else None
+            if self.model is Membership:
+                expected = {"organization_id": 7, "user_id": 2, "is_active": True}
+                return recipient_membership if self.kwargs == expected else None
+            return None
+
+    class DB:
+        def query(self, model):
+            return Query(model)
+
+    observed = {}
+    def resolve_roles(db, membership, user, branch_id):
+        observed.update(membership=membership, user=user, branch_id=branch_id)
+        return {"lab_technician"}
+
+    monkeypatch.setattr(pharmacy_lab, "_verifier_roles", resolve_roles)
+    target, membership, roles = pharmacy_lab._organization_member_roles(
+        DB(), 7, 2, "branch-b"
+    )
+    assert target is recipient
+    assert membership is recipient_membership
+    assert roles == {"lab_technician"}
+    assert observed == {
+        "membership": recipient_membership,
+        "user": recipient,
+        "branch_id": "branch-b",
+    }
+    assert actor_membership is not recipient_membership
+
+
+def test_recipient_roles_reject_inactive_or_nonmember_user():
+    from fastapi import HTTPException
+    import app.api.pharmacy_lab as pharmacy_lab
+    from app.core.models import User
+
+    class Query:
+        def filter_by(self, **kwargs):
+            return self
+        def first(self):
+            return None
+
+    class DB:
+        def query(self, model):
+            return Query()
+
+    with pytest.raises(HTTPException) as denied:
+        pharmacy_lab._organization_member_roles(DB(), 7, 999, "branch-b")
+    assert denied.value.status_code == 403
