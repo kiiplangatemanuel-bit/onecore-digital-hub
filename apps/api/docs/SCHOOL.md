@@ -215,3 +215,108 @@ and refunds; bank reconciliation of all fee receipt journals; downloadable
 PDF report cards/transcripts; delivery-provider receipts for guardian notifications;
 and school pilot UAT. Do not run these tests against production data or enable live
 payment collection during acceptance.
+
+
+## Stage 21 completion implementation — 24 November 2026
+
+Additional API workflows now include:
+- Admissions application submission, private malware-cleared evidence references, independent review decisions, capacity-aware waitlisting, waitlist ordering and explicit enrolment into the existing learner/class records.
+- Bursary/scholarship/waiver requests and independent approval, fee adjustments with independent approval, and refund request/approval with separate settlement verification.
+- Provider-confirmed Daraja STK school fee collections: initiation is persisted before the provider call; only a callback matching token, checkout request, amount, phone and unique receipt marks the receipt verified. Provider success is not inferred from the STK initiation response.
+- Daraja B2C refund initiation and callback correlation; successful payouts remain pending ledger posting until a separate finance actor posts the refund reversal.
+- Bank statement debit/credit matching to the exact school receipt/refund journal line, and school reconciliation across charge journals, receipt journals, fee allocations, bursary/adjustment movements, refunds, student balances and bank evidence.
+- Published report-card PDF and PDF transcript endpoints with private/no-store response headers and a SHA-256 transcript digest.
+- Guardian SMS/WhatsApp fan-out through the existing encrypted retrying delivery outbox; provider delivery receipts are queryable by school notification ID. No delivery is marked delivered until the provider receipt callback arrives.
+
+Admission supporting evidence is linked to existing organization-owned ManagedFile objects only when the object is private, malware-cleared, within size/type limits and not deleted. This API does not accept arbitrary public URLs or client-supplied object keys.
+
+**Acceptance still required before production:** run CI on the completion PR; execute PostgreSQL two-tenant/two-branch negative tests and concurrent replay tests; exercise the Safaricom Daraja sandbox with actual callbacks and duplicate/replay/timeout cases; validate bank statement sign/account/reference/date behavior; verify private storage download authorization; test SMS/WhatsApp provider delivery receipts; and complete signed registrar, teacher, bursar and guardian UAT plus safeguarding review. Browser workflows must use the deployed staging API and disposable staging data. No production database or live payment collection is authorized by this change.
+
+
+Provider callbacks are looked up through `MpesaPaymentIntent` / `MpesaRefundIntent` under the existing `app.provider_callback_token_hash` policy; the callback handler sets a temporary broad branch scope only for that token-bound lookup, then narrows to the intent's tenant and branch before touching the school receipt/refund record.
+
+
+## Stage 21 completion hardening — 24 November 2026
+
+### Admissions and safeguarding
+- Application evidence must be uploaded first to the organization's private managed-file store, malware-scanned, restricted/confidential and within the 15 MB PDF/JPEG/PNG limit.
+- Evidence verification is a separate action from upload; the uploader cannot verify their own file.
+- Birth-certificate and guardian-consent evidence must be independently verified. A separate safeguarding reviewer must clear the case before approval.
+- The approver must differ from the application creator, evidence verifier and safeguarding reviewer. Enrolment is a separate action and cannot be performed by the approver.
+- Class capacity is locked during approval/enrolment; the last available place cannot be assigned twice. Waitlist order is priority, then submission time.
+
+### Fees and accounting
+- Bursary, scholarship, waiver, adjustment and refund requests require private malware-cleared supporting evidence.
+- Assistance and adjustments require independent approval and a previously posted fee charge. Each approval writes a balanced, source-referenced journal to the shared accounting ledger and updates the student receivable in the same transaction.
+- Refunds require independent approval, provider-confirmed M-Pesa B2C success or separately verified bank/cash settlement, then a distinct ledger poster. The refund journal restores the student receivable and credits the payout account; cumulative refunds cannot exceed the verified receipt.
+- School bank matching requires an unmatched line, same tenant/branch/account, exact positive amount, exact non-empty receipt reference and a settlement date within seven days. Reconciliation exposes verified receipts missing journals, unmatched posted receipts and unmatched incoming statement lines.
+- Learner statements include charges, verified and pending receipts, adjustments, refunds and current balances. School reconciliation validates source journals and student receivable totals.
+
+### Academic documents and guardian communication
+- PDF report cards and transcripts contain published results only, are streamed as private/no-store attachments and include SHA-256 integrity headers.
+- Guardian SMS/WhatsApp delivery uses the encrypted retrying notification outbox. The delivery endpoint reports pending, delivered, partially delivered, failed or in-app-only; queued/accepted is never represented as delivered.
+
+### Acceptance evidence still required
+- Run `pytest apps/api/tests/test_school.py` and the backend CI suite.
+- Run `pytest apps/api/tests/test_school_postgres_acceptance.py` against a migrated disposable PostgreSQL database named `onecore_test` or explicitly suffixed `_test`, `_staging` or `_acceptance`, with `ONECORE_POSTGRES_ACCEPTANCE_URL` set. This test races two applicants for one remaining class place and requires exactly one enrolment.
+- Run the existing PostgreSQL tenant/branch RLS and concurrency acceptance suites. Do not use production credentials or a production database URL.
+- Perform browser-to-API-to-PostgreSQL acceptance with two test tenants and at least two branches per tenant.
+- Obtain registrar, safeguarding officer, teacher, bursar and guardian UAT sign-off. Verify private evidence access, guardian permissions, published PDF downloads, bank/M-Pesa exceptions and audit history.
+- Safaricom sandbox callbacks and settlement statement imports must be tested with provider sandbox credentials. Live transactions remain disabled until explicit release approval.
+
+**Status boundary:** implementation and regression coverage are committed to the Stage 21 completion branch. CI, PostgreSQL acceptance, real provider sandbox callbacks and human UAT are not claimed as passed until their run evidence and sign-offs exist.
+
+
+### Role-based staging acceptance script (must be signed, not simulated as passed)
+| Persona | Required browser workflow | Acceptance evidence |
+|---|---|---|
+| Registrar | Submit an application, upload scanned birth certificate and signed guardian consent, review the priority waitlist, request missing information, enrol an approved applicant | Application audit trail, private-file access checks, one-place capacity race and learner placement history |
+| Safeguarding officer | Independently verify evidence, clear/refer safeguarding review, attempt to approve own uploaded evidence | Self-verification and self-approval denied; only cleared applications can proceed |
+| Teacher | Record attendance and marks, submit report cards, download published PDFs/transcripts | Teacher class/branch scope, moderated marks, publication maker-checker, private PDF integrity headers |
+| Bursar | Post charges, receive bank and Daraja payments, import bank and Safaricom statements, allocate receipts, approve bursaries/adjustments/refunds, reconcile accounts | Balanced source journals, provider receipt and settlement line, no over-allocation/refund, zero unexplained ledger/student balance differences |
+| Guardian | Sign in through linked guardian account, view only linked learner's attendance/results/fees, receive a school notification | Cross-learner and cross-tenant denial, delivery provider receipt, no access to unlinked learner documents |
+
+For each persona capture the test tenant, branch, test account, request IDs, audit event IDs, screenshots, statement/journal references and signed acceptance result. A successful HTTP response alone is not UAT evidence.
+
+
+## Stage 21 completion controls — 24 November 2026
+
+The completion slice adds the following guarded workflows to the existing API:
+
+- Admission applications, private malware-cleared managed-file evidence, independent
+  evidence review, safeguarding clearance/referral, maker/checker admission decision,
+  capacity-aware waitlisting and separately authorised enrolment.
+- Bursary/scholarship/waiver, credit/debit adjustment and refund requests with private
+  evidence. Approval and posting are separate operations; source-linked balanced
+  journals update the same learner receivable record.
+- Daraja STK callback verification for school fee receipts and Daraja B2C result
+  callbacks for M-Pesa refunds. A school M-Pesa receipt must also match an imported
+  Safaricom settlement statement before ledger posting; a customer-entered receipt
+  reference is not provider proof.
+- Bank/card fee receipts must match an imported bank statement line and the posted
+  cash journal line. The school reconciliation report exposes unmatched receipt
+  lines, missing journals, unmatched incoming statement credits and statement
+  closing status. Use the shared
+  `POST /api/v1/accounting/bank-statements/{statement_id}/reconcile` operation
+  to finalize a statement only after every line is matched and opening/closing
+  balances agree with the bank ledger.
+- Published report cards and transcripts are downloadable as private PDF responses.
+  They contain published results only and include SHA-256 integrity headers.
+- Guardian notification events fan out to the encrypted retrying SMS/WhatsApp
+  outbox. The delivery endpoint reports provider-confirmed delivered, pending,
+  partially delivered, failed or in-app-only state; queue acceptance is not delivery.
+
+### Required acceptance before release
+
+Run backend tests and the admission capacity race against a disposable migrated
+PostgreSQL database named for test/staging/acceptance. Run tenant A/B and branch
+A/B negative-access checks under the NOBYPASSRLS runtime role. Verify M-Pesa STK
+and B2C callbacks plus Safaricom settlement imports using provider sandbox
+credentials only. Verify SMS/WhatsApp provider delivery callbacks. Run browser
+acceptance against a disposable API/database for registrar, teacher, bursar and
+guardian roles, then record school safeguarding and UAT sign-off.
+
+The repository's generic live API smoke test is not a school browser-to-database
+acceptance test. Until the above evidence exists, do not mark Stage 21 accepted,
+merge the completion PR or promote a deployment. Never use production database
+records or live payment transactions for acceptance.
