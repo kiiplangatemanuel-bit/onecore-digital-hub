@@ -25,8 +25,6 @@ def upgrade():
         sa.Column("allocated_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
         sa.Column("allocated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.CheckConstraint("amount <> 0", name="ck_accounting_bank_allocation_nonzero"),
-        sa.UniqueConstraint("organization_id", "statement_line_id", "journal_line_id",
-                            name="uq_accounting_bank_allocation_pair"),
         sa.UniqueConstraint("organization_id", "idempotency_key",
                             name="uq_accounting_bank_allocation_idempotency"),
     )
@@ -48,7 +46,7 @@ def upgrade():
             (organization_id, statement_id, statement_line_id, journal_line_id,
              amount, idempotency_key, allocated_by, allocated_at)
         SELECT organization_id, statement_id, id, matched_journal_line_id,
-               amount, 'legacy-bank-match-' || id::text || '-' || matched_journal_line_id::text,
+               amount, 'legacy-bank-match-' || CAST(id AS TEXT) || '-' || CAST(matched_journal_line_id AS TEXT),
                COALESCE(matched_by, s.created_by), COALESCE(matched_at, accounting_bank_statement_lines.created_at)
         FROM accounting_bank_statement_lines
         JOIN accounting_bank_statements s ON s.id = accounting_bank_statement_lines.statement_id
