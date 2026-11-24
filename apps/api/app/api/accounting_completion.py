@@ -787,6 +787,7 @@ def accounting_industry_reconciliation(
         AccountingRefund.organization_id == membership.organization_id,
         AccountingCreditNote.organization_id == membership.organization_id,
         AccountingInvoice.organization_id == membership.organization_id,
+        AccountingRefund.invoice_id.in_(invoice_ids or [-1]),
     ).order_by(AccountingRefund.id).limit(10001).all()
     refunds_truncated = len(refund_rows) > 10000
     refund_rows = refund_rows[:10000]
