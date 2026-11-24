@@ -155,9 +155,9 @@ def validate_bank_allocation(
         raise ValueError("allocation_sign_mismatch")
     statement_remaining = statement_amount - statement_allocated
     journal_remaining = journal_movement - journal_allocated
-    if abs(amount) > abs(statement_remaining):
+    if statement_remaining == 0 or amount * statement_remaining <= 0 or abs(amount) > abs(statement_remaining):
         raise ValueError("statement_line_overallocated")
-    if abs(amount) > abs(journal_remaining):
+    if journal_remaining == 0 or amount * journal_remaining <= 0 or abs(amount) > abs(journal_remaining):
         raise ValueError("journal_line_overallocated")
     return {
         "statement_line_allocated": statement_allocated + amount,
