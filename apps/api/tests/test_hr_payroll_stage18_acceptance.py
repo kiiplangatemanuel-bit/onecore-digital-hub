@@ -196,9 +196,16 @@ def test_resend_signed_delivery_bounce_and_complaint_callbacks_persist_to_databa
 
     try:
         with TestClient(app) as client:
-            for index, event_type in enumerate(
-                ("email.delivered", "email.bounced", "email.complained", "email.complained"), start=1
-            ):
+            events = (
+                ("email.delivered", "delivered"),
+                ("email.delivery_delayed", "delayed"),
+                ("email.failed", "failed"),
+                ("email.delivery_delayed", "failed"),
+                ("email.bounced", "bounced"),
+                ("email.complained", "complained"),
+                ("email.complained", "complained"),
+            )
+            for index, (event_type, expected) in enumerate(events, start=1):
                 body = (
                     '{"type":"' + event_type + '","data":{"email_id":"re_test_payslip_88"}}'
                 ).encode()
@@ -209,7 +216,6 @@ def test_resend_signed_delivery_bounce_and_complaint_callbacks_persist_to_databa
                 assert response.status_code == 200, response.text
                 with TestingSession() as check_db:
                     persisted = check_db.query(IdentityEmailDelivery).filter_by(id=delivery_id).one()
-                    expected = event_type.removeprefix("email.")
                     assert persisted.provider_delivery_status == expected
                     if expected == "delivered":
                         assert persisted.delivered_at is not None
