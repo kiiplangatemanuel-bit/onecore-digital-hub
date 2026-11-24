@@ -156,6 +156,46 @@ def test_bank_allocation_api_is_tenant_scoped_idempotent_and_reconciles_statemen
                 )
             assert over.value.status_code == 422
 
+            other_org = Organization(name="Other tenant", slug="other-allocation-tenant", currency="KES")
+            other_user = User(email="other-bank-user@example.test", password_hash="unused")
+            db.add_all([other_org, other_user])
+            db.flush()
+            other_bank = AccountingAccount(
+                organization_id=other_org.id, code="1000", name="Other bank",
+                account_type="asset", created_by=other_user.id, is_active=True,
+            )
+            other_revenue = AccountingAccount(
+                organization_id=other_org.id, code="4000", name="Other revenue",
+                account_type="revenue", created_by=other_user.id, is_active=True,
+            )
+            db.add_all([other_bank, other_revenue])
+            db.flush()
+            foreign_journal = AccountingJournal(
+                organization_id=other_org.id, branch_id=None, journal_number="FOREIGN-001",
+                reference="FOREIGN-001", memo="Foreign tenant", status="posted",
+                entry_date=datetime(2026, 11, 10, tzinfo=timezone.utc),
+                created_by=other_user.id, posted_by=other_user.id,
+            )
+            db.add(foreign_journal)
+            db.flush()
+            foreign_line = AccountingJournalLine(
+                organization_id=other_org.id, journal_id=foreign_journal.id,
+                account_id=other_bank.id, branch_id=None, description="Foreign bank",
+                debit=Decimal("5.00"), credit=Decimal("0.00"),
+            )
+            db.add(foreign_line)
+            db.commit()
+            with pytest.raises(HTTPException) as cross_tenant:
+                allocate_bank_statement_line(
+                    statement.id,
+                    AccountingBankAllocationIn(
+                        statement_line_id=statement_line.id, journal_line_id=foreign_line.id,
+                        amount=Decimal("1.00"), idempotency_key="allocation-cross-tenant",
+                    ),
+                    membership, user, db,
+                )
+            assert cross_tenant.value.status_code == 404
+
             reconciled = accounting_routes.reconcile_accounting_bank_statement(
                 statement.id, membership, user, db,
             )
