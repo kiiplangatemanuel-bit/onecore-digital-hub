@@ -284,3 +284,21 @@ def test_superadmin_category_pricing_and_settings_use_versioned_http_api_and_per
         client.close()
         db.close()
         engine.dispose()
+
+
+def test_registration_queue_requires_organization_management_permission():
+    engine, db, client, actor = _client_and_db(None)
+    try:
+        recruiter = User(
+            email="recruiter@example.test", full_name="Recruiter", password_hash="unused",
+            platform_role="recruitment_admin",
+        )
+        db.add(recruiter)
+        db.commit()
+        actor["user"] = recruiter
+        response = client.get("/api/v1/admin/platform/registrations")
+        assert response.status_code == 403
+    finally:
+        client.close()
+        db.close()
+        engine.dispose()
