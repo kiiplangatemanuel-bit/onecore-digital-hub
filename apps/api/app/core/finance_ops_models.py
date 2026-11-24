@@ -73,7 +73,7 @@ class PayrollStatutoryBatch(Base):
     employee_lines: Mapped[list] = mapped_column(JSON, default=list)
     source_run_ids: Mapped[list] = mapped_column(JSON)
     payment_journal_id: Mapped[int | None] = mapped_column(ForeignKey("accounting_journals.id"), nullable=True, unique=True)
-    bank_statement_line_id: Mapped[int | None] = mapped_column(ForeignKey("accounting_bank_statement_lines.id"), nullable=True, unique=True)
+    bank_statement_line_id: Mapped[int | None] = mapped_column(ForeignKey("accounting_bank_statement_lines.id"), nullable=True)
     idempotency_key: Mapped[str] = mapped_column(String(100))
     payload_hash: Mapped[str] = mapped_column(String(64))
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
@@ -89,6 +89,9 @@ class PayrollStatutoryBatch(Base):
         Index("uq_payroll_statutory_batch_org_key", "organization_id", "idempotency_key", unique=True),
         Index("uq_payroll_statutory_batch_org_payment_reference", "organization_id", "payment_reference", unique=True,
               sqlite_where=text("payment_reference <> ''"), postgresql_where=text("payment_reference <> ''")),
+        Index("uq_payroll_statutory_bank_statement_line", "bank_statement_line_id", unique=True,
+              sqlite_where=text("bank_statement_line_id IS NOT NULL"),
+              postgresql_where=text("bank_statement_line_id IS NOT NULL")),
     )
 
 
