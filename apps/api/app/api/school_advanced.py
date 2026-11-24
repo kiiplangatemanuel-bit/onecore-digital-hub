@@ -1197,25 +1197,57 @@ def school_dashboard(m=Depends(active_membership),db:Session=Depends(get_db)):
 def school_reconciliation(m=Depends(active_membership),db:Session=Depends(get_db)):
     require_permission(m,"read")
     charges=_visible_rows(db,m,"fee_charge"); payments=_visible_rows(db,m,"fee_payment")
-    errors=[]
+    refunds=_visible_rows(db,m,"fee_refund"); adjustments=_visible_rows(db,m,"fee_adjustment")
+    errors=[]; source_issues=[]; bank_issues=[]
     charge_total=sum((Decimal(x.data["amount"]) for x in charges),Decimal("0"))
     charge_balance=sum((Decimal(x.data["balance"]) for x in charges),Decimal("0"))
     verified_payments=[x for x in payments if x.data.get("status") in {"verified","posted"}]
-    pending_payments=[x for x in payments if x.data.get("status")=="pending_verification"]
+    pending_payments=[x for x in payments if x.data.get("status") in {"pending_verification","pending_provider"}]
     payment_total=sum((Decimal(x.data["amount"]) for x in verified_payments),Decimal("0"))
     pending_total=sum((Decimal(x.data["amount"]) for x in pending_payments),Decimal("0"))
     unallocated=sum((Decimal(x.data["unallocated"]) for x in verified_payments),Decimal("0"))
-    allocated=payment_total-unallocated
+    allocated=sum((sum((Decimal(a["amount"]) for a in x.data.get("allocations",[])),Decimal("0")) for x in verified_payments),Decimal("0"))
+    posted_refunds=[x for x in refunds if x.data.get("status")=="posted"]
+    refund_total=sum((Decimal(x.data["amount"]) for x in posted_refunds),Decimal("0"))
+    applied_adjustments=[x for x in adjustments if x.data.get("status")=="applied"]
+    credits=sum((Decimal(x.data["amount"]) for x in applied_adjustments if x.data.get("direction")=="credit"),Decimal("0"))
+    debits=sum((Decimal(x.data["amount"]) for x in applied_adjustments if x.data.get("direction")=="debit"),Decimal("0"))
     if charge_balance<0 or unallocated<0: errors.append("Negative fee balance detected")
-    allocation_sum=sum((sum((Decimal(a["amount"]) for a in x.data.get("allocations",[])),Decimal("0")) for x in verified_payments),Decimal("0"))
-    if allocation_sum!=allocated: errors.append("Payment allocation ledger does not reconcile")
-    if allocated>charge_total: errors.append("Allocated payments exceed billed charges")
+    if allocated+unallocated!=payment_total: errors.append("Verified receipts do not reconcile to allocations plus unallocated cash")
+    if allocated>charge_total+debits: errors.append("Allocated payments exceed gross billed charges and approved debits")
+    expected_outstanding=charge_total-allocated+refund_total-credits+debits
+    balance_difference=charge_balance-expected_outstanding
+    if balance_difference!=0: errors.append("Student receivable balances do not reconcile to charges, allocations, refunds and approved adjustments")
+    for kind,rows,prefix in (("charge",charges,"SCH-FEE-CHG-"),("payment",verified_payments,"SCH-FEE-PAY-"),("refund",posted_refunds,"SCH-FEE-REF-")):
+        for source in rows:
+            data=source.data or {}; journal_id=data.get("journal_id")
+            journal=db.query(AccountingJournal).filter_by(id=journal_id,organization_id=m.organization_id).first() if journal_id else None
+            lines=db.query(AccountingJournalLine).filter_by(journal_id=journal_id,organization_id=m.organization_id).all() if journal else []
+            amount=Decimal(str(data.get("posted_amount",data.get("amount","0")))).quantize(Decimal("0.01"))
+            debit=sum((Decimal(x.debit) for x in lines),Decimal("0.00"))
+            credit=sum((Decimal(x.credit) for x in lines),Decimal("0.00"))
+            if not journal or journal.status!="posted" or journal.reference!=f"{prefix}{source.id}" or journal.branch_id!=source.branch_id or len(lines)!=2 or amount<=0 or debit!=amount or credit!=amount:
+                source_issues.append({"source_type":kind,"source_id":source.id,"reason":"missing_or_unbalanced_source_journal"})
+                continue
+            if kind=="payment" and data.get("method")!="cash":
+                line_id=data.get("bank_statement_line_id")
+                line=db.query(AccountingBankStatementLine).filter_by(id=line_id,organization_id=m.organization_id).first() if line_id else None
+                if not line or line.matched_journal_line_id not in {x.id for x in lines}:
+                    bank_issues.append({"payment_id":source.id,"reason":"bank_statement_line_not_matched_to_receipt_journal"})
+            if kind=="refund" and data.get("method")=="mpesa" and not data.get("provider_reference"):
+                source_issues.append({"source_type":"refund","source_id":source.id,"reason":"missing_provider_refund_receipt"})
+    if source_issues: errors.append("One or more school source records do not reconcile to posted general-ledger journals")
+    if bank_issues: errors.append("One or more non-cash fee receipts are not reconciled to imported bank statement lines")
     return {"status":"passed" if not errors else "failed","errors":errors,
-            "charges":{"billed":str(charge_total),"outstanding":str(charge_balance)},
-            "payments":{"verified_received":str(payment_total),"pending_verification":str(pending_total),
-                        "allocated":str(allocated),"unallocated":str(unallocated),
-                        "pending_receipts":len(pending_payments)},
-            "difference":str(payment_total-allocated-unallocated)}
+        "charges":{"billed":str(charge_total),"outstanding":str(charge_balance)},
+        "payments":{"verified_received":str(payment_total),"pending_verification":str(pending_total),
+            "allocated":str(allocated),"unallocated":str(unallocated),"pending_receipts":len(pending_payments)},
+        "adjustments":{"approved_credits":str(credits),"approved_debits":str(debits)},
+        "refunds":{"posted":str(refund_total),"count":len(posted_refunds)},
+        "general_ledger":{"source_issues":source_issues},
+        "bank_reconciliation":{"issues":bank_issues},
+        "difference":{"receipt_allocation":str(payment_total-allocated-unallocated),
+            "student_receivables":str(balance_difference)}}
 
 
 # ---------------------------------------------------------------------------
