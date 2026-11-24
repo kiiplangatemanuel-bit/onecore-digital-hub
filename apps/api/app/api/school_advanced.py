@@ -1101,7 +1101,7 @@ def submit_report_card(report_card_id:int,m=Depends(active_membership),
 def report_card_decision(report_card_id:int,payload:ReportCardDecisionIn,m=Depends(active_membership),
                          u:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(m,"manage")
-    row=_get(db,m,"report_card",report_card_id)
+    row=_get(db,m,"report_card",report_card_id,for_update=True)
     data=dict(row.data)
     status=data.get("status","draft")
     if payload.decision=="approve":
@@ -1115,8 +1115,8 @@ def report_card_decision(report_card_id:int,payload:ReportCardDecisionIn,m=Depen
         data.update(status="rejected",rejection_reason=payload.reason.strip(),rejected_by=u.id)
     else:
         if status!="approved": raise HTTPException(409,"Only approved report cards can be published")
-        if data.get("approved_by") == u.id:
-            raise HTTPException(403,"The report-card approver cannot independently publish it")
+        if data.get("approved_by") == u.id or row.created_by == u.id or data.get("submitted_by") == u.id:
+            raise HTTPException(403,"The report-card author, submitter and approver must be separate from the publisher")
         data.update(status="published",published_by=u.id,published_at=datetime.now(timezone.utc).isoformat())
     row.data=data
     _audit(db,m,u,"school.report_card."+payload.decision,"report_card",row.id)
@@ -1510,6 +1510,10 @@ def decide_admission_application(application_id: int, payload: AdmissionDecision
             raise HTTPException(409,"Birth certificate and guardian consent evidence must be independently verified before approval")
         if data.get("safeguarding_status")!="cleared":
             raise HTTPException(409,"Independent safeguarding review must be cleared before admission approval")
+        if data.get("safeguarding_reviewed_by")==u.id or any(
+            x.get("reviewed_by")==u.id for x in evidence if x.get("verification_status")=="verified"
+        ):
+            raise HTTPException(403,"The admission approver must be independent from evidence and safeguarding reviewers")
         cls=db.query(SchoolClass).filter_by(id=int(data["requested_class_id"]),
             organization_id=m.organization_id).with_for_update().first()
         if not cls or not can_access_branch(m,cls.branch_id):
@@ -1551,6 +1555,8 @@ def enrol_approved_admission_application(application_id: int,
     data=dict(application.data or {})
     if data.get("status")!="approved":
         raise HTTPException(409,"Only an approved admission application can be enrolled")
+    if data.get("approved_by")==u.id:
+        raise HTTPException(403,"The admission approver cannot independently enrol the applicant")
     if data.get("learner_id"):
         learner=_learner(db,m,int(data["learner_id"]))
         return {"status":"already_enrolled","learner_id":learner.id}
@@ -1971,7 +1977,7 @@ def _school_pdf(title: str, lines: list[str]) -> bytes:
     pdf.setFont("Helvetica-Bold",16);pdf.drawString(48,y,title);y-=32
     pdf.setFont("Helvetica",10)
     for line in lines:
-        text_line=str(line)
+        text_line=str(line).encode("latin-1","replace").decode("latin-1")
         if y<55:
             pdf.showPage();y=height-55;pdf.setFont("Helvetica",10)
         pdf.drawString(48,y,text_line[:115]);y-=17
@@ -1991,13 +1997,22 @@ def school_report_card_pdf(report_card_id: int,m=Depends(active_membership),db:S
         f"Academic year: {card.data.get('academic_year')} | Term: {card.data.get('term')}",
         f"Summary: {card.data.get('summary','')}",
         "Grades:"]
-    for subject,grade in sorted((card.data.get("grades") or {}).items()):
-        lines.append(f"{subject}: {grade}")
-    lines += [f"Published at: {card.data.get('published_at','')}",
+    grade_data=card.data.get("grades") or card.data.get("subjects") or {}
+    if isinstance(grade_data,dict):
+        for subject,grade in sorted(grade_data.items()):
+            lines.append(f"{subject}: {grade}")
+    elif isinstance(grade_data,list):
+        for item in grade_data:
+            if isinstance(item,dict):
+                lines.append(f"{item.get('subject') or item.get('name') or item.get('subject_name')}: {item.get('grade') or item.get('score') or item.get('marks')}")
+    lines += [f"Teacher comment: {card.data.get('teacher_comment','')}",
+        f"Published at: {card.data.get('published_at','')}",
         f"Published by user ID: {card.data.get('published_by','')}"]
     content=_school_pdf("OneCore School Report Card",lines)
+    digest=hashlib.sha256(content).hexdigest()
     return StreamingResponse(iter([content]),media_type="application/pdf",
         headers={"Content-Disposition":f'attachment; filename="report-card-{learner.admission_number}-{card.id}.pdf"',
+                 "X-Document-Algorithm":"SHA-256","X-Document-Digest":digest,
                  "Cache-Control":"no-store, private"})
 
 
