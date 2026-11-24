@@ -23,7 +23,14 @@
 
 ## Correction included in this increment
 
-Pharmacy stock adjustment previously checked the second verifier's healthcare role using the initiating user's membership. This could incorrectly evaluate branch access against the wrong membership. The adjustment path now resolves the verifier's own active organisation membership and verifies that membership's branch scope and pharmacist/healthcare-administrator role through the shared verifier guard.
+Pharmacy stock adjustment previously checked the second verifier's healthcare role using the initiating user's membership. The adjustment path now resolves the verifier's own active organisation membership and branch scope.
+
+The follow-up hardening also fixes two additional authorization/workflow defects:
+- Laboratory sample custody and clinician result delivery now evaluate the recipient's own active organisation membership and branch-scoped role, not the requesting actor's membership.
+- Specimen custody now requires a valid handoff before receipt and prevents a second handoff while already in transit.
+- Sample acceptance is now scoped to the current laboratory order; an accepted specimen belonging to another order can no longer make the current order appear ready for processing.
+
+Regression tests were added for recipient membership resolution, non-member rejection, custody transition rules and order-scoped sample acceptance.
 
 ## Automated checks
 
@@ -37,7 +44,7 @@ python -m pytest -q
 
 Run migration checks using the repository's CI migration workflow against disposable PostgreSQL, including upgrade, downgrade and re-upgrade. Run frontend lint, typecheck, route tests and production build from `apps/web`.
 
-The pharmacy/lab route tests currently assert registration of catalogue, batch, prescription, dispense, returns, lab order/sample/result/QC, billing, reconciliation, operations and traceability routes. Existing verifier unit tests assert that verifier role evaluation uses the verifier's own membership and rejects an out-of-scope branch.
+The pharmacy/lab route tests assert registration of catalogue, batch, prescription, dispense, returns, lab order/sample/result/QC, billing, reconciliation, operations and traceability routes. Targeted regression tests cover verifier and recipient membership resolution, recipient non-membership rejection, custody transition rules and order-scoped sample acceptance. These tests have been added but have not yet been executed in CI or a local test environment.
 
 ## Mandatory end-to-end acceptance matrix
 
