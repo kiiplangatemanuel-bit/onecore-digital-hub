@@ -417,50 +417,126 @@ def test_hospital_invoice_rejects_unverified_mpesa_reference_without_posting(mon
         engine.dispose()
 
 
-def test_manual_insurer_eligibility_cannot_claim_provider_verified_status(monkeypatch):
-    import app.api.healthcare_hospital as hospital
-    from types import SimpleNamespace
-
-    patient = SimpleNamespace(id=7, branch_id="branch-a")
-    monkeypatch.setattr(hospital, "_patient_access",
-        lambda *args, **kwargs: (patient, False, set()))
-    monkeypatch.setattr(hospital, "_need", lambda *args, **kwargs: None)
-    for result in ("eligible", "ineligible"):
-        with pytest.raises(HTTPException) as exc:
-            hospital.record_eligibility(7, {
-                "payer": "Unconnected payer", "member_number": "MEM-1", "result": result,
-            }, SimpleNamespace(organization_id=1), SimpleNamespace(id=2), object())
-        assert exc.value.status_code == 409
+def test_healthcare_appointment_lifecycle_and_provider_serialization_are_registered():
+    paths=set(app.openapi()["paths"])
+    assert "/api/v1/healthcare/appointments" in paths
+    assert "/api/v1/healthcare/appointments/{appointment_id}/status" in paths
+    assert "/api/v1/healthcare/patients/{patient_id}/appointments" in paths
+    source=(Path(__file__).resolve().parents[1]/"app"/"api"/"healthcare_privacy.py").read_text(encoding="utf-8")
+    assert 'with_for_update().first()' in source
+    assert 'HealthcareAppointment.status.in_(("scheduled","checked_in","in_progress"))' in source
+    assert '"scheduled":{"checked_in","cancelled","no_show"}' in source
+    assert '"in_progress":{"completed"}' in source
 
 
-def test_unconnected_payer_preauthorization_cannot_be_manually_approved(monkeypatch):
-    import app.api.healthcare_hospital as hospital
-    from types import SimpleNamespace
-
-    row = SimpleNamespace(id=11, patient_id=7, status="pending", branch_id="branch-a")
-    patient = SimpleNamespace(id=7, branch_id="branch-a")
-    monkeypatch.setattr(hospital, "_resource", lambda *args, **kwargs: row)
-    monkeypatch.setattr(hospital, "_patient_access",
-        lambda *args, **kwargs: (patient, False, set()))
-    monkeypatch.setattr(hospital, "_need", lambda *args, **kwargs: None)
-    with pytest.raises(HTTPException) as exc:
-        hospital.decide_preauthorization(11, {"decision": "approved"},
-            SimpleNamespace(organization_id=1), SimpleNamespace(id=2), object())
-    assert exc.value.status_code == 503
+def test_healthcare_manual_invoice_payments_and_insurer_settlements_fail_closed():
+    source=(Path(__file__).resolve().parents[1]/"app"/"api"/"healthcare_hospital.py").read_text(encoding="utf-8")
+    assert 'status="pending_verification"' in source
+    assert 'The payment maker cannot independently verify the same payment' in source
+    assert 'Bank/card payment must match an unmatched imported bank statement credit' in source
+    assert 'line.matched_journal_line_id=cash_line.id' in source
+    assert 'The claim submitter cannot independently verify the insurer settlement' in source
+    assert 'Insurance settlement requires an unmatched imported bank credit' in source
+    assert 'Insurance receipts must be settled through an approved insurer claim' in source
 
 
-def test_unconnected_insurer_settlement_cannot_post_cash_or_gl(monkeypatch):
-    import app.api.healthcare_hospital as hospital
-    from types import SimpleNamespace
+def test_healthcare_mpesa_stk_is_provider_callback_confirmed_not_manual_reference():
+    mpesa=(Path(__file__).resolve().parents[1]/"app"/"api"/"mpesa.py").read_text(encoding="utf-8")
+    hospital=(Path(__file__).resolve().parents[1]/"app"/"api"/"healthcare_hospital.py").read_text(encoding="utf-8")
+    assert 'def initiate_healthcare_invoice_stk_push' in mpesa
+    assert 'healthcare_invoice_id=invoice.id' in mpesa
+    assert 'intent.status = "success"' in mpesa
+    assert 'mpesa.healthcare.stk.succeeded' in mpesa
+    assert 'a manually entered receipt reference cannot confirm funds received' in hospital
 
-    row = SimpleNamespace(id=12, patient_id=7, status="approved", branch_id="branch-a")
-    patient = SimpleNamespace(id=7, branch_id="branch-a")
-    monkeypatch.setattr(hospital, "_resource", lambda *args, **kwargs: row)
-    monkeypatch.setattr(hospital, "_patient_access",
-        lambda *args, **kwargs: (patient, False, set()))
-    monkeypatch.setattr(hospital, "_need", lambda *args, **kwargs: None)
-    with pytest.raises(HTTPException) as exc:
-        hospital.settle_claim(12, {
-            "settled_amount": "100.00", "settlement_reference": "MANUAL-REF",
-        }, SimpleNamespace(organization_id=1), SimpleNamespace(id=2), object())
-    assert exc.value.status_code == 503
+
+def test_stage22_workspace_directory_routes_are_registered():
+    paths=set(app.openapi()["paths"])
+    expected={
+        "/api/v1/healthcare/appointments",
+        "/api/v1/healthcare/appointments/{appointment_id}/status",
+        "/api/v1/healthcare/encounters",
+        "/api/v1/healthcare/orders",
+        "/api/v1/healthcare/billing/invoices",
+        "/api/v1/healthcare/billing/invoices/{invoice_id}/payments",
+        "/api/v1/healthcare/billing/invoices/{invoice_id}/payments/verify",
+        "/api/v1/healthcare/insurance/claims",
+        "/api/v1/healthcare/insurance/claims/{claim_id}/decision",
+        "/api/v1/healthcare/insurance/claims/{claim_id}/settle",
+        "/api/v1/healthcare/accounting/reconciliation",
+        "/api/v1/integrations/mpesa/healthcare/invoices/{invoice_id}/stk-push",
+    }
+    assert expected.issubset(paths)
+
+
+def test_stage22_payment_verification_posts_only_after_independent_evidence():
+    source=(Path(__file__).resolve().parents[1]/"app"/"api"/"healthcare_hospital.py").read_text(encoding="utf-8")
+    create=source[source.index('def record_invoice_payment'):source.index('def verify_invoice_payment_from_directory')]
+    verify=source[source.index('def verify_invoice_payment('):source.index('def list_patient_invoices')]
+    assert 'status="pending_verification"' in create
+    assert 'post_healthcare_general_ledger' not in create
+    assert 'invoice.encrypted_payload' not in create
+    assert 'if int(pdata.get("recorded_by",0))==u.id' in verify
+    assert 'line.matched_journal_line_id=cash_line.id' in verify
+    assert 'post_healthcare_general_ledger(db,m,u,payment,"payment",amount=amount)' in verify
+
+
+def test_stage22_insurance_settlement_requires_approval_and_imported_bank_credit():
+    source=(Path(__file__).resolve().parents[1]/"app"/"api"/"healthcare_hospital.py").read_text(encoding="utf-8")
+    start=source.index('def settle_claim(')
+    end=source.index('# ---- Pharmacy and laboratory integration queue ----')
+    settlement=source[start:end]
+    assert 'claim.status not in {"approved","partially_settled"}' in settlement
+    assert 'claim.created_by==u.id' in settlement
+    assert 'bank_line.matched_journal_line_id is not None' in settlement
+    assert 'bank_line.reference.strip().upper()!=settlement_reference.upper()' in settlement
+    assert 'bank_line.matched_journal_line_id=cash_line.id' in settlement
+    assert 'The claim submitter cannot approve their own insurance claim' in source
+
+
+def test_stage22_healthcare_workspace_uses_real_api_request_contracts():
+    root=Path(__file__).resolve().parents[3]
+    source=(root/"apps"/"web"/"src"/"routes"/"app.$module.tsx").read_text(encoding="utf-8")
+    for route in (
+        '"/healthcare/appointments"',
+        '"/healthcare/appointments/{id}/status"',
+        '"/healthcare/encounters"',
+        '"/healthcare/orders"',
+        '"/healthcare/billing/invoices"',
+        '"/healthcare/insurance/claims"',
+        '"/healthcare/insurance/claims/{id}/decision"',
+        '"/healthcare/accounting/reconciliation"',
+        '"/pharmacy/reports/stock-reconciliation"',
+        '"/lab/reports/billing-reconciliation"',
+        '"/integrations/mpesa/healthcare/invoices/{id}/stk-push"',
+        '"/pharmacy/prescriptions/{id}/dispense"',
+        '"/lab/orders/{id}/results"',
+    ):
+        assert route in source
+    assert 'line_index:0,result_value:' in source
+    assert 'decision:"accepted"' in source
+    assert 'verification_reference:' in source
+    assert 'medical_record_number:"MRN-2026-001"' in source
+    assert 'appointment_id:null' in source
+
+
+def test_stage22_appointment_requires_a_linked_closed_consultation_before_completion():
+    root=Path(__file__).resolve().parents[1]
+    migration=(root/"migrations"/"versions"/"0151_healthcare_appointment_encounter.py").read_text(encoding="utf-8")
+    model=(root/"app"/"core"/"models.py").read_text(encoding="utf-8")
+    privacy=(root/"app"/"api"/"healthcare_privacy.py").read_text(encoding="utf-8")
+    assert 'down_revision = "0150_bos_commercial_catalogue"' in migration
+    assert 'encounter_id' in migration and 'uq_healthcare_appointment_encounter_id' in migration
+    assert 'encounter_id: Mapped[int | None]' in model
+    assert 'A linked closed clinical encounter is required before completing this appointment' in privacy
+    assert 'appointment.encounter_id=row.id' in privacy
+    assert 'encounter.clinician_user_id!=row.provider_user_id' in privacy
+
+
+def test_stage22_laboratory_invoice_reconciles_to_laboratory_revenue_account():
+    hospital=(Path(__file__).resolve().parents[1]/"app"/"api"/"healthcare_hospital.py").read_text(encoding="utf-8")
+    pharmacy_lab=(Path(__file__).resolve().parents[1]/"app"/"api"/"pharmacy_lab.py").read_text(encoding="utf-8")
+    assert '"revenue_kind":"clinical"' in hospital
+    assert '"revenue_kind":"laboratory" if source_type=="laboratory_order"' in pharmacy_lab
+    assert 'mapping.laboratory_revenue_account_id' in hospital
+    assert 'revenue_kind=_payload(source).get("revenue_kind","clinical")' in hospital

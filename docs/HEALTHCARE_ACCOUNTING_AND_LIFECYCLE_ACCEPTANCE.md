@@ -45,3 +45,49 @@ Verified in CI on `8d54b327191260348ef1ca4352201143b342acce`: all Alembic migrat
 ## Scope limitation
 
 This document records implementation and test evidence for the healthcare and SACCO increments only. It does not certify all 75 industry categories, production readiness, customer acceptance or a live deployment.
+
+
+## Stage 22 implementation update — 24 November 2026
+
+The Stage 22 branch adds a provider-row lock for concurrent appointment scheduling,
+audited appointment status transitions, a unique appointment-to-encounter link
+(migration 0151), and a requirement that an appointment cannot be completed until
+the assigned clinician's linked encounter is closed. It also adds encounter
+directory/create routes, doctor order directory/create routes, and billing
+directory/create routes used by the workspace. Appointment and encounter reads
+remain branch- and patient-grant-scoped.
+
+Hospital and pharmacy invoice payment records now remain pending until an
+independent verifier approves them. Bank/card verification must match an imported
+unmatched statement credit by exact amount, normalized reference and branch; the
+statement line is then linked to the generated cash-clearing journal line.
+Insurance claim settlement is restricted to approved claims, the claim submitter
+cannot settle their own claim, and the settlement must match an imported bank
+credit from the same branch. The patient invoice directory includes pharmacy
+dispensing invoices. Daraja healthcare STK remains the only M-Pesa invoice
+collection path; manual receipt entry is rejected.
+
+The hospital, pharmacy and laboratory workspace request schemas have been aligned
+with their actual API contracts: prescription dispensing carries a second
+pharmacist verifier, lab results are entered per ordered line, independent
+validation is required, and only validated lab results can be delivered and billed.
+
+### Evidence still required before Stage 22 release
+
+- Backend tests, migration clean-upgrade/round-trip and all current Alembic heads.
+- PostgreSQL concurrent booking test proving no double-booking for a clinician.
+- Tenant A/B and branch A/B patient/clinical/billing isolation under the restricted
+  runtime role.
+- Hospital payment and insurer settlement against disposable imported bank
+  statements, with exact source-to-GL and statement-to-journal matching.
+- Daraja sandbox STK callback, analyzer instrument/QC/calibration, pharmacy
+  batch/dispense, lab specimen custody/result/critical-alert workflows.
+- Browser-to-database UAT for receptionist, clinician, nurse, pharmacist,
+  laboratory technician, billing officer and insurance officer.
+- Hospital registrar/clinical leadership, pharmacy, laboratory and finance
+  acceptance sign-off.
+
+The generic smoke tests and source-contract assertions are not substitutes for
+those end-to-end checks. Do not merge or promote this branch until successful CI
+and staging evidence exists. Production PHI and live payment transactions are
+excluded from Stage 22 acceptance.
