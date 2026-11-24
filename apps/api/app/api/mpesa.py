@@ -1028,7 +1028,7 @@ def initiate_school_fee_b2c_refund(refund_id: int,payload: SchoolFeeB2CRefundIn,
         raise HTTPException(404,"School fee refund not found")
     data=dict(refund.data or {})
     if data.get("status")!="approved_pending_provider" or data.get("method")!="mpesa":
-        raise HTTPException(409,"Only approved M-Pesa refunds can be sent to Daraja")
+        raise HTTPException(409,"Only approved M-Pesa school refunds can be sent to Daraja")
     payment=db.query(Record).filter_by(id=int(data["payment_id"]),organization_id=membership.organization_id,
         module_key="school_advanced",record_type="fee_payment").first()
     if not payment or payment.data.get("status") not in {"verified","posted"}:
@@ -1039,17 +1039,26 @@ def initiate_school_fee_b2c_refund(refund_id: int,payload: SchoolFeeB2CRefundIn,
         raise HTTPException(422,"School fee M-Pesa refunds require a positive whole-KES amount and KES organization")
     try: phone=normalize_phone(payload.phone_number)
     except ValueError as exc: raise HTTPException(422,str(exc)) from exc
-    prior=db.query(Record).filter_by(organization_id=membership.organization_id,
-        module_key="school_advanced",record_type="school_fee_b2c_refund_intent").all()
-    if any(x.data.get("refund_id")==refund.id and x.data.get("status") in {"initiating","pending","unknown","success"}
-        for x in prior):
-        raise HTTPException(409,"A B2C payout already exists for this refund; reconcile provider status before retrying")
+    existing=db.query(MpesaRefundIntent).filter_by(organization_id=membership.organization_id,
+        school_fee_refund_id=refund.id).with_for_update().first()
+    if existing and _b2c_retry_is_blocked(existing.status):
+        if existing.status in {"unknown","timeout","exception"}:
+            raise HTTPException(409,"B2C payout outcome is uncertain; reconcile with Safaricom before retrying")
+        return {"intent_id":existing.id,"status":existing.status,
+            "conversation_id":existing.conversation_id,"message":"A payout request already exists"}
     token=secrets.token_urlsafe(32)
-    intent=Record(organization_id=membership.organization_id,module_key="school_advanced",
-        record_type="school_fee_b2c_refund_intent",branch_id=refund.branch_id,created_by=user.id,
-        data={"refund_id":refund.id,"amount":str(amount),"phone_number":phone,
-            "callback_token_hash":hashlib.sha256(token.encode()).hexdigest(),"status":"initiating"})
-    db.add(intent);db.flush();db.commit()
+    if existing:
+        intent=existing;intent.phone_number=phone;intent.amount=amount
+        intent.callback_token_hash=hashlib.sha256(token.encode()).hexdigest()
+        intent.conversation_id="";intent.originator_conversation_id=""
+        intent.result_code="";intent.result_description="";intent.mpesa_receipt_number=""
+        intent.completed_at=None;intent.status="initiating"
+    else:
+        intent=MpesaRefundIntent(organization_id=membership.organization_id,branch_id=refund.branch_id,
+            refund_id=None,school_fee_refund_id=refund.id,phone_number=phone,amount=amount,
+            callback_token_hash=hashlib.sha256(token.encode()).hexdigest(),status="initiating")
+        db.add(intent)
+    db.flush();db.commit()
     try:
         response=_post("mpesa/b2c/v1/paymentrequest",{
             "InitiatorName":settings.mpesa_initiator_name,
@@ -1060,78 +1069,27 @@ def initiate_school_fee_b2c_refund(refund_id: int,payload: SchoolFeeB2CRefundIn,
             "ResultURL":urljoin(settings.mpesa_b2c_result_url.rstrip("/")+"/",token),
             "Occasion":f"SCH-REF-{refund.id}"[:20]})
     except HTTPException as exc:
-        data=dict(intent.data);data.update(status="unknown" if exc.status_code==503 else "failed",
-            result_description=str(exc.detail)[:500]);intent.data=data;db.commit();raise
+        if intent.status not in {"success","failed","exception"}:
+            intent.status="unknown" if exc.status_code==503 else "failed"
+            intent.result_description=str(exc.detail)[:500]
+        db.commit();raise
     if response.get("ResponseCode")!="0":
-        data=dict(intent.data);data.update(status="failed",result_description=str(
-            response.get("ResponseDescription") or response.get("errorMessage") or "Daraja rejected school refund")[:500])
-        intent.data=data;db.commit();raise HTTPException(502,data["result_description"])
+        intent.status="failed";intent.result_description=str(
+            response.get("ResponseDescription") or response.get("errorMessage") or "Daraja rejected school refund")[:500]
+        db.commit();raise HTTPException(502,intent.result_description)
     conversation=str(response.get("ConversationID") or "")
     originator=str(response.get("OriginatorConversationID") or "")
     if not conversation or not originator:
-        data=dict(intent.data);data.update(status="unknown",result_description="Missing B2C correlation IDs; reconcile before retry")
-        intent.data=data;db.commit();raise HTTPException(502,data["result_description"])
-    data=dict(intent.data);data.update(status="pending",conversation_id=conversation[:100],
-        originator_conversation_id=originator[:100]);intent.data=data
-    refund_data=dict(refund.data);refund_data.update(status="provider_pending",provider_intent_id=intent.id)
-    refund.data=refund_data
+        intent.status="unknown";intent.result_description="Missing B2C correlation IDs; reconcile before retry"
+        db.commit();raise HTTPException(502,intent.result_description)
+    intent.conversation_id=conversation[:100];intent.originator_conversation_id=originator[:100]
+    if intent.status=="initiating":intent.status="pending"
+    data=dict(refund.data);data.update(status="provider_pending",provider_intent_id=intent.id)
+    refund.data=data
     _audit(db,membership.organization_id,user.id,"mpesa.school_fee.b2c.initiated",
         "fee_refund",refund.id,f"intent:{intent.id};amount:{amount};phone:{phone[-4:]}")
     db.commit()
-    return {"intent_id":intent.id,"status":"pending","conversation_id":conversation}
-
-
-def _school_fee_b2c_callback(db: Session,token: str,body: dict,timeout: bool=False) -> bool:
-    digest=hashlib.sha256(token.encode()).hexdigest()
-    set_provider_callback_token_context(db,digest)
-    rows=db.query(Record).filter_by(module_key="school_advanced",
-        record_type="school_fee_b2c_refund_intent").all()
-    intent=next((x for x in rows if x.data.get("callback_token_hash")==digest),None)
-    if not intent:return False
-    set_verified_organization_context(db,intent.organization_id)
-    set_verified_branch_scope(db,intent.branch_id)
-    data=dict(intent.data or {})
-    result=body.get("Result") or body
-    conversation=str(result.get("ConversationID") or "")
-    if not conversation:return False
-    if data.get("conversation_id") and conversation!=data["conversation_id"]:return False
-    if data.get("status") in {"success","failed","exception"}:return True
-    if not data.get("conversation_id"):data["conversation_id"]=conversation[:100]
-    code=result.get("ResultCode")
-    data["result_code"]=str(code if code is not None else "")[:40]
-    data["result_description"]=str(result.get("ResultDesc") or ("Provider timeout" if timeout else ""))[:500]
-    if not timeout and str(code)=="0":
-        params=((result.get("ResultParameters") or {}).get("ResultParameter") or [])
-        meta={str(x.get("Key")):x.get("Value") for x in params if isinstance(x,dict)}
-        receipt=str(meta.get("TransactionReceipt") or "").strip().upper()
-        try:paid=Decimal(str(meta.get("TransactionAmount"))).quantize(CENT)
-        except Exception:paid=Decimal("0")
-        if not receipt or paid!=Decimal(str(data["amount"])).quantize(CENT):
-            data.update(status="exception",result_description="Successful B2C callback has missing receipt or mismatched amount")
-            intent.data=data;db.commit();return True
-        _lock_mpesa_receipt(db,receipt)
-        duplicates=db.query(Record).filter_by(organization_id=intent.organization_id,
-            module_key="school_advanced",record_type="school_fee_b2c_refund_intent").all()
-        if any(x.id!=intent.id and x.data.get("mpesa_receipt_number")==receipt for x in duplicates):
-            data.update(status="exception",result_description="B2C receipt already used")
-            intent.data=data;db.commit();return True
-        refund=db.query(Record).filter_by(id=int(data["refund_id"]),organization_id=intent.organization_id,
-            module_key="school_advanced",record_type="fee_refund").with_for_update().first()
-        if not refund or refund.data.get("status")!="provider_pending":
-            data.update(status="exception",result_description="School refund no longer matches pending provider intent")
-            intent.data=data;db.commit();return True
-        rdata=dict(refund.data);rdata.update(status="provider_confirmed_pending_ledger",
-            provider_reference=receipt,provider_confirmed_at=datetime.now(timezone.utc).isoformat())
-        refund.data=rdata
-        data.update(status="success",mpesa_receipt_number=receipt,
-            completed_at=datetime.now(timezone.utc).isoformat())
-    else:
-        data["status"]="timeout" if timeout else "failed"
-    intent.data=data
-    _audit(db,intent.organization_id,None,"mpesa.school_fee.b2c."+data["status"],
-        "fee_refund",int(data["refund_id"]),data.get("mpesa_receipt_number",""))
-    db.commit()
-    return True
+    return {"intent_id":intent.id,"status":intent.status,"conversation_id":intent.conversation_id}
 
 
 @router.post("/pos/returns/{return_id}/refunds/{refund_id}/b2c")
@@ -1265,7 +1223,7 @@ def _b2c_callback(db: Session, token: str, body: dict, timeout=False):
     set_provider_callback_token_context(db, digest)
     intent = db.query(MpesaRefundIntent).filter_by(callback_token_hash=digest).with_for_update().first()
     if not intent:
-        return _school_fee_b2c_callback(db, token, body, timeout=timeout)
+        return False
     set_verified_organization_context(db, intent.organization_id)
     set_verified_branch_scope(db, intent.branch_id)
     # Keep terminal provider results immutable across callback retries. A timeout
@@ -1289,6 +1247,33 @@ def _b2c_callback(db: Session, token: str, body: dict, timeout=False):
         params = ((result.get("ResultParameters") or {}).get("ResultParameter") or [])
         metadata = {str(item.get("Key")): item.get("Value") for item in params if isinstance(item, dict)}
         receipt = str(metadata.get("TransactionReceipt") or "")
+        if intent.school_fee_refund_id is not None:
+            if _mpesa_receipt_already_used(db,receipt,exclude_refund_intent_id=intent.id):
+                intent.status="exception"
+                intent.result_description="M-Pesa receipt number has already been applied to another payment or refund"
+                db.commit()
+                return True
+            school_refund=db.query(Record).filter_by(id=intent.school_fee_refund_id,
+                organization_id=intent.organization_id,module_key="school_advanced",
+                record_type="fee_refund").with_for_update().first()
+            if (not school_refund or school_refund.branch_id!=intent.branch_id
+                    or school_refund.data.get("status")!="provider_pending"
+                    or school_refund.data.get("method")!="mpesa"):
+                intent.status="exception"
+                intent.result_description="School refund is missing, settled, or outside the provider intent branch"
+                db.commit()
+                return True
+            refund_data=dict(school_refund.data)
+            refund_data.update(status="provider_confirmed_pending_ledger",
+                provider_reference=receipt,provider_confirmed_at=datetime.now(timezone.utc).isoformat())
+            school_refund.data=refund_data
+            intent.mpesa_receipt_number=receipt
+            intent.status="success"
+            intent.completed_at=datetime.now(timezone.utc)
+            _audit(db,intent.organization_id,None,"mpesa.school_fee.b2c.succeeded",
+                "fee_refund",school_refund.id,f"receipt:{receipt};intent:{intent.id}")
+            db.commit()
+            return True
         refund = db.query(POSRefund).filter_by(
             id=intent.refund_id, organization_id=intent.organization_id
         ).with_for_update().first()
