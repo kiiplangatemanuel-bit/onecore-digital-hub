@@ -869,7 +869,7 @@ def post_school_fee_payment(payment_id: int, payload: FeePaymentPostIn,
         bank_line.matched_at = datetime.now(timezone.utc)
         db.add(AccountingBankMatchAllocation(
             organization_id=m.organization_id,statement_id=statement.id,
-            statement_line_id=bank_line.id,journal_line_id=cash_line.id,amount=Decimal(cash_line.debit)-Decimal(cash_line.credit),
+            statement_line_id=bank_line.id,journal_line_id=cash_line.id,branch_id=cash_line.branch_id,amount=Decimal(cash_line.debit)-Decimal(cash_line.credit),
             idempotency_key=f"school-fee-bank-{payment.id}",allocated_by=u.id,
         ))
     data.update({
