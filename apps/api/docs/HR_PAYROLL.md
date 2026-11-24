@@ -320,3 +320,16 @@ This stage closes the remaining operational gaps in the canonical HR/payroll dom
 5. The existing payroll and workforce suites have not yet been demonstrated in this stage against a disposable PostgreSQL database with two-tenant/branch FORCE RLS, concurrency and browser-to-database acceptance evidence.
 
 Do not mark Stage 18 accepted until the above blockers are either implemented and tested or explicitly accepted as external-provider dependencies with real sandbox evidence. Do not apply migrations to production or deploy this stage as part of this PR.
+
+
+## Stage 18 — configured leave entitlement ledger
+
+The API supports tenant- and branch-scoped leave policy configuration under `/api/v1/hr/leave/policies`. A policy is created as a draft, submitted by HR and approved by a different authorized user. Policies are effective-dated and explicitly configure annual entitlement, carry-forward cap, maximum balance, negative-balance behavior and proration basis; no leave entitlement rate is silently assumed.
+
+- `POST /api/v1/hr/leave/accruals` posts period accruals for eligible employees under approved policies. The client supplies a bounded period and idempotency key. Employee and policy rows are locked during calculation; unique source and idempotency constraints prevent duplicate ledger entries.
+- `POST /api/v1/hr/leave/requests/{request_id}/consume` converts an approved leave request into a negative ledger entry after checking the effective policy and available balance. Replays return the already-posted entry.
+- `GET /api/v1/hr/leave/balances` reports balances from the append-only ledger.
+- `POST /api/v1/hr/leave/ledger/{entry_id}/reverse` appends a compensating entry; it never edits or deletes the original transaction and requires a different authorized actor.
+- Migration 0151 creates the policy and ledger tables with tenant RLS, FORCE RLS, restrictive branch scope and unique replay/source keys.
+
+The leave entitlement ledger is an initial runtime increment, not full Stage 18 acceptance. Existing payroll calculation still requires end-to-end evidence that approved paid-leave consumption, unpaid leave and leave balances remain consistent across payroll snapshots and offboarding. PostgreSQL migration, RLS, concurrency, payroll reconciliation, statutory provider callbacks and payslip delivery webhooks remain release gates. Do not apply migration 0151 to production before disposable PostgreSQL and staging acceptance.
