@@ -17,7 +17,7 @@ def test_stage19_models_are_registered_and_tenant_owned():
     expected = {
         "tax_registrations", "tax_branch_registrations", "tax_codes",
         "tax_invoice_snapshots", "tax_transmissions", "tax_transmission_attempts",
-        "tax_credit_debit_notes", "tax_periods",
+        "tax_credit_debit_notes", "tax_periods", "tax_item_mappings",
     }
     from app.core.database import Base
     assert expected.issubset(Base.metadata.tables)
@@ -87,6 +87,7 @@ def test_tax_api_routes_are_registered():
     paths = {route.path for route in app.routes}
     assert "/api/v1/tax/registration" in paths
     assert "/api/v1/tax/codes" in paths
+    assert "/api/v1/tax/items/mappings" in paths
     assert "/api/v1/tax/invoices/from-source" in paths
     assert "/api/v1/tax/transmissions/{transmission_id}/dispatch" in paths
     assert "/api/v1/tax/reports/vat" in paths
