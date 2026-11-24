@@ -83,6 +83,8 @@ def build_oscu_sales_request(*, taxpayer, branch, invoice, cmc_key, register_id=
         raise ValueError("KRA tax-type taxable bases do not reconcile to the immutable invoice subtotal")
     if _money(sum(tax_amounts.values())) != _money(invoice.tax_total):
         raise ValueError("KRA tax-type tax amounts do not reconcile to the immutable invoice tax total")
+    if _money(sum(taxable.values()) + sum(tax_amounts.values())) != _money(invoice.total):
+        raise ValueError("KRA item totals do not reconcile to the immutable invoice total")
     dt = _dt(invoice.issue_date)
     validated_at = datetime.now(NAIROBI)
     for item in items:
@@ -114,11 +116,11 @@ def build_oscu_sales_request(*, taxpayer, branch, invoice, cmc_key, register_id=
         "taxblAmtC": float(_money(taxable["C"])),
         "taxblAmtD": float(_money(taxable["D"])),
         "taxblAmtE": float(_money(taxable["E"])),
-        "taxRtA": float(rates["A"] or 0),
-        "taxRtB": float(rates["B"] or 0),
-        "taxRtC": float(rates["C"] or 0),
-        "taxRtD": float(rates["D"] or 0),
-        "taxRtE": float(rates["E"] or 0),
+        "taxRtA": float((rates["A"] or Decimal("0")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
+        "taxRtB": float((rates["B"] or Decimal("0")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
+        "taxRtC": float((rates["C"] or Decimal("0")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
+        "taxRtD": float((rates["D"] or Decimal("0")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
+        "taxRtE": float((rates["E"] or Decimal("0")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
         "taxAmtA": float(_money(tax_amounts["A"])),
         "taxAmtB": float(_money(tax_amounts["B"])),
         "taxAmtC": float(_money(tax_amounts["C"])),
