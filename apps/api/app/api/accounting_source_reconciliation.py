@@ -708,8 +708,8 @@ def accounting_source_reconciliation(
                 "journal_credits": Decimal("0.00"),
             })
             bucket["source_total"] += Decimal(row["source_amount"])
-            bucket["journal_debits"] += Decimal(row["debits"])
-            bucket["journal_credits"] += Decimal(row["credits"])
+            bucket["journal_debits"] += Decimal(row.get("debits", "0.00"))
+            bucket["journal_credits"] += Decimal(row.get("credits", "0.00"))
 
     truncated = {
         "invoices": invoices_truncated,
