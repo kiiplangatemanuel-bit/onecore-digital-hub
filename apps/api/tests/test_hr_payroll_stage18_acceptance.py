@@ -3,6 +3,17 @@ import base64
 import hashlib
 import hmac
 from pathlib import Path
+from contextlib import asynccontextmanager
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.core.database import Base, get_db
+from app.core.config import settings
+from app.core.identity_models import IdentityEmailDelivery
+from app.core.models import User
 
 from app.api.hr_payroll import _verify_resend_webhook_signature
 from app.main import app
@@ -127,3 +138,86 @@ def test_offboarding_final_settlement_accounts_are_tenant_owned_and_typed():
     assert "AccountingAccount.organization_id == membership.organization_id" in source
     assert 'account_type == "liability"' in source
     assert 'account_type == "asset"' in source
+
+
+def test_resend_signed_delivery_bounce_and_complaint_callbacks_persist_to_database(monkeypatch):
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    TestingSession = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+    db = TestingSession()
+    user = User(email="payslip-webhook@example.test", full_name="Payslip Recipient", password_hash="x")
+    db.add(user)
+    db.flush()
+    delivery = IdentityEmailDelivery(
+        user_id=user.id, purpose="payroll_payslip", event_key="payroll-run-88-employee-91",
+        payload_ciphertext="encrypted-test-payload", status="delivered", attempts=1,
+        next_attempt_at=datetime.now(timezone.utc),
+        expires_at=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        provider_message_id="re_test_payslip_88", provider_delivery_status="accepted",
+    )
+    db.add(delivery)
+    db.commit()
+    delivery_id = delivery.id
+    db.close()
+
+    secret = "whsec_" + base64.b64encode(b"onecore-resend-webhook-integration-key").decode("ascii").rstrip("=")
+    monkeypatch.setattr(settings, "resend_webhook_secret", secret)
+
+    def override_db():
+        session = TestingSession()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    previous_overrides = dict(app.dependency_overrides)
+    original_lifespan = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def test_lifespan(_app):
+        yield
+
+    app.dependency_overrides[get_db] = override_db
+    app.router.lifespan_context = test_lifespan
+
+    def signed_headers(event_id, body):
+        timestamp = str(int(datetime.now(timezone.utc).timestamp()))
+        signed = event_id.encode() + b"." + timestamp.encode() + b"." + body
+        signing_key = base64.b64decode(
+            secret.removeprefix("whsec_") + "=" * (-len(secret.removeprefix("whsec_")) % 4)
+        )
+        signature = base64.b64encode(
+            hmac.new(signing_key, signed, hashlib.sha256).digest()
+        ).decode("ascii")
+        return {
+            "svix-id": event_id, "svix-timestamp": timestamp,
+            "svix-signature": "v1," + signature,
+        }
+
+    try:
+        with TestClient(app) as client:
+            for index, event_type in enumerate(
+                ("email.delivered", "email.bounced", "email.complained", "email.complained"), start=1
+            ):
+                body = (
+                    '{"type":"' + event_type + '","data":{"email_id":"re_test_payslip_88"}}'
+                ).encode()
+                response = client.post(
+                    "/api/v1/webhooks/resend/payslips",
+                    content=body, headers=signed_headers(f"evt-payslip-{index}", body),
+                )
+                assert response.status_code == 200, response.text
+                with TestingSession() as check_db:
+                    persisted = check_db.query(IdentityEmailDelivery).filter_by(id=delivery_id).one()
+                    expected = event_type.removeprefix("email.")
+                    assert persisted.provider_delivery_status == expected
+                    if expected == "delivered":
+                        assert persisted.delivered_at is not None
+                    if expected in {"bounced", "complained"}:
+                        assert persisted.last_error == expected
+    finally:
+        app.router.lifespan_context = original_lifespan
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous_overrides)
+        Base.metadata.drop_all(engine)
+        engine.dispose()
