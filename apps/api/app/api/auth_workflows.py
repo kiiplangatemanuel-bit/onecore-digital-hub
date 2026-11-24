@@ -14,7 +14,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import AuditEvent, Branch, EmailVerification, Membership, Organization, OrganizationInvitation, PasswordResetToken, PortalAuthorizationCode, PortalWorkflowRecord, User, Record
 from app.core.identity_models import IdentityEmailDelivery, UserSession
-from app.core.platform_catalog_models import PlatformModule, PlatformProduct, PlatformGlobalConfig
+from app.core.platform_catalog_models import PlatformModule, PlatformProduct
 from app.core.platform_commerce_models import OrganizationRegistrationOrder, OrganizationSubscription, SubscriptionPlan
 from app.core.schemas import ApplicantRegistrationIn, EmailVerificationIn, OrganizationRegistrationIn, PasswordResetRequestIn, PasswordResetConfirmIn
 from app.core.security import hash_password, set_verified_user_context
@@ -313,8 +313,24 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
         if amount != amount.quantize(Decimal("1")):
             raise HTTPException(422, f"Pricing for {module.name} must be a whole KES amount for M-Pesa.")
         total += amount
-        pricing_snapshot[key] = {"module_name": module.name, "product_key": product.product_key,
-            "product_name": product.name, "amount": str(amount), "currency": currency}
+        module_category = next(
+            (category for category, keys in capability_map.items() if key in keys),
+            None,
+        ) if selected_plan and payload.plan_code in {"starter", "custom", "enterprise"} else None
+        category_priced = bool(
+            module_category and module_category in selected_categories
+            and isinstance(category_pricing.get(module_category), dict)
+            and category_pricing[module_category].get("enabled") is True
+        ) if selected_plan and payload.plan_code in {"starter", "custom", "enterprise"} else False
+        pricing_snapshot[key] = {
+            "module_name": module.name, "product_key": product.product_key,
+            "product_name": product.name,
+            "amount": "0" if category_priced else str(amount),
+            "reference_amount": str(amount),
+            "pricing_basis": "included_in_solution_category" if category_priced else "capability",
+            "solution_category": module_category,
+            "currency": currency,
+        }
     if selected_plan and payload.plan_code in {"starter", "custom", "enterprise"}:
         total = Decimal(str(selected_plan["annual_amount" if payload.billing_interval == "annual" else "monthly_amount"]))
     else:
