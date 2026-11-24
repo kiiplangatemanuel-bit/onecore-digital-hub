@@ -65,7 +65,7 @@ const modules: Record<string, ModuleConfig> = {
     resource("cash-flow","Cash Flow","/accounting/cash-flow"),
     resource("tax-summary","Tax Ledger Workpaper","/accounting/statutory-tax-summary"),
     resource("tax-registration","KRA Taxpayer Registration","/api/v1/tax/registration",undefined,undefined,[
-      {label:"Submit taxpayer PIN and VAT registration for independent review",method:"PUT",path:"/api/v1/tax/registration",body:json({kra_pin:"A123456789Z",legal_name:"Legal organisation name",vat_registered:true,vat_registration_number:"",effective_from:new Date().toISOString()})},
+      {label:"Submit taxpayer PIN and VAT registration for independent review",method:"PUT",path:"/api/v1/tax/registration",body:json({kra_pin:"A123456789Z",legal_name:"Legal organisation name",vat_registered:true,vat_registration_number:"",integration_mode:"oscu",effective_from:new Date().toISOString()})},
       {label:"Approve taxpayer registration (different reviewer)",path:"/api/v1/tax/registration/{id}/approve"}
     ]),
     resource("tax-branches","KRA Branch, Till & Device Registration","/api/v1/tax/branches",undefined,undefined,[
@@ -73,8 +73,12 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Approve branch/till/device registration (different reviewer)",path:"/api/v1/tax/branches/{id}/approve"}
     ]),
     resource("tax-codes","Tax Classifications & VAT Codes","/api/v1/tax/codes",undefined,undefined,[
-      {label:"Create inactive tax classification",method:"POST",path:"/api/v1/tax/codes",body:json({code:"VAT16",name:"Standard rated VAT",kra_tax_category:"KRA_APPROVED_CATEGORY",treatment:"standard_rated",rate:"16",calculation_mode:"exclusive",effective_from:new Date().toISOString(),effective_to:null,exemption_reason:"",output_tax_account_id:null,input_tax_account_id:null})},
+      {label:"Create inactive tax classification",method:"POST",path:"/api/v1/tax/codes",body:json({code:"VAT16",name:"Standard rated VAT",kra_tax_category:"KRA_APPROVED_CATEGORY",kra_tax_type:"A",treatment:"standard_rated",rate:"16",calculation_mode:"exclusive",effective_from:new Date().toISOString(),effective_to:null,exemption_reason:"",output_tax_account_id:null,input_tax_account_id:null})},
       {label:"Approve tax classification (different reviewer)",path:"/api/v1/tax/codes/{id}/approve"}
+    ]),
+    resource("tax-item-mappings","KRA Product & Service Item Mappings","/api/v1/tax/items/mappings",undefined,undefined,[
+      {label:"Map POS product or GL account to KRA item code",method:"POST",path:"/api/v1/tax/items/mappings",body:json({source_type:"pos_product",source_id:1,kra_item_code:"KRA-ITEM-CODE",item_classification_code:"",item_name:"Mapped product or service",product_type:"goods",packaging_unit_code:"NT",package_quantity:"1",quantity_unit_code:"U",country_code:"KE",effective_from:new Date().toISOString(),effective_to:null})},
+      {label:"Approve KRA item mapping (different reviewer)",path:"/api/v1/tax/items/mappings/{id}/approve"}
     ]),
     resource("tax-invoices","Tax Invoice Snapshots — Sales, POS & AP","/api/v1/tax/invoices",undefined,undefined,[
       {label:"Create immutable snapshot from posted accounting invoice or POS sale",method:"POST",path:"/api/v1/tax/invoices/from-source",body:json({source_type:"accounting_invoice",source_id:1,customer_pin:""})},
