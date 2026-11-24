@@ -1807,6 +1807,25 @@ def complete_offboarding(record_id: int, payload: OffboardingCompletionIn,
         raise HTTPException(409, "Offboarding cannot be finalized before the approved final working date")
     if not payload.leave_balance_reviewed:
         raise HTTPException(422, "Outstanding leave balance must be reviewed before offboarding")
+    from app.core.hr_leave_models import HRLeaveLedgerEntry
+    leave_balances = db.query(
+        HRLeaveLedgerEntry.leave_type,
+        func.coalesce(func.sum(HRLeaveLedgerEntry.days_delta), 0).label("balance_days"),
+    ).filter(
+        HRLeaveLedgerEntry.organization_id == membership.organization_id,
+        HRLeaveLedgerEntry.employee_id == employee.id,
+        HRLeaveLedgerEntry.effective_date <= final_date,
+    ).group_by(HRLeaveLedgerEntry.leave_type).all()
+    outstanding_leave = {
+        item.leave_type: str(Decimal(str(item.balance_days or 0)).quantize(Decimal("0.01")))
+        for item in leave_balances if Decimal(str(item.balance_days or 0)) != 0
+    }
+    if outstanding_leave:
+        raise HTTPException(
+            409,
+            {"message": "Offboarding is blocked until every leave balance is settled through an approved, auditable leave-ledger adjustment.",
+             "outstanding_leave_balances": outstanding_leave},
+        )
     assets = request_data.get("assets_to_return") or []
     if assets and (not payload.assets_returned or not payload.asset_return_note.strip()):
         raise HTTPException(409, "All listed assets must be returned or formally cleared with evidence")
@@ -1870,6 +1889,7 @@ def complete_offboarding(record_id: int, payload: OffboardingCompletionIn,
         "completed_by": user.id,
         "completed_at": datetime.now(timezone.utc).isoformat(),
         "employee_access_deactivated": deactivated_memberships > 0,
+        "final_leave_balances": {},
     }
     row.updated_by = user.id
     _audit(db, user, membership.organization_id, "hr.employee.offboarding_completed",
