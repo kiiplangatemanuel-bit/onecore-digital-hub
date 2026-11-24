@@ -126,7 +126,7 @@ class TaxInvoiceSnapshot(Base):
         UniqueConstraint("organization_id", "source_type", "source_id", "source_revision", name="uq_tax_invoice_source_revision"),
         CheckConstraint("source_type IN ('accounting_invoice','pos_sale')", name="ck_tax_invoice_source_type"),
         CheckConstraint("tax_direction IN ('output','input')", name="ck_tax_invoice_direction"),
-        CheckConstraint("etims_status IN ('not_submitted','queued','unknown','accepted','rejected')", name="ck_tax_invoice_etims_status"),
+        CheckConstraint("etims_status IN ('not_submitted','not_applicable_input','queued','unknown','accepted','rejected')", name="ck_tax_invoice_etims_status"),
         CheckConstraint("subtotal >= 0 AND tax_total >= 0 AND total >= 0 AND total = subtotal + tax_total", name="ck_tax_invoice_totals"),
     )
 
