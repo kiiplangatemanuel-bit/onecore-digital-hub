@@ -424,15 +424,33 @@ def get_member_statement(
         SaccoLedgerEntry.organization_id == membership.organization_id,
         SaccoLedgerEntry.member_id == member.id,
     )
+    opening = {"savings": Decimal("0.00"), "shares": Decimal("0.00")}
     if start_at:
-        opening_rows = base.filter(SaccoLedgerEntry.created_at < start_at).all()
-    else:
-        opening_rows = []
+        opening_totals = base.with_entities(
+            SaccoLedgerEntry.account_type,
+            func.coalesce(func.sum(SaccoLedgerEntry.signed_amount), 0),
+        ).filter(SaccoLedgerEntry.created_at < start_at).group_by(
+            SaccoLedgerEntry.account_type
+        ).all()
+        for account_type, amount in opening_totals:
+            opening[account_type] = Decimal(str(amount or "0")).quantize(Decimal("0.01"))
+
     entries_query = base
+    period_totals_query = base
     if start_at:
         entries_query = entries_query.filter(SaccoLedgerEntry.created_at >= start_at)
+        period_totals_query = period_totals_query.filter(SaccoLedgerEntry.created_at >= start_at)
     if end_exclusive:
         entries_query = entries_query.filter(SaccoLedgerEntry.created_at < end_exclusive)
+        period_totals_query = period_totals_query.filter(SaccoLedgerEntry.created_at < end_exclusive)
+    period_totals = period_totals_query.with_entities(
+        SaccoLedgerEntry.account_type,
+        func.coalesce(func.sum(SaccoLedgerEntry.signed_amount), 0),
+    ).group_by(SaccoLedgerEntry.account_type).all()
+    closing = dict(opening)
+    for account_type, amount in period_totals:
+        closing[account_type] += Decimal(str(amount or "0")).quantize(Decimal("0.01"))
+
     entries = entries_query.order_by(
         SaccoLedgerEntry.created_at.asc(), SaccoLedgerEntry.id.asc()
     ).limit(5001).all()
@@ -445,13 +463,8 @@ def get_member_statement(
             SaccoFinancialTransaction.id.in_(transaction_ids or [-1]),
         ).all()
     }
-    opening = {"savings": Decimal("0.00"), "shares": Decimal("0.00")}
-    for entry in opening_rows:
-        opening[entry.account_type] += entry.signed_amount
-    closing = dict(opening)
     activity = []
     for entry in entries:
-        closing[entry.account_type] += entry.signed_amount
         transaction = transactions.get(entry.transaction_id)
         activity.append({
             "ledger_entry_id": entry.id,
