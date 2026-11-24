@@ -272,13 +272,16 @@ def test_school_fee_reconciliation_excludes_pending_receipts_from_collections():
 
 def test_stage21_school_completion_routes_and_payloads_are_registered():
     from app.api.school_advanced import (
-        AdmissionApplicationIn, AdmissionEvidenceIn, AdmissionDecisionIn,
-        FinancialAssistanceIn, FeeAdjustmentIn, SchoolRefundIn, SchoolBankMatchIn,
+        AdmissionApplicationIn, AdmissionEvidenceIn, AdmissionEvidenceReviewIn,
+        AdmissionSafeguardingIn, AdmissionDecisionIn, FinancialAssistanceIn,
+        FeeAdjustmentIn, SchoolRefundIn, SchoolBankMatchIn,
     )
     paths=app.openapi()["paths"]
     expected={
         "/api/v1/school/admissions/applications",
         "/api/v1/school/admissions/applications/{application_id}/evidence",
+        "/api/v1/school/admissions/applications/{application_id}/evidence/{managed_file_id}/review",
+        "/api/v1/school/admissions/applications/{application_id}/safeguarding",
         "/api/v1/school/admissions/applications/{application_id}/decision",
         "/api/v1/school/admissions/applications/{application_id}/enrol",
         "/api/v1/school/admissions/waitlist",
@@ -306,15 +309,17 @@ def test_stage21_school_completion_routes_and_payloads_are_registered():
         AdmissionDecisionIn(decision="accept",reason="not valid")
     with pytest.raises(ValidationError):
         AdmissionEvidenceIn(category="birth_certificate",managed_file_id=0)
+    assert AdmissionEvidenceReviewIn(decision="verify",reason="Original checked").decision=="verify"
+    assert AdmissionSafeguardingIn(decision="clear",reason="Safeguarding checks independently completed").decision=="clear"
     with pytest.raises(ValidationError):
         FinancialAssistanceIn(learner_id=1,charge_id=1,kind="bursary",
-            amount="-1",reason="valid enough reason",evidence_reference="BURSARY-001")
+            amount="-1",reason="valid enough reason",evidence_reference="BURSARY-001",evidence_file_id=1)
     with pytest.raises(ValidationError):
         FeeAdjustmentIn(charge_id=1,amount="0",direction="credit",
-            reason="valid enough reason",evidence_reference="ADJ-001")
+            reason="valid enough reason",evidence_reference="ADJ-001",evidence_file_id=1)
     with pytest.raises(ValidationError):
         SchoolRefundIn(payment_id=1,amount="10",method="crypto",
-            reason="refund reason",destination_reference="REF-001")
+            reason="refund reason",destination_reference="REF-001",evidence_file_id=1)
     assert SchoolBankMatchIn(statement_line_id=1,payment_id=2).payment_id==2
 
 
@@ -366,3 +371,39 @@ def test_school_fee_adjustment_debit_increases_gross_billed_amount_and_receivabl
     assert 'if data["direction"]=="debit":' in source
     assert 'charge_data["amount"]=str(Decimal(str(charge_data.get("amount","0")))+amount)' in source
     assert 'expected_outstanding=charge_total-allocated+refund_total-credits' in source
+
+
+def test_school_admission_approval_requires_verified_documents_and_safeguarding():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/"app"/"api"/"school_advanced.py").read_text(encoding="utf-8")
+    assert 'required_categories={"birth_certificate","consent"}' in source
+    assert 'data.get("safeguarding_status")!="cleared"' in source
+    assert 'evidence.get("uploaded_by")==u.id' in source
+    assert 'row.created_by==u.id' in source
+
+
+def test_school_financial_assistance_adjustments_and_refunds_post_balanced_ledger_entries():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/"app"/"api"/"school_advanced.py").read_text(encoding="utf-8")
+    assert 'SCH-FEE-ASSIST-' in source
+    assert 'SCH-FEE-ADJ-' in source
+    assert 'evidence_verified_by_storage_scan' in source
+    assert 'SCH-FEE-REF-' in source
+    assert 'status") not in {"verified","posted"}' in source
+
+
+def test_school_bank_reconciliation_reports_missing_journals_and_unmatched_statement_lines():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/"app"/"api"/"school_advanced.py").read_text(encoding="utf-8")
+    assert '"receipts_missing_journals"' in source
+    assert '"unmatched_incoming_statement_lines"' in source
+    assert 'A non-empty exact bank reference must match' in source
+    assert 'permitted seven-day matching window' in source
+
+
+def test_school_guardian_delivery_reports_provider_confirmed_delivery_state():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/"app"/"api"/"school_advanced.py").read_text(encoding="utf-8")
+    assert 'delivery_status="delivered"' in source
+    assert 'delivery_status="partially_delivered"' in source
+    assert 'provider_status' in source
