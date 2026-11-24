@@ -651,6 +651,9 @@ def initiate_sacco_loan_stk_push(
 def _stk_callback(db: Session, token: str, body: dict):
     digest = hashlib.sha256(token.encode()).hexdigest()
     set_provider_callback_token_context(db, digest)
+    # The callback token policy narrows the lookup to one intent; broad branch
+    # scope is required only for this token-bound pre-tenant lookup.
+    set_verified_branch_scope(db, "*")
     intent = db.query(MpesaPaymentIntent).filter_by(callback_token_hash=digest).with_for_update().first()
     if not intent:
         return False
@@ -1221,6 +1224,9 @@ def initiate_b2c_refund(return_id: int, refund_id: int, payload: B2CRefundIn,
 def _b2c_callback(db: Session, token: str, body: dict, timeout=False):
     digest = hashlib.sha256(token.encode()).hexdigest()
     set_provider_callback_token_context(db, digest)
+    # The callback token policy narrows the lookup to one intent; broad branch
+    # scope is required only for this token-bound pre-tenant lookup.
+    set_verified_branch_scope(db, "*")
     intent = db.query(MpesaRefundIntent).filter_by(callback_token_hash=digest).with_for_update().first()
     if not intent:
         return False
