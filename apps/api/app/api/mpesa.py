@@ -1234,11 +1234,14 @@ def _b2c_callback(db: Session, token: str, body: dict, timeout=False):
     callback_conversation = str(result.get("ConversationID") or "")
     if not callback_conversation:
         return False
+    callback_originator = str(result.get("OriginatorConversationID") or "")
     if not intent.conversation_id and intent.status in {"initiating", "unknown"}:
         # Bind a callback racing the initiation response through the one-time token.
         intent.conversation_id = callback_conversation[:100]
-        intent.originator_conversation_id = str(result.get("OriginatorConversationID") or "")[:100]
+        intent.originator_conversation_id = callback_originator[:100]
     elif callback_conversation != intent.conversation_id:
+        return False
+    if intent.originator_conversation_id and callback_originator and callback_originator != intent.originator_conversation_id:
         return False
     code = result.get("ResultCode")
     intent.result_code = str(code if code is not None else "")[:40]
@@ -1246,7 +1249,16 @@ def _b2c_callback(db: Session, token: str, body: dict, timeout=False):
     if not timeout and str(code) == "0":
         params = ((result.get("ResultParameters") or {}).get("ResultParameter") or [])
         metadata = {str(item.get("Key")): item.get("Value") for item in params if isinstance(item, dict)}
-        receipt = str(metadata.get("TransactionReceipt") or "")
+        receipt = str(metadata.get("TransactionReceipt") or "").strip().upper()
+        try:
+            paid_amount = Decimal(str(metadata.get("TransactionAmount"))).quantize(CENT)
+        except Exception:
+            paid_amount = Decimal("0")
+        if not receipt or len(receipt)>40 or paid_amount != Decimal(str(intent.amount)).quantize(CENT):
+            intent.status="exception"
+            intent.result_description="Successful B2C callback has missing receipt or mismatched amount"
+            db.commit()
+            return True
         if intent.school_fee_refund_id is not None:
             if _mpesa_receipt_already_used(db,receipt,exclude_refund_intent_id=intent.id):
                 intent.status="exception"
