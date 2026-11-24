@@ -5729,7 +5729,11 @@ def accounting_source_reconciliation(start_date: date | None=Query(default=None)
         before={};after={}
         for x in olines: before[x.account_id]=before.get(x.account_id,Decimal("0.00"))+Decimal(x.debit)-Decimal(x.credit)
         for x in rlines: after[x.account_id]=after.get(x.account_id,Decimal("0.00"))+Decimal(x.debit)-Decimal(x.credit)
-        if not original or after!={k:-v for k,v in before.items()}:
+        if not original or original.status!="posted":
+            row["exceptions"].append("reversal_original_missing_or_unposted");row["status"]="variance"
+        elif original.branch_id!=rev.branch_id:
+            row["exceptions"].append("reversal_original_branch_mismatch");row["status"]="variance"
+        if after!={k:-v for k,v in before.items()}:
             row["exceptions"].append("reversal_does_not_exactly_reverse_original");row["status"]="variance"
         row["reversal_of_journal_id"]=rev.reversal_of_id;rows.append(row)
     by_type={}
