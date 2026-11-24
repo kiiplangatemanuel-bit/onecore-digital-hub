@@ -180,8 +180,11 @@ def get_organization_first_login_setup(
         AccountingFiscalPeriod.start_date <= now,
         AccountingFiscalPeriod.end_date >= now,
     ).order_by(AccountingFiscalPeriod.start_date.desc()).first()
+    from app.services.organization_onboarding import organization_onboarding_readiness
+    readiness = organization_onboarding_readiness(db, membership.organization_id)
     return {
-        "completed": bool(settings.get("completed")),
+        "completed": bool(readiness["ready"]), 
+        "onboarding_readiness": readiness,
         "settings": settings,
         "provisioned_default_branch_id": provisioned_branch_id,
         "fiscal_period": ({
@@ -207,6 +210,19 @@ def save_organization_first_login_setup(
 ):
     """Save initial tenant configuration atomically and reuse the provisioned branch."""
     _require_org_admin(membership)
+    from app.services.organization_onboarding import organization_onboarding_readiness
+    readiness = organization_onboarding_readiness(db, membership.organization_id)
+    blocking_gates = [key for key in readiness["missing_gates"] if key != "first_login_setup_saved"]
+    if blocking_gates:
+        raise HTTPException(
+            409,
+            detail={
+                "code": "ORGANIZATION_PROVISIONING_INCOMPLETE",
+                "message": "Complete organisation activation and provisioning before first-login setup.",
+                "missing_gates": blocking_gates,
+                "missing_categories": readiness["missing_categories"],
+            },
+        )
     try:
         ZoneInfo(payload.timezone)
     except (ZoneInfoNotFoundError, ValueError) as exc:
@@ -383,8 +399,10 @@ def save_organization_first_login_setup(
             detail=f"branch={branch.code};currency={organization.currency};financial_year={payload.financial_year_start_month:02d}-{payload.financial_year_start_day:02d};fiscal_period_id={fiscal_period.id};fiscal_period_action={fiscal_period_action};departments_created={departments_created};mfa_required={organization.mfa_required}",
         ))
     db.commit()
+    readiness_after_save = organization_onboarding_readiness(db, organization.id)
     return {
-        "completed": True,
+        "completed": bool(readiness_after_save["ready"]),
+        "onboarding_readiness": readiness_after_save,
         "updated": changed,
         "branch": {"id": branch.id, "code": branch.code, "name": branch.name},
         "currency": organization.currency,
