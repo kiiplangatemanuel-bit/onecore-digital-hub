@@ -753,9 +753,10 @@ def update_batch_status(batch_id:int,payload:BatchStatusIn,membership=Depends(ac
         if not row.expiry_date: raise HTTPException(422,"An expiry date is required before marking a batch expired")
         exp=row.expiry_date if row.expiry_date.tzinfo else row.expiry_date.replace(tzinfo=timezone.utc)
         if exp>=datetime.combine(datetime.now(timezone.utc).date(),datetime.min.time(),tzinfo=timezone.utc): raise HTTPException(422,"Batch has not reached the day after its expiry date")
-    if row.status=="available" and payload.status in ("damaged","expired","quarantined") and dec(row.quantity_on_hand)>0:
+    if row.status in ("available","quarantined") and payload.status in ("damaged","expired","quarantined") and dec(row.quantity_on_hand)>0:
         wh=get_warehouse(db,membership.organization_id,row.warehouse_id,membership)
         quantity=dec(row.quantity_on_hand)
+        was_available=row.status=="available"
         if payload.status in ("damaged","expired"):
             mapping=db.query(POSAccountingMapping).filter_by(organization_id=membership.organization_id).first()
             if not mapping or not mapping.inventory_asset_account_id or not mapping.writeoff_expense_account_id:
@@ -773,10 +774,11 @@ def update_batch_status(batch_id:int,payload:BatchStatusIn,membership=Depends(ac
                     quantity=quantity,unit_cost=dec(row.unit_cost),cost_amount=amount,
                     journal_id=journal.id,idempotency_key=f"batch-writeoff:{row.id}"))
             row.quantity_on_hand=Decimal("0")
-        db.add(InventoryStockMovement(organization_id=membership.organization_id,product_id=row.product_id,
-            branch_id=wh.branch_id,warehouse_id=wh.id,quantity_delta=-quantity,
-            movement_type="batch_disposition",reference=f"batch:{row.id}:{payload.status}",
-            idempotency_key=f"batch-{row.id}-disposition",created_by=user.id))
+        if was_available:
+            db.add(InventoryStockMovement(organization_id=membership.organization_id,product_id=row.product_id,
+                branch_id=wh.branch_id,warehouse_id=wh.id,quantity_delta=-quantity,
+                movement_type="batch_disposition",reference=f"batch:{row.id}:{payload.status}",
+                idempotency_key=f"batch-{row.id}-disposition",created_by=user.id))
     row.status=payload.status
     audit(db,user,membership.organization_id,"inventory.batch.dispositioned","inventory_batch",row.id,payload.reason)
     db.commit()
