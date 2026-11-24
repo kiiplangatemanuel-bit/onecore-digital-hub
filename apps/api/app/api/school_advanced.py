@@ -34,10 +34,44 @@ router = APIRouter(prefix="/api/v1", tags=["school-advanced"])
 MODULE = "school_advanced"
 
 
+def _guardian_has_learner_permission(db,m,learner_id:int,permission:str="any")->bool:
+    if str(getattr(m,"role","")).lower()!="guardian":
+        return True
+    links=db.query(Record).filter_by(
+        organization_id=m.organization_id,module_key=MODULE,record_type="guardian_link").all()
+    return any((x.data or {}).get("active")
+        and int((x.data or {}).get("guardian_user_id",0))==int(m.user_id)
+        and int((x.data or {}).get("learner_id",0))==int(learner_id)
+        and (permission=="any" or permission in set((x.data or {}).get("permissions",[])))
+        for x in links)
+
+
+def _guardian_permission_for_record(kind:str)->str|None:
+    if kind in {"fee_charge","fee_payment","fee_assistance","fee_adjustment","fee_refund"}:
+        return "fees"
+    if kind in {"report_card","assessment","mark","competency","ranking","transcript"}:
+        return "academic"
+    if kind in {"attendance","guardian_attendance"}:
+        return "attendance"
+    if kind=="guardian_notification":
+        return "communications"
+    return None
+
+
 def _rows(db: Session, m, kind: str):
-    return db.query(Record).filter_by(
+    rows=db.query(Record).filter_by(
         organization_id=m.organization_id, module_key=MODULE, record_type=kind
     ).order_by(Record.id.asc()).all()
+    if str(getattr(m,"role","")).lower()!="guardian":
+        return rows
+    if kind=="guardian_link":
+        return [x for x in rows if int((x.data or {}).get("guardian_user_id",0))==int(m.user_id)
+            and (x.data or {}).get("active")]
+    permission=_guardian_permission_for_record(kind)
+    if not permission:
+        return []
+    return [x for x in rows if _guardian_has_learner_permission(
+        db,m,int((x.data or {}).get("learner_id",0)),permission)]
 
 
 def _visible_rows(db: Session, m, kind: str):
@@ -52,6 +86,11 @@ def _get(db: Session, m, kind: str, record_id: int, branch_field: str = "branch_
     if for_update:
         query = query.with_for_update()
     row = query.first()
+    if row and str(getattr(m,"role","")).lower()=="guardian":
+        permission=_guardian_permission_for_record(kind)
+        learner_id=(row.data or {}).get("learner_id")
+        if not permission or not learner_id or not _guardian_has_learner_permission(db,m,int(learner_id),permission):
+            row=None
     branch_id = ((row.data or {}).get(branch_field) or row.branch_id) if row else None
     if row and branch_id is None and (row.data or {}).get("learner_id"):
         learner = db.query(SchoolLearner).filter_by(
@@ -261,7 +300,11 @@ class StaffProfileIn(BaseModel):
     subject_ids: list[int] = Field(default_factory=list, max_length=100)
 
 
-def _learner(db, m, learner_id, *, for_update: bool = False):
+def _learner(db, m, learner_id, *, for_update: bool = False, guardian_permission: str = "any"):
+    if str(getattr(m,"role","")).lower()=="guardian" and not _guardian_has_learner_permission(
+        db,m,int(learner_id),guardian_permission
+    ):
+        raise HTTPException(404,"Learner not found")
     query = db.query(SchoolLearner).filter_by(
         id=learner_id, organization_id=m.organization_id
     )
