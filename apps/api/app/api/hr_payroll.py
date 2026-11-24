@@ -2594,9 +2594,9 @@ def payroll_source_reconciliation(run_id: int, membership=Depends(active_members
     slip_deductions = rounded(sum((dec(x.total_deductions) for x in slips), ZERO))
     slip_net = rounded(sum((dec(x.net_pay) for x in slips), ZERO))
     snapshot_items = (run.calculation_snapshot or {}).get("items") or []
-    snapshot_by_employee = {int(item.get("employee_id", 0)): item for item in snapshot_items if isinstance(item, dict)}
+    snapshot_by_employee = {item.get("employee_id"): item for item in snapshot_items if isinstance(item, dict)}
     payslip_snapshot_consistent = len(snapshot_items) == run.employee_count and len(snapshot_by_employee) == run.employee_count and all(
-        int((slip.snapshot or {}).get("employee_id", 0)) == slip.employee_id
+        (slip.snapshot or {}).get("employee_id") == slip.employee_id
         and slip.employee_id in snapshot_by_employee
         and dec((slip.snapshot or {}).get("gross_pay")) == dec(slip.gross_pay)
         and dec((slip.snapshot or {}).get("total_deductions")) == dec(slip.total_deductions)
