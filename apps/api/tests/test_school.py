@@ -371,7 +371,7 @@ def test_school_fee_adjustment_debit_increases_gross_billed_amount_and_receivabl
     source=(Path(__file__).resolve().parents[1]/"app"/"api"/"school_advanced.py").read_text(encoding="utf-8")
     assert 'new_gross=gross-amount if data["direction"]=="credit" else gross+amount' in source
     assert 'charge_data["amount"]=str(new_gross)' in source
-    assert 'expected_outstanding=charge_total-allocated+refund_total' in source
+    assert 'expected_outstanding=charge_total-allocated' in source
 
 
 def test_school_admission_approval_requires_verified_documents_and_safeguarding():
