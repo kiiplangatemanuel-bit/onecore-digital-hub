@@ -134,3 +134,68 @@ def test_provisioning_rejects_wrong_owner_or_missing_active_subscription():
             assert db.query(Branch).filter_by(organization_id=org.id).count() == 0
     finally:
         engine.dispose()
+
+
+def test_plan_entitlements_extend_on_renewal_and_removed_grants_are_disabled():
+    from app.services.organization_provisioning import sync_subscription_entitlements
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, TenantEntitlement.__table__,
+        SubscriptionPlan.__table__, OrganizationSubscription.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            owner = User(email="renewal@provisioning.test", full_name="Owner", password_hash="hash")
+            org = Organization(name="Renewal Tenant", slug="renewal-tenant")
+            db.add_all([owner, org]); db.flush()
+            plan = SubscriptionPlan(
+                code="renewed-plan", name="Renewed Plan", amount=Decimal("2500"),
+                currency="KES", interval="monthly",
+                entitlements={"modules": ["finance"], "solution_categories": ["finance-accounting"]},
+                is_active=True,
+            )
+            db.add(plan); db.flush()
+            now = datetime.now(timezone.utc)
+            new_end = now + timedelta(days=60)
+            subscription = OrganizationSubscription(
+                organization_id=org.id, plan_id=plan.id, status="active",
+                amount=Decimal("2500"), currency="KES", billing_interval="monthly",
+                commercial_snapshot={"capability_keys": ["finance"], "solution_categories": ["finance-accounting"]},
+                starts_at=now, ends_at=new_end, created_by=owner.id,
+            )
+            db.add_all([
+                subscription,
+                TenantEntitlement(
+                    organization_id=org.id, entitlement_key="finance", enabled=True,
+                    source="plan", reason="Old term", starts_at=now - timedelta(days=30),
+                    expires_at=now - timedelta(days=1), created_by_user_id=owner.id,
+                ),
+                TenantEntitlement(
+                    organization_id=org.id, entitlement_key="old-module", enabled=True,
+                    source="plan", reason="Removed capability", expires_at=new_end,
+                    created_by_user_id=owner.id,
+                ),
+                TenantEntitlement(
+                    organization_id=org.id, entitlement_key="manual-feature", enabled=False,
+                    source="manual", reason="Administrator override", created_by_user_id=owner.id,
+                ),
+            ])
+            db.flush()
+            keys = sync_subscription_entitlements(db, subscription, plan, owner.id)
+            db.flush()
+            finance = db.query(TenantEntitlement).filter_by(
+                organization_id=org.id, entitlement_key="finance"
+            ).one()
+            removed = db.query(TenantEntitlement).filter_by(
+                organization_id=org.id, entitlement_key="old-module"
+            ).one()
+            manual = db.query(TenantEntitlement).filter_by(
+                organization_id=org.id, entitlement_key="manual-feature"
+            ).one()
+            assert keys == ["finance", "finance-accounting"]
+            assert finance.expires_at == new_end and finance.enabled is True
+            assert removed.enabled is False
+            assert manual.enabled is False and manual.source == "manual"
+    finally:
+        engine.dispose()
