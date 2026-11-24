@@ -4,7 +4,7 @@ Master specification category: **19**
 
 **Status: Partially implemented; not production accepted.**
 
-The current increment adds tenant-scoped taxpayer and branch registration, tax-code classification and approval, exact-decimal VAT calculations, immutable accounting/POS invoice tax snapshots, a durable idempotent eTIMS outbox state machine, credit/debit note controls, VAT periods/workpapers, GL reconciliation and Finance workspace resources.
+The current increment adds tenant-scoped taxpayer and branch registration, OSCU/VSCU mode selection, OSCU device initialization with Fernet-encrypted CMC key storage, KRA tax types A–E, approved POS-product/GL-account item mappings, exact-decimal VAT calculations, immutable accounting/POS invoice tax snapshots, a durable idempotent eTIMS outbox state machine, normalized OSCU receipt response handling, credit/debit note controls, VAT periods/workpapers, GL reconciliation and Finance workspace resources.
 
 ## API
 
@@ -12,7 +12,7 @@ All endpoints are under `/api/v1/tax`. See `apps/api/app/api/tax_management.py` 
 
 ## KRA integration boundary
 
-KRA publishes OSCU/VSCU specifications and requires taxpayer service approval and integrator certification. The selected taxpayer route, approved device initialization, communication key and sandbox credentials are still required. The dispatch endpoint fails closed with HTTP 503 until that contract is implemented and internally approved. The durable outbox and normalized response-state helpers do not claim KRA connectivity. No receipt number, QR payload, provider acceptance, return filing or tax payment is fabricated.
+KRA publishes OSCU/VSCU specifications and requires taxpayer service approval and integrator certification. The OSCU device-initialization endpoint follows the published OSCU specification; the taxpayer-specific approved route, KRA-issued device serial, sandbox access and latest onboarding pack remain required. The actual `/saveTrnsSalesOsdc` invoice-submit adapter, VSCU adapter and KRA sandbox test evidence are not complete. The dispatch endpoint fails closed with HTTP 503 until that contract is implemented and internally approved. The durable outbox and normalized response-state helpers do not claim KRA connectivity. No receipt number, QR payload, provider acceptance, return filing or tax payment is fabricated.
 
 ## Non-negotiable controls
 
