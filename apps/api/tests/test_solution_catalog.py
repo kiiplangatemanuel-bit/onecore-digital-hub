@@ -1,14 +1,25 @@
+from datetime import datetime, timedelta, timezone
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
+from app.core.models import User
 from app.core.platform_catalog_models import PlatformModule, PlatformProduct
+from app.core.platform_solution_models import PlatformSolutionCategory, PlatformSolutionCategoryPrice
 from app.api.solution_catalog import SOLUTION_CATEGORIES, list_solution_categories
+
+
+def _create_catalog_tables(engine):
+    for table in (
+        User.__table__, PlatformProduct.__table__, PlatformModule.__table__,
+        PlatformSolutionCategory.__table__, PlatformSolutionCategoryPrice.__table__,
+    ):
+        table.create(engine)
 
 
 def test_solution_catalog_always_returns_nine_integrated_categories():
     engine = create_engine("sqlite://")
-    PlatformProduct.__table__.create(engine)
-    PlatformModule.__table__.create(engine)
+    _create_catalog_tables(engine)
     with Session(engine) as db:
         result = list_solution_categories(db)
     assert len(result) == 9
@@ -20,8 +31,7 @@ def test_solution_catalog_always_returns_nine_integrated_categories():
 
 def test_legacy_modules_are_grouped_inside_integrated_categories():
     engine = create_engine("sqlite://")
-    PlatformProduct.__table__.create(engine)
-    PlatformModule.__table__.create(engine)
+    _create_catalog_tables(engine)
     try:
         with Session(engine) as db:
             finance = PlatformProduct(product_key="onecore-business-suite", name="Legacy suite", status="active")
@@ -65,8 +75,7 @@ def test_shared_platform_services_are_not_individual_solution_categories():
 
 def test_solution_catalog_includes_supporting_capabilities_and_blocks_incomplete_publication():
     engine = create_engine("sqlite://")
-    PlatformProduct.__table__.create(engine)
-    PlatformModule.__table__.create(engine)
+    _create_catalog_tables(engine)
     try:
         with Session(engine) as db:
             product = PlatformProduct(product_key="onecore-workforce", name="Workforce", status="active")
@@ -80,5 +89,60 @@ def test_solution_catalog_includes_supporting_capabilities_and_blocks_incomplete
         assert workforce["availability"] == "configured"
         assert workforce["publication_readiness"] == "blocked"
         assert workforce["missing_required_capabilities"] == ["hr"]
+    finally:
+        engine.dispose()
+
+
+def test_valid_category_price_covers_all_active_capabilities_for_publication_readiness():
+    engine = create_engine("sqlite://")
+    _create_catalog_tables(engine)
+    try:
+        with Session(engine) as db:
+            actor = User(email="catalogue-price@example.test", full_name="Catalogue Admin", password_hash="x")
+            product = PlatformProduct(product_key="onecore-business-suite", name="OneCore", status="active")
+            category = PlatformSolutionCategory(category_key="finance-accounting", name="Finance & Accounting", status="active")
+            db.add_all([actor, product, category]); db.flush()
+            db.add_all([
+                PlatformModule(product_id=product.id, module_key="finance", name="Finance", status="active", metadata_json={}),
+                PlatformModule(product_id=product.id, module_key="billing", name="Billing", status="active", metadata_json={}),
+            ])
+            db.flush()
+            db.add(PlatformSolutionCategoryPrice(
+                category_id=category.id, version=1, monthly_amount=300, annual_amount=3000,
+                currency="KES", is_current=True,
+                effective_from=datetime.now(timezone.utc) - timedelta(days=1),
+                created_by_user_id=actor.id, change_reason="Approved category subscription price",
+            ))
+            db.commit()
+            result = {item["key"]: item for item in list_solution_categories(db)}
+        finance = result["finance-accounting"]
+        assert finance["publication_readiness"] == "ready"
+        assert finance["pricing_readiness"] == "ready"
+        assert finance["missing_required_capabilities"] == []
+        assert finance["missing_pricing_capabilities"] == []
+        assert finance["category_price"] == {
+            "monthly_amount": "300.00", "annual_amount": "3000.00", "currency": "KES",
+        }
+    finally:
+        engine.dispose()
+
+
+def test_unpriced_active_capabilities_block_publication_when_no_category_price_exists():
+    engine = create_engine("sqlite://")
+    _create_catalog_tables(engine)
+    try:
+        with Session(engine) as db:
+            product = PlatformProduct(product_key="onecore-business-suite", name="OneCore", status="active")
+            db.add(product); db.flush()
+            db.add_all([
+                PlatformModule(product_id=product.id, module_key="finance", name="Finance", status="active", metadata_json={}),
+                PlatformModule(product_id=product.id, module_key="billing", name="Billing", status="active", metadata_json={}),
+            ])
+            db.commit()
+            result = {item["key"]: item for item in list_solution_categories(db)}
+        finance = result["finance-accounting"]
+        assert finance["publication_readiness"] == "blocked"
+        assert finance["pricing_readiness"] == "blocked"
+        assert finance["missing_pricing_capabilities"] == ["billing", "finance"]
     finally:
         engine.dispose()

@@ -4,11 +4,16 @@ The category is the customer-facing solution boundary. Legacy platform modules
 remain internal capabilities and are exposed only as configured capabilities
 inside their owning solution; they are not independent products here.
 """
+from datetime import datetime, timezone
+from decimal import Decimal
+
 from fastapi import APIRouter, Depends
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.platform_catalog_models import PlatformModule, PlatformProduct
+from app.core.platform_solution_models import PlatformSolutionCategory, PlatformSolutionCategoryPrice
 
 router = APIRouter(prefix="/api/v1/catalog", tags=["OneCore BOS solution catalogue"])
 
@@ -97,8 +102,46 @@ SOLUTION_CATEGORIES = (
 )
 
 
+def _module_pricing_ready(module: PlatformModule) -> bool:
+    metadata = module.metadata_json if isinstance(module.metadata_json, dict) else {}
+    pricing = metadata.get("registration_pricing") if isinstance(metadata.get("registration_pricing"), dict) else {}
+    try:
+        monthly = Decimal(str(pricing.get("monthly_amount", "")))
+        annual = Decimal(str(pricing.get("annual_amount", "")))
+        return bool(
+            pricing.get("enabled") is True and str(pricing.get("currency", "KES")).upper() == "KES"
+            and monthly.is_finite() and annual.is_finite() and monthly > 0 and annual > 0
+            and monthly == monthly.quantize(Decimal("1")) and annual == annual.quantize(Decimal("1"))
+        )
+    except Exception:
+        return False
+
+
 def list_solution_categories(db: Session):
-    """Return all nine stable categories and their currently configured capabilities."""
+    """Return nine integrated categories with core-capability and pricing readiness."""
+    now = datetime.now(timezone.utc)
+    price_rows = db.query(PlatformSolutionCategory.category_key, PlatformSolutionCategoryPrice).join(
+        PlatformSolutionCategoryPrice,
+        PlatformSolutionCategoryPrice.category_id == PlatformSolutionCategory.id,
+    ).filter(
+        PlatformSolutionCategoryPrice.is_current.is_(True),
+        PlatformSolutionCategoryPrice.effective_from <= now,
+        or_(PlatformSolutionCategoryPrice.effective_to.is_(None), PlatformSolutionCategoryPrice.effective_to > now),
+    ).all()
+    category_prices = {}
+    for category_key, price in price_rows:
+        try:
+            monthly = Decimal(str(price.monthly_amount))
+            annual = Decimal(str(price.annual_amount))
+            if (str(price.currency).upper() == "KES" and monthly.is_finite() and annual.is_finite()
+                    and monthly > 0 and annual > 0
+                    and monthly == monthly.quantize(Decimal("1"))
+                    and annual == annual.quantize(Decimal("1"))):
+                category_prices[category_key] = {
+                    "monthly_amount": str(monthly), "annual_amount": str(annual), "currency": "KES",
+                }
+        except Exception:
+            continue
     rows = (
         db.query(PlatformModule, PlatformProduct)
         .join(PlatformProduct, PlatformProduct.id == PlatformModule.product_id)
@@ -114,6 +157,7 @@ def list_solution_categories(db: Session):
             "description": (module.description or "")[:500],
             "version": module.version,
             "catalogue_product": product.product_key,
+            "pricing_ready": _module_pricing_ready(module),
         })
 
     result = []
@@ -124,6 +168,10 @@ def list_solution_categories(db: Session):
         required = set(category["legacy_module_keys"])
         configured_core = {item["key"] for item in configured} & required
         missing_required = sorted(required - configured_core)
+        category_price = category_prices.get(category["key"])
+        missing_pricing = [] if category_price else sorted(
+            item["key"] for item in configured if not item["pricing_ready"]
+        )
         result.append({
             "key": category["key"],
             "name": category["name"],
@@ -132,8 +180,11 @@ def list_solution_categories(db: Session):
             "shared_engines": list(category["shared_engines"]),
             "configured_capabilities": configured,
             "availability": "configured" if configured else "not_configured",
-            "publication_readiness": "ready" if not missing_required else "blocked",
+            "publication_readiness": "ready" if not missing_required and not missing_pricing else "blocked",
             "missing_required_capabilities": missing_required,
+            "pricing_readiness": "ready" if category_price or not missing_pricing else "blocked",
+            "missing_pricing_capabilities": missing_pricing,
+            "category_price": category_price,
         })
     return result
 
