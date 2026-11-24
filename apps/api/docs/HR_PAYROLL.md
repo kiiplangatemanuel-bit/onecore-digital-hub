@@ -298,3 +298,12 @@ initiate bank transfers without a configured, certified provider.
 ## Explicit HR release boundaries
 
 Employee onboarding/offboarding, attendance submission and approval, leave request/approval, payroll calculation and accounting/payment controls are implemented as API workflows. Leave entitlement accrual/balance calculation is not yet a configured policy engine in this release; offboarding requires HR to review and attest the employee leave balance externally. Do not represent leave balances as automatically accrued until the organization configures and accepts a leave policy implementation. Biometric clock identity, statutory filing and external payment initiation also require provider/device acceptance.
+
+
+## Payroll source-to-GL reconciliation
+
+The shared Finance report at `GET /api/v1/accounting/source-reconciliation` now includes approved payroll accruals. For each run it compares the immutable payslip snapshots with the frozen account mapping stored on the payroll accounting link, then compares expected salary expense, employer contribution expense, net-payable and statutory/deduction liability movements with the posted journal lines.
+
+The adapter fails closed for a missing accounting link, incomplete payslip population, mismatched run totals, foreign currency without an FX adapter, missing/unposted journal, branch or journal-date mismatch, reversed accrual, unbalanced journal, and any account-level debit/credit variance. Reversed payroll accruals remain visible as exceptions rather than disappearing from the report. The source amount includes gross pay plus employer contributions.
+
+This is an accrual reconciliation control, not proof that payroll payments or statutory returns reached an external bank or authority. Payment-batch bank evidence and statutory remittance evidence remain separate controls. Production acceptance still requires PostgreSQL RLS, concurrency, two-tenant/multi-branch tests, verified official statutory rule evidence, and end-to-end staging UAT.
