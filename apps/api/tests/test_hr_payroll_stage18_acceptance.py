@@ -68,3 +68,12 @@ def test_resend_receipt_migration_adds_provider_id_and_status_constraints():
     assert '"provider_message_id"' in migration
     assert '"provider_delivery_status"' in migration
     assert "ck_identity_email_provider_delivery_status" in migration
+
+
+def test_statutory_remittance_requires_imported_bank_statement_line():
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "finance_payroll_ops.py").read_text()
+    assert "bank_statement_line_id: int = Field(gt=0)" in source
+    assert "bank_line.matched_journal_line_id is not None" in source
+    assert "money(bank_line.amount) != -grand_total" in source
+    assert "bank_line.reference.strip().upper()" in source
+    assert "bank_line.matched_journal_line_id=bank_journal_line.id" in source
