@@ -1201,15 +1201,20 @@ def school_dashboard(m=Depends(active_membership),db:Session=Depends(get_db)):
         SchoolAssessment.class_id.in_(class_ids or {-1})).all()
     charges=_visible_rows(db,m,"fee_charge"); payments=_visible_rows(db,m,"fee_payment")
     total_due=sum((Decimal(x.data["balance"]) for x in charges),Decimal("0"))
-    received=sum((Decimal(x.data["amount"]) for x in payments if x.data.get("status") in {"verified","posted"}),Decimal("0"))
-    pending=sum((Decimal(x.data["amount"]) for x in payments if x.data.get("status")=="pending_verification"),Decimal("0"))
+    verified_payments=[x for x in payments if x.data.get("status") in {"verified","posted"}]
+    posted_refunds=[x for x in _visible_rows(db,m,"fee_refund") if x.data.get("status")=="posted"]
+    refund_total=sum((Decimal(x.data.get("amount","0")) for x in posted_refunds),Decimal("0"))
+    received=sum((Decimal(x.data["amount"]) for x in verified_payments),Decimal("0"))-refund_total
+    pending=sum((Decimal(x.data["amount"]) for x in payments if x.data.get("status") in {"pending_verification","pending_provider"}),Decimal("0"))
+    allocated=sum((sum((Decimal(a["amount"]) for a in x.data.get("allocations",[])),Decimal("0")) for x in verified_payments),Decimal("0"))
+    unallocated=sum((Decimal(x.data.get("unallocated","0")) for x in verified_payments),Decimal("0"))
     published=sum(1 for x in _visible_rows(db,m,"report_card") if x.data.get("status")=="published")
     return {"learners":len(learners),"active_learners":sum(x.status=="active" for x in learners),
             "classes":len(classes),"assessments":len(assessments),"published_report_cards":published,
             "fee_charges":str(sum((Decimal(x.data["amount"]) for x in charges),Decimal("0"))),
             "fee_outstanding":str(total_due),"fee_collections":str(received),
-            "fee_pending_verification":str(pending),
-            "fee_unallocated":str(received-sum((Decimal(x.data["amount"]) - Decimal(x.data["unallocated"]) for x in payments if x.data.get("status") in {"verified","posted"}),Decimal("0")))}
+            "fee_pending_verification":str(pending),"fee_unallocated":str(unallocated),
+            "fee_allocated":str(allocated),"fee_refunds":str(refund_total)}
 
 
 @router.get("/school/reconciliation")
