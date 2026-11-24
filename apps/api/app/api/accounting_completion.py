@@ -931,11 +931,11 @@ def accounting_industry_reconciliation(
     fx_mismatches = []
     fx_truncated = []
     fx_families = (
-        ("postings", AccountingFxPosting, "created_at"),
-        ("revaluations", AccountingFxRevaluation, "valuation_date"),
-        ("settlements", AccountingFxSettlement, "created_at"),
+        ("postings", AccountingFxPosting),
+        ("revaluations", AccountingFxRevaluation),
+        ("settlements", AccountingFxSettlement),
     )
-    for family, model, date_field in fx_families:
+    for family, model in fx_families:
         query = db.query(model).filter_by(organization_id=membership.organization_id)
         fx_rows_raw = query.order_by(model.id).limit(10001).all()
         if len(fx_rows_raw) > 10000:
@@ -953,7 +953,7 @@ def accounting_industry_reconciliation(
                 continue
             if allowed is not None and journal.branch_id not in allowed:
                 continue
-            record_date = getattr(record, date_field)
+            record_date = record.valuation_date if family == "revaluations" else journal.entry_date
             if start_date and record_date.date() < start_date:
                 continue
             if end_date and record_date.date() > end_date:
@@ -974,6 +974,9 @@ def accounting_industry_reconciliation(
                     family_mismatches.append({"id": record.id, "issue": "base_amount_or_rate_date_mismatch"})
                 expected_total = record.base_amount
             elif family == "revaluations":
+                if (Decimal(record.closing_rate) <= 0
+                        or not str(record.closing_rate_source).strip()):
+                    family_mismatches.append({"id": record.id, "issue": "closing_rate_evidence_missing"})
                 snapshot_gain = Decimal("0.00")
                 snapshot_loss = Decimal("0.00")
                 for position in (record.position_snapshot or []):
@@ -989,6 +992,12 @@ def accounting_industry_reconciliation(
                     family_mismatches.append({"id": record.id, "issue": "position_snapshot_gain_loss_mismatch"})
                 expected_total = Decimal(record.total_gain) + Decimal(record.total_loss)
             else:
+                if Decimal(record.settlement_rate) <= 0:
+                    family_mismatches.append({"id": record.id, "issue": "settlement_rate_invalid"})
+                    continue
+                if record.position_type not in ("asset", "liability"):
+                    family_mismatches.append({"id": record.id, "issue": "settlement_position_type_invalid"})
+                    continue
                 calculated_settlement = (
                     Decimal(record.foreign_amount) / Decimal(record.settlement_rate)
                 ).quantize(CENT, rounding=ROUND_HALF_UP)
@@ -1018,8 +1027,6 @@ def accounting_industry_reconciliation(
                     "id": record.id, "journal_id": record.journal_id,
                     "issue": "journal_evidence_mismatch", "details": journal_issues,
                 })
-            if checked_journal and checked_journal.branch_id != journal.branch_id:
-                family_mismatches.append({"id": record.id, "issue": "journal_branch_mismatch"})
         fx_checks[family] = {"checked": checked, "mismatches": family_mismatches}
         fx_mismatches.extend(
             {"family": family, **item} for item in family_mismatches
