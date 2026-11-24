@@ -290,7 +290,7 @@ def save_organization_first_login_setup(
 
     changed = (
         fiscal_period_action == "created"
-        organization.currency != payload.currency
+        or organization.currency != payload.currency
         or organization.timezone != payload.timezone
         or bool(organization.mfa_required) != payload.mfa_required
     )
