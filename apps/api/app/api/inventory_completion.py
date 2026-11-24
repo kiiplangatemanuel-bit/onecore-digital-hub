@@ -1489,9 +1489,11 @@ def inventory_stock_reconciliation(membership=Depends(active_membership), db: Se
             continue
         for product in products:
             ledger_quantity = stock_balance(db, membership.organization_id, product.id, warehouse)
-            batch_quantity = db.query(func.coalesce(func.sum(InventoryBatch.quantity_on_hand), 0)).filter_by(
-                organization_id=membership.organization_id, warehouse_id=warehouse.id,
-                product_id=product.id, status.in_(("available", "quarantined")),
+            batch_quantity = db.query(func.coalesce(func.sum(InventoryBatch.quantity_on_hand), 0)).filter(
+                InventoryBatch.organization_id == membership.organization_id,
+                InventoryBatch.warehouse_id == warehouse.id,
+                InventoryBatch.product_id == product.id,
+                InventoryBatch.status.in_(("available", "quarantined")),
             ).scalar() or Decimal("0")
             batch_quantity = dec(batch_quantity)
             unbatched_quantity = ledger_quantity - batch_quantity
