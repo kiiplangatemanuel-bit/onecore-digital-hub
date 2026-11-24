@@ -2,28 +2,29 @@
 
 Master specification category: **19**
 
-## Source scope
-KRA PIN, branch/till and tax classification; VAT; invoice transmission via the applicable authorized OSCU/VSCU method; KRA responses/identifiers/QR where returned; credit/debit notes, corrections and permitted cancellations; supplier invoices; history/export; retries/duplicate prevention; VAT summaries, tax periods, estimates, reminders, payment references and reconciliation. Returns filing and tax payments are separate unless KRA explicitly authorizes those APIs.
+**Status: Partially implemented; not production accepted.**
 
-## Implementation status
-**In progress — not accepted.** The existing `ETIMS_*` settings and provider registry prove configuration visibility only. They do not implement an eTIMS adapter or prove KRA connectivity. The existing statutory-tax-summary endpoint is a general-ledger workpaper, not statutory filing or eTIMS compliance.
+The current increment adds tenant-scoped taxpayer and branch registration, tax-code classification and approval, exact-decimal VAT calculations, immutable accounting/POS invoice tax snapshots, a durable idempotent eTIMS outbox state machine, credit/debit note controls, VAT periods/workpapers, GL reconciliation and Finance workspace resources.
 
-The verified gap register, required sequence and release gates are maintained in [Stage 19 KRA eTIMS acceptance](../../docs/STAGE_19_KRA_ETIMS_ACCEPTANCE.md).
+## API
 
-## Non-negotiable safety boundaries
-- Tenant and branch isolation applies to all taxpayer, tax-code, invoice, supplier-document, period and transmission records.
-- Use only the current KRA-authorized OSCU/VSCU method and the approved taxpayer-specific contract.
-- Never fabricate KRA acceptance, receipt numbers, invoice control numbers, QR data or filing/payment status.
-- Treat a timeout after dispatch as an unknown outcome; reconcile before retrying.
-- Persist immutable invoice revisions and stable idempotency keys before dispatch.
-- Do not infer return filing or tax payment capabilities from invoice-transmission access.
-- Keep live transmission disabled until provider onboarding, sandbox evidence and release approval are complete.
+All endpoints are under `/api/v1/tax`. See `apps/api/app/api/tax_management.py` and `apps/api/docs/STAGE_19_KRA_ETIMS_ACCEPTANCE.md` for request contracts and current acceptance boundaries.
 
-## Required implementation
-- Taxpayer registration and effective-dated branch/till/device configuration.
-- Effective-dated tax classifications, exemptions and reviewed GL mappings.
-- Immutable source invoice snapshots and tax calculation evidence.
-- Durable transmission outbox, provider adapter, response history and unknown-outcome recovery.
-- Linked credit/debit-note and permitted correction/cancellation lifecycle.
-- Supplier tax invoice evidence, VAT workpapers, period controls, estimates/reminders and payment-reference reconciliation.
-- Responsive workspace, tenant/branch/RLS tests, PostgreSQL migration tests, integration tests and role-based UAT.
+## KRA integration boundary
+
+The exact KRA-authorized taxpayer-specific OSCU/VSCU technical contract and onboarding credentials are still required. The dispatch endpoint fails closed with HTTP 503 until that contract is implemented and verified. The durable outbox and normalized response-state helpers do not claim KRA connectivity. No receipt number, QR payload, provider acceptance, return filing or tax payment is fabricated.
+
+## Non-negotiable controls
+
+- Organization and branch isolation enforced in application authorization and PostgreSQL RLS.
+- Maker-checker approval for taxpayer, branch/till/device, tax code, tax note and tax-period review/lock.
+- Effective-dated tax classifications and reviewed output/input tax GL mappings.
+- Exact-decimal calculations; immutable source invoice snapshots and append-only transmission attempts.
+- Unique source revision and transmission idempotency keys.
+- A timeout is an unknown outcome; retries are released only after provider lookup confirms the original request was not received.
+- Supplier input tax invoices are captured from payable accounting invoices and are not transmitted as the organization's sales invoices.
+- Returns filing and tax payments remain separate workflows.
+
+## Not yet accepted
+
+Real KRA adapter/worker execution, KRA sandbox/UAT, provider result/QR verification, isolated PostgreSQL migration and RLS acceptance, browser UAT and finance/tax sign-off remain release blockers.
