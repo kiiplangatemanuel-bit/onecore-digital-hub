@@ -1,4 +1,5 @@
 """Configurable, tenant-scoped leave entitlement policy and immutable balance ledger."""
+from calendar import monthrange
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from fastapi import APIRouter, Depends, HTTPException
@@ -70,6 +71,18 @@ class LeaveAccrualIn(BaseModel):
         if self.period_end < self.period_start or (self.period_end - self.period_start).days > 366:
             raise ValueError("Leave accrual period must be ordered and no longer than one year")
         return self
+
+
+def _full_months_between(start: date, end: date) -> int:
+    """Count only complete calendar months wholly contained in the eligible period."""
+    cursor = date(start.year + (start.month // 12), (start.month % 12) + 1, 1) if start.day != 1 else date(start.year, start.month, 1)
+    months = 0
+    while cursor <= end:
+        last_day = monthrange(cursor.year, cursor.month)[1]
+        if date(cursor.year, cursor.month, last_day) <= end:
+            months += 1
+        cursor = date(cursor.year + (cursor.month // 12), (cursor.month % 12) + 1, 1)
+    return months
 
 
 def _prorated_entitlement(annual_days: Decimal, start: date, end: date) -> Decimal:
@@ -222,7 +235,7 @@ def post_leave_accruals(payload: LeaveAccrualIn, membership=Depends(active_membe
             if end < start:
                 continue
             if policy.proration_basis == "full_months":
-                months = (end.year - start.year) * 12 + end.month - start.month + 1
+                months = _full_months_between(start, end)
                 accrual = (policy.annual_entitlement_days / Decimal("12") * Decimal(months)).quantize(CENT, rounding=ROUND_HALF_UP)
             else:
                 accrual = _prorated_entitlement(Decimal(str(policy.annual_entitlement_days)), start, end)
