@@ -913,3 +913,146 @@ def test_invoice_to_payment_http_workflow_enforces_approval_tenant_permissions_a
         app.dependency_overrides.pop(active_membership, None)
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+def test_bank_allocation_api_supports_split_matches_replay_and_overallocation_guards():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from sqlalchemy.orm import Session
+    from app.api.routes import (
+        allocate_accounting_bank_statement_line,
+        accounting_bank_statement_match_candidates,
+        import_accounting_bank_statement,
+        reconcile_accounting_bank_statement,
+    )
+    from app.core.models import (
+        AccountingBankMatchAllocation, AccountingBankStatement, AccountingBankStatementLine,
+    )
+    from app.core.schemas import AccountingBankAllocationIn, AccountingBankStatementIn
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            org = Organization(name="Bank Allocation Tenant", slug="bank-allocation-tenant", currency="KES")
+            user = User(email="bank-allocation@example.test", password_hash="unused")
+            db.add_all([org, user])
+            db.flush()
+            bank = AccountingAccount(
+                organization_id=org.id, code="1000", name="Operating Bank",
+                account_type="asset", created_by=user.id, is_active=True,
+            )
+            revenue = AccountingAccount(
+                organization_id=org.id, code="4000", name="Revenue",
+                account_type="revenue", created_by=user.id, is_active=True,
+            )
+            db.add_all([bank, revenue])
+            db.flush()
+            entry_date = datetime(2026, 11, 5, tzinfo=timezone.utc)
+            bank_journal_lines = []
+            for index, amount in enumerate(("60.00", "40.00", "100.00"), start=1):
+                journal = AccountingJournal(
+                    organization_id=org.id, journal_number=f"JRN-ALLOC-{index}",
+                    reference=f"ALLOC-{index}", memo="Bank allocation acceptance",
+                    status="posted", entry_date=entry_date, created_by=user.id,
+                    posted_by=user.id, posted_at=entry_date,
+                )
+                db.add(journal)
+                db.flush()
+                bank_line = AccountingJournalLine(
+                    organization_id=org.id, journal_id=journal.id, account_id=bank.id,
+                    description=f"Bank deposit {index}", debit=Decimal(amount), credit=Decimal("0.00"),
+                )
+                db.add_all([bank_line, AccountingJournalLine(
+                    organization_id=org.id, journal_id=journal.id, account_id=revenue.id,
+                    description=f"Revenue {index}", debit=Decimal("0.00"), credit=Decimal(amount),
+                )])
+                db.flush()
+                bank_journal_lines.append(bank_line)
+            db.commit()
+
+            membership = SimpleNamespace(
+                organization_id=org.id, branch_scope=None, _effective_permissions={"manage", "read"},
+            )
+            imported = import_accounting_bank_statement(
+                AccountingBankStatementIn(
+                    bank_account_id=bank.id, statement_reference="BANK-ALLOC-001",
+                    start_date="2026-11-01", end_date="2026-11-30",
+                    opening_balance="0.00", closing_balance="200.00",
+                    lines=[
+                        {"transaction_date":"2026-11-05","description":"Combined receipt",
+                         "reference":"COMBINED-001","amount":"100.00"},
+                        {"transaction_date":"2026-11-05","description":"First split receipt",
+                         "reference":"SPLIT-001","amount":"35.00"},
+                        {"transaction_date":"2026-11-05","description":"Second split receipt",
+                         "reference":"SPLIT-002","amount":"65.00"},
+                    ],
+                ), membership=membership, user=user, db=db,
+            )
+            statement_id = imported["id"]
+            statement_lines = db.query(AccountingBankStatementLine).filter_by(
+                organization_id=org.id, statement_id=statement_id,
+            ).order_by(AccountingBankStatementLine.line_number).all()
+            candidates = accounting_bank_statement_match_candidates(
+                statement_id, membership=membership, db=db,
+            )
+            assert {item["available_amount"] for item in candidates} == {"60.00", "40.00", "100.00"}
+
+            first_payload = AccountingBankAllocationIn(
+                statement_line_id=statement_lines[0].id, journal_line_id=bank_journal_lines[0].id,
+                amount=Decimal("60.00"), idempotency_key="allocation-combined-060",
+            )
+            first = allocate_accounting_bank_statement_line(
+                statement_id, first_payload, membership=membership, user=user, db=db,
+            )
+            assert first["status"] == "allocated"
+            replay = allocate_accounting_bank_statement_line(
+                statement_id, first_payload, membership=membership, user=user, db=db,
+            )
+            assert replay["status"] == "already_applied"
+
+            allocate_accounting_bank_statement_line(
+                statement_id, AccountingBankAllocationIn(
+                    statement_line_id=statement_lines[0].id, journal_line_id=bank_journal_lines[1].id,
+                    amount=Decimal("40.00"), idempotency_key="allocation-combined-040",
+                ), membership=membership, user=user, db=db,
+            )
+            # One posted journal line is split across two different statement lines.
+            allocate_accounting_bank_statement_line(
+                statement_id, AccountingBankAllocationIn(
+                    statement_line_id=statement_lines[1].id, journal_line_id=bank_journal_lines[2].id,
+                    amount=Decimal("35.00"), idempotency_key="allocation-split-035",
+                ), membership=membership, user=user, db=db,
+            )
+            allocate_accounting_bank_statement_line(
+                statement_id, AccountingBankAllocationIn(
+                    statement_line_id=statement_lines[2].id, journal_line_id=bank_journal_lines[2].id,
+                    amount=Decimal("65.00"), idempotency_key="allocation-split-065",
+                ), membership=membership, user=user, db=db,
+            )
+
+            with pytest.raises(HTTPException) as overallocated:
+                allocate_accounting_bank_statement_line(
+                    statement_id, AccountingBankAllocationIn(
+                        statement_line_id=statement_lines[0].id, journal_line_id=bank_journal_lines[0].id,
+                        amount=Decimal("0.01"), idempotency_key="allocation-over-001",
+                    ), membership=membership, user=user, db=db,
+                )
+            assert overallocated.value.status_code == 409
+
+            allocations = db.query(AccountingBankMatchAllocation).filter_by(
+                organization_id=org.id, statement_id=statement_id,
+            ).all()
+            assert len(allocations) == 4
+            assert all(line.matched_journal_line_id is None for line in statement_lines)
+            reconciled = reconcile_accounting_bank_statement(
+                statement_id, membership=membership, user=user, db=db,
+            )
+            assert reconciled["status"] == "reconciled"
+            assert Decimal(reconciled["closing_balance"]) == Decimal("200.00")
+            persisted = db.query(AccountingBankStatement).filter_by(
+                id=statement_id, organization_id=org.id,
+            ).one()
+            assert persisted.status == "reconciled"
+    finally:
+        engine.dispose()
