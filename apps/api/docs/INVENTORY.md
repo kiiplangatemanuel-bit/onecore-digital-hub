@@ -176,3 +176,9 @@ do not prove PostgreSQL locking or Supabase RLS behavior.
 
 No production database mutation, production migration, or deployment is
 authorized by this stage.
+
+
+Stage 16 additionally reconciles POS sale and return batch-cost allocations to their
+source-specific posted COGS/return journal, validates allocation arithmetic and
+batch/branch ownership, and reports POS allocation counts separately from
+stocktake/write-off counts. The acceptance report remains read-only and bounded.
