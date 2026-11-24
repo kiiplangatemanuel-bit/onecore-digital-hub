@@ -1406,14 +1406,14 @@ def list_platform_registrations(
             registration_status = "active"
         elif activation_ready:
             registration_status = "ready_to_activate"
-        elif company_status == "pending_review":
-            registration_status = "pending_review"
-        elif company_status == "rejected":
-            registration_status = "rejected"
         elif not payment_confirmed:
             registration_status = "payment_pending"
         elif not email_verified:
             registration_status = "email_verification_pending"
+        elif company_status == "pending_review":
+            registration_status = "pending_review"
+        elif company_status == "rejected":
+            registration_status = "rejected"
         else:
             registration_status = "awaiting_company_documents"
         if status != "all" and registration_status != status and company_status != status:
