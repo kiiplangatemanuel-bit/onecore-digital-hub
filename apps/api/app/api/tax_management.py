@@ -32,7 +32,7 @@ CENT = Decimal("0.01")
 
 
 def _admin(membership):
-    if (membership.role or "").lower() not in {"org_admin", "finance_controller"}:
+    if (membership.role or "").lower() not in {"org_admin", "finance_controller", "finance_approver"}:
         raise HTTPException(403, "Organization or finance administrator role required")
 
 
@@ -679,6 +679,10 @@ def _vat_report(db, membership, start_date, end_date):
     notes = notes_q.all()
     for note in notes:
         invoice = next((r for r in invoices if r.id == note.invoice_snapshot_id), None)
+        if invoice is None:
+            invoice = db.query(TaxInvoiceSnapshot).filter_by(
+                id=note.invoice_snapshot_id, organization_id=membership.organization_id
+            ).first()
         if not invoice:
             continue
         sign = Decimal("-1") if note.note_type == "credit" else Decimal("1")
@@ -756,6 +760,9 @@ def review_tax_period(period_id: int, membership=Depends(active_membership),
     if period.status == "locked":
         raise HTTPException(409, "Locked tax periods cannot be changed")
     result = _vat_report(db, membership, period.start_date.date(), period.end_date.date())
+    if period.created_by == user.id:
+        raise HTTPException(409, "Maker-checker control: the period creator cannot independently review it")
+    period.reviewed_by = user.id
     period.output_tax = money(result["output_tax"])
     period.input_tax = money(result["input_tax"])
     period.net_tax = money(result["net_tax_payable"])
@@ -779,6 +786,8 @@ def lock_tax_period(period_id: int, membership=Depends(active_membership),
         raise HTTPException(404, "Tax period not found")
     if period.status != "reviewed":
         raise HTTPException(409, "Review and reconcile the tax period before locking")
+    if period.reviewed_by == user.id:
+        raise HTTPException(409, "Maker-checker control: the period reviewer cannot lock their own review")
     period.status = "locked"
     period.locked_by = user.id
     period.locked_at = datetime.now(timezone.utc)
