@@ -442,3 +442,22 @@ Migration 0123 adds invoice-payment evidence linkage. Migration 0124 adds settle
 
 
 Supplier settlement verification also enforces maker-checker separation: the settlement creator cannot verify or post their own instruction. Direct AP invoice-payment posting is disabled; supplier payables must use the procurement settlement workflow. Customer receipts continue through the receivables payment endpoint and may optionally link a matching positive bank-statement deposit.
+
+
+## BOS operational acceptance — source-to-GL and allocation-based bank matching
+
+The Finance acceptance increment adds two controls:
+
+- `GET /api/v1/accounting/source-reconciliation?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD` compares independently persisted receivable/payable invoices, invoice settlements and posted credit notes with their linked posted journals. It checks journal balance, source total, AR/AP control-account movement, payment cash-account movement, branch identity and base currency. Foreign-currency source records fail closed as `not_comparable` until an evidenced FX adapter is available.
+- `POST /api/v1/accounting/bank-statements/{statement_id}/allocations` appends an immutable signed partial allocation between one imported statement line and one posted bank-account journal line. The request requires an organisation-scoped idempotency key. One statement line can be split across multiple journal lines, and one journal line can be allocated across multiple statement lines. Both sides are capacity checked under row locks; wrong-sign and over-allocation requests are rejected.
+- `GET /api/v1/accounting/bank-statements/{statement_id}/allocations` returns the immutable allocation evidence.
+- Existing exact-match requests remain supported but now create full allocation evidence and cannot bypass previously allocated capacity. Historical exact matches are backfilled by migration `0148_accounting_bank_match_allocations`.
+- Statement reconciliation requires every statement line's signed allocation total to equal its imported amount. Statement details, candidates and unmatched worklists report allocated and remaining amounts.
+
+Allocation rows are append-only through the API and protected by forced PostgreSQL tenant RLS plus restrictive branch-scope RLS. Migration `0148_accounting_bank_match_allocations` is additive and chained after `0147_subscription_commercial_snapshot`.
+
+### Finance acceptance still required
+
+The committed SQLite tests cover split/partial allocation, idempotent replay, over-allocation rejection, cross-tenant journal reference denial, final statement reconciliation and a receivable invoice-to-GL report. They do not substitute for disposable PostgreSQL migration/RLS and concurrent allocation tests.
+
+This report currently covers accounting AR/AP invoices, settlements and posted credit notes. Payroll, inventory/COGS, POS sales/refunds, procurement receipts, FX revaluation/settlement and the nine industry subledgers still require their own independently evidenced adapters. No Finance or BOS operational category is certified by the presence of these endpoints alone.
