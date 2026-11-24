@@ -283,3 +283,80 @@ def test_sacco_ledger_migration_and_workspace_contracts():
     page = (root / "app" / "web" / "sacco.html").read_text(encoding="utf-8")
     assert 'id="financial"' in page and 'id="balances"' in page
     assert "/sacco/members/" in page and "Powered by OneCore Technologies Ltd" in page
+
+
+
+def test_member_statement_reconciles_to_append_only_savings_and_share_ledger():
+    from app.api.sacco import create_member_transaction, get_member_statement
+    from app.core.sacco_schemas import SaccoFinancialTransactionIn
+
+    engine, db = _database()
+    try:
+        creator, manager, approver, org, member = _seed(db)
+        treasurer = _membership(org.id, "sacco_treasurer")
+        create_member_transaction(
+            member.id,
+            _transaction(amount="500.00", key="sacco-statement-deposit-01", reference="DEP-STAT-01"),
+            creator, treasurer, db,
+        )
+        create_member_transaction(
+            member.id,
+            _transaction(
+                account_type="shares", transaction_type="share_contribution",
+                amount="75.50", key="sacco-statement-share-01", reference="SHARE-STAT-01",
+            ),
+            creator, treasurer, db,
+        )
+        withdrawal = create_member_transaction(
+            member.id,
+            _transaction(
+                transaction_type="withdrawal", amount="100.00",
+                key="sacco-statement-withdraw-01", reference="WITHDRAW-PENDING",
+            ),
+            creator, treasurer, db,
+        )
+        assert withdrawal["status"] == "pending_approval"
+
+        statement = get_member_statement(member.id, None, None, treasurer, db)
+        assert statement["entry_count"] == 2
+        assert statement["source"] == "append_only_member_ledger"
+        assert statement["opening_balances"] == {"savings": "0.00", "shares": "0.00"}
+        assert statement["closing_balances"] == {"savings": "500.00", "shares": "75.50"}
+        assert {item["reference"] for item in statement["entries"]} == {
+            "DEP-STAT-01", "SHARE-STAT-01"
+        }
+        assert all(item["currency"] == "KES" for item in statement["entries"])
+        assert sum(Decimal(item["credit"]) for item in statement["entries"]) == Decimal("575.50")
+        assert sum(Decimal(item["debit"]) for item in statement["entries"]) == Decimal("0.00")
+
+        other_org = Organization(name="Other SACCO statement", slug="other-sacco-statement")
+        db.add(other_org)
+        db.commit()
+        with pytest.raises(HTTPException) as denied:
+            get_member_statement(
+                member.id, None, None, _membership(other_org.id, "sacco_auditor"), db
+            )
+        assert denied.value.status_code == 404
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_member_statement_rejects_inverted_date_range_and_registers_route():
+    from datetime import date
+    from app.api.sacco import get_member_statement
+    from app.main import app
+
+    assert "/api/v1/sacco/members/{member_id}/statement" in app.openapi()["paths"]
+    engine, db = _database()
+    try:
+        creator, manager, approver, org, member = _seed(db)
+        with pytest.raises(HTTPException) as invalid:
+            get_member_statement(
+                member.id, date(2026, 11, 25), date(2026, 11, 24),
+                _membership(org.id, "sacco_auditor"), db,
+            )
+        assert invalid.value.status_code == 422
+    finally:
+        db.close()
+        engine.dispose()
