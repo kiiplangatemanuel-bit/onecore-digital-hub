@@ -365,7 +365,12 @@ def accounting_source_reconciliation(
             source_lines = db.query(POSReturnLine).filter_by(
                 organization_id=organization_id, return_id=source.id,
             ).all()
-            line_quantities = {line.sale_line_id: Decimal(str(line.quantity)) for line in source_lines}
+            line_quantities = {}
+            for line in source_lines:
+                line_quantities[line.sale_line_id] = (
+                    line_quantities.get(line.sale_line_id, Decimal("0.000"))
+                    + Decimal(str(line.quantity))
+                )
             allocated_by_line = {}
             for allocation in allocation_rows:
                 allocated_by_line[allocation.sale_line_id] = allocated_by_line.get(
