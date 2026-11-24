@@ -9,7 +9,7 @@ from sqlalchemy import func, and_, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.core.models import AuditEvent, Branch, Organization, User, POSShift, POSCashMovement, POSSale, POSPayment, POSRefund, POSReturn, AccountingBankMatchAllocation
+from app.core.models import AuditEvent, Branch, Organization, User, POSShift, POSCashMovement, POSSale, POSPayment, POSRefund, POSReturn, AccountingBankMatchAllocation, AccountingBankStatement, AccountingBankStatementLine, AccountingJournal, AccountingJournalLine
 from app.core.pos_completion_models import POSDevice, POSOfflineConflict, POSCustomer, POSLoyaltyEntry, POSPeripheralCommand, POSCustomerSale, POSLoyaltyRewardPolicy
 from app.core.security import current_user
 from app.core.tenancy import active_membership, _has_active_module_entitlement
