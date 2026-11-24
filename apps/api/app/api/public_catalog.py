@@ -76,8 +76,15 @@ def _commercial_catalogue(db: Session):
     enterprise_categories = tuple(category.category_key for package, _link, category in package_rows
                                    if package.package_code == "enterprise" and _link.selection_mode == "included")
     package_discounts = {package.package_code: package.discount_percent for package, _link, _category in package_rows}
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
     price_rows = (db.query(PlatformSolutionCategoryPrice)
-        .filter(PlatformSolutionCategoryPrice.is_current.is_(True)).all())
+        .filter(
+            PlatformSolutionCategoryPrice.is_current.is_(True),
+            PlatformSolutionCategoryPrice.effective_from <= now,
+            (PlatformSolutionCategoryPrice.effective_to.is_(None)
+             | (PlatformSolutionCategoryPrice.effective_to > now)),
+        ).all())
     category_pricing = {}
     for price in price_rows:
         category = next((key for key, value in category_ids.items() if value == price.category_id), None)
@@ -167,19 +174,10 @@ def get_registration_options(solution_categories: str = Query(default="", max_le
             category_pricing=category_pricing, category_settings=category_settings,
             category_capabilities=capability_map, category_names=category_names,
             starter_categories=starter_categories, enterprise_categories=enterprise_categories,
+            enterprise_discount_percent=enterprise_discount,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    for package in packages:
-        if package["code"] == "enterprise":
-            package["discount_percent"] = enterprise_discount
-            factor = Decimal("1") - Decimal(str(enterprise_discount)) / Decimal("100")
-            # The package builder's existing default discount is replaced by
-            # the authoritative persisted discount in the public quote.
-            raw_monthly = Decimal(package["monthly_amount"]) / Decimal("0.90") if enterprise_discount != 10 else Decimal(package["monthly_amount"])
-            raw_annual = Decimal(package["annual_amount"]) / Decimal("0.90") if enterprise_discount != 10 else Decimal(package["annual_amount"])
-            package["monthly_amount"] = str((raw_monthly * factor).quantize(Decimal("1")))
-            package["annual_amount"] = str((raw_annual * factor).quantize(Decimal("1")))
     category_rows = []
     for category in categories:
         key = category.category_key
