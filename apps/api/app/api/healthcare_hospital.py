@@ -889,7 +889,7 @@ def verify_invoice_payment(invoice_id:int,payment_id:int,payload:dict,m=Depends(
             or not can_access_branch(m,statement.branch_id)
             or line.matched_journal_line_id is not None
             or Decimal(str(line.amount)).quantize(Decimal("0.01"))!=amount
-            or (expected_reference and line.reference.strip()!=expected_reference)):
+            or (expected_reference and line.reference.strip().upper()!=expected_reference.upper())):
             raise HTTPException(409,"Bank/card payment must match an unmatched imported bank statement credit with the exact amount and reference")
         evidence={"type":"bank_statement_line","statement_id":statement.id,"line_id":line.id}
     else:
@@ -1036,7 +1036,7 @@ def settle_claim(claim_id: int, payload: dict, m=Depends(active_membership), u: 
         or not can_access_branch(m,bank_statement.branch_id)
         or bank_line.matched_journal_line_id is not None
         or Decimal(str(bank_line.amount)).quantize(Decimal("0.01"))!=amount
-        or bank_line.reference.strip()!=settlement_reference):
+        or bank_line.reference.strip().upper()!=settlement_reference.upper()):
         raise HTTPException(409,"Insurance settlement requires an unmatched imported bank credit with exact amount and payer reference")
     data = _payload(claim); already = Decimal(data.get("settled_amount", "0"))
     if amount + already > (claim.amount or Decimal("0")): raise HTTPException(422, "Settlement exceeds claim value")
