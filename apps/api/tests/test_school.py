@@ -268,3 +268,66 @@ def test_school_fee_reconciliation_excludes_pending_receipts_from_collections():
     assert 'x.data.get("status") in {"verified","posted"}' in source
     assert '"pending_verification":str(pending_total)' in source
     assert '"fee_pending_verification":str(pending)' in source
+
+
+def test_stage21_school_completion_routes_and_payloads_are_registered():
+    from app.api.school_advanced import (
+        AdmissionApplicationIn, AdmissionEvidenceIn, AdmissionDecisionIn,
+        FinancialAssistanceIn, FeeAdjustmentIn, SchoolRefundIn, SchoolBankMatchIn,
+    )
+    paths=app.openapi()["paths"]
+    expected={
+        "/api/v1/school/admissions/applications",
+        "/api/v1/school/admissions/applications/{application_id}/evidence",
+        "/api/v1/school/admissions/applications/{application_id}/decision",
+        "/api/v1/school/admissions/applications/{application_id}/enrol",
+        "/api/v1/school/admissions/waitlist",
+        "/api/v1/school/fees/financial-assistance",
+        "/api/v1/school/fees/financial-assistance/{assistance_id}/approve",
+        "/api/v1/school/fees/adjustments",
+        "/api/v1/school/fees/adjustments/{adjustment_id}/approve",
+        "/api/v1/school/fees/refunds",
+        "/api/v1/school/fees/refunds/{refund_id}/approve",
+        "/api/v1/school/reconciliation/bank",
+        "/api/v1/school/reconciliation/bank/match",
+        "/api/v1/school/report-cards/{report_card_id}/pdf",
+        "/api/v1/school/transcripts/{learner_id}/pdf",
+        "/api/v1/school/notifications/{notification_id}/deliveries",
+    }
+    assert expected.issubset(paths.keys())
+    app_payload=AdmissionApplicationIn(first_name="Ada",last_name="Learner",
+        date_of_birth="2012-05-10",guardian_name="Parent Name",guardian_phone="+254700000000",
+        requested_class_id=1,academic_year=2027)
+    assert app_payload.academic_year==2027
+    with pytest.raises(ValidationError):
+        AdmissionDecisionIn(decision="accept",reason="not valid")
+    with pytest.raises(ValidationError):
+        AdmissionEvidenceIn(category="birth_certificate",managed_file_id=0)
+    with pytest.raises(ValidationError):
+        FinancialAssistanceIn(learner_id=1,charge_id=1,kind="bursary",
+            amount="-1",reason="valid enough reason",evidence_reference="BURSARY-001")
+    with pytest.raises(ValidationError):
+        FeeAdjustmentIn(charge_id=1,amount="0",direction="credit",
+            reason="valid enough reason",evidence_reference="ADJ-001")
+    with pytest.raises(ValidationError):
+        SchoolRefundIn(payment_id=1,amount="10",method="crypto",
+            reason="refund reason",destination_reference="REF-001")
+    assert SchoolBankMatchIn(statement_line_id=1,payment_id=2).payment_id==2
+
+
+def test_school_private_evidence_and_pdf_exports_are_not_public_upload_links():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/"app"/"api"/"school_advanced.py").read_text(encoding="utf-8")
+    assert 'scan_status="clean"' in source
+    assert "ManagedFile" in source
+    assert 'media_type="application/pdf"' in source
+    assert 'status")!="published"' in source
+    assert 'Cache-Control":"no-store, private"' in source
+
+
+def test_school_mpesa_stk_route_is_provider_callback_bound():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/"app"/"api"/"mpesa.py").read_text(encoding="utf-8")
+    assert '/school/fees/payments/{payment_id}/stk-push' in source
+    assert 'verification_method="daraja_stk_callback"' in source
+    assert '_school_fee_stk_callback(db, token, body)' in source
