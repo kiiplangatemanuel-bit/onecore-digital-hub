@@ -234,7 +234,7 @@ def test_postgres_journal_requires_independent_approval_and_posts_balanced_once(
                 maker_membership, maker, db,
             )
         assert cross_tenant.value.status_code == 404
-        assert db.query(AccountingJournal).filter_by(organization_id=org.id).count() == 1
+        assert db.query(AccountingJournal).filter_by(organization_id=org.id).count() == 2  # original + concurrent idempotency winner
         assert db.query(AuditEvent).filter(
             AuditEvent.organization_id == org.id,
             AuditEvent.action.in_({"accounting.journal.submitted", "accounting.journal.posted"}),
