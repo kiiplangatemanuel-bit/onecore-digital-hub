@@ -12,9 +12,19 @@
   "poll_seconds": 5,
   "printers": {
     "receipt": {
+      "type": "windows",
+      "queue": "POS Receipt",
+      "transport": "usb"
+    },
+    "ethernet_receipt": {
       "type": "network",
       "host": "192.168.1.50",
       "port": 9100
+    },
+    "bluetooth_spp": {
+      "type": "serial",
+      "port": "COM5",
+      "baudrate": 9600
     },
     "office": {
       "type": "cups",
@@ -22,7 +32,7 @@
     },
     "bluetooth": {
       "type": "serial",
-      "port": "/dev/rfcomm0",
+      "port": "COM6",
       "baudrate": 9600
     },
     "ble": {
