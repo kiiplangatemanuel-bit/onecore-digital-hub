@@ -28,6 +28,10 @@ def claim_next_transmission(db: Session):
     ).order_by(TaxTransmission.created_at, TaxTransmission.id).with_for_update(skip_locked=True).first()
     if row is None:
         return None
+    if row.attempts >= 5:
+        row.status = "blocked"
+        row.last_error = "Maximum OSCU attempts reached; manual KRA support review is required"
+        return None
     if row.attempts:
         previous = db.query(TaxTransmissionAttempt).filter_by(
             transmission_id=row.id, attempt_number=row.attempts
