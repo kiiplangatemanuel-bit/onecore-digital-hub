@@ -134,3 +134,23 @@ def test_inventory_cost_allocation_schema_is_tenant_branch_and_idempotency_scope
     assert "ix_inventory_cost_allocation_sale_line" in indexes
     assert "organization_id" in InventoryCostAllocation.__table__.c
     assert "branch_id" in InventoryCostAllocation.__table__.c
+
+
+def test_inventory_valuation_reconciliation_endpoint_is_registered_and_read_only():
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/inventory/valuation/reconciliation" in paths
+    operation = app.openapi()["paths"]["/api/v1/inventory/valuation/reconciliation"]["get"]
+    assert operation["responses"]["200"]
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "inventory_completion.py").read_text(
+        encoding="utf-8"
+    )
+    section = source.split('def inventory_valuation_reconciliation(', 1)[1].split(
+        '@router.get("/warehouses/{warehouse_id}/stock")', 1
+    )[0]
+    assert "branch_scope_ids(membership)" in section
+    assert "InventoryStockMovement.quantity_delta" in section
+    assert "InventoryBatch.quantity_on_hand * InventoryBatch.unit_cost" in section
+    assert "AccountingJournal.status == \"posted\"" in section
+    assert '"quantity_reconciled"' in section
+    assert '"valuation_reconciled"' in section
