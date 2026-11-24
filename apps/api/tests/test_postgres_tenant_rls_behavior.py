@@ -942,8 +942,13 @@ def test_postgres_api_enforces_two_tenant_and_multi_branch_isolation(monkeypatch
             connection.execute(delete(User).where(User.id.in_([user_a, user_b])))
 
 
-def test_healthcare_provider_booking_row_lock_prevents_concurrent_double_booking():
-    """Two independent PostgreSQL sessions cannot claim the same clinician slot."""
+def test_healthcare_provider_booking_row_lock_prevents_concurrent_double_booking(monkeypatch):
+    """Two restricted PostgreSQL sessions cannot claim the same clinician slot."""
+    from app.core.config import settings
+    from app.core.runtime_role import apply_runtime_database_role
+    from app.core.security import set_verified_organization_context, set_verified_branch_scope
+    monkeypatch.setattr(settings,"app_env","production")
+    monkeypatch.setenv("ONECORE_DATABASE_RUNTIME_ROLE",CI_RUNTIME_ROLE)
     suffix=uuid.uuid4().hex
     now=datetime.now(timezone.utc)
     Session=sessionmaker(bind=engine,expire_on_commit=False)
@@ -969,6 +974,9 @@ def test_healthcare_provider_booking_row_lock_prevents_concurrent_double_booking
 
     def book_slot():
         with Session.begin() as db:
+            assert apply_runtime_database_role(db)==CI_RUNTIME_ROLE
+            set_verified_organization_context(db,org_id)
+            set_verified_branch_scope(db,branch_id)
             barrier.wait(timeout=15)
             db.query(User).filter_by(id=user_id,is_active=True).with_for_update().one()
             conflict=db.query(HealthcareAppointment.id).filter(
