@@ -1497,12 +1497,15 @@ class HealthcareAppointment(Base):
     patient_id: Mapped[int] = mapped_column(ForeignKey("healthcare_patients.id"), index=True)
     branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id"), nullable=True, index=True)
     provider_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
-    encounter_id: Mapped[int | None] = mapped_column(ForeignKey("healthcare_encounters.id", ondelete="RESTRICT"), nullable=True, unique=True)
+    encounter_id: Mapped[int | None] = mapped_column(ForeignKey("healthcare_encounters.id", ondelete="RESTRICT"), nullable=True)
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(20), default="scheduled")
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (
+        UniqueConstraint("encounter_id", name="uq_healthcare_appointment_encounter_id"),
+    )
 
 
 class CRMForecastSetting(Base):
