@@ -959,6 +959,8 @@ def learner_fee_statement(learner_id:int,m=Depends(active_membership),db:Session
     _learner(db,m,learner_id)
     charges=[x for x in _rows(db,m,"fee_charge") if x.data.get("learner_id")==learner_id and can_access_branch(m,x.branch_id)]
     payments=[x for x in _rows(db,m,"fee_payment") if x.data.get("learner_id")==learner_id and can_access_branch(m,x.branch_id)]
+    adjustments=[x for x in _rows(db,m,"fee_adjustment") if x.data.get("learner_id")==learner_id and x.data.get("status")=="applied" and can_access_branch(m,x.branch_id)]
+    refunds=[x for x in _rows(db,m,"fee_refund") if x.data.get("learner_id")==learner_id and x.data.get("status")=="posted" and can_access_branch(m,x.branch_id)]
     total_charged=sum((Decimal(x.data["amount"]) for x in charges),Decimal("0"))
     outstanding=sum((Decimal(x.data["balance"]) for x in charges),Decimal("0"))
     verified_payments=[x for x in payments if x.data.get("status") in {"verified","posted"}]
@@ -966,9 +968,11 @@ def learner_fee_statement(learner_id:int,m=Depends(active_membership),db:Session
     pending=sum((Decimal(x.data["amount"]) for x in payments if x.data.get("status")=="pending_verification"),Decimal("0"))
     allocated=sum((sum((Decimal(a["amount"]) for a in x.data.get("allocations",[])),Decimal("0")) for x in verified_payments),Decimal("0"))
     return {"learner_id":learner_id,"currency":"KES","charges":[_data(x) for x in charges],
-            "payments":[_data(x) for x in payments],"total_charged":str(total_charged),
+            "payments":[_data(x) for x in payments],"adjustments":[_data(x) for x in adjustments],
+            "refunds":[_data(x) for x in refunds],"total_charged":str(total_charged),
             "received":str(received),"pending_verification":str(pending),
             "allocated":str(allocated),"unallocated":str(received-allocated),
+            "refunded":str(sum((Decimal(x.data["amount"]) for x in refunds),Decimal("0"))),
             "outstanding":str(outstanding),"arrears":[_data(x) for x in charges if x.data.get("due_date","")<date.today().isoformat() and Decimal(x.data["balance"])>0]}
 
 
@@ -1228,7 +1232,7 @@ def school_reconciliation(m=Depends(active_membership),db:Session=Depends(get_db
     if charge_balance<0 or unallocated<0: errors.append("Negative fee balance detected")
     if allocated+unallocated!=payment_total: errors.append("Verified receipts do not reconcile to allocations plus unallocated cash")
     if allocated>charge_total: errors.append("Allocated payments exceed gross billed charges")
-    expected_outstanding=charge_total-allocated+refund_total-credits
+    expected_outstanding=charge_total-allocated+refund_total
     balance_difference=charge_balance-expected_outstanding
     if balance_difference!=0: errors.append("Student receivable balances do not reconcile to charges, allocations, refunds and approved adjustments")
     for kind,rows,prefix in (("charge",charges,"SCH-FEE-CHG-"),("payment",verified_payments,"SCH-FEE-PAY-"),("refund",posted_refunds,"SCH-FEE-REF-")):
@@ -1249,6 +1253,23 @@ def school_reconciliation(m=Depends(active_membership),db:Session=Depends(get_db
                     bank_issues.append({"payment_id":source.id,"reason":"bank_statement_line_not_matched_to_receipt_journal"})
             if kind=="refund" and data.get("method")=="mpesa" and not data.get("provider_reference"):
                 source_issues.append({"source_type":"refund","source_id":source.id,"reason":"missing_provider_refund_receipt"})
+ 
+    for adjustment in applied_adjustments:
+        adata=adjustment.data or {}
+        journal_id=adata.get("journal_id")
+        journal=db.query(AccountingJournal).filter_by(
+            id=journal_id,organization_id=m.organization_id).first() if journal_id else None
+        lines=db.query(AccountingJournalLine).filter_by(
+            journal_id=journal_id,organization_id=m.organization_id).all() if journal else []
+        amount=Decimal(str(adata.get("amount","0"))).quantize(Decimal("0.01"))
+        prefix=(f"SCH-FEE-ASSIST-{adata.get('source_id')}" if adata.get("source_type") in
+            {"bursary","scholarship","fee_waiver","discount"} else f"SCH-FEE-ADJ-{adjustment.id}")
+        if (not journal or journal.status!="posted" or journal.reference!=prefix
+            or journal.branch_id!=adjustment.branch_id or len(lines)!=2 or amount<=0
+            or sum((Decimal(x.debit) for x in lines),Decimal("0.00"))!=amount
+            or sum((Decimal(x.credit) for x in lines),Decimal("0.00"))!=amount):
+            source_issues.append({"source_type":"fee_adjustment","source_id":adjustment.id,
+                "reason":"missing_or_unbalanced_adjustment_journal"})
     if source_issues: errors.append("One or more school source records do not reconcile to posted general-ledger journals")
     if bank_issues: errors.append("One or more non-cash fee receipts are not reconciled to imported bank statement lines")
     return {"status":"passed" if not errors else "failed","errors":errors,
@@ -1633,7 +1654,7 @@ def approve_school_financial_assistance(assistance_id: int,
     row.data=data
     adjustment=_create(db,m,u,"fee_adjustment",{"charge_id":charge.id,"learner_id":data["learner_id"],
         "amount":str(amount),"direction":"credit","reason":data["reason"],
-        "source_type":data["kind"],"source_id":row.id,"status":"applied"})
+        "source_type":data["kind"],"source_id":row.id,"journal_id":journal.id,"status":"applied"})
     data["adjustment_id"]=adjustment.id; row.data=data
     _audit(db,m,u,"school.fee.assistance_approved","fee_assistance",row.id,f"adjustment:{adjustment.id}")
     _commit(db)
