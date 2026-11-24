@@ -5,7 +5,7 @@ import { ArrowLeft, Download, RefreshCw, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { EmptyNotice, PageHero, Section } from "@/components/site/blocks";
-import { apiRequest, describeApiError, getAccessToken, getActiveOrganizationId, getActiveBranchId, getApiBaseUrl } from "@/lib/api";
+import { apiRequest, describeApiError, getAccessToken, getActiveOrganizationId, getActiveBranchId, setActiveBranchId, getApiBaseUrl } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 
 type ReportDefinition = { key: string; label: string; module: string };
@@ -37,7 +37,7 @@ function BusinessIntelligenceWorkspace() {
   const organizationId = getActiveOrganizationId();
   const [startDate, setStartDate] = useState(initialStart);
   const [endDate, setEndDate] = useState(initialEnd);
-  const [branchId, setBranchId] = useState("");
+  const [branchId, setBranchId] = useState(getActiveBranchId() ?? "");
   const [reportKey, setReportKey] = useState("finance");
   const [showReconciliation, setShowReconciliation] = useState(false);
   const params = queryString(startDate, endDate, branchId);
@@ -89,7 +89,7 @@ function BusinessIntelligenceWorkspace() {
           <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className="text-sm">Start date<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" type="date" value={startDate} max={endDate || undefined} onChange={event => setStartDate(event.target.value)} /></label>
             <label className="text-sm">End date<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" type="date" value={endDate} min={startDate || undefined} max={initialEnd} onChange={event => setEndDate(event.target.value)} /></label>
-            <label className="text-sm">Branch scope<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={branchId} onChange={event => setBranchId(event.target.value)}><option value="">All authorized branches</option>{branches.map(branch => <option key={branch.id} value={branch.id}>{branch.code} — {branch.name}</option>)}</select></label>
+            <label className="text-sm">Branch scope<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={branchId} onChange={event => { const value=event.target.value; setBranchId(value); setActiveBranchId(value || null); }}><option value="">All authorized branches</option>{branches.map(branch => <option key={branch.id} value={branch.id}>{branch.code} — {branch.name}</option>)}</select></label>
             <label className="text-sm">Report<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={reportKey} onChange={event => { setReportKey(event.target.value); setShowReconciliation(false); }} disabled={catalog.isPending || catalog.isError}><option value="" disabled>Select a report</option>{catalog.data?.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}</select></label>
           </div>
           {startDate > endDate && <p role="alert" className="mt-3 text-sm text-destructive">Start date must be on or before end date.</p>}
