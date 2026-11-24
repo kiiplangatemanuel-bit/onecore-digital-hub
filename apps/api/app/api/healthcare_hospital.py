@@ -836,12 +836,14 @@ def verify_invoice_payment(invoice_id:int,payment_id:int,payload:dict,m=Depends(
     from app.services.healthcare_accounting import post_healthcare_general_ledger
     journal=post_healthcare_general_ledger(db,m,u,payment,"payment",amount=amount)
     if method in {"bank","card"}:
+        mapping=db.query(HealthcareAccountingMapping).filter_by(
+            organization_id=m.organization_id).first()
+        if not mapping:raise HTTPException(409,"Healthcare ledger mapping is not configured")
         cash_line=db.query(AccountingJournalLine).filter_by(
             organization_id=m.organization_id,journal_id=journal.id,
-            account_id=db.query(HealthcareAccountingMapping.cash_clearing_account_id).filter_by(
-                organization_id=m.organization_id).scalar()).filter(
-                    AccountingJournalLine.debit==amount,
-                    AccountingJournalLine.credit==Decimal("0.00")).first()
+            account_id=mapping.cash_clearing_account_id).filter(
+                AccountingJournalLine.debit==amount,
+                AccountingJournalLine.credit==Decimal("0.00")).first()
         if not cash_line:raise HTTPException(409,"Healthcare payment journal has no matching cash-clearing debit line")
         line.matched_journal_line_id=cash_line.id;line.matched_by=u.id;line.matched_at=NOW()
     _audit(db,m,u,patient,"billing.invoice.payment.verified",str(evidence),emergency)
@@ -980,12 +982,14 @@ def settle_claim(claim_id: int, payload: dict, m=Depends(active_membership), u: 
         status="posted",external_key=data["settlement_reference"],amount=amount,currency=claim.currency)
     from app.services.healthcare_accounting import post_healthcare_general_ledger
     journal=post_healthcare_general_ledger(db, m, u, settlement, "payment", amount=amount)
+    mapping=db.query(HealthcareAccountingMapping).filter_by(
+        organization_id=m.organization_id).first()
+    if not mapping:raise HTTPException(409,"Healthcare ledger mapping is not configured")
     cash_line=db.query(AccountingJournalLine).filter_by(
         organization_id=m.organization_id,journal_id=journal.id,
-        account_id=db.query(HealthcareAccountingMapping.cash_clearing_account_id).filter_by(
-            organization_id=m.organization_id).scalar()).filter(
-                AccountingJournalLine.debit==amount,
-                AccountingJournalLine.credit==Decimal("0.00")).first()
+        account_id=mapping.cash_clearing_account_id).filter(
+            AccountingJournalLine.debit==amount,
+            AccountingJournalLine.credit==Decimal("0.00")).first()
     if not cash_line:raise HTTPException(409,"Insurance settlement journal has no cash-clearing debit line")
     bank_line.matched_journal_line_id=cash_line.id;bank_line.matched_by=u.id;bank_line.matched_at=NOW()
     if invoice is not None:
