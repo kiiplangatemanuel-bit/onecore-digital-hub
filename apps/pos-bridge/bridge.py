@@ -134,6 +134,50 @@ async def _print_ble(printer: dict, data: bytes) -> None:
             )
             await asyncio.sleep(0.01)
 
+def discover_windows_devices() -> dict[str, Any]:
+    """List installed Windows print queues and paired serial ports without changing drivers."""
+    if os.name != "nt":
+        raise RuntimeError("Windows device discovery is available only on Windows")
+    result: dict[str, Any] = {"printers": [], "serial_ports": []}
+    try:
+        import win32print
+        flags = win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS
+        for item in win32print.EnumPrinters(flags, None, 2):
+            port = str(item.get("pPortName") or "")
+            upper = port.upper()
+            transport = ("usb" if upper.startswith("USB") else
+                         "bluetooth" if upper.startswith(("BTH", "COM")) else
+                         "network" if upper.startswith(("IP_", "WSD", "TCP")) else "other")
+            result["printers"].append({
+                "name": str(item.get("pPrinterName") or ""),
+                "port": port,
+                "transport_hint": transport,
+                "driver": str(item.get("pDriverName") or ""),
+                "status": int(item.get("Status") or 0),
+            })
+    except ImportError:
+        result["printer_discovery_error"] = "pywin32 is not installed"
+    try:
+        from serial.tools import list_ports
+        result["serial_ports"] = [
+            {"port": item.device, "description": item.description, "hardware_id": item.hwid}
+            for item in list_ports.comports()
+        ]
+    except ImportError:
+        result["serial_discovery_error"] = "pyserial is not installed"
+    return result
+
+
+async def discover_ble_devices(timeout: float = 5.0) -> list[dict[str, str]]:
+    """Discover nearby BLE advertisements; vendor GATT compatibility still needs model-specific config."""
+    try:
+        from bleak import BleakScanner
+    except ImportError as exc:
+        raise RuntimeError("Install bleak for Bluetooth LE discovery") from exc
+    devices = await BleakScanner.discover(timeout=timeout)
+    return [{"address": str(item.address), "name": str(item.name or "")} for item in devices]
+
+
 def print_to_device(config: dict[str, Any], printer_name: str, data: bytes) -> None:
     printer = config["printers"].get(printer_name)
     if not printer:
