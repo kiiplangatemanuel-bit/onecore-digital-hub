@@ -282,6 +282,18 @@ def _class(db, m, class_id):
     return row
 
 
+def _assert_teacher_learner_scope(db, m, user, learner):
+    profiles=[x for x in _rows(db,m,"staff_profile")
+        if x.data.get("user_id")==user.id and x.data.get("staff_type")=="teacher"
+        and can_access_branch(m,x.branch_id)]
+    if str(getattr(m,"role","")).lower()=="teacher" and not profiles:
+        raise HTTPException(403,"Teacher account has no active school staff profile")
+    if profiles:
+        allowed={int(cid) for profile in profiles for cid in profile.data.get("class_ids",[])}
+        if learner.class_id is None or learner.class_id not in allowed:
+            raise HTTPException(403,"Teacher is not assigned to the learner's current class")
+
+
 @router.get("/school/advanced/ranking-config")
 def list_ranking_configs(m=Depends(active_membership), db: Session=Depends(get_db)):
     require_permission(m, "read")
@@ -1057,6 +1069,7 @@ def create_report_card(payload:ReportCardIn,m=Depends(active_membership),
                        u:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(m,"create")
     learner=_learner(db,m,payload.learner_id)
+    _assert_teacher_learner_scope(db,m,u,learner)
     duplicate=next((x for x in _rows(db,m,"report_card") if x.data.get("learner_id")==learner.id
                     and x.data.get("academic_year")==payload.academic_year
                     and x.data.get("term")==payload.term),None)
