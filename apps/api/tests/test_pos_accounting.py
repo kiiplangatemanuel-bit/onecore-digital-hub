@@ -213,3 +213,17 @@ def test_inventory_valuation_reconciliation_includes_quarantine_and_in_transit_v
     assert 'InventoryTransferCostAllocation.status=="in_transit"' in section
     assert '"gl_in_transit_balance"' in section
     assert '"subledger_total_value"' in section
+
+
+def test_accounting_ui_exposes_inventory_account_mapping_fields():
+    from pathlib import Path
+    html = (Path(__file__).resolve().parents[1] / "app" / "web" / "accounting.html").read_text(
+        encoding="utf-8"
+    )
+    for field in (
+        "pos_inventory_asset_account_id", "pos_cogs_expense_account_id",
+        "pos_inventory_adjustment_account_id", "pos_writeoff_expense_account_id",
+        "pos_inventory_in_transit_account_id",
+    ):
+        assert f'id="{field}"' in html
+    assert "inventory_in_transit_account_id" in html
