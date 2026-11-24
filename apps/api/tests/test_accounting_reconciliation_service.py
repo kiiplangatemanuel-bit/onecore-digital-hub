@@ -5,7 +5,7 @@ from app.services.accounting_reconciliation import evaluate_source_journal, vali
 
 
 def line(account_id, debit="0.00", credit="0.00"):
-    return SimpleNamespace(account_id=account_id, debit=Decimal(debit), credit=Decimal(credit))
+    return SimpleNamespace(account_id=account_id, debit=Decimal(debit), credit=Decimal(credit), branch_id=None)
 
 
 def journal(status="posted", journal_id=91):
