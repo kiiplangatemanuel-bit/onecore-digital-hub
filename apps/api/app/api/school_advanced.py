@@ -9,11 +9,13 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from io import BytesIO
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -24,6 +26,8 @@ from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
 from app.api.routes import _accounting_get_accounts, _accounting_make_journal
+from reportlab.lib.pagesizes import A4
+from reportlab.pdfgen import canvas
 
 router = APIRouter(prefix="/api/v1", tags=["school-advanced"])
 MODULE = "school_advanced"
@@ -1183,3 +1187,453 @@ def school_reconciliation(m=Depends(active_membership),db:Session=Depends(get_db
                         "allocated":str(allocated),"unallocated":str(unallocated),
                         "pending_receipts":len(pending_payments)},
             "difference":str(payment_total-allocated-unallocated)}
+
+
+# ---------------------------------------------------------------------------
+# Admissions, financial assistance, refunds, bank reconciliation and exports
+# ---------------------------------------------------------------------------
+
+class AdmissionApplicationIn(BaseModel):
+    first_name: str = Field(min_length=1, max_length=80)
+    last_name: str = Field(min_length=1, max_length=80)
+    date_of_birth: date
+    gender: str = Field(default="", max_length=30)
+    guardian_name: str = Field(min_length=2, max_length=120)
+    guardian_phone: str = Field(min_length=9, max_length=20)
+    guardian_email: str = Field(default="", max_length=254)
+    requested_class_id: int = Field(gt=0)
+    academic_year: int = Field(ge=2000, le=2200)
+    branch_id: str | None = Field(default=None, max_length=100)
+    notes: str = Field(default="", max_length=2000)
+
+
+class AdmissionEvidenceIn(BaseModel):
+    category: str = Field(pattern=r"^(birth_certificate|previous_school|guardian_id|medical|consent|other)$")
+    storage_key: str = Field(min_length=8, max_length=500)
+    filename: str = Field(min_length=1, max_length=180)
+    mime_type: str = Field(pattern=r"^(application/pdf|image/jpeg|image/png)$")
+    size_bytes: int = Field(gt=0, le=15_000_000)
+    sha256: str = Field(pattern=r"^[a-fA-F0-9]{64}$")
+
+
+class AdmissionDecisionIn(BaseModel):
+    decision: str = Field(pattern=r"^(approve|reject|waitlist|request_information)$")
+    reason: str = Field(min_length=5, max_length=1000)
+    waitlist_priority: int = Field(default=100, ge=1, le=10000)
+
+
+class FinancialAssistanceIn(BaseModel):
+    learner_id: int = Field(gt=0)
+    charge_id: int = Field(gt=0)
+    kind: str = Field(pattern=r"^(bursary|scholarship|fee_waiver|discount)$")
+    amount: Decimal = Field(gt=0, le=Decimal("999999999999"), decimal_places=2)
+    reason: str = Field(min_length=5, max_length=1000)
+    evidence_reference: str = Field(min_length=3, max_length=300)
+
+
+class FeeAdjustmentIn(BaseModel):
+    charge_id: int = Field(gt=0)
+    amount: Decimal = Field(gt=0, le=Decimal("999999999999"), decimal_places=2)
+    direction: str = Field(pattern=r"^(credit|debit)$")
+    reason: str = Field(min_length=5, max_length=1000)
+    evidence_reference: str = Field(min_length=3, max_length=300)
+
+
+class SchoolRefundIn(BaseModel):
+    payment_id: int = Field(gt=0)
+    amount: Decimal = Field(gt=0, le=Decimal("999999999999"), decimal_places=2)
+    method: str = Field(pattern=r"^(mpesa|bank|cash)$")
+    reason: str = Field(min_length=5, max_length=1000)
+    destination_reference: str = Field(min_length=3, max_length=160)
+
+
+class SchoolBankMatchIn(BaseModel):
+    statement_line_id: int = Field(gt=0)
+    payment_id: int = Field(gt=0)
+
+
+def _admission_application(db, m, application_id: int, *, lock: bool = False):
+    return _get(db, m, "admission_application", application_id, for_update=lock)
+
+
+@router.post("/school/admissions/applications", status_code=201)
+def create_admission_application(payload: AdmissionApplicationIn,
+        m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
+    require_permission(m, "create")
+    cls = _class(db, m, payload.requested_class_id)
+    branch_id = payload.branch_id or cls.branch_id
+    if branch_id != cls.branch_id or (branch_id and not can_access_branch(m, branch_id)):
+        raise HTTPException(422, "Application branch must match the requested class branch")
+    if payload.date_of_birth >= date.today():
+        raise HTTPException(422, "Applicant date of birth must be in the past")
+    duplicate = next((x for x in _rows(db,m,"admission_application")
+        if x.data.get("first_name","").strip().casefold()==payload.first_name.strip().casefold()
+        and x.data.get("last_name","").strip().casefold()==payload.last_name.strip().casefold()
+        and x.data.get("date_of_birth")==payload.date_of_birth.isoformat()
+        and x.data.get("academic_year")==payload.academic_year
+        and x.data.get("status") not in {"rejected","withdrawn"}), None)
+    if duplicate:
+        raise HTTPException(409, "A matching active admission application already exists")
+    reference = f"ADM-{m.organization_id}-{uuid.uuid4().hex[:12].upper()}"
+    data = payload.model_dump(mode="json")
+    data.update({"branch_id":branch_id,"application_reference":reference,"status":"submitted",
+        "submitted_at":datetime.now(timezone.utc).isoformat(),"evidence":[],"review_history":[]})
+    row = _create(db,m,u,"admission_application",data)
+    _audit(db,m,u,"school.admission.application_submitted","admission_application",row.id,reference)
+    _commit(db)
+    return _data(row)
+
+
+@router.get("/school/admissions/applications")
+def list_admission_applications(status: str | None = None,
+        m=Depends(active_membership), db: Session=Depends(get_db)):
+    require_permission(m,"read")
+    rows = _visible_rows(db,m,"admission_application")
+    if status:
+        rows = [x for x in rows if x.data.get("status")==status]
+    return {"applications":[_data(x) for x in rows]}
+
+
+@router.post("/school/admissions/applications/{application_id}/evidence", status_code=201)
+def attach_admission_evidence(application_id: int, payload: AdmissionEvidenceIn,
+        m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
+    require_permission(m,"manage")
+    row = _admission_application(db,m,application_id,lock=True)
+    data = dict(row.data or {})
+    if data.get("status") not in {"submitted","under_review","information_requested"}:
+        raise HTTPException(409,"Evidence cannot be changed after an admission decision")
+    key = payload.storage_key.strip()
+    if key.startswith(("/", "http:", "https:")) or ".." in key.split("/") or "\\" in key:
+        raise HTTPException(422,"Evidence must reference a private storage object key, not a public URL or path traversal")
+    evidence = data.setdefault("evidence",[])
+    if any(x.get("storage_key")==key for x in evidence):
+        raise HTTPException(409,"This evidence object is already attached")
+    evidence.append({**payload.model_dump(mode="json"),"uploaded_by":u.id,
+        "uploaded_at":datetime.now(timezone.utc).isoformat(),"verification_status":"unverified"})
+    data["status"]="under_review"
+    row.data=data
+    _audit(db,m,u,"school.admission.evidence_attached","admission_application",row.id,payload.category)
+    _commit(db)
+    return _data(row)
+
+
+@router.post("/school/admissions/applications/{application_id}/decision")
+def decide_admission_application(application_id: int, payload: AdmissionDecisionIn,
+        m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
+    require_permission(m,"manage")
+    row = _admission_application(db,m,application_id,lock=True)
+    data = dict(row.data or {})
+    if row.created_by == u.id:
+        raise HTTPException(403,"The application creator cannot decide their own application")
+    if data.get("status") not in {"submitted","under_review","information_requested","waitlisted"}:
+        raise HTTPException(409,"Application is not in a reviewable state")
+    if payload.decision == "approve":
+        cls = _class(db,m,int(data["requested_class_id"]))
+        capacity = int(next((x.data.get("capacity",0) for x in _rows(db,m,"class_capacity")
+            if x.data.get("class_id")==cls.id and x.data.get("academic_year")==data["academic_year"]),0) or 0)
+        enrolled = db.query(SchoolLearner).filter_by(organization_id=m.organization_id,class_id=cls.id,status="active").count()
+        if capacity and enrolled >= capacity:
+            data.update(status="waitlisted",waitlist_priority=payload.waitlist_priority,
+                waitlisted_at=datetime.now(timezone.utc).isoformat(),waitlist_reason="Class capacity reached")
+            decision = "waitlist"
+        else:
+            data.update(status="approved",approved_by=u.id,approved_at=datetime.now(timezone.utc).isoformat())
+            decision = "approve"
+    elif payload.decision == "waitlist":
+        data.update(status="waitlisted",waitlist_priority=payload.waitlist_priority,
+            waitlisted_at=datetime.now(timezone.utc).isoformat())
+        decision = "waitlist"
+    elif payload.decision == "request_information":
+        data.update(status="information_requested",information_requested_by=u.id)
+        decision = payload.decision
+    else:
+        data.update(status="rejected",rejected_by=u.id,rejected_at=datetime.now(timezone.utc).isoformat())
+        decision = "reject"
+    data.setdefault("review_history",[]).append({"decision":decision,"reason":payload.reason,
+        "actor_user_id":u.id,"at":datetime.now(timezone.utc).isoformat()})
+    row.data=data
+    _audit(db,m,u,"school.admission."+decision,"admission_application",row.id,payload.reason)
+    _commit(db)
+    return _data(row)
+
+
+@router.get("/school/admissions/waitlist")
+def school_admission_waitlist(class_id: int | None = None,
+        m=Depends(active_membership), db: Session=Depends(get_db)):
+    require_permission(m,"read")
+    rows=[x for x in _visible_rows(db,m,"admission_application") if x.data.get("status")=="waitlisted"]
+    if class_id is not None:
+        _class(db,m,class_id)
+        rows=[x for x in rows if x.data.get("requested_class_id")==class_id]
+    rows.sort(key=lambda x:(int(x.data.get("waitlist_priority",100)),x.created_at,x.id))
+    return {"waitlist":[_data(x) for x in rows]}
+
+
+@router.post("/school/fees/financial-assistance",status_code=201)
+def request_school_financial_assistance(payload: FinancialAssistanceIn,
+        m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"create")
+    _learner(db,m,payload.learner_id)
+    charge=_get(db,m,"fee_charge",payload.charge_id,for_update=True)
+    if int(charge.data.get("learner_id",0)) != payload.learner_id:
+        raise HTTPException(404,"Fee charge not found for learner")
+    if payload.amount > Decimal(str(charge.data.get("balance","0"))):
+        raise HTTPException(422,"Financial assistance exceeds the outstanding charge balance")
+    row=_create(db,m,u,"fee_assistance",{
+        **payload.model_dump(mode="json"),"amount":str(payload.amount),"status":"pending_approval"})
+    _audit(db,m,u,"school.fee.assistance_requested","fee_assistance",row.id,payload.reason)
+    _commit(db)
+    return _data(row)
+
+
+@router.post("/school/fees/financial-assistance/{assistance_id}/approve")
+def approve_school_financial_assistance(assistance_id: int,
+        m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"manage")
+    row=_get(db,m,"fee_assistance",assistance_id,for_update=True)
+    if row.created_by==u.id:
+        raise HTTPException(403,"The requester cannot approve their own bursary or waiver")
+    data=dict(row.data or {})
+    if data.get("status")!="pending_approval":
+        raise HTTPException(409,"Financial assistance is not awaiting approval")
+    charge=_get(db,m,"fee_charge",int(data["charge_id"]),for_update=True)
+    amount=Decimal(str(data["amount"])).quantize(Decimal("0.01"))
+    balance=Decimal(str(charge.data.get("balance","0"))).quantize(Decimal("0.01"))
+    if amount<=0 or amount>balance:
+        raise HTTPException(409,"Fee balance changed; assistance requires resubmission")
+    charge_data=dict(charge.data); charge_data["balance"]=str(balance-amount)
+    charge_data["assistance_total"]=str(Decimal(str(charge_data.get("assistance_total","0")))+amount)
+    charge.data=charge_data
+    data.update(status="approved",approved_by=u.id,approved_at=datetime.now(timezone.utc).isoformat())
+    row.data=data
+    adjustment=_create(db,m,u,"fee_adjustment",{"charge_id":charge.id,"learner_id":data["learner_id"],
+        "amount":str(amount),"direction":"credit","reason":data["reason"],
+        "source_type":data["kind"],"source_id":row.id,"status":"applied"})
+    data["adjustment_id"]=adjustment.id; row.data=data
+    _audit(db,m,u,"school.fee.assistance_approved","fee_assistance",row.id,f"adjustment:{adjustment.id}")
+    _commit(db)
+    return {"assistance":_data(row),"adjustment":_data(adjustment),"charge":_data(charge)}
+
+
+@router.post("/school/fees/adjustments",status_code=201)
+def request_school_fee_adjustment(payload: FeeAdjustmentIn,
+        m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"create")
+    charge=_get(db,m,"fee_charge",payload.charge_id,for_update=True)
+    amount=Decimal(str(payload.amount)).quantize(Decimal("0.01"))
+    balance=Decimal(str(charge.data.get("balance","0"))).quantize(Decimal("0.01"))
+    if payload.direction=="credit" and amount>balance:
+        raise HTTPException(422,"Credit adjustment exceeds outstanding charge balance")
+    row=_create(db,m,u,"fee_adjustment",{**payload.model_dump(mode="json"),
+        "amount":str(amount),"learner_id":charge.data["learner_id"],"status":"pending_approval"})
+    _audit(db,m,u,"school.fee.adjustment_requested","fee_adjustment",row.id,payload.reason)
+    _commit(db)
+    return _data(row)
+
+
+@router.post("/school/fees/adjustments/{adjustment_id}/approve")
+def approve_school_fee_adjustment(adjustment_id: int,
+        m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"manage")
+    row=_get(db,m,"fee_adjustment",adjustment_id,for_update=True)
+    if row.created_by==u.id:
+        raise HTTPException(403,"The adjustment requester cannot approve their own adjustment")
+    data=dict(row.data or {})
+    if data.get("status")!="pending_approval":
+        raise HTTPException(409,"Adjustment is not awaiting approval")
+    charge=_get(db,m,"fee_charge",int(data["charge_id"]),for_update=True)
+    amount=Decimal(str(data["amount"])).quantize(Decimal("0.01"))
+    balance=Decimal(str(charge.data.get("balance","0"))).quantize(Decimal("0.01"))
+    new_balance=balance-amount if data["direction"]=="credit" else balance+amount
+    if new_balance<0:
+        raise HTTPException(409,"Adjustment would create a negative student balance")
+    charge_data=dict(charge.data); charge_data["balance"]=str(new_balance)
+    charge.data=charge_data
+    data.update(status="applied",approved_by=u.id,approved_at=datetime.now(timezone.utc).isoformat())
+    row.data=data
+    _audit(db,m,u,"school.fee.adjustment_applied","fee_adjustment",row.id)
+    _commit(db)
+    return {"adjustment":_data(row),"charge":_data(charge)}
+
+
+@router.post("/school/fees/refunds",status_code=201)
+def request_school_fee_refund(payload: SchoolRefundIn,
+        m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"create")
+    payment=_get(db,m,"fee_payment",payload.payment_id,for_update=True)
+    if payment.data.get("status") not in {"verified","posted"}:
+        raise HTTPException(409,"Only a provider/bank/cash-verified receipt can be refunded")
+    already=sum((Decimal(str(x.data.get("amount","0"))) for x in _rows(db,m,"fee_refund")
+        if x.data.get("payment_id")==payment.id and x.data.get("status") not in {"rejected","cancelled"}),Decimal("0"))
+    amount=Decimal(str(payload.amount)).quantize(Decimal("0.01"))
+    if amount+already>Decimal(str(payment.data["amount"])):
+        raise HTTPException(422,"Refunds exceed the original verified receipt")
+    row=_create(db,m,u,"fee_refund",{**payload.model_dump(mode="json"),
+        "amount":str(amount),"status":"pending_approval"})
+    _audit(db,m,u,"school.fee.refund_requested","fee_refund",row.id,payload.reason)
+    _commit(db)
+    return _data(row)
+
+
+@router.post("/school/fees/refunds/{refund_id}/approve")
+def approve_school_fee_refund(refund_id: int,
+        m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"manage")
+    row=_get(db,m,"fee_refund",refund_id,for_update=True)
+    if row.created_by==u.id:
+        raise HTTPException(403,"The refund requester cannot approve their own refund")
+    data=dict(row.data or {})
+    if data.get("status")!="pending_approval":
+        raise HTTPException(409,"Refund is not awaiting approval")
+    payment=_get(db,m,"fee_payment",int(data["payment_id"]),for_update=True)
+    if data.get("method")=="mpesa":
+        data.update(status="approved_pending_provider",approved_by=u.id,
+            approved_at=datetime.now(timezone.utc).isoformat(),
+            provider_instruction_required=True)
+    else:
+        data.update(status="approved_pending_settlement",approved_by=u.id,
+            approved_at=datetime.now(timezone.utc).isoformat(),
+            settlement_evidence_required=True)
+    row.data=data
+    _audit(db,m,u,"school.fee.refund_approved","fee_refund",row.id)
+    _commit(db)
+    return _data(row)
+
+
+@router.post("/school/reconciliation/bank/match")
+def match_school_fee_bank_line(payload: SchoolBankMatchIn,
+        m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"manage")
+    payment=_get(db,m,"fee_payment",payload.payment_id,for_update=True)
+    if payment.data.get("status") not in {"verified","posted"} or not payment.data.get("journal_id"):
+        raise HTTPException(409,"Only a verified and posted school receipt can be bank matched")
+    line=db.query(AccountingBankStatementLine).filter_by(
+        id=payload.statement_line_id,organization_id=m.organization_id).with_for_update().first()
+    if not line or (line.matched_journal_line_id is not None):
+        raise HTTPException(404,"Unmatched bank statement line not found")
+    statement=db.query(AccountingBankStatement).filter_by(
+        id=line.statement_id,organization_id=m.organization_id).first()
+    if not statement or statement.status not in {"draft","imported","open"}:
+        raise HTTPException(409,"Bank statement is not open for matching")
+    if not can_access_branch(m,line and statement.branch_id):
+        raise HTTPException(404,"Bank statement line not found")
+    journal=db.query(AccountingJournal).filter_by(
+        id=payment.data["journal_id"],organization_id=m.organization_id,status="posted").first()
+    if not journal or journal.branch_id != payment.branch_id:
+        raise HTTPException(409,"School fee journal is missing or branch-mismatched")
+    journal_lines=db.query(AccountingJournalLine).filter_by(
+        journal_id=journal.id,organization_id=m.organization_id).all()
+    cash_account_id=int(payment.data.get("cash_account_id",0))
+    cash_lines=[x for x in journal_lines if x.account_id==cash_account_id and Decimal(x.debit)>0 and Decimal(x.credit)==0]
+    if len(cash_lines)!=1:
+        raise HTTPException(409,"School receipt journal does not contain one unique cash debit")
+    cash_line=cash_lines[0]
+    expected=Decimal(str(payment.data["amount"])).quantize(Decimal("0.01"))
+    if Decimal(str(line.amount)).quantize(Decimal("0.01")) != expected:
+        raise HTTPException(409,"Bank statement amount does not match the school fee receipt")
+    if line.bank_account_id != cash_account_id:
+        raise HTTPException(409,"Bank statement account does not match the receipt cash account")
+    if line.reference.strip() and line.reference.strip() not in {
+        str(payment.data.get("reference","")).strip(),str(payment.data.get("provider_reference","")).strip()
+    }:
+        raise HTTPException(409,"Bank reference does not match the school receipt reference")
+    line.matched_journal_line_id=cash_line.id
+    line.matched_by=u.id
+    line.matched_at=datetime.now(timezone.utc)
+    data=dict(payment.data);data["bank_statement_line_id"]=line.id
+    data["bank_matched_at"]=line.matched_at.isoformat();payment.data=data
+    _audit(db,m,u,"school.fee.bank_line_matched","fee_payment",payment.id,f"statement_line:{line.id}")
+    _commit(db)
+    return {"status":"matched","payment":_data(payment),"statement_line_id":line.id,"journal_line_id":cash_line.id}
+
+
+@router.get("/school/reconciliation/bank")
+def school_bank_reconciliation(m=Depends(active_membership),db:Session=Depends(get_db)):
+    require_permission(m,"read")
+    payments=[x for x in _visible_rows(db,m,"fee_payment") if x.data.get("status") in {"verified","posted"}]
+    unmatched=[_data(x) for x in payments if x.data.get("journal_id") and not x.data.get("bank_statement_line_id")]
+    matched=[_data(x) for x in payments if x.data.get("bank_statement_line_id")]
+    return {"status":"reconciled" if not unmatched else "exceptions",
+        "matched_receipts":len(matched),"unmatched_posted_receipts":len(unmatched),
+        "matched":matched,"unmatched":unmatched}
+
+
+def _school_pdf(title: str, lines: list[str]) -> bytes:
+    output=BytesIO()
+    pdf=canvas.Canvas(output,pagesize=A4)
+    width,height=A4
+    y=height-55
+    pdf.setTitle(title)
+    pdf.setFont("Helvetica-Bold",16);pdf.drawString(48,y,title);y-=32
+    pdf.setFont("Helvetica",10)
+    for line in lines:
+        text_line=str(line)
+        if y<55:
+            pdf.showPage();y=height-55;pdf.setFont("Helvetica",10)
+        pdf.drawString(48,y,text_line[:115]);y-=17
+    pdf.save()
+    return output.getvalue()
+
+
+@router.get("/school/report-cards/{report_card_id}/pdf")
+def school_report_card_pdf(report_card_id: int,m=Depends(active_membership),db:Session=Depends(get_db)):
+    require_permission(m,"read")
+    card=_get(db,m,"report_card",report_card_id)
+    if card.data.get("status")!="published":
+        raise HTTPException(409,"Only published report cards can be downloaded")
+    learner=_learner(db,m,int(card.data["learner_id"]))
+    lines=[f"Learner: {learner.first_name} {learner.last_name}",
+        f"Admission number: {learner.admission_number}",
+        f"Academic year: {card.data.get('academic_year')} | Term: {card.data.get('term')}",
+        f"Summary: {card.data.get('summary','')}",
+        "Grades:"]
+    for subject,grade in sorted((card.data.get("grades") or {}).items()):
+        lines.append(f"{subject}: {grade}")
+    lines += [f"Published at: {card.data.get('published_at','')}",
+        f"Published by user ID: {card.data.get('published_by','')}"]
+    content=_school_pdf("OneCore School Report Card",lines)
+    return StreamingResponse(iter([content]),media_type="application/pdf",
+        headers={"Content-Disposition":f'attachment; filename="report-card-{learner.admission_number}-{card.id}.pdf"',
+                 "Cache-Control":"no-store, private"})
+
+
+@router.get("/school/transcripts/{learner_id}/pdf")
+def school_transcript_pdf(learner_id: int,m=Depends(active_membership),db:Session=Depends(get_db)):
+    require_permission(m,"read")
+    learner=_learner(db,m,learner_id)
+    cards=[x for x in _visible_rows(db,m,"report_card") if x.data.get("learner_id")==learner_id and x.data.get("status")=="published"]
+    cards.sort(key=lambda x:(x.data.get("academic_year",0),x.data.get("term","")))
+    lines=[f"Learner: {learner.first_name} {learner.last_name}",
+        f"Admission number: {learner.admission_number}","Official transcript — published results only"]
+    for card in cards:
+        lines += [f"{card.data.get('academic_year')} / {card.data.get('term')}"]
+        lines += [f"  {k}: {v}" for k,v in sorted((card.data.get("grades") or {}).items())]
+        if card.data.get("summary"): lines.append(f"  Summary: {card.data['summary']}")
+    if not cards: lines.append("No published results are available.")
+    content=_school_pdf("OneCore Academic Transcript",lines)
+    digest=hashlib.sha256(content).hexdigest()
+    return StreamingResponse(iter([content]),media_type="application/pdf",
+        headers={"Content-Disposition":f'attachment; filename="transcript-{learner.admission_number}.pdf"',
+            "X-Transcript-Algorithm":"SHA-256","X-Transcript-Digest":digest,
+            "Cache-Control":"no-store, private"})
+
+
+@router.get("/school/notifications/{notification_id}/deliveries")
+def school_guardian_notification_deliveries(notification_id: int,
+        m=Depends(active_membership),db:Session=Depends(get_db)):
+    require_permission(m,"read")
+    notification=_get(db,m,"guardian_notification",notification_id)
+    # Provider receipts are held in the shared notification delivery outbox;
+    # return only linked recipients and never expose callback tokens or ciphertext.
+    from app.core.models import WorkflowNotificationDelivery
+    recipients=set(notification.data.get("guardian_user_ids",[]))
+    rows=db.query(WorkflowNotificationDelivery).filter(
+        WorkflowNotificationDelivery.organization_id==m.organization_id,
+        WorkflowNotificationDelivery.recipient_user_id.in_(recipients or {-1}),
+        WorkflowNotificationDelivery.event_key==notification.data.get("delivery_event_key",""),
+    ).all()
+    return {"notification_id":notification.id,"deliveries":[{"recipient_user_id":x.recipient_user_id,
+        "channel":x.channel,"status":x.status,"provider_status":x.provider_status,
+        "provider_message_id":x.provider_message_id,"attempts":x.attempts,
+        "delivered_at":x.delivered_at.isoformat() if x.delivered_at else None,
+        "last_error":x.last_error} for x in rows]}
