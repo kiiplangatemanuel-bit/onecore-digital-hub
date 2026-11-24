@@ -9,17 +9,18 @@ from app.core.database import engine
     engine.dialect.name != "postgresql",
     reason="PostgreSQL policy catalog is required",
 )
-def test_inventory_cost_allocations_has_restrictive_branch_scope_policy():
+@pytest.mark.parametrize("table", ["inventory_cost_allocations", "inventory_adjustment_cost_allocations"])
+def test_inventory_cost_allocations_have_restrictive_branch_scope_policy(table):
     with engine.connect() as connection:
         policy = connection.execute(text("""
             SELECT permissive, roles, cmd, qual, with_check
             FROM pg_policies
             WHERE schemaname = 'public'
-              AND tablename = 'inventory_cost_allocations'
+              AND tablename = :table
               AND policyname = 'onecore_branch_scope_restrictive'
-        """)).mappings().one_or_none()
+        """), {"table": table}).mappings().one_or_none()
 
-    assert policy is not None, "inventory_cost_allocations is missing branch-scope RLS"
+    assert policy is not None, f"{table} is missing branch-scope RLS"
     assert policy["permissive"] == "RESTRICTIVE"
     assert "onecore_api" in policy["roles"]
     assert policy["cmd"] == "ALL"
