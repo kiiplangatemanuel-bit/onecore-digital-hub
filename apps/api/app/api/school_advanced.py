@@ -941,12 +941,49 @@ def reconcile_school_fee_accounting(learner_id: int, m=Depends(active_membership
             totals["charges" if label == "charge" else "payments"] += amount
             verified.append({"source_type": label, "source_id": source.id,
                              "journal_id": journal.id, "amount": str(amount)})
+    refunds=[x for x in _rows(db,m,"fee_refund")
+        if x.data.get("learner_id")==learner_id and x.data.get("status")=="posted" and can_access_branch(m,x.branch_id)]
+    adjustments=[x for x in _rows(db,m,"fee_adjustment")
+        if x.data.get("learner_id")==learner_id and x.data.get("status")=="applied" and can_access_branch(m,x.branch_id)]
+    refund_total=Decimal("0.00"); adjustment_credits=Decimal("0.00"); adjustment_debits=Decimal("0.00")
+    for refund in refunds:
+        data=refund.data or {}; journal_id=data.get("journal_id")
+        journal=db.query(AccountingJournal).filter_by(id=journal_id,organization_id=m.organization_id).first() if journal_id else None
+        lines=db.query(AccountingJournalLine).filter_by(journal_id=journal_id,organization_id=m.organization_id).all() if journal else []
+        amount=Decimal(str(data.get("amount","0"))).quantize(Decimal("0.01"))
+        if (not journal or journal.status!="posted" or journal.reference!=f"SCH-FEE-REF-{refund.id}"
+            or journal.branch_id!=refund.branch_id or len(lines)!=2 or amount<=0
+            or sum((Decimal(x.debit) for x in lines),Decimal("0.00"))!=amount
+            or sum((Decimal(x.credit) for x in lines),Decimal("0.00"))!=amount):
+            issues.append({"source_type":"refund","source_id":refund.id,"reason":"source_journal_mismatch"})
+            continue
+        refund_total+=amount
+        verified.append({"source_type":"refund","source_id":refund.id,"journal_id":journal.id,"amount":str(amount)})
+    for adjustment in adjustments:
+        data=adjustment.data or {}; journal_id=data.get("journal_id")
+        journal=db.query(AccountingJournal).filter_by(id=journal_id,organization_id=m.organization_id).first() if journal_id else None
+        lines=db.query(AccountingJournalLine).filter_by(journal_id=journal_id,organization_id=m.organization_id).all() if journal else []
+        amount=Decimal(str(data.get("amount","0"))).quantize(Decimal("0.01"))
+        reference=(f"SCH-FEE-ASSIST-{data.get('source_id')}" if data.get("source_type") in
+            {"bursary","scholarship","fee_waiver","discount"} else f"SCH-FEE-ADJ-{adjustment.id}")
+        if (not journal or journal.status!="posted" or journal.reference!=reference
+            or journal.branch_id!=adjustment.branch_id or len(lines)!=2 or amount<=0
+            or sum((Decimal(x.debit) for x in lines),Decimal("0.00"))!=amount
+            or sum((Decimal(x.credit) for x in lines),Decimal("0.00"))!=amount):
+            issues.append({"source_type":"fee_adjustment","source_id":adjustment.id,"reason":"source_journal_mismatch"})
+            continue
+        if data.get("direction")=="debit": adjustment_debits+=amount
+        else: adjustment_credits+=amount
+        verified.append({"source_type":"fee_adjustment","source_id":adjustment.id,"journal_id":journal.id,"amount":str(amount)})
     return {
         "learner_id": learner_id,
         "status": "reconciled" if not issues else "exception",
         "verified_charge_total": str(totals["charges"]),
         "verified_payment_total": str(totals["payments"]),
-        "verified_net_receivable_movement": str(totals["charges"] - totals["payments"]),
+        "verified_refund_total": str(refund_total),
+        "verified_adjustment_credits": str(adjustment_credits),
+        "verified_adjustment_debits": str(adjustment_debits),
+        "verified_net_receivable_movement": str(totals["charges"] + adjustment_debits - adjustment_credits - totals["payments"] + refund_total),
         "verified_source_count": len(verified),
         "verified_sources": verified,
         "issues": issues,
