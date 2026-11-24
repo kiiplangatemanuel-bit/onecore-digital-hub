@@ -36,10 +36,11 @@ This document is the release contract for the SACCO solution. Existing member sa
 - Existing savings withdrawal approval and a member statement for the savings/share ledger only.
 - Existing loan products, application assessment/approval, guarantor/collateral workflows, disbursement/repayment evidence and loan schedule/accounting foundations.
 - Added a read-only tenant/branch-scoped `/api/v1/sacco/loan-arrears` ageing report and SACCO workspace panel. It separates due-today, 1–30, 31–60, 61–90 and over-90-day contractual installment balances; it excludes future and waived installments and derives amounts from unpaid contractual schedule rows.
+- Added `/api/v1/sacco/members/{member_id}/consolidated-statement` and a workspace action to combine the member's savings/share period activity with current active/settled loan balances and contractual schedules. It labels loan balances as current (not historical as-of-period balances) to avoid misrepresenting present-day loan state as a historical figure.
 - Shared M-Pesa callback and settlement infrastructure exists elsewhere in OneCore, but it has not yet been wired and accepted for SACCO savings/share collections.
 - Shared notification outbox/receipt infrastructure exists elsewhere in OneCore, but SACCO event wiring and end-to-end delivery receipts are not accepted here.
 
-The arrears ageing report is a monitoring view, not an interest-accrual engine, penalty assessment, collections workflow, restructuring facility or write-off ledger. These foundations do **not** close the gaps in the table. In particular, loan interest/penalty accrual, arrears/restructure/write-off; dividends; group/chama governance; savings/share GL and bank reconciliation; and member self-service remain open until implemented and tested.
+The arrears ageing report is a monitoring view, not an interest-accrual engine, penalty assessment, collections workflow, restructuring facility or write-off ledger. The consolidated statement currently exposes current loan balances alongside a date-filtered savings/share ledger; historical loan balance reconstruction and a single unified chronological loan/savings event ledger remain open. These foundations do **not** close the gaps in the table. In particular, loan interest/penalty accrual, arrears/restructure/write-off; dividends; group/chama governance; savings/share GL and bank reconciliation; and member self-service remain open until implemented and tested.
 
 ## Release gates
 
