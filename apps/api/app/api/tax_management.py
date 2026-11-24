@@ -212,7 +212,7 @@ def approve_tax_registration(registration_id: int, membership=Depends(active_mem
         raise HTTPException(404, "Tax registration not found")
     if row.updated_by == user.id:
         raise HTTPException(409, "Maker-checker control: the submitter cannot approve their own registration")
-    row.status = "verified"
+    row.status = "approved_internal"
     row.updated_by = user.id
     _audit(db, user, membership, "tax.registration.approved", "tax_registration", row.id)
     db.commit()
@@ -261,7 +261,7 @@ def approve_tax_branch(registration_id: int, membership=Depends(active_membershi
     if row.updated_by == user.id:
         raise HTTPException(409, "Maker-checker control: the submitter cannot approve their own registration")
     _branch(membership, row.branch_id)
-    row.status = "verified"
+    row.status = "approved_internal"
     _audit(db, user, membership, "tax.branch.approved", "tax_branch_registration", row.id)
     db.commit()
     return {"id": row.id, "status": row.status}
@@ -379,10 +379,10 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
                                 user=Depends(current_user), db: Session = Depends(get_db)):
     require_permission(membership, "create")
     registration = db.query(TaxRegistration).filter_by(
-        organization_id=membership.organization_id, status="verified"
+        organization_id=membership.organization_id, status="approved_internal"
     ).first()
     if not registration:
-        raise HTTPException(409, "A verified organization tax registration is required")
+        raise HTTPException(409, "A internally approved organization tax registration is required")
     now = datetime.now(timezone.utc)
     lines, branch_id, currency, issue_date, invoice_ref, direction = [], None, "KES", now, "", "output"
     if payload.source_type == "accounting_invoice":
@@ -421,10 +421,10 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
         branch_id = source.branch_id
         _branch(membership, branch_id)
         branch_reg = db.query(TaxBranchRegistration).filter_by(
-            organization_id=membership.organization_id, branch_id=branch_id, status="verified"
+            organization_id=membership.organization_id, branch_id=branch_id, status="approved_internal"
         ).first()
         if not branch_reg:
-            raise HTTPException(409, "A verified KRA branch/till/device registration is required for this POS branch")
+            raise HTTPException(409, "A internally approved KRA branch/till/device registration is required for this POS branch")
         currency, issue_date, invoice_ref = source.currency, source.created_at, f"POS-{source.id}"
         source_lines = db.query(POSSaleLine).filter_by(
             sale_id=source.id, organization_id=membership.organization_id
@@ -439,9 +439,9 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
     if not lines:
         raise HTTPException(409, "Source invoice has no tax lines")
     if branch_id and not db.query(TaxBranchRegistration).filter_by(
-        organization_id=membership.organization_id, branch_id=branch_id, status="verified"
+        organization_id=membership.organization_id, branch_id=branch_id, status="approved_internal"
     ).first():
-        raise HTTPException(409, "A verified KRA branch/till/device registration is required for this invoice branch")
+        raise HTTPException(409, "A internally approved KRA branch/till/device registration is required for this invoice branch")
     calculated_subtotal = sum((_decimal(x["subtotal"]) for x in lines), Decimal("0.00"))
     calculated_tax = sum((_decimal(x["tax_amount"]) for x in lines), Decimal("0.00"))
     calculated_total = sum((_decimal(x["total"]) for x in lines), Decimal("0.00"))
@@ -524,12 +524,12 @@ def enqueue_etims_transmission(snapshot_id: int, membership=Depends(active_membe
     if row.etims_status in {"accepted", "rejected"}:
         raise HTTPException(409, "A terminal KRA invoice result cannot be resubmitted")
     registration = db.query(TaxRegistration).filter_by(
-        organization_id=membership.organization_id, status="verified"
+        organization_id=membership.organization_id, status="approved_internal"
     ).first()
     if not registration:
         raise HTTPException(409, "Verified taxpayer registration is required")
     if row.branch_id and not db.query(TaxBranchRegistration).filter_by(
-        organization_id=membership.organization_id, branch_id=row.branch_id, status="verified"
+        organization_id=membership.organization_id, branch_id=row.branch_id, status="approved_internal"
     ).first():
         raise HTTPException(409, "Verified KRA branch/till/device registration is required")
     key = f"etims-invoice:{row.id}:{row.snapshot_hash}"
