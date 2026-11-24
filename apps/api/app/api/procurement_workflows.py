@@ -509,7 +509,7 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
         bank_evidence.matched_at = datetime.now(timezone.utc)
         db.add(AccountingBankMatchAllocation(
             organization_id=membership.organization_id,statement_id=bank_statement.id,
-            statement_line_id=bank_evidence.id,journal_line_id=cash_journal_line.id,
+            statement_line_id=bank_evidence.id,journal_line_id=cash_journal_line.id,branch_id=cash_journal_line.branch_id,
             amount=Decimal(cash_journal_line.debit)-Decimal(cash_journal_line.credit),
             idempotency_key=f"procurement-settlement-bank-{settlement.id}",allocated_by=user.id,
         ))
