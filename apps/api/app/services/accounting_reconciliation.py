@@ -72,6 +72,7 @@ def evaluate_source_journal(
     expected_control_movement: Decimal | None = None,
     cash_account_id: int | None = None,
     expected_cash_movement: Decimal | None = None,
+    expected_branch_id: str | None = None,
 ) -> dict:
     """Compare an immutable source amount and account movements with its linked posted journal."""
     cent = Decimal("0.01")
@@ -93,6 +94,10 @@ def evaluate_source_journal(
     if journal.status != "posted":
         row["status"] = "journal_not_posted"
         row["exceptions"].append("linked_journal_not_posted")
+        return row
+    if expected_branch_id is not None and journal.branch_id != expected_branch_id:
+        row["status"] = "variance"
+        row["exceptions"].append("journal_branch_mismatch")
         return row
 
     debits = sum((Decimal(line.debit or 0) for line in journal_lines), Decimal("0.00")).quantize(cent)
