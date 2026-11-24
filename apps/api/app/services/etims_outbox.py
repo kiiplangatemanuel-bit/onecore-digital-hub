@@ -126,3 +126,28 @@ def requeue_after_provider_confirmed_absence(db: Session, transmission_id: int, 
     if invoice:
         invoice.etims_status = "queued"
     return row
+
+
+def recover_stale_dispatches(db: Session, lease_seconds: int = 120):
+    """Convert abandoned in-flight dispatches to unknown; never requeue blindly."""
+    if lease_seconds < 30 or lease_seconds > 3600:
+        raise ValueError("Dispatch lease must be between 30 and 3600 seconds")
+    cutoff = datetime.now(timezone.utc).timestamp() - lease_seconds
+    stale = db.query(TaxTransmission).filter(
+        TaxTransmission.status == "dispatching"
+    ).with_for_update(skip_locked=True).all()
+    recovered = []
+    for row in stale:
+        updated = row.updated_at
+        if updated is None:
+            continue
+        if updated.tzinfo is None:
+            updated = updated.replace(tzinfo=timezone.utc)
+        if updated.timestamp() > cutoff:
+            continue
+        recovered.append(mark_unknown_outcome(
+            db, row.id,
+            "Dispatch lease expired before a definitive provider result; provider lookup is required",
+            row.provider_correlation_id,
+        ))
+    return recovered
