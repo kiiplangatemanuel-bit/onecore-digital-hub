@@ -187,10 +187,22 @@ def get_organization_first_login_setup(
     organization = db.get(Organization, membership.organization_id)
     settings = setup.data or {} if setup else {}
     provisioned_branch_id = (provisioning.data or {}).get("default_branch_id") if provisioning else None
+    now = datetime.now(timezone.utc)
+    current_fiscal_period = db.query(AccountingFiscalPeriod).filter(
+        AccountingFiscalPeriod.organization_id == membership.organization_id,
+        AccountingFiscalPeriod.status == "open",
+        AccountingFiscalPeriod.start_date <= now,
+        AccountingFiscalPeriod.end_date >= now,
+    ).order_by(AccountingFiscalPeriod.start_date.desc()).first()
     return {
         "completed": bool(settings.get("completed")),
         "settings": settings,
         "provisioned_default_branch_id": provisioned_branch_id,
+        "fiscal_period": ({
+            "id": current_fiscal_period.id, "code": current_fiscal_period.code,
+            "start_date": current_fiscal_period.start_date.date().isoformat(),
+            "end_date": current_fiscal_period.end_date.date().isoformat(),
+        } if current_fiscal_period else None),
         "organization": {
             "currency": organization.currency, "timezone": organization.timezone,
             "mfa_required": bool(organization.mfa_required),
