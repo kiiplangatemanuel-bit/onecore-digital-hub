@@ -1223,3 +1223,34 @@ def test_superadmin_cannot_reactivate_organization_without_valid_subscription():
             assert db.get(Organization, org.id).is_active is False
     finally:
         engine.dispose()
+
+
+def test_newest_subscription_state_cannot_fall_back_to_older_active_contract():
+    from app.services.organization_access import resolve_organization_access
+
+    engine = _db()
+    try:
+        with Session(engine) as db:
+            actor = User(email="latest-contract@example.test", full_name="Admin", password_hash="x")
+            org = Organization(name="Latest Contract Tenant", slug="latest-contract-tenant")
+            plan = SubscriptionPlan(code="latest-contract", name="Latest Contract", amount=0,
+                                    currency="KES", interval="monthly", entitlements={}, is_active=True)
+            db.add_all([actor, org, plan]); db.flush()
+            now = datetime.now(timezone.utc)
+            db.add(OrganizationSubscription(
+                organization_id=org.id, plan_id=plan.id, status="active", amount=0,
+                currency="KES", billing_interval="monthly",
+                starts_at=now-timedelta(days=10), ends_at=now+timedelta(days=20),
+                created_by=actor.id,
+            ))
+            db.flush()
+            db.add(OrganizationSubscription(
+                organization_id=org.id, plan_id=plan.id, status="canceled", amount=0,
+                currency="KES", billing_interval="monthly", created_by=actor.id,
+            ))
+            db.flush()
+            state = resolve_organization_access(db, org.id)
+            assert state["allowed"] is False
+            assert state["state"] == "subscription_canceled"
+    finally:
+        engine.dispose()
