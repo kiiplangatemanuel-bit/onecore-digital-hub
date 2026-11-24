@@ -242,6 +242,7 @@ def upgrade():
         sa.Column("output_tax", sa.Numeric(18, 2), nullable=False, server_default="0"),
         sa.Column("input_tax", sa.Numeric(18, 2), nullable=False, server_default="0"),
         sa.Column("net_tax", sa.Numeric(18, 2), nullable=False, server_default="0"),
+        sa.Column("reviewed_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=True),
         sa.Column("locked_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=True),
         sa.Column("locked_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
@@ -319,6 +320,7 @@ def upgrade():
             END;
             $;
             REVOKE ALL ON FUNCTION public.onecore_tax_snapshot_guard() FROM PUBLIC;
+            GRANT EXECUTE ON FUNCTION public.onecore_tax_snapshot_guard() TO onecore_api;
             CREATE TRIGGER trg_tax_invoice_snapshot_immutable
             BEFORE UPDATE OR DELETE ON public.tax_invoice_snapshots
             FOR EACH ROW EXECUTE FUNCTION public.onecore_tax_snapshot_guard();
@@ -331,6 +333,7 @@ def upgrade():
             END;
             $;
             REVOKE ALL ON FUNCTION public.onecore_tax_attempt_guard() FROM PUBLIC;
+            GRANT EXECUTE ON FUNCTION public.onecore_tax_attempt_guard() TO onecore_api;
             CREATE TRIGGER trg_tax_transmission_attempt_immutable
             BEFORE UPDATE OR DELETE ON public.tax_transmission_attempts
             FOR EACH ROW EXECUTE FUNCTION public.onecore_tax_attempt_guard();
