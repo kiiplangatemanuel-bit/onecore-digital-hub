@@ -718,7 +718,7 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
         customer_name=payload.customer_name, payment_type_code=payload.payment_type_code, lines=lines,
         subtotal=money(source_subtotal), tax_total=money(source_tax), total=money(source_total),
         snapshot_hash=snapshot_hash,
-        etims_status="not_applicable_input" if direction == "input" else "not_submitted",
+        etims_status="pending_purchase_confirmation" if direction == "input" else "not_submitted",
         created_by=user.id)
     db.add(row)
     try:
@@ -1037,7 +1037,8 @@ def _vat_report(db, membership, start_date, end_date):
         q = q.filter(TaxInvoiceSnapshot.branch_id.in_(allowed))
     invoices = q.order_by(TaxInvoiceSnapshot.issue_date, TaxInvoiceSnapshot.id).all()
     output_tax = sum((_decimal(r.tax_total) for r in invoices if r.tax_direction == "output"), Decimal("0.00"))
-    input_tax = sum((_decimal(r.tax_total) for r in invoices if r.tax_direction == "input"), Decimal("0.00"))
+    input_tax = sum((_decimal(r.tax_total) for r in invoices if r.tax_direction == "input" and r.etims_status == "purchase_confirmed"), Decimal("0.00"))
+    unconfirmed_input_tax = sum((_decimal(r.tax_total) for r in invoices if r.tax_direction == "input" and r.etims_status != "purchase_confirmed"), Decimal("0.00"))
     breakdown = {}
     for invoice in invoices:
         for line in (invoice.lines or []):
@@ -1083,7 +1084,7 @@ def _vat_report(db, membership, start_date, end_date):
     status_counts = {}
     for invoice in invoices:
         status_counts[invoice.etims_status] = status_counts.get(invoice.etims_status, 0) + 1
-    pending_sales = sum(count for status, count in status_counts.items() if status not in {"accepted", "not_applicable_input"})
+    pending_sales = sum(count for status, count in status_counts.items() if status not in {"accepted", "purchase_confirmed"})
     return {"period": {"start_date": start_date.isoformat(), "end_date": end_date.isoformat()},
             "invoice_count": len(invoices), "credit_debit_note_count": len(notes),
             "pending_credit_debit_note_count": pending_note_count,
@@ -1092,6 +1093,7 @@ def _vat_report(db, membership, start_date, end_date):
             "tax_breakdown": [{**item, "taxable_base": str(money(item["taxable_base"])),
                                "tax": str(money(item["tax"]))} for item in breakdown.values()],
             "output_tax": str(money(output_tax)), "input_tax": str(money(input_tax)),
+            "unconfirmed_input_tax": str(money(unconfirmed_input_tax)),
             "net_tax_payable": str(money(output_tax - input_tax)),
             "filing_status": "workpaper_only_not_filed",
             "source": "immutable posted accounting invoice and POS snapshots; approved tax notes"}
