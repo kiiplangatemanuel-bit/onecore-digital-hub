@@ -379,6 +379,8 @@ def dispatch_transfer(transfer_id:int,payload:DispatchIn,membership=Depends(acti
             take=min(remaining,dec(batch.quantity_on_hand))
             if take<=0:continue
             unit_cost=dec(batch.unit_cost)
+            if batch.serial_number and (take!=Decimal("1") or dec(batch.quantity_on_hand)!=Decimal("1")):
+                raise HTTPException(409,f"Serialized batch {batch.id} must be transferred as one complete unit")
             amount=(take*unit_cost).quantize(MONEY,rounding=ROUND_HALF_UP)
             if amount<=0:raise HTTPException(409,f"Transfer batch {batch.id} has no positive evidenced carrying value")
             planned.append((line,batch,take,unit_cost,amount))
