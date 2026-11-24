@@ -1,5 +1,6 @@
 """Configurable, tenant-scoped leave entitlement policy and immutable balance ledger."""
 from calendar import monthrange
+import hashlib
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from fastapi import APIRouter, Depends, HTTPException
@@ -219,7 +220,9 @@ def post_leave_accruals(payload: LeaveAccrualIn, membership=Depends(active_membe
             HREmployee.employment_status.in_({"active", "on_probation", "on_leave"}),
             HREmployee.hire_date <= datetime.combine(payload.period_end, datetime.max.time(), tzinfo=timezone.utc),
             or_(policy.branch_id.is_(None), HREmployee.branch_id == policy.branch_id),
-        ), HREmployee, membership).with_for_update().limit(5000).all()
+        ), HREmployee, membership).with_for_update().limit(5001).all()
+        if len(employees) > 5000:
+            raise HTTPException(409, "Leave accrual exceeds the 5,000 employee safety limit; split the accrual by branch")
         for employee in employees:
             if policy.branch_id is None and db.query(HRLeavePolicy).filter(
                 HRLeavePolicy.organization_id == membership.organization_id,
@@ -241,7 +244,8 @@ def post_leave_accruals(payload: LeaveAccrualIn, membership=Depends(active_membe
                 accrual = _prorated_entitlement(Decimal(str(policy.annual_entitlement_days)), start, end)
             if accrual <= 0:
                 continue
-            key = f"{payload.idempotency_key}:{policy.id}:{employee.id}"
+            material = f"{payload.idempotency_key}:{policy.id}:{employee.id}"
+            key = "leave-accrual:" + hashlib.sha256(material.encode("utf-8")).hexdigest()
             existing = db.query(HRLeaveLedgerEntry).filter_by(
                 organization_id=membership.organization_id, idempotency_key=key
             ).first()
