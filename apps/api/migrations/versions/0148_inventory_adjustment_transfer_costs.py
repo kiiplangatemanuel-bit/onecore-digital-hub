@@ -64,8 +64,40 @@ def upgrade():
     op.create_index("ix_inventory_adjustment_stocktake", "inventory_adjustment_cost_allocations",
                     ["organization_id", "stocktake_id"])
 
+    if op.get_bind().dialect.name == "postgresql":
+        for table in ("inventory_transfer_cost_allocations", "inventory_adjustment_cost_allocations"):
+            op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
+            op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
+            op.execute(f"""
+                CREATE POLICY tenant_scope_access ON {table}
+                FOR ALL
+                USING (
+                    EXISTS (SELECT 1 FROM memberships m
+                        WHERE m.organization_id = {table}.organization_id
+                        AND m.user_id = NULLIF(current_setting('app.user_id', true), '')::integer
+                        AND m.is_active = true)
+                    OR {table}.organization_id =
+                        NULLIF(current_setting('app.organization_id', true), '')::integer
+                    OR public.onecore_is_platform_admin()
+                )
+                WITH CHECK (
+                    EXISTS (SELECT 1 FROM memberships m
+                        WHERE m.organization_id = {table}.organization_id
+                        AND m.user_id = NULLIF(current_setting('app.user_id', true), '')::integer
+                        AND m.is_active = true)
+                    OR {table}.organization_id =
+                        NULLIF(current_setting('app.organization_id', true), '')::integer
+                    OR public.onecore_is_platform_admin()
+                )
+            """)
+
 
 def downgrade():
+    if op.get_bind().dialect.name == "postgresql":
+        for table in ("inventory_transfer_cost_allocations", "inventory_adjustment_cost_allocations"):
+            op.execute(f"DROP POLICY IF EXISTS tenant_scope_access ON {table}")
+            op.execute(f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY")
+            op.execute(f"ALTER TABLE {table} DISABLE ROW LEVEL SECURITY")
     op.drop_index("ix_inventory_adjustment_stocktake", table_name="inventory_adjustment_cost_allocations")
     op.drop_index("uq_inventory_adjustment_org_key", table_name="inventory_adjustment_cost_allocations")
     op.drop_table("inventory_adjustment_cost_allocations")
