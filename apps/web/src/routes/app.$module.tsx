@@ -603,7 +603,12 @@ function BankStatementMatchPanel({org,onComplete}:{org:string;onComplete:()=>Pro
   const [journalLineId,setJournalLineId]=useState("");
   const [allocationAmount,setAllocationAmount]=useState("");
   const [allocationKey,setAllocationKey]=useState("");
-  const validId=/^[1-9]\d*$/.test(statementId);
+  const validId=/^[1-9]\\d*$/.test(statementId);
+  const statements=useQuery({
+    queryKey:["finance-bank-statements",org],
+    queryFn:()=>apiRequest<BankStatementSummary[]>("/accounting/bank-statements"),
+    enabled:!!org,retry:false,
+  });
   const statement=useQuery({
     queryKey:["finance-bank-match-statement",org,statementId],
     queryFn:()=>apiRequest<BankStatementRow>("/accounting/bank-statements/"+encodeURIComponent(statementId)),
