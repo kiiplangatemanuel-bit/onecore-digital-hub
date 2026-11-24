@@ -13,6 +13,7 @@ from sqlalchemy import delete, insert, select, text, update
 from sqlalchemy.exc import DBAPIError
 
 from app.core.database import engine
+from app.core.hr_leave_models import HRLeavePolicy
 from app.core.models import AuditEvent, AccountingAccount, AccountingJournal, AccountingJournalLine, Branch, InventoryProduct, InventoryStockMovement, Membership, Organization, Record, User, WorkflowNotificationDelivery, PortalWorkflowRecord, DeveloperWebhookEndpoint, DeveloperWebhookDelivery
 
 
@@ -939,3 +940,100 @@ def test_postgres_api_enforces_two_tenant_and_multi_branch_isolation(monkeypatch
             connection.execute(delete(Branch).where(Branch.id.in_([branch_a1, branch_a2, branch_b1])))
             connection.execute(delete(Organization).where(Organization.id.in_([org_a, org_b])))
             connection.execute(delete(User).where(User.id.in_([user_a, user_b])))
+
+
+def test_postgres_leave_policy_rls_allows_only_shared_and_selected_branch_rows(monkeypatch):
+    """The leave policy table must honor tenant and branch RLS under the CI runtime role."""
+    if engine.dialect.name != "postgresql" or not CI_RUNTIME_ROLE:
+        pytest.skip("Requires the PostgreSQL CI runtime role provisioned by onecore-ci.yml")
+    if not re.fullmatch(r"^[a-z_][a-z0-9_]{0,62}$", CI_RUNTIME_ROLE):
+        pytest.fail("ONECORE_CI_RLS_ROLE must be a safe PostgreSQL role identifier")
+
+    from app.core.config import settings
+    from app.core.runtime_role import apply_runtime_database_role
+
+    suffix = uuid.uuid4().hex
+    now = datetime.now(timezone.utc)
+    with engine.begin() as setup:
+        user_a = setup.execute(insert(User).values(
+            email=f"leave-rls-a-{suffix}@example.test", full_name="Leave RLS A",
+            phone="", password_hash="not-a-login-hash", is_active=True,
+            platform_role="customer", auth_version=0, supabase_auth_user_id=None,
+            created_at=now,
+        ).returning(User.id)).scalar_one()
+        user_b = setup.execute(insert(User).values(
+            email=f"leave-rls-b-{suffix}@example.test", full_name="Leave RLS B",
+            phone="", password_hash="not-a-login-hash", is_active=True,
+            platform_role="customer", auth_version=0, supabase_auth_user_id=None,
+            created_at=now,
+        ).returning(User.id)).scalar_one()
+        org_a = setup.execute(insert(Organization).values(
+            name=f"Leave RLS A {suffix}", slug=f"leave-rls-a-{suffix}",
+            owner_user_id=user_a, industry="general", country="KE",
+            currency="KES", timezone="Africa/Nairobi", is_active=True, created_at=now,
+        ).returning(Organization.id)).scalar_one()
+        org_b = setup.execute(insert(Organization).values(
+            name=f"Leave RLS B {suffix}", slug=f"leave-rls-b-{suffix}",
+            owner_user_id=user_b, industry="general", country="KE",
+            currency="KES", timezone="Africa/Nairobi", is_active=True, created_at=now,
+        ).returning(Organization.id)).scalar_one()
+        branch_a1 = f"leave-a1-{suffix[:24]}"
+        branch_a2 = f"leave-a2-{suffix[:24]}"
+        setup.execute(insert(Branch).values(
+            id=branch_a1, organization_id=org_a, code="A1", name="Leave A1",
+            address="", is_active=True, created_at=now,
+        ))
+        setup.execute(insert(Branch).values(
+            id=branch_a2, organization_id=org_a, code="A2", name="Leave A2",
+            address="", is_active=True, created_at=now,
+        ))
+        policies = [
+            {"organization_id": org_a, "branch_id": branch_a1, "leave_type": "annual"},
+            {"organization_id": org_a, "branch_id": branch_a2, "leave_type": "annual"},
+            {"organization_id": org_a, "branch_id": None, "leave_type": "sick"},
+            {"organization_id": org_b, "branch_id": None, "leave_type": "annual"},
+        ]
+        policy_ids = []
+        for index, item in enumerate(policies):
+            policy_ids.append(setup.execute(insert(HRLeavePolicy).values(
+                **item, annual_entitlement_days=Decimal("24.00"),
+                carry_forward_limit_days=Decimal("0.00"), maximum_balance_days=None,
+                allow_negative_balance=False, effective_from=date(2026, 1, 1),
+                effective_to=None, proration_basis="calendar_days", status="approved",
+                created_by=user_a if item["organization_id"] == org_a else user_b,
+            ).returning(HRLeavePolicy.id)).scalar_one())
+
+    try:
+        with engine.connect() as connection:
+            transaction = connection.begin()
+            try:
+                monkeypatch.setattr(settings, "app_env", "production")
+                monkeypatch.setenv("ONECORE_DATABASE_RUNTIME_ROLE", CI_RUNTIME_ROLE)
+                assert apply_runtime_database_role(connection) == CI_RUNTIME_ROLE
+                connection.execute(text("SELECT set_config('app.user_id', :v, true)"), {"v": str(user_a)})
+                connection.execute(text("SELECT set_config('app.organization_id', :v, true)"), {"v": str(org_a)})
+                connection.execute(text("SELECT set_config('app.branch_scope', :v, true)"), {"v": branch_a1})
+                visible = set(connection.execute(
+                    select(HRLeavePolicy.id).where(HRLeavePolicy.id.in_(policy_ids))
+                ).scalars().all())
+                assert visible == {policy_ids[0], policy_ids[2]}
+
+                with pytest.raises(DBAPIError):
+                    with connection.begin_nested():
+                        connection.execute(insert(HRLeavePolicy).values(
+                            organization_id=org_a, branch_id=branch_a2, leave_type="other",
+                            annual_entitlement_days=Decimal("10.00"), carry_forward_limit_days=Decimal("0.00"),
+                            maximum_balance_days=None, allow_negative_balance=False,
+                            effective_from=date(2026, 1, 1), effective_to=None,
+                            proration_basis="calendar_days", status="approved", created_by=user_a,
+                        ))
+                transaction.rollback()
+            finally:
+                if transaction.is_active:
+                    transaction.rollback()
+    finally:
+        with engine.begin() as cleanup:
+            cleanup.execute(delete(HRLeavePolicy).where(HRLeavePolicy.id.in_(policy_ids)))
+            cleanup.execute(delete(Branch).where(Branch.id.in_([branch_a1, branch_a2])))
+            cleanup.execute(delete(Organization).where(Organization.id.in_([org_a, org_b])))
+            cleanup.execute(delete(User).where(User.id.in_([user_a, user_b])))
