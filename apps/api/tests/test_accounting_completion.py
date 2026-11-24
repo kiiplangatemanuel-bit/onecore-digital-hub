@@ -248,6 +248,7 @@ def test_fx_reconciliation_checks_postings_revaluations_and_settlements():
     assert "position_snapshot_gain_loss_mismatch" in source
     assert "settlement_rate_or_realized_fx_mismatch" in source
     assert "journal_total_or_balance_mismatch" in source
+    assert "journal_line_structure_invalid" in source
     assert "journal_reference_mismatch" in source
     assert "journal_date_mismatch" in source
     assert "journal_account_tenant_mismatch" in source
