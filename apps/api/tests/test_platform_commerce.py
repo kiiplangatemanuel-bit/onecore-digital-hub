@@ -973,12 +973,16 @@ def test_platform_subscription_lifecycle_transitions_are_audited_and_term_checke
             suspended = change_platform_subscription_lifecycle(
                 subscription.id, PlatformSubscriptionLifecycleIn(action="suspend", reason="Compliance review"), root, db)
             assert suspended["status"] == "suspended"
+            from app.services.organization_access import resolve_organization_access
+            assert resolve_organization_access(db, org.id)["state"] == "subscription_suspended"
             reactivated = change_platform_subscription_lifecycle(
                 subscription.id, PlatformSubscriptionLifecycleIn(action="reactivate", reason="Review cleared"), root, db)
             assert reactivated["status"] == "active"
+            assert resolve_organization_access(db, org.id)["allowed"] is True
             cancelled = change_platform_subscription_lifecycle(
                 subscription.id, PlatformSubscriptionLifecycleIn(action="cancel", reason="Contract terminated"), root, db)
             assert cancelled["status"] == "canceled" and cancelled["auto_renew"] is False
+            assert resolve_organization_access(db, org.id)["state"] == "subscription_canceled"
             events = db.query(AuditEvent).filter(
                 AuditEvent.organization_id == org.id,
                 AuditEvent.action.in_(["platform.subscription_suspend", "platform.subscription_reactivate", "platform.subscription_cancel"]),
