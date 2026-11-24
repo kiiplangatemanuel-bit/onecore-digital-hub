@@ -10,17 +10,28 @@ def test_alembic_migrations_have_one_merged_head():
     config.set_main_option("script_location", str(api_root / "migrations"))
     script = ScriptDirectory.from_config(config)
 
-    # The platform merge at 0141 is followed by the maintenance, homepage
-    # metadata and knowledge-base policy migrations through the current head.
-    assert script.get_heads() == ["0145_global_organization_knowledge"]
+    # The two independent 0147 changes are both retained and then merged.
+    assert script.get_heads() == ["0149_inventory_cost_allocations_branch_scope"]
 
-    current = script.get_revision("0145_global_organization_knowledge")
-    assert current.down_revision == "0144_knowledge_root_superadmin_audience_rls"
-    assert script.get_revision(current.down_revision).down_revision == "0143_public_homepage_image_read"
-    assert script.get_revision("0143_public_homepage_image_read").down_revision == "0142_superadmin_maintenance_no_approval"
+    current = script.get_revision("0149_inventory_cost_allocations_branch_scope")
+    assert current.down_revision == "0148_merge_workflow_inventory_cost_heads"
 
-    merge_revision = script.get_revision("0141_merge_inventory_landed_costs_head")
+    merge_revision = script.get_revision(current.down_revision)
     assert set(merge_revision.down_revision) == {
+        "0148_inventory_adjustment_transfer_costs",
+        "0147_workflow_notification_dead_letter",
+    }
+
+    inventory_revision = script.get_revision("0147_inventory_cost_allocations")
+    workflow_revision = script.get_revision("0147_workflow_notification_dead_letter")
+    assert inventory_revision.down_revision == "0146_restrict_developer_api_admin_execute"
+    assert workflow_revision.down_revision == "0146_restrict_developer_api_admin_execute"
+
+    revision_0146 = script.get_revision("0146_restrict_developer_api_admin_execute")
+    assert revision_0146.down_revision == "0145_global_organization_knowledge"
+
+    merge_0141 = script.get_revision("0141_merge_inventory_landed_costs_head")
+    assert set(merge_0141.down_revision) == {
         "0110_inventory_landed_costs",
         "0140_merge_platform_api_and_knowledge_heads",
     }
