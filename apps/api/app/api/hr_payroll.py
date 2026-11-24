@@ -26,7 +26,7 @@ from app.core.database import get_db
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, HRAttendanceRecord, PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingMapping, PayrollAccountingLink, PayrollPaymentBatch, PayrollPaymentBatchItem, PayrollBankStatementLine, PayrollAdjustment, HRLeavePolicy, HRLeaveLedgerEntry
 from app.core.identity_models import IdentityEmailDelivery
 from app.services.identity_email import queue_payroll_payslip_email, payroll_payslip_event_key
-from app.core.models import AuditEvent, Branch, Organization, User, Membership, Record, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingFiscalPeriod
+from app.core.models import AuditEvent, Branch, Organization, User, Membership, Record, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingFiscalPeriod, AccountingBankStatement, AccountingBankStatementLine
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.services.accounting import validate_journal_lines
