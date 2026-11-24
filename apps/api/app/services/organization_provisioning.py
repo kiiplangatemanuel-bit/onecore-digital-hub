@@ -30,6 +30,62 @@ def _list_values(value):
     return []
 
 
+
+def sync_subscription_entitlements(
+    db: Session,
+    subscription: OrganizationSubscription,
+    plan: SubscriptionPlan,
+    actor_user_id: int,
+) -> list[str]:
+    """Materialize the current plan's entitlements and align their term dates.
+
+    Plan rows are recalculated on renewal or approved plan changes. Explicit
+    manual/contract overrides are never modified or removed.
+    """
+    plan_values = plan.entitlements if isinstance(plan.entitlements, dict) else {}
+    snapshot = subscription.commercial_snapshot if isinstance(subscription.commercial_snapshot, dict) else {}
+    module_keys = set(_list_values(plan_values.get("modules", plan_values.get("module_keys"))))
+    module_keys.update(_list_values(snapshot.get("capability_keys")))
+    categories = set(_list_values(plan_values.get("solution_categories", plan_values.get("categories"))))
+    categories.update(_list_values(snapshot.get("solution_categories")))
+    product_keys = set(_list_values(plan_values.get("products", plan_values.get("product_keys"))))
+    entitlement_keys = sorted(module_keys | categories | product_keys)
+    if not entitlement_keys:
+        raise ValueError("The purchased subscription contains no provisionable entitlements")
+
+    now = datetime.now(timezone.utc)
+    existing = {
+        row.entitlement_key: row
+        for row in db.query(TenantEntitlement).filter_by(
+            organization_id=subscription.organization_id
+        ).all()
+    }
+    expected = set(entitlement_keys)
+    for key, row in existing.items():
+        if row.source == "plan" and key not in expected:
+            row.enabled = False
+            row.reason = f"Removed from current subscription {subscription.id} / plan {plan.code}"
+            row.expires_at = now
+
+    for key in entitlement_keys:
+        row = existing.get(key)
+        if row is None:
+            db.add(TenantEntitlement(
+                organization_id=subscription.organization_id, entitlement_key=key,
+                enabled=True, source="plan",
+                reason=f"Provisioned from subscription {subscription.id} / plan {plan.code}",
+                starts_at=subscription.starts_at or now,
+                expires_at=subscription.ends_at,
+                created_by_user_id=actor_user_id,
+            ))
+        elif row.source == "plan":
+            row.enabled = True
+            row.reason = f"Provisioned from subscription {subscription.id} / plan {plan.code}"
+            row.starts_at = subscription.starts_at or now
+            row.expires_at = subscription.ends_at
+            row.created_by_user_id = actor_user_id
+    return entitlement_keys
+
 def provision_organization(db: Session, organization_id: int, owner_user_id: int) -> dict:
     """Create the default branch, owner membership, role grants and plan entitlements once.
 
@@ -113,41 +169,9 @@ def provision_organization(db: Session, organization_id: int, owner_user_id: int
                     ))
                     created["role_permissions"] += 1
 
-    plan_values = plan.entitlements if isinstance(plan.entitlements, dict) else {}
-    snapshot = subscription.commercial_snapshot if isinstance(subscription.commercial_snapshot, dict) else {}
-    module_keys = set(_list_values(plan_values.get("modules", plan_values.get("module_keys"))))
-    module_keys.update(_list_values(snapshot.get("capability_keys")))
-    categories = set(_list_values(plan_values.get("solution_categories", plan_values.get("categories"))))
-    categories.update(_list_values(snapshot.get("solution_categories")))
-    product_keys = set(_list_values(plan_values.get("products", plan_values.get("product_keys"))))
-    entitlement_keys = sorted(module_keys | categories | product_keys)
-    if not entitlement_keys:
-        raise ValueError("The purchased subscription contains no provisionable entitlements")
-
-    now = datetime.now(timezone.utc)
-    existing_entitlements = {
-        row.entitlement_key: row
-        for row in db.query(TenantEntitlement).filter_by(organization_id=organization_id).all()
-    }
-    for key in entitlement_keys:
-        row = existing_entitlements.get(key)
-        if row is None:
-            db.add(TenantEntitlement(
-                organization_id=organization_id, entitlement_key=key,
-                enabled=True, source="plan",
-                reason=f"Provisioned from subscription {subscription.id} / plan {plan.code}",
-                starts_at=subscription.starts_at or now,
-                expires_at=subscription.ends_at,
-                created_by_user_id=owner_user_id,
-            ))
-            created["entitlements"] += 1
-        elif row.source == "plan":
-            row.enabled = True
-            row.reason = f"Provisioned from subscription {subscription.id} / plan {plan.code}"
-            row.starts_at = subscription.starts_at or now
-            row.expires_at = subscription.ends_at
-            row.created_by_user_id = owner_user_id
-        # Manual and contract overrides are deliberately never overwritten.
+    entitlement_keys = sync_subscription_entitlements(
+        db, subscription, plan, owner_user_id
+    )
 
     state = {
         "completed": True,
