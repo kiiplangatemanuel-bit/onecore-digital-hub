@@ -1151,3 +1151,60 @@ def test_subscription_payment_admin_routes_enforce_read_and_review_permissions()
         finally:
             client.close()
     engine.dispose()
+
+
+def test_shared_organization_access_resolver_distinguishes_suspended_expired_and_active():
+    from app.services.organization_access import resolve_organization_access
+
+    engine = _db()
+    try:
+        with Session(engine) as db:
+            actor = User(email="lifecycle@example.test", full_name="Lifecycle Admin", password_hash="x")
+            org = Organization(name="Lifecycle Tenant", slug="lifecycle-tenant", is_active=False)
+            db.add_all([actor, org]); db.flush()
+            plan = SubscriptionPlan(code="lifecycle", name="Lifecycle", amount=0,
+                                    currency="KES", interval="monthly", entitlements={"modules": ["finance"]},
+                                    is_active=True)
+            db.add(plan); db.flush()
+            subscription = OrganizationSubscription(
+                organization_id=org.id, plan_id=plan.id, status="active", amount=0,
+                currency="KES", billing_interval="monthly",
+                starts_at=datetime.now(timezone.utc)-timedelta(days=1),
+                ends_at=datetime.now(timezone.utc)+timedelta(days=1), created_by=actor.id,
+            )
+            db.add(subscription); db.flush()
+            assert resolve_organization_access(db, org.id)["state"] == "organization_suspended"
+            assert resolve_organization_access(db, org.id, allow_suspended=True)["allowed"] is True
+
+            org.is_active = True
+            subscription.ends_at = datetime.now(timezone.utc)-timedelta(seconds=1)
+            db.flush()
+            assert resolve_organization_access(db, org.id)["state"] == "subscription_expired"
+
+            subscription.ends_at = datetime.now(timezone.utc)+timedelta(days=1)
+            db.flush()
+            state = resolve_organization_access(db, org.id)
+            assert state["allowed"] is True
+            assert state["state"] == "active"
+    finally:
+        engine.dispose()
+
+
+def test_superadmin_cannot_reactivate_organization_without_valid_subscription():
+    from app.api.platform_admin import OrganizationStatusIn, set_organization_status
+
+    engine = _db()
+    try:
+        with Session(engine) as db:
+            root = User(email="root-lifecycle@example.test", full_name="Root", password_hash="x",
+                        platform_role="root_superadmin")
+            org = Organization(name="Suspended Tenant", slug="suspended-tenant", is_active=False)
+            db.add_all([root, org]); db.commit()
+            with pytest.raises(HTTPException) as exc:
+                set_organization_status(org.id, OrganizationStatusIn(
+                    is_active=True, reason="Restore customer access"
+                ), root, db)
+            assert exc.value.status_code == 409
+            assert db.get(Organization, org.id).is_active is False
+    finally:
+        engine.dispose()
