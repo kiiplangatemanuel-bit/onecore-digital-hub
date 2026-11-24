@@ -13,7 +13,7 @@ from app.core.platform_catalog_models import PlatformProduct, PlatformModule
 from app.core.platform_commerce_models import OrganizationRegistrationOrder, OrganizationSubscription, SubscriptionPlan, SubscriptionPayment
 from app.services.identity_email import decrypt_identity_email_payload
 from app.core.models import (
-    AuditEvent, EmailVerification, Membership, Organization, MpesaPaymentIntent, SupportMessage,
+    AuditEvent, EmailVerification, Membership, Organization, MpesaPaymentIntent, Record, SupportMessage,
     SupportTicket, User, OrganizationInvitation,
 )
 from app.core.schemas import (
@@ -106,12 +106,17 @@ def test_registration_requires_paid_modules_and_verification_before_activation(m
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__,
-        EmailVerification.__table__, IdentityEmailDelivery.__table__, AuditEvent.__table__,
+        EmailVerification.__table__, IdentityEmailDelivery.__table__, AuditEvent.__table__, Record.__table__,
         PlatformProduct.__table__, PlatformModule.__table__, SubscriptionPlan.__table__,
         OrganizationSubscription.__table__, SubscriptionPayment.__table__,
         OrganizationRegistrationOrder.__table__, MpesaPaymentIntent.__table__,
     ])
     with Session(engine) as db:
+        reviewer = User(
+            email="reviewer@example.test", full_name="Platform Reviewer",
+            password_hash="test-hash", is_active=True, platform_role="superadmin",
+        )
+        db.add(reviewer)
         product = PlatformProduct(product_key="business", name="Business", status="active")
         db.add(product)
         db.flush()
@@ -175,12 +180,25 @@ def test_registration_requires_paid_modules_and_verification_before_activation(m
         assert order.payment_status == "paid"
         assert user.is_active is False and organization.is_active is False
         assert db.query(SubscriptionPayment).filter_by(organization_id=organization.id, status="verified").count() == 1
+        from app.api.organization_registration import _order_out
+        payment_status = _order_out(db, order)
+        assert "company registration review" in payment_status["message"]
 
         verified = verify_email(EmailVerificationIn(token=verification_token), db)
         db.refresh(user); db.refresh(organization)
-        assert verified["status"] == "verified"
-        assert user.is_active is True and organization.is_active is True
+        assert verified["status"] == "verified_activation_pending"
+        assert user.is_active is False and organization.is_active is False
         assert db.query(OrganizationSubscription).filter_by(organization_id=organization.id, status="active").count() == 1
+
+        from app.api.platform_admin import CompanyVerificationReviewIn, review_company_verification
+        review = review_company_verification(
+            organization.id,
+            CompanyVerificationReviewIn(decision="verified", reason="Registration documents checked."),
+            reviewer, db,
+        )
+        db.refresh(user); db.refresh(organization)
+        assert review["organization_activated"] is True
+        assert user.is_active is True and organization.is_active is True
         db.refresh(verification_email)
         assert verification_email.status == "cancelled"
     engine.dispose()
