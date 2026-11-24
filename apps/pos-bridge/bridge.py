@@ -183,9 +183,38 @@ def api_request(config: dict[str, Any], method: str, path: str, body: dict | Non
         raise RuntimeError(f"OneCore device API returned HTTP {exc.code}") from exc
 
 
+def _receipt_path(config: dict[str, Any]) -> Path:
+    path = Path(str(config.get("state_db") or (DEFAULT_CONFIG.parent / "commands.sqlite3"))).expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(path, timeout=10) as connection:
+        connection.execute("CREATE TABLE IF NOT EXISTS command_receipts (command_id INTEGER PRIMARY KEY, status TEXT NOT NULL, result_json TEXT NOT NULL)")
+    return path
+
+def _receipt_get(config: dict[str, Any], command_id: int):
+    with sqlite3.connect(_receipt_path(config), timeout=10) as connection:
+        row = connection.execute("SELECT status, result_json FROM command_receipts WHERE command_id = ?", (command_id,)).fetchone()
+    return (row[0], json.loads(row[1])) if row else None
+
+def _receipt_put(config: dict[str, Any], command_id: int, status: str, result: dict[str, Any]) -> None:
+    with sqlite3.connect(_receipt_path(config), timeout=10) as connection:
+        connection.execute("INSERT INTO command_receipts(command_id,status,result_json) VALUES(?,?,?) ON CONFLICT(command_id) DO UPDATE SET status=excluded.status,result_json=excluded.result_json", (command_id, status, json.dumps(result)))
+
 def process_remote_command(config: dict[str, Any], command: dict[str, Any]) -> None:
     command_id = int(command["id"])
     delivery_attempt = int(command.get("delivery_attempt") or 0)
+    receipt = _receipt_get(config, command_id)
+    if receipt and receipt[0] in {"completed", "failed"}:
+        api_request(config, "POST", f"/pos/devices/{int(config['device_id'])}/peripherals/commands/{command_id}/ack",
+                    {"status": receipt[0], "result": receipt[1], "delivery_attempt": delivery_attempt})
+        return
+    if receipt and receipt[0] == "executing":
+        uncertain = {"bridge": "onecore-pos-bridge", "status": "uncertain",
+                     "error": "Previous physical outcome unknown; inspect device before retry"}
+        _receipt_put(config, command_id, "failed", uncertain)
+        api_request(config, "POST", f"/pos/devices/{int(config['device_id'])}/peripherals/commands/{command_id}/ack",
+                    {"status": "failed", "result": uncertain, "delivery_attempt": delivery_attempt})
+        return
+    _receipt_put(config, command_id, "executing", {"status": "executing"})
     try:
         payload = command.get("payload") or {}
         expires_at = payload.get("expires_at")
@@ -216,6 +245,7 @@ def process_remote_command(config: dict[str, Any], command: dict[str, Any]) -> N
         LOG.exception("Peripheral command %s failed", command_id)
         result = {"bridge": "onecore-pos-bridge", "status": "failed", "error": str(exc)[:300]}
         status = "failed"
+    _receipt_put(config, command_id, status, result)
     api_request(config, "POST",
         f"/pos/devices/{int(config['device_id'])}/peripherals/commands/{command_id}/ack",
         {"status": status, "result": result, "delivery_attempt": delivery_attempt})
