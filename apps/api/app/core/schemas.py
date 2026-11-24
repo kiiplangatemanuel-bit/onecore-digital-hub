@@ -119,6 +119,8 @@ class AccountingJournalIn(BaseModel):
     branch_id: str | None = Field(default=None, min_length=1, max_length=36)
     reference: str = Field(default="", max_length=120)
     memo: str = Field(default="", max_length=500)
+    # Optional during the compatibility window; new clients should always send it.
+    idempotency_key: str | None = Field(default=None, min_length=8, max_length=100, pattern=r"^[A-Za-z0-9._:-]+$")
     lines: list[AccountingJournalLineIn] = Field(min_length=2, max_length=200)
 
 

@@ -15,7 +15,7 @@ from app.core.inventory_models import InventoryWarehouse, InventoryReservation, 
 from app.core.pos_completion_models import POSCustomer, POSCustomerSale, POSLoyaltyEntry, POSLoyaltyRewardPolicy, POSPeripheralCommand
 from app.core.models import User, UserMFAFactor, Organization, Membership, Branch, Record, AuditEvent, InventoryProduct, InventoryStockMovement, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, AccountingFiscalPeriod, AccountingBudget, AccountingBudgetLine, AccountingFixedAsset, AccountingDepreciationEntry, AccountingBankStatement, AccountingBankStatementLine, AccountingInvoiceApproval, AccountingCreditNote, AccountingCreditNoteLine, CRMContact, CRMLead, CRMActivity, CRMQuote, CRMQuoteLine, CRMSalesOrder, CRMSalesOrderLine, CRMContactConsent, CRMCampaign, CRMCampaignRecipient, CRMCampaignAttribution, ProcurementSupplier, ProcurementPurchaseOrder, ProcurementPurchaseOrderLine, ProcurementRequisition, ProcurementRequisitionLine, ProcurementGoodsReceipt, ProcurementGoodsReceiptLine, ProcurementApprovalRule, ProcurementApprovalAction, ProcurementRFQ, ProcurementRFQLine, ProcurementRFQInvitation, ProcurementRFQQuote, ProcurementRFQQuoteLine, ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine, ProcurementSupplierReturn, ProcurementSupplierReturnLine, POSShift, POSCashMovement, POSSale, POSSaleLine, POSPayment, POSReturn, POSReturnLine, POSRefund, SchoolClass, SchoolLearner, SchoolSubject, SchoolAssessment, SchoolMark, SchoolGradeBand, SchoolAttendance, SchoolEnrollmentHistory
 from app.core.schemas import OrganizationIn, RecordIn, BranchIn, InventoryProductIn, InventoryProductTaxRateIn, InventoryMovementIn, AccountingAccountIn, AccountingAccountUpdateIn, AccountingJournalIn, AccountingInvoiceIn, AccountingInvoicePaymentIn, AccountingFiscalPeriodIn, AccountingBudgetIn, AccountingFixedAssetIn, AccountingDepreciationIn, AccountingBankStatementIn, AccountingBankStatementCsvIn, AccountingBankMatchIn, AccountingInvoiceApprovalDecisionIn, AccountingCreditNoteIn, CRMContactIn, CRMLeadIn, CRMLeadStageIn, CRMActivityIn, CRMQuoteIn, CRMQuoteConvertIn, CRMContactConsentIn, CRMCampaignIn, ProcurementSupplierIn, PurchaseOrderIn, PurchaseOrderReceiptIn, ProcurementRequisitionIn, ProcurementRequisitionReviewIn, GoodsReceiptIn, GoodsReceiptInspectionIn, RequisitionConvertIn, ProcurementApprovalRuleIn, ProcurementRFQIn, ProcurementRFQQuoteIn, SupplierInvoiceIn, SupplierReturnIn, POSShiftOpenIn, POSShiftCloseIn, POSCashMovementIn, POSShiftReviewIn, POSSaleSyncIn, POSReturnIn, SchoolClassIn, SchoolLearnerIn, SchoolSubjectIn, SchoolAssessmentIn, SchoolMarksIn, SchoolGradeBandIn, SchoolAttendanceIn, SchoolLearnerPlacementIn
-from app.core.security import current_user, verify_password, create_access_token, require_platform_admin, platform_role_requires_mfa, organization_requires_mfa, set_verified_user_context
+from app.core.security import current_user, verify_password, create_access_token, require_platform_admin, platform_role_requires_mfa, organization_requires_mfa, set_verified_user_context, set_verified_organization_context, set_verified_branch_scope
 from app.api.auth_mfa import issue_mfa_challenge
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
@@ -709,8 +709,6 @@ def post_accounting_journal(payload: AccountingJournalIn,
                             membership=Depends(active_membership),
                             user: User = Depends(current_user), db: Session = Depends(get_db)):
     require_permission(membership, "create")
-    _accounting_assert_period_open(db,membership.organization_id,payload.entry_date)
-    validate_journal_lines(payload.lines)
     allowed = branch_scope_ids(membership)
     branch_ids = {line.branch_id for line in payload.lines if line.branch_id}
     if payload.branch_id:
@@ -735,6 +733,50 @@ def post_accounting_journal(payload: AccountingJournalIn,
         ).all()}
         if valid != branch_ids:
             raise HTTPException(404, "Journal branch not found")
+
+    # Idempotency is scoped to this tenant's journal-creation operation. The
+    # resolved branch and actor are fingerprinted so a key cannot be replayed
+    # with altered scope or by silently substituting another maker.
+    idempotency_key = payload.idempotency_key.strip() if payload.idempotency_key else None
+    request_fingerprint = None
+    if idempotency_key:
+        canonical_request = {
+            "actor_id": user.id,
+            "organization_id": membership.organization_id,
+            "branch_id": journal_branch_id,
+            "entry_date": payload.entry_date.isoformat(),
+            "reference": payload.reference,
+            "memo": payload.memo,
+            "lines": [{
+                "account_id": line.account_id,
+                "branch_id": line.branch_id or journal_branch_id,
+                "description": line.description,
+                "debit": str(Decimal(line.debit).quantize(Decimal("0.01"))),
+                "credit": str(Decimal(line.credit).quantize(Decimal("0.01"))),
+            } for line in payload.lines],
+        }
+        request_fingerprint = hashlib.sha256(
+            json.dumps(canonical_request, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        existing = db.query(AccountingJournal).filter_by(
+            organization_id=membership.organization_id,
+            idempotency_key=idempotency_key,
+        ).first()
+        if existing:
+            if existing.request_fingerprint != request_fingerprint:
+                raise HTTPException(409, "Idempotency key was already used for a different journal request")
+            return {
+                "id": existing.id, "journal_number": existing.journal_number,
+                "status": existing.status, "entry_date": existing.entry_date.date().isoformat(),
+                "replayed": True,
+            }
+
+    # A previously accepted request is replayed even if its accounting period
+    # or referenced master data has since changed; current tenant/branch
+    # authorization is still checked above before returning the stored result.
+    _accounting_assert_period_open(db,membership.organization_id,payload.entry_date)
+    validate_journal_lines(payload.lines)
+
     account_ids = {line.account_id for line in payload.lines}
     accounts = db.query(AccountingAccount).filter(
         AccountingAccount.organization_id == membership.organization_id,
@@ -750,29 +792,68 @@ def post_accounting_journal(payload: AccountingJournalIn,
         journal_number="JRN-" + uuid.uuid4().hex[:16].upper(),
         reference=payload.reference, memo=payload.memo, status="pending_approval",
         entry_date=datetime.combine(payload.entry_date, time.min, tzinfo=timezone.utc),
-        created_by=user.id, posted_by=None, posted_at=None
+        created_by=user.id, posted_by=None, posted_at=None,
+        idempotency_key=idempotency_key, request_fingerprint=request_fingerprint,
     )
-    db.add(journal)
-    db.flush()
-    for line in payload.lines:
-        db.add(AccountingJournalLine(
-            organization_id=membership.organization_id, journal_id=journal.id,
-            account_id=line.account_id, branch_id=line.branch_id or journal_branch_id,
-            description=line.description, debit=line.debit, credit=line.credit
-        ))
-    db.add(AuditEvent(
-        actor_user_id=user.id, organization_id=membership.organization_id,
-        action="accounting.journal.submitted", resource_type="accounting_journal",
-        resource_id=str(journal.id), detail=journal.journal_number,
-    ))
     try:
+        db.add(journal)
+        db.flush()
+        for line in payload.lines:
+            db.add(AccountingJournalLine(
+                organization_id=membership.organization_id, journal_id=journal.id,
+                account_id=line.account_id, branch_id=line.branch_id or journal_branch_id,
+                description=line.description, debit=line.debit, credit=line.credit
+            ))
+        db.add(AuditEvent(
+            actor_user_id=user.id, organization_id=membership.organization_id,
+            action="accounting.journal.submitted", resource_type="accounting_journal",
+            resource_id=str(journal.id),
+            detail=(
+                f"{journal.journal_number};idempotency_sha256="
+                f"{hashlib.sha256(idempotency_key.encode('utf-8')).hexdigest() if idempotency_key else 'legacy'}"
+            ),
+        ))
         db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(409, "Journal could not be posted due to a conflicting request")
+        # Only the journal idempotency constraint is a recoverable duplicate
+        # submission. Do not disguise unrelated FK/check/unique failures as
+        # successful replay or a generic client conflict.
+        constraint_name = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+        if not idempotency_key or constraint_name != "uq_accounting_journal_org_idempotency":
+            raise
+
+        # PostgreSQL tenant/user/branch GUCs are transaction-local. Rebind the
+        # already verified request context before the RLS-protected winner lookup.
+        set_verified_user_context(db, user.id)
+        set_verified_organization_context(db, membership.organization_id)
+        set_verified_branch_scope(
+            db, str(getattr(membership, "_active_branch_id", None) or membership.branch_scope or "")
+        )
+        # A concurrent request may have won the unique-key race. Resolve it
+        # only after rollback, then return the original result for an exact
+        # semantic replay; never create a second journal or audit event.
+        existing = db.query(AccountingJournal).filter_by(
+            organization_id=membership.organization_id,
+            idempotency_key=idempotency_key,
+        ).first()
+        if existing and existing.request_fingerprint == request_fingerprint:
+            return {
+                "id": existing.id, "journal_number": existing.journal_number,
+                "status": existing.status, "entry_date": existing.entry_date.date().isoformat(),
+                "replayed": True,
+            }
+        if existing:
+            raise HTTPException(409, "Idempotency key was already used for a different journal request")
+        # The unique constraint fired but no tenant-visible winner exists.
+        # Do not fall through with a rolled-back/transient ORM object: surface
+        # the original integrity failure for diagnosis rather than returning a
+        # stale journal ID or masking a possible RLS/context defect.
+        raise exc
     db.refresh(journal)
     return {"id": journal.id, "journal_number": journal.journal_number,
-            "status": journal.status, "entry_date": payload.entry_date.isoformat()}
+            "status": journal.status, "entry_date": payload.entry_date.isoformat(),
+            "replayed": False if idempotency_key else None}
 
 @router.get("/accounting/journals")
 def list_accounting_journals(membership=Depends(active_membership), db: Session = Depends(get_db),
@@ -904,8 +985,28 @@ def reverse_accounting_journal(journal_id: int, payload: AccountingJournalRevers
     existing = db.query(AccountingJournal).filter_by(
         organization_id=membership.organization_id, reversal_of_id=original.id,
     ).first()
+    expected_reversal_memo = "Reversal of " + original.journal_number + ": " + payload.reason
     if existing:
-        raise HTTPException(409, "This journal already has a posted reversal")
+        # The original journal is the natural idempotency scope for reversal:
+        # the database permits only one reversal per tenant/original journal.
+        # Exact retries return that immutable reversal; changed intent conflicts.
+        existing_date = existing.entry_date.date()
+        if (
+            existing.created_by == user.id
+            and existing_date == payload.entry_date
+            and existing.memo == expected_reversal_memo
+            and existing.status == "posted"
+        ):
+            return {
+                "original_journal_id": original.id,
+                "reversal_journal_id": existing.id,
+                "reversal_journal_number": existing.journal_number,
+                "status": existing.status,
+                "entry_date": existing_date.isoformat(),
+                "reason": payload.reason,
+                "replayed": True,
+            }
+        raise HTTPException(409, "This journal already has a reversal with different request details")
     allowed = branch_scope_ids(membership)
     if allowed is not None and (original.branch_id is None or original.branch_id not in allowed):
         raise HTTPException(404, "Journal not found")
@@ -933,9 +1034,39 @@ def reverse_accounting_journal(journal_id: int, payload: AccountingJournalRevers
     ))
     try:
         db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(409, "Journal reversal conflicted with another request")
+        # The unique (organization_id, reversal_of_id) constraint is the
+        # concurrency guard. Resolve a simultaneous identical reversal as a
+        # replay, but never reinterpret unrelated integrity failures.
+        constraint_name = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+        if constraint_name != "uq_accounting_journal_reversal_per_original":
+            raise
+        set_verified_user_context(db, user.id)
+        set_verified_organization_context(db, membership.organization_id)
+        set_verified_branch_scope(str(getattr(membership, "_active_branch_id", None) or membership.branch_scope or ""))
+        existing = db.query(AccountingJournal).filter_by(
+            organization_id=membership.organization_id, reversal_of_id=journal_id,
+        ).first()
+        if (
+            existing
+            and existing.created_by == user.id
+            and existing.entry_date.date() == payload.entry_date
+            and existing.memo == expected_reversal_memo
+            and existing.status == "posted"
+        ):
+            return {
+                "original_journal_id": journal_id,
+                "reversal_journal_id": existing.id,
+                "reversal_journal_number": existing.journal_number,
+                "status": existing.status,
+                "entry_date": existing.entry_date.date().isoformat(),
+                "reason": payload.reason,
+                "replayed": True,
+            }
+        if existing:
+            raise HTTPException(409, "This journal already has a reversal with different request details")
+        raise
     db.refresh(reversal)
     return {
         "original_journal_id": original.id,
@@ -944,6 +1075,7 @@ def reverse_accounting_journal(journal_id: int, payload: AccountingJournalRevers
         "status": reversal.status,
         "entry_date": payload.entry_date.isoformat(),
         "reason": payload.reason,
+        "replayed": False,
     }
 
 

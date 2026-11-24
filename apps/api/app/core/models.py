@@ -233,10 +233,13 @@ class AccountingJournal(Base):
     posted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reversal_of_id: Mapped[int | None] = mapped_column(ForeignKey("accounting_journals.id"), nullable=True, index=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    request_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (
         Index("ix_accounting_journal_org_number", "organization_id", "journal_number", unique=True),
         UniqueConstraint("organization_id", "reversal_of_id", name="uq_accounting_journal_reversal_per_original"),
+        UniqueConstraint("organization_id", "idempotency_key", name="uq_accounting_journal_org_idempotency"),
     )
 
 
