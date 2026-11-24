@@ -2764,8 +2764,11 @@ def payroll_source_reconciliation(run_id: int, membership=Depends(active_members
             "PENSION": rounded(sum((dec(x.pension_employee) for x in batch_slips), ZERO)),
         }
         source_totals_valid = bool(
-            batch_run_ids and len(batch_runs) == len(set(batch_run_ids))
-            and len(batch_slips) > 0 and {x.branch_id for x in batch_runs} == {run.branch_id}
+            batch_run_ids and len(batch_run_ids) == len(set(batch_run_ids))
+            and len(batch_runs) == len(batch_run_ids)
+            and len(batch_slips) == sum(x.employee_count for x in batch_runs)
+            and all(x.status in {"approved", "paid"} and x.currency == batch.currency for x in batch_runs)
+            and {x.branch_id for x in batch_runs} == {run.branch_id}
             and all(rounded(totals.get(key, 0)) == amount for key, amount in source_totals.items())
         )
         remittance_total = rounded(
