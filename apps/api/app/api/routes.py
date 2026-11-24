@@ -5680,7 +5680,7 @@ def accounting_source_reconciliation(start_date: date | None=Query(default=None)
     allowed=branch_scope_ids(membership)
     def visible(branch_id):
         return can_access_branch(membership,branch_id) and not (allowed is not None and branch_id is None)
-    base_currency=db.query(Organization.currency).filter_by(id=membership.organization_id).scalar() or "KES"
+    base_currency=db.query(Organization.currency).filter(Organization.id==membership.organization_id).scalar() or "KES"
     base_currency=base_currency.upper()
     def evidence(kind,source_id,journal_id,amount,control_id=None,control_delta=None,cash_id=None,cash_delta=None,branch_id=None,journal_total=None):
         journal=db.query(AccountingJournal).filter_by(id=journal_id,organization_id=membership.organization_id).first() if journal_id else None
@@ -5732,12 +5732,14 @@ def accounting_source_reconciliation(start_date: date | None=Query(default=None)
     payment_groups={}
     cash_totals={}
     for payment,inv in payment_rows:
-        journal_totals[payment.journal_id]=journal_totals.get(payment.journal_id,Decimal("0.00"))+Decimal(payment.amount)
-        key=(payment.journal_id,inv.control_account_id,payment.payment_account_id,inv.invoice_type,inv.branch_id,(inv.currency or base_currency).upper())
+        currency=(inv.currency or base_currency).upper()
+        journal_key=(payment.journal_id,currency)
+        journal_totals[journal_key]=journal_totals.get(journal_key,Decimal("0.00"))+Decimal(payment.amount)
+        key=(payment.journal_id,inv.control_account_id,payment.payment_account_id,inv.invoice_type,inv.branch_id,currency)
         group=payment_groups.setdefault(key,{"amount":Decimal("0.00"),"source_ids":[]})
         group["amount"]+=Decimal(payment.amount)
         group["source_ids"].append(payment.id)
-        cash_key=(payment.journal_id,payment.payment_account_id)
+        cash_key=(payment.journal_id,payment.payment_account_id,currency)
         cash_sign=Decimal("1") if inv.invoice_type=="receivable" else Decimal("-1")
         cash_totals[cash_key]=cash_totals.get(cash_key,Decimal("0.00"))+cash_sign*Decimal(payment.amount)
     for (journal_id,control_id,cash_id,invoice_type,branch_id,currency),group in payment_groups.items():
@@ -5749,9 +5751,9 @@ def accounting_source_reconciliation(start_date: date | None=Query(default=None)
                 rows.append(row)
                 continue
             control_sign=Decimal("-1") if invoice_type=="receivable" else Decimal("1")
-            cash_delta=cash_totals[(journal_id,cash_id)]
+            cash_delta=cash_totals[(journal_id,cash_id,currency)]
             row=evidence("invoice_payment",journal_id,journal_id,total,
-                control_id,control_sign*total,cash_id,cash_delta,branch_id,journal_totals[journal_id])
+                control_id,control_sign*total,cash_id,cash_delta,branch_id,journal_totals[(journal_id,currency)])
             row["source_ids"]=group["source_ids"]
             row["source_record_count"]=len(group["source_ids"])
             rows.append(row)
@@ -5795,18 +5797,21 @@ def accounting_source_reconciliation(start_date: date | None=Query(default=None)
     by_type={}
     for row in rows: by_type[row["source_type"]]=by_type.get(row["source_type"],0)+1
     exceptions=[row for row in rows if row["status"]!="reconciled"]
+    variance_rows=[row for row in rows if row["status"] not in ("reconciled","not_comparable")]
+    not_comparable_count=sum(1 for row in rows if row["status"]=="not_comparable")
     adapters={"receivable_invoice":"implemented","payable_invoice":"implemented",
         "invoice_payment":"implemented","credit_note":"implemented","journal_reversal":"implemented",
         "payroll":"not_implemented","inventory_and_cogs":"not_implemented","pos_sales_and_refunds":"not_implemented",
         "procurement_receipts_and_supplier_settlements":"not_implemented","industry_subledgers":"not_implemented",
-        "fx_revaluation_and_settlement":"not_implemented"}
+        "fx_revaluation_and_settlement":"not_implemented","foreign_currency_source_conversion":"not_implemented"}
     unimplemented=sum(1 for status in adapters.values() if status!="implemented")
-    readiness="has_variances" if exceptions else "partial" if unimplemented else "reconciled"
+    readiness="has_variances" if variance_rows else "partial" if unimplemented or not_comparable_count else "reconciled"
     return {"scope":{"organization_id":membership.organization_id,
         "branch_scope":sorted(allowed) if allowed is not None else "*",
         "start_date":start_date.isoformat() if start_date else None,"end_date":end_date.isoformat() if end_date else None},
         "adapter_status":adapters,"implemented_adapter_count":len(adapters)-unimplemented,
         "unimplemented_adapter_count":unimplemented,
         "source_count":len(rows),"reconciled_count":len(rows)-len(exceptions),
-        "exception_count":len(exceptions),"counts_by_source":by_type,"sources":rows,"exceptions":exceptions,
+        "exception_count":len(exceptions),"variance_count":len(variance_rows),
+        "not_comparable_count":not_comparable_count,"counts_by_source":by_type,"sources":rows,"exceptions":exceptions,
         "readiness":readiness}
