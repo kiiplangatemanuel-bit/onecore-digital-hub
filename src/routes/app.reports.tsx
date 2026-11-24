@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Download, RefreshCw, ShieldCheck } from "lucide-react";
@@ -61,9 +61,10 @@ function BusinessIntelligenceWorkspace() {
   const access = useQuery({ queryKey: ["bi-workspace-access", organizationId], queryFn: () => biApiRequest<WorkspaceAccess>("/workspace/access"), enabled: !!token && !!organizationId, retry: false });
   const catalog = useQuery({ queryKey: ["bi-report-catalog", organizationId], queryFn: () => biApiRequest<ReportDefinition[]>("/bi/reports"), enabled: !!token && !!organizationId, retry: false });
   const dashboard = useQuery({ queryKey: ["bi-dashboard", organizationId, startDate, endDate, branchId], queryFn: () => biApiRequest<DashboardResponse>("/bi/dashboard?" + params), enabled: !!token && !!organizationId && !!startDate && !!endDate && startDate <= endDate, retry: false });
-  const report = useQuery({ queryKey: ["bi-report", organizationId, reportKey, startDate, endDate, branchId], queryFn: () => biApiRequest<ReportResponse>("/bi/reports/" + encodeURIComponent(reportKey) + "?" + params), enabled: !!token && !!organizationId && !!reportKey && !!startDate && !!endDate && startDate <= endDate, retry: false });
+  const report = useQuery({ queryKey: ["bi-report", organizationId, reportKey, startDate, endDate, branchId], queryFn: () => biApiRequest<ReportResponse>("/bi/reports/" + encodeURIComponent(reportKey) + "?" + params), enabled: !!token && !!organizationId && !!catalog.data?.some(item => item.key === reportKey) && !!startDate && !!endDate && startDate <= endDate, retry: false });
   const reconciliation = useQuery({ queryKey: ["bi-invoice-gl-reconciliation", organizationId, startDate, endDate, branchId], queryFn: () => biApiRequest<ReconciliationResponse>("/bi/reconciliation/invoices?" + params), enabled: !!token && !!organizationId && showReconciliation && !!startDate && !!endDate && startDate <= endDate, retry: false });
   const branches = useMemo(() => access.data?.branches ?? [], [access.data]);
+  useEffect(() => { if (catalog.data?.length && !catalog.data.some(item => item.key === reportKey)) setReportKey(catalog.data[0].key); }, [catalog.data, reportKey]);
 
   async function exportReport(format: "csv" | "pdf") {
     const base = getApiBaseUrl();
