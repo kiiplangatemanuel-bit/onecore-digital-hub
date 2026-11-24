@@ -24,7 +24,7 @@ from app.core.models import AuditEvent, Organization, User
 from app.core.platform_commerce_models import (
     ManagedFile, ManagedFileShare, ManagedFileVersion, OrganizationSubscription, SubscriptionPayment, SubscriptionPlan, SubscriptionChangeRequest,
 )
-from app.core.security import current_user, require_platform_admin
+from app.core.security import current_user, require_platform_admin, set_verified_user_context, set_verified_organization_context
 from app.services.organization_provisioning import sync_subscription_entitlements
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission
@@ -814,6 +814,8 @@ def review_subscription_payment(payment_id: int, payload: PaymentReviewIn,
         id=payment.subscription_id, organization_id=payment.organization_id).with_for_update().first()
     if not subscription:
         raise HTTPException(409, "Subscription record is inconsistent")
+    set_verified_user_context(db, user.id)
+    set_verified_organization_context(db, payment.organization_id)
     change_request = None
     requested_change_plan = None
     if payment.idempotency_key.startswith("plan-change-"):
