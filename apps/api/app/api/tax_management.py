@@ -8,12 +8,14 @@ import json
 import re
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -27,6 +29,7 @@ from app.core.tax_models import (
     TaxTransmission, TaxTransmissionAttempt, TaxCreditDebitNote, TaxPeriod, TaxItemMapping,
 )
 from app.services.tax_calculation import calculate_tax_line, money
+from app.services.etims_crypto import encrypt_cmc_key
 
 router = APIRouter(prefix="/api/v1/tax", tags=["KRA eTIMS and Tax Management"])
 CENT = Decimal("0.01")
@@ -300,8 +303,93 @@ def list_tax_branches(membership=Depends(active_membership), db: Session = Depen
     if allowed is not None:
         q = q.filter(TaxBranchRegistration.branch_id.in_(allowed))
     return [{"id": r.id, "branch_id": r.branch_id, "kra_branch_code": r.kra_branch_code,
-             "device_serial": r.device_serial, "status": r.status} for r in q.order_by(TaxBranchRegistration.id).all()]
+             "device_serial": r.device_serial, "status": r.status,
+             "kra_device_id": r.kra_device_id, "kra_scu_id": r.kra_scu_id,
+             "kra_mrc_number": r.kra_mrc_number,
+             "device_initialized_at": r.device_initialized_at.isoformat() if r.device_initialized_at else None}
+            for r in q.order_by(TaxBranchRegistration.id).all()]
 
+
+
+@router.post("/branches/{registration_id}/initialize")
+def initialize_oscu_device(registration_id: int, membership=Depends(active_membership),
+                           user=Depends(current_user), db: Session = Depends(get_db)):
+    """Initialize an approved OSCU device against the taxpayer's configured KRA environment."""
+    _admin(membership)
+    taxpayer = db.query(TaxRegistration).filter_by(
+        organization_id=membership.organization_id, status="approved_internal"
+    ).first()
+    if not taxpayer:
+        raise HTTPException(409, "Taxpayer registration must be internally approved first")
+    if taxpayer.integration_mode != "oscu":
+        raise HTTPException(409, "This organization selected VSCU; OSCU device initialization is not applicable")
+    branch = db.query(TaxBranchRegistration).filter_by(
+        id=registration_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not branch:
+        raise HTTPException(404, "Tax branch registration not found")
+    _branch(membership, branch.branch_id)
+    if branch.status != "approved_internal":
+        raise HTTPException(409, "Branch/till/device registration must be internally approved first")
+    if not branch.device_serial.strip():
+        raise HTTPException(422, "KRA-issued OSCU device serial is required")
+    if not settings.integration_etims_enabled:
+        raise HTTPException(503, "ETIMS integration is disabled in this environment")
+    if settings.etims_environment not in {"sandbox", "production"}:
+        raise HTTPException(503, "ETIMS_ENVIRONMENT must be sandbox or production")
+    if settings.etims_environment == "production" and not settings.etims_allow_production:
+        raise HTTPException(503, "Production eTIMS initialization is disabled until explicit release approval")
+    base_url = settings.etims_base_url.strip().rstrip("/")
+    if not base_url.startswith("https://"):
+        raise HTTPException(503, "ETIMS_BASE_URL must be an approved HTTPS KRA OSCU endpoint")
+    try:
+        # Validate the encryption key before making a provider request.
+        encrypt_cmc_key("preflight-key-validation")
+    except (RuntimeError, ValueError):
+        raise HTTPException(503, "ETIMS_ENCRYPTION_KEY must be a valid dedicated Fernet key") from None
+    request_body = {
+        "tin": taxpayer.kra_pin,
+        "bhfld": branch.kra_branch_code,
+        "dvcSrlNo": branch.device_serial,
+    }
+    try:
+        response = httpx.post(
+            f"{base_url}/selectInitOsdcInfo",
+            json=request_body,
+            timeout=httpx.Timeout(15.0, connect=5.0),
+            follow_redirects=False,
+        )
+        response.raise_for_status()
+        payload = response.json()
+    except (httpx.TimeoutException, httpx.TransportError):
+        raise HTTPException(502, "KRA OSCU device initialization transport failed; no device credentials were stored") from None
+    except (httpx.HTTPStatusError, ValueError):
+        raise HTTPException(502, "KRA OSCU device initialization returned an invalid HTTP or JSON response") from None
+    if not isinstance(payload, dict) or payload.get("resultCd") != "000":
+        # Keep provider response content out of client errors and logs.
+        raise HTTPException(502, "KRA OSCU device initialization was not accepted")
+    info = ((payload.get("data") or {}).get("info") or {})
+    if (str(info.get("tin") or "").upper() != taxpayer.kra_pin
+            or str(info.get("bhfId") or "") != branch.kra_branch_code
+            or not info.get("cmcKey") or not info.get("sdicId")
+            or not info.get("dvcId")):
+        raise HTTPException(502, "KRA OSCU initialization response did not match the registered taxpayer, branch and device")
+    try:
+        encrypted_key = encrypt_cmc_key(str(info["cmcKey"]))
+    except (RuntimeError, ValueError):
+        raise HTTPException(503, "OSCU communication key could not be encrypted; no device credentials were stored") from None
+    branch.kra_device_id = str(info["dvcId"])[:20]
+    branch.kra_scu_id = str(info["sdicId"])[:18]
+    branch.kra_mrc_number = str(info.get("mrcNo") or "")[:11]
+    branch.cmc_key_ciphertext = encrypted_key
+    branch.device_initialized_at = datetime.now(timezone.utc)
+    _audit(db, user, membership, "tax.oscu.device_initialized", "tax_branch_registration",
+           branch.id, f"mode=oscu; environment={settings.etims_environment}; device={branch.kra_device_id}; scu={branch.kra_scu_id}")
+    db.commit()
+    return {"id": branch.id, "device_initialized": True, "kra_device_id": branch.kra_device_id,
+            "kra_scu_id": branch.kra_scu_id, "kra_mrc_number": branch.kra_mrc_number,
+            "initialized_at": branch.device_initialized_at.isoformat(),
+            "communication_key_stored_encrypted": True}
 
 @router.post("/codes")
 def create_tax_code(payload: TaxCodeIn, membership=Depends(active_membership),
