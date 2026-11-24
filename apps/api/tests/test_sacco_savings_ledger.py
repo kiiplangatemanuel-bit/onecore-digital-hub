@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -299,6 +299,11 @@ def test_member_statement_reconciles_to_append_only_savings_and_share_ledger():
             _transaction(amount="500.00", key="sacco-statement-deposit-01", reference="DEP-STAT-01"),
             creator, treasurer, db,
         )
+        opening_entry = db.query(SaccoLedgerEntry).filter_by(
+            member_id=member.id, account_type="savings"
+        ).one()
+        opening_entry.created_at = datetime.now(timezone.utc) - timedelta(days=2)
+        db.commit()
         create_member_transaction(
             member.id,
             _transaction(
@@ -328,6 +333,15 @@ def test_member_statement_reconciles_to_append_only_savings_and_share_ledger():
         assert all(item["currency"] == "KES" for item in statement["entries"])
         assert sum(Decimal(item["credit"]) for item in statement["entries"]) == Decimal("575.50")
         assert sum(Decimal(item["debit"]) for item in statement["entries"]) == Decimal("0.00")
+
+        today = datetime.now(timezone.utc).date()
+        period_statement = get_member_statement(
+            member.id, today, today, treasurer, db,
+        )
+        assert period_statement["opening_balances"] == {"savings": "500.00", "shares": "0.00"}
+        assert period_statement["closing_balances"] == {"savings": "500.00", "shares": "75.50"}
+        assert period_statement["entry_count"] == 1
+        assert period_statement["entries"][0]["reference"] == "SHARE-STAT-01"
 
         other_org = Organization(name="Other SACCO statement", slug="other-sacco-statement")
         db.add(other_org)
