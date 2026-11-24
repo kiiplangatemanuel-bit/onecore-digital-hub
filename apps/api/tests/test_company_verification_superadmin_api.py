@@ -102,6 +102,14 @@ def test_company_verification_approval_and_rejection_are_http_audited():
             "company_review": False, "email_verification": False, "provider_payment": False,
         }
         assert application["package_snapshot"]["package_version"] == 2
+        registrations = client.get("/api/v1/admin/platform/registrations")
+        assert registrations.status_code == 200
+        registration = registrations.json()[0]
+        assert registration["registration_order_id"] > 0
+        assert registration["registration_status"] == "pending_review"
+        assert registration["company_verification_status"] == "pending_review"
+        assert registration["activation_gates"]["provider_payment"] is False
+        assert registration["package_snapshot"]["package_version"] == 2
         subscription_rows = client.get("/api/v1/admin/platform/subscriptions")
         assert subscription_rows.status_code == 200
         contract = subscription_rows.json()[0]
@@ -170,6 +178,11 @@ def test_company_activates_only_when_review_email_and_provider_payment_are_compl
             db, "ready", email_verified=True, paid=True
         )
         actor["user"] = root
+        registration = client.get("/api/v1/admin/platform/registrations").json()[0]
+        assert registration["registration_status"] == "pending_review"
+        assert registration["activation_gates"] == {
+            "company_review": False, "email_verification": True, "provider_payment": True,
+        }
         application = client.get("/api/v1/admin/platform/company-verifications").json()[0]
         assert application["activation_ready"] is False
         assert application["activation_gates"] == {
