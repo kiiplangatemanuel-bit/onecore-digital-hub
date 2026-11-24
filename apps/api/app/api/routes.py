@@ -845,8 +845,11 @@ def post_accounting_journal(payload: AccountingJournalIn,
             }
         if existing:
             raise HTTPException(409, "Idempotency key was already used for a different journal request")
-        # Constraint collision without a visible winner is not safe to
-        # reinterpret. Surface it to the normal server error handler.
+        # The unique constraint fired but no tenant-visible winner exists.
+        # Do not fall through with a rolled-back/transient ORM object: surface
+        # the original integrity failure for diagnosis rather than returning a
+        # stale journal ID or masking a possible RLS/context defect.
+        raise exc
     db.refresh(journal)
     return {"id": journal.id, "journal_number": journal.journal_number,
             "status": journal.status, "entry_date": payload.entry_date.isoformat(),
