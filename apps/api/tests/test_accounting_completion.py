@@ -201,3 +201,28 @@ def test_accounting_reconciliation_fails_closed_on_truncated_scans_and_cross_bra
     assert "source_invoices_truncated" in source
     assert "AccountingJournal.organization_id == membership.organization_id" in source
     assert "ap.branch_id != expected_branch_id" in source
+
+
+def test_invoice_subledger_reconciliation_nets_posted_credit_note_refunds():
+    from app.api.accounting_completion import _net_settled_amount
+
+    assert _net_settled_amount(Decimal("150.00"), Decimal("25.00")) == Decimal("125.00")
+    assert _net_settled_amount(Decimal("100.00"), Decimal("0.00")) == Decimal("100.00")
+    assert _net_settled_amount(Decimal("0.00"), Decimal("0.00")) == Decimal("0.00")
+
+
+def test_finance_reconciliation_checks_refund_journals_and_bank_statement_evidence():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "app" / "api" / "accounting_completion.py").read_text(encoding="utf-8")
+    assert "posted_refunds" in source
+    assert "credit_note_source_missing_or_mismatched" in source
+    assert "refund_journal_or_cash_leg_mismatch" in source
+    assert "refunds_exceed_credit_note_total" in source
+    assert "matched_bank_line_evidence_mismatch" in source
+    assert "statement_opening_movement_closing_mismatch" in source
+    assert "reconciled_statement_has_unmatched_lines" in source
+    assert '"credit_note_refund_reconciliation"' in source
+    assert '"bank_statement_ledger_evidence"' in source
+    assert "refunds_truncated" in source
+    assert "bank_lines_truncated" in source
