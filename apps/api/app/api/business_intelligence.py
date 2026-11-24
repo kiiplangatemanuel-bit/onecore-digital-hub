@@ -221,7 +221,8 @@ def _report_rows(key, membership, db, start, end, branch_id):
             ProcurementPurchaseOrder.created_at >= start, ProcurementPurchaseOrder.created_at < end)
         q = _scope(q, ProcurementPurchaseOrder, membership, branch_id)
         rows = q.outerjoin(ProcurementPurchaseOrderLine,
-            ProcurementPurchaseOrderLine.purchase_order_id == ProcurementPurchaseOrder.id).with_entities(
+            (ProcurementPurchaseOrderLine.purchase_order_id == ProcurementPurchaseOrder.id) &
+            (ProcurementPurchaseOrderLine.organization_id == org)).with_entities(
             ProcurementPurchaseOrder.status, ProcurementPurchaseOrder.currency,
             func.count(func.distinct(ProcurementPurchaseOrder.id)),
             func.coalesce(func.sum(ProcurementPurchaseOrderLine.quantity_ordered * ProcurementPurchaseOrderLine.unit_cost), 0),
