@@ -22,7 +22,7 @@ from app.core.authorization import require_permission, branch_scope_ids, can_acc
 from app.integrations.registry import public_provider_status
 from app.services.inventory import validate_stock_delta, resulting_balance
 from app.services.accounting import validate_journal_lines
-from app.services.accounting_reconciliation import evaluate_source_journal
+from app.services.accounting_reconciliation import evaluate_source_journal, validate_bank_allocation
 from app.services.crm import validate_stage_transition
 from app.services.user_sessions import create_user_session
 from app.services.pos import money, calculate_pos_line, validate_payment_total, canonical_request_hash, canonical_return_hash, validate_return_refund_total, apply_loyalty_redemption, calculate_loyalty_return_adjustments
@@ -5573,16 +5573,17 @@ def allocate_accounting_bank_statement_line(statement_id: int, payload: Accounti
         raise HTTPException(404,"Matching journal line not found")
     movement=Decimal(journal_line.debit)-Decimal(journal_line.credit)
     amount=Decimal(payload.amount).quantize(Decimal("0.01"))
-    if amount==0 or amount*Decimal(line.amount)<=0 or amount*movement<=0:
-        raise HTTPException(422,"Allocation sign must agree with statement and bank ledger movements")
     line_used=Decimal(str(db.query(func.coalesce(func.sum(AccountingBankMatchAllocation.amount),0)).filter_by(
         organization_id=membership.organization_id,statement_line_id=line.id).scalar() or 0))
     journal_used=Decimal(str(db.query(func.coalesce(func.sum(AccountingBankMatchAllocation.amount),0)).filter_by(
         organization_id=membership.organization_id,journal_line_id=journal_line.id).scalar() or 0))
-    if abs(amount)>abs(Decimal(line.amount)-line_used):
-        raise HTTPException(409,"Allocation exceeds remaining statement-line amount")
-    if abs(amount)>abs(movement-journal_used):
-        raise HTTPException(409,"Allocation exceeds remaining journal-line movement")
+    try:
+        capacity=validate_bank_allocation(amount=amount,statement_amount=Decimal(line.amount),
+            statement_allocated=line_used,journal_movement=movement,journal_allocated=journal_used)
+    except ValueError as exc:
+        if str(exc)=="allocation_sign_mismatch":
+            raise HTTPException(422,"Allocation sign must agree with statement and bank ledger movements")
+        raise HTTPException(409,"Allocation exceeds remaining statement-line or journal-line amount")
     allocation=AccountingBankMatchAllocation(
         organization_id=membership.organization_id,statement_id=statement.id,statement_line_id=line.id,
         journal_line_id=journal_line.id,amount=amount,idempotency_key=payload.idempotency_key,allocated_by=user.id)
@@ -5618,9 +5619,9 @@ def allocate_accounting_bank_statement_line(statement_id: int, payload: Accounti
         raise HTTPException(409,"Bank allocation conflicted with a concurrent update")
     return {"id":allocation.id,"status":"allocated","statement_line_id":line.id,
         "journal_line_id":journal_line.id,"allocated_amount":str(amount),
-        "statement_line_allocated":str(allocated_total),
-        "statement_line_remaining":str(Decimal(line.amount)-allocated_total),
-        "journal_line_remaining":str(movement-journal_used-amount),
+        "statement_line_allocated":str(capacity["statement_line_allocated"]),
+        "statement_line_remaining":str(capacity["statement_line_remaining"]),
+        "journal_line_remaining":str(capacity["journal_line_remaining"]),
         "currency_basis":"organization_base_currency"}
 
 
