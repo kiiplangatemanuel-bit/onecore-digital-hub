@@ -18,8 +18,8 @@ def test_alembic_migrations_have_one_merged_head():
 
     merge_revision = script.get_revision(current.down_revision)
     assert set(merge_revision.down_revision) == {
+        "0148_inventory_adjustment_transfer_costs",
         "0147_workflow_notification_dead_letter",
-        "0147_inventory_cost_allocations",
     }
 
     inventory_revision = script.get_revision("0147_inventory_cost_allocations")
