@@ -120,7 +120,7 @@ def test_inventory_cost_accounts_are_optional_but_must_be_configured_as_a_pair()
     from pathlib import Path
     source = (Path(__file__).resolve().parents[1] / "app" / "api" / "accounting_pos.py").read_text()
     assert "Configure both inventory asset and COGS expense accounts together" in source
-    assert "InventoryBatch.quantity_on_hand" in source
+    assert "batch.quantity_on_hand = available - take" in source
     assert "InventoryCostAllocation(" in source
     assert "original_allocation_id=original.id" in source
     assert "POS-COGS-RETURN" in source
