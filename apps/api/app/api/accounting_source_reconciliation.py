@@ -362,6 +362,11 @@ def accounting_source_reconciliation(
                 if not warehouse or warehouse.branch_id != source.branch_id:
                     result["exceptions"].append("sale_cost_allocation_batch_branch_mismatch")
         else:
+            original_sale = db.query(POSSale).filter_by(
+                id=source.sale_id, organization_id=organization_id,
+            ).first()
+            if not original_sale or original_sale.branch_id != source.branch_id:
+                result["exceptions"].append("return_source_sale_branch_mismatch")
             source_lines = db.query(POSReturnLine).filter_by(
                 organization_id=organization_id, return_id=source.id,
             ).all()
@@ -376,7 +381,12 @@ def accounting_source_reconciliation(
                 allocated_by_line[allocation.sale_line_id] = allocated_by_line.get(
                     allocation.sale_line_id, Decimal("0.000")
                 ) + Decimal(str(allocation.quantity))
-                if allocation.allocation_type != "return" or allocation.return_id != source.id or not allocation.original_allocation_id:
+                if (
+                    allocation.allocation_type != "return"
+                    or allocation.return_id != source.id
+                    or allocation.sale_id != source.sale_id
+                    or not allocation.original_allocation_id
+                ):
                     result["exceptions"].append("return_has_invalid_original_cost_allocation")
             if set(allocated_by_line) != set(line_quantities) or any(
                 allocated_by_line.get(line_id, Decimal("0.000")) != quantity
@@ -394,6 +404,7 @@ def accounting_source_reconciliation(
                 if (
                     not original
                     or original.batch_id != allocation.batch_id
+                    or original.branch_id != source.branch_id
                     or Decimal(str(original.unit_cost)) != Decimal(str(allocation.unit_cost))
                 ):
                     result["exceptions"].append("return_cost_allocation_does_not_match_original_sale_cost")
