@@ -8,13 +8,15 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import (
     AccountingCreditNote, AccountingInvoice, AccountingInvoicePayment,
-    AccountingJournal, AccountingJournalLine, Organization,
+    AccountingJournal, AccountingJournalLine, Organization, POSAccountingMapping,
+    POSSale, POSSaleLine, POSReturn, POSReturnLine,
 )
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.hr_payroll_models import PayrollRun, PayrollPayslip, PayrollAccountingLink
-from app.services.accounting_reconciliation import evaluate_source_journal
+from app.core.inventory_models import InventoryCostAllocation
+from app.services.accounting_reconciliation import evaluate_source_journal, evaluate_inventory_cost_journal
 
 router = APIRouter(prefix="/api/v1/accounting", tags=["accounting-source-reconciliation"])
 
@@ -282,6 +284,117 @@ def accounting_source_reconciliation(
             "branch_id": run.branch_id,
         })
 
+    # POS inventory relief / COGS is a separate journal from the POS tender/revenue journal.
+    # Reconcile it from immutable sale-line-to-batch allocations and original-cost returns.
+    pos_mapping = db.query(POSAccountingMapping).filter_by(
+        organization_id=organization_id,
+    ).first()
+    sales_query = db.query(POSSale).filter(
+        POSSale.organization_id == organization_id,
+        POSSale.status == "posted",
+        in_period(POSSale.created_at),
+    )
+    returns_query = db.query(POSReturn).filter(
+        POSReturn.organization_id == organization_id,
+        in_period(POSReturn.created_at),
+    )
+    if allowed is not None:
+        sales_query = sales_query.filter(POSSale.branch_id.in_(allowed)) if allowed else sales_query.filter(False)
+        returns_query = returns_query.filter(POSReturn.branch_id.in_(allowed)) if allowed else returns_query.filter(False)
+    pos_sales = sales_query.order_by(POSSale.id).limit(10001).all()
+    pos_returns = returns_query.order_by(POSReturn.id).limit(10001).all()
+    pos_sales_truncated = len(pos_sales) > 10000
+    pos_returns_truncated = len(pos_returns) > 10000
+
+    def inventory_cost_result(source_type, source, expected_quantity, allocation_rows):
+        journal_ids = {row.journal_id for row in allocation_rows}
+        journal_id = next(iter(journal_ids)) if len(journal_ids) == 1 else None
+        journal = db.query(AccountingJournal).filter_by(
+            id=journal_id, organization_id=organization_id,
+        ).first() if journal_id else None
+        lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=organization_id, journal_id=journal_id,
+        ).all() if journal_id else []
+        result = evaluate_inventory_cost_journal(
+            source_type=source_type, source_id=source.id,
+            expected_quantity=expected_quantity, allocations=allocation_rows,
+            journal=journal, journal_lines=lines,
+            expected_branch_id=source.branch_id,
+            inventory_asset_account_id=getattr(pos_mapping, "inventory_asset_account_id", None),
+            cogs_expense_account_id=getattr(pos_mapping, "cogs_expense_account_id", None),
+        )
+        if len(journal_ids) > 1:
+            result["exceptions"].append("inventory_cost_allocations_span_multiple_journals")
+        if pos_mapping is None or not pos_mapping.inventory_asset_account_id or not pos_mapping.cogs_expense_account_id:
+            result["exceptions"].append("inventory_asset_and_cogs_accounts_not_configured")
+        if journal and journal.entry_date.date() != source.created_at.date():
+            result["exceptions"].append("inventory_cost_journal_date_mismatch")
+        expected_reference = f"POS-COGS:{source_type.upper()}:{source.id}"
+        if journal and journal.reference != expected_reference:
+            result["exceptions"].append("inventory_cost_journal_reference_mismatch")
+        if source_type == "sale":
+            source_lines = db.query(POSSaleLine).filter_by(
+                organization_id=organization_id, sale_id=source.id,
+            ).all()
+            line_quantities = {line.id: Decimal(str(line.quantity)) for line in source_lines}
+            allocated_by_line = {}
+            for allocation in allocation_rows:
+                allocated_by_line[allocation.sale_line_id] = allocated_by_line.get(
+                    allocation.sale_line_id, Decimal("0.000")
+                ) + Decimal(str(allocation.quantity))
+                if allocation.allocation_type != "sale" or allocation.return_id is not None:
+                    result["exceptions"].append("sale_has_non_sale_cost_allocation")
+            if set(allocated_by_line) != set(line_quantities) or any(
+                allocated_by_line.get(line_id, Decimal("0.000")) != quantity
+                for line_id, quantity in line_quantities.items()
+            ):
+                result["exceptions"].append("sale_line_batch_allocation_mismatch")
+        else:
+            source_lines = db.query(POSReturnLine).filter_by(
+                organization_id=organization_id, return_id=source.id,
+            ).all()
+            line_quantities = {line.sale_line_id: Decimal(str(line.quantity)) for line in source_lines}
+            allocated_by_line = {}
+            for allocation in allocation_rows:
+                allocated_by_line[allocation.sale_line_id] = allocated_by_line.get(
+                    allocation.sale_line_id, Decimal("0.000")
+                ) + Decimal(str(allocation.quantity))
+                if allocation.allocation_type != "return" or allocation.return_id != source.id or not allocation.original_allocation_id:
+                    result["exceptions"].append("return_has_invalid_original_cost_allocation")
+            if set(allocated_by_line) != set(line_quantities) or any(
+                allocated_by_line.get(line_id, Decimal("0.000")) != quantity
+                for line_id, quantity in line_quantities.items()
+            ):
+                result["exceptions"].append("return_line_original_cost_allocation_mismatch")
+        result["source_amount"] = result["allocation_cost"]
+        result["source_currency"] = currency
+        result["ledger_currency"] = currency
+        result["branch_id"] = source.branch_id
+        result["status"] = "reconciled" if not result["exceptions"] else (
+            "missing_journal" if journal is None else "variance"
+        )
+        return result
+
+    for sale in pos_sales[:10000]:
+        sale_lines = db.query(POSSaleLine).filter_by(
+            organization_id=organization_id, sale_id=sale.id,
+        ).all()
+        allocations = db.query(InventoryCostAllocation).filter_by(
+            organization_id=organization_id, sale_id=sale.id, allocation_type="sale",
+        ).order_by(InventoryCostAllocation.id).all()
+        expected_quantity = sum((Decimal(str(line.quantity)) for line in sale_lines), Decimal("0.000"))
+        results.append(inventory_cost_result("sale", sale, expected_quantity, allocations))
+
+    for returned in pos_returns[:10000]:
+        return_lines = db.query(POSReturnLine).filter_by(
+            organization_id=organization_id, return_id=returned.id,
+        ).all()
+        allocations = db.query(InventoryCostAllocation).filter_by(
+            organization_id=organization_id, return_id=returned.id, allocation_type="return",
+        ).order_by(InventoryCostAllocation.id).all()
+        expected_quantity = sum((Decimal(str(line.quantity)) for line in return_lines), Decimal("0.000"))
+        results.append(inventory_cost_result("return", returned, expected_quantity, allocations))
+
     status_counts = {}
     totals = {}
     for row in results:
@@ -299,6 +412,9 @@ def accounting_source_reconciliation(
         "invoices": invoices_truncated,
         "payments": payments_truncated,
         "credit_notes": credits_truncated,
+        "payroll_runs": payroll_truncated,
+        "pos_sales": pos_sales_truncated,
+        "pos_returns": pos_returns_truncated,
     }
     return {
         "organization_id": organization_id,
@@ -310,7 +426,8 @@ def accounting_source_reconciliation(
         "summary": {
             "sources_checked": len(results), "status_counts": status_counts,
             "truncated_scans": [key for key, value in truncated.items() if value],
-            "ready": bool(results) and not any(row["status"] != "reconciled" for row in results) and not any(truncated.values()),\n            "no_sources": not bool(results),
+            "ready": bool(results) and not any(row["status"] != "reconciled" for row in results) and not any(truncated.values()),
+            "no_sources": not bool(results),
             "totals_by_currency": {
                 key: {name: str(value) for name, value in bucket.items()}
                 for key, bucket in sorted(totals.items())
@@ -319,7 +436,7 @@ def accounting_source_reconciliation(
         "results": results,
         "limitations": [
             "Foreign-currency source rows are not comparable until an evidenced FX conversion adapter is available.",
-            "This report covers accounting AR/AP invoices, their settlements and posted credit notes; payroll, inventory/COGS, POS, procurement receipts and the nine industry subledgers require separate adapters.",
+            "Inventory COGS and return relief are reconciled from immutable POS sale-line-to-batch allocations; inventory adjustments, transfer custody, supplier GRNs and the industry subledgers still require their own source-specific reconciliation adapters.",
             "A clean report is not a substitute for PostgreSQL RLS, concurrency, bank/provider settlement and operational acceptance tests.",
         ],
     }
