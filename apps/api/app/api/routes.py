@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.inventory_models import InventoryWarehouse, InventoryReservation, InventoryBatch
 from app.core.pos_completion_models import POSCustomer, POSCustomerSale, POSLoyaltyEntry, POSLoyaltyRewardPolicy, POSPeripheralCommand
-from app.core.models import User, UserMFAFactor, Organization, Membership, Branch, Record, AuditEvent, InventoryProduct, InventoryStockMovement, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, AccountingFiscalPeriod, AccountingBudget, AccountingBudgetLine, AccountingFixedAsset, AccountingDepreciationEntry, AccountingBankStatement, AccountingBankStatementLine, AccountingInvoiceApproval, AccountingCreditNote, AccountingCreditNoteLine, CRMContact, CRMLead, CRMActivity, CRMQuote, CRMQuoteLine, CRMSalesOrder, CRMSalesOrderLine, CRMContactConsent, CRMCampaign, CRMCampaignRecipient, CRMCampaignAttribution, ProcurementSupplier, ProcurementPurchaseOrder, ProcurementPurchaseOrderLine, ProcurementRequisition, ProcurementRequisitionLine, ProcurementGoodsReceipt, ProcurementGoodsReceiptLine, ProcurementApprovalRule, ProcurementApprovalAction, ProcurementRFQ, ProcurementRFQLine, ProcurementRFQInvitation, ProcurementRFQQuote, ProcurementRFQQuoteLine, ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine, ProcurementSupplierReturn, ProcurementSupplierReturnLine, POSShift, POSCashMovement, POSSale, POSSaleLine, POSPayment, POSReturn, POSReturnLine, POSRefund, SchoolClass, SchoolLearner, SchoolSubject, SchoolAssessment, SchoolMark, SchoolGradeBand, SchoolAttendance, SchoolEnrollmentHistory
+from app.core.models import User, UserMFAFactor, Organization, Membership, Branch, Record, AuditEvent, InventoryProduct, InventoryStockMovement, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, AccountingFiscalPeriod, AccountingBudget, AccountingBudgetLine, AccountingFixedAsset, AccountingDepreciationEntry, AccountingBankStatement, AccountingBankStatementLine, AccountingBankMatchAllocation, AccountingInvoiceApproval, AccountingCreditNote, AccountingCreditNoteLine, CRMContact, CRMLead, CRMActivity, CRMQuote, CRMQuoteLine, CRMSalesOrder, CRMSalesOrderLine, CRMContactConsent, CRMCampaign, CRMCampaignRecipient, CRMCampaignAttribution, ProcurementSupplier, ProcurementPurchaseOrder, ProcurementPurchaseOrderLine, ProcurementRequisition, ProcurementRequisitionLine, ProcurementGoodsReceipt, ProcurementGoodsReceiptLine, ProcurementApprovalRule, ProcurementApprovalAction, ProcurementRFQ, ProcurementRFQLine, ProcurementRFQInvitation, ProcurementRFQQuote, ProcurementRFQQuoteLine, ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine, ProcurementSupplierReturn, ProcurementSupplierReturnLine, POSShift, POSCashMovement, POSSale, POSSaleLine, POSPayment, POSReturn, POSReturnLine, POSRefund, SchoolClass, SchoolLearner, SchoolSubject, SchoolAssessment, SchoolMark, SchoolGradeBand, SchoolAttendance, SchoolEnrollmentHistory
 from app.core.schemas import OrganizationIn, RecordIn, BranchIn, InventoryProductIn, InventoryProductTaxRateIn, InventoryMovementIn, AccountingAccountIn, AccountingAccountUpdateIn, AccountingJournalIn, AccountingInvoiceIn, AccountingInvoicePaymentIn, AccountingFiscalPeriodIn, AccountingBudgetIn, AccountingFixedAssetIn, AccountingDepreciationIn, AccountingBankStatementIn, AccountingBankStatementCsvIn, AccountingBankMatchIn, AccountingInvoiceApprovalDecisionIn, AccountingCreditNoteIn, CRMContactIn, CRMLeadIn, CRMLeadStageIn, CRMActivityIn, CRMQuoteIn, CRMQuoteConvertIn, CRMContactConsentIn, CRMCampaignIn, ProcurementSupplierIn, PurchaseOrderIn, PurchaseOrderReceiptIn, ProcurementRequisitionIn, ProcurementRequisitionReviewIn, GoodsReceiptIn, GoodsReceiptInspectionIn, RequisitionConvertIn, ProcurementApprovalRuleIn, ProcurementRFQIn, ProcurementRFQQuoteIn, SupplierInvoiceIn, SupplierReturnIn, POSShiftOpenIn, POSShiftCloseIn, POSCashMovementIn, POSShiftReviewIn, POSSaleSyncIn, POSReturnIn, SchoolClassIn, SchoolLearnerIn, SchoolSubjectIn, SchoolAssessmentIn, SchoolMarksIn, SchoolGradeBandIn, SchoolAttendanceIn, SchoolLearnerPlacementIn
 from app.core.security import current_user, verify_password, create_access_token, require_platform_admin, platform_role_requires_mfa, organization_requires_mfa, set_verified_user_context
 from app.api.auth_mfa import issue_mfa_challenge
@@ -4568,6 +4568,13 @@ def match_accounting_bank_statement_line(statement_id:int,payload:AccountingBank
         organization_id=membership.organization_id,matched_journal_line_id=journal_line.id).first()
     if already: raise HTTPException(409,"Bank ledger line is already matched to another statement line")
     line.matched_journal_line_id=journal_line.id;line.matched_by=user.id;line.matched_at=datetime.now(timezone.utc)
+    db.add(AccountingBankMatchAllocation(
+        organization_id=membership.organization_id, statement_id=statement.id,
+        statement_line_id=line.id, journal_line_id=journal_line.id,
+        branch_id=journal_line.branch_id, amount=movement,
+        idempotency_key=f"exact-match-{membership.organization_id}-{statement.id}-{line.id}-{journal_line.id}",
+        allocated_by=user.id, allocated_at=datetime.now(timezone.utc),
+    ))
     db.add(AuditEvent(
         actor_user_id=user.id, organization_id=membership.organization_id,
         action="accounting.bank_statement.line_matched", resource_type="bank_statement_line",
@@ -4587,10 +4594,16 @@ def reconcile_accounting_bank_statement(statement_id:int,membership=Depends(acti
         id=statement_id,organization_id=membership.organization_id,status="draft").with_for_update().first()
     if not statement or (statement.branch_id is None and branch_scope_ids(membership) is not None) or (statement.branch_id and not can_access_branch(membership,statement.branch_id)):
         raise HTTPException(404,"Draft bank statement not found")
-    unmatched=db.query(AccountingBankStatementLine).filter_by(
-        organization_id=membership.organization_id,statement_id=statement.id,
-        matched_journal_line_id=None).count()
-    if unmatched: raise HTTPException(409,f"{unmatched} statement lines remain unmatched")
+    statement_lines=db.query(AccountingBankStatementLine).filter_by(
+        organization_id=membership.organization_id,statement_id=statement.id).all()
+    allocation_totals=dict(db.query(
+        AccountingBankMatchAllocation.statement_line_id,
+        func.coalesce(func.sum(AccountingBankMatchAllocation.amount),0),
+    ).filter_by(organization_id=membership.organization_id,statement_id=statement.id)
+     .group_by(AccountingBankMatchAllocation.statement_line_id).all())
+    unmatched=sum(1 for row in statement_lines
+                  if Decimal(str(allocation_totals.get(row.id,0)))!=Decimal(row.amount))
+    if unmatched: raise HTTPException(409,f"{unmatched} statement lines remain partially or wholly unmatched")
     q=db.query(func.coalesce(func.sum(AccountingJournalLine.debit-AccountingJournalLine.credit),0)).join(
         AccountingJournal,AccountingJournal.id==AccountingJournalLine.journal_id).filter(
         AccountingJournalLine.organization_id==membership.organization_id,
