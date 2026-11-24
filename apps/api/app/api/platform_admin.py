@@ -1889,9 +1889,15 @@ def list_platform_subscriptions(status: str = Query(default="all"),
     return [{"id": x.id, "organization_id": x.organization_id,
              "organization": orgs[x.organization_id].name if x.organization_id in orgs else "Unknown",
              "plan": plans[x.plan_id].name if x.plan_id in plans else "Unknown",
-             "status": x.status, "starts_at": x.starts_at.isoformat() if x.starts_at else None,
+             "plan_code": plans[x.plan_id].code if x.plan_id in plans else None,
+             "status": x.status, "amount": str(x.amount), "currency": x.currency,
+             "billing_interval": x.billing_interval,
+             "commercial_snapshot": x.commercial_snapshot or {},
+             "auto_renew": bool(x.auto_renew),
+             "starts_at": x.starts_at.isoformat() if x.starts_at else None,
              "ends_at": x.ends_at.isoformat() if x.ends_at else None,
-             "created_at": x.created_at.isoformat()} for x in rows]
+             "created_at": x.created_at.isoformat(),
+             "updated_at": x.updated_at.isoformat() if x.updated_at else None} for x in rows]
 
 
 class PlatformSubscriptionLifecycleIn(BaseModel):
