@@ -50,9 +50,12 @@ This document records implementation and test evidence for the healthcare and SA
 ## Stage 22 implementation update — 24 November 2026
 
 The Stage 22 branch adds a provider-row lock for concurrent appointment scheduling,
-audited appointment status transitions, encounter directory/create routes, doctor
-order directory/create routes, and billing directory/create routes used by the
-workspace. Appointment and encounter reads remain branch- and patient-grant-scoped.
+audited appointment status transitions, a unique appointment-to-encounter link
+(migration 0151), and a requirement that an appointment cannot be completed until
+the assigned clinician's linked encounter is closed. It also adds encounter
+directory/create routes, doctor order directory/create routes, and billing
+directory/create routes used by the workspace. Appointment and encounter reads
+remain branch- and patient-grant-scoped.
 
 Hospital and pharmacy invoice payment records now remain pending until an
 independent verifier approves them. Bank/card verification must match an imported
