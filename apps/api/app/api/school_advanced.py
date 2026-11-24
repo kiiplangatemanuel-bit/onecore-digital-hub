@@ -21,7 +21,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import Record, AuditEvent, User, SchoolClass, SchoolLearner, SchoolAssessment, SchoolMark, SchoolEnrollmentHistory, AccountingJournal, AccountingJournalLine, AccountingBankStatement, AccountingBankStatementLine
+from app.core.models import Record, AuditEvent, User, SchoolClass, SchoolLearner, SchoolAssessment, SchoolMark, SchoolEnrollmentHistory, AccountingJournal, AccountingJournalLine, AccountingBankStatement, AccountingBankStatementLine, Membership
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
@@ -1132,10 +1132,38 @@ def create_guardian_notification(payload:dict[str,Any],m=Depends(active_membersh
     if not message or len(message)>2000 or category not in {"academic","fees","attendance","general"}:
         raise HTTPException(422,"A valid message and notification category are required")
     links=[x for x in _rows(db,m,"guardian_link") if x.data.get("learner_id")==learner_id and x.data.get("active")]
+    recipients=sorted({int(x.data["guardian_user_id"]) for x in links})
+    event_key=hashlib.sha256(f"school-notification:{m.organization_id}:{uuid.uuid4().hex}".encode()).hexdigest()
     row=_create(db,m,u,"guardian_notification",{"learner_id":learner_id,"message":message,
-        "category":category,"guardian_user_ids":[x.data["guardian_user_id"] for x in links],
+        "category":category,"guardian_user_ids":recipients,"delivery_event_key":event_key,
         "status":"queued","created_at":datetime.now(timezone.utc).isoformat()})
-    _audit(db,m,u,"school.guardian_notification.queued","guardian_notification",row.id)
+    # Fan out through the existing encrypted, retrying SMS/WhatsApp outbox.
+    # Delivery status is never called delivered until a provider receipt arrives.
+    from app.services.workflow_notifications import _queue_channel_delivery
+    queued=0
+    if recipients:
+        guardians=db.query(User).filter(User.id.in_(recipients),User.is_active.is_(True)).all()
+        for guardian in guardians:
+            membership=db.query(Membership).filter_by(
+                organization_id=m.organization_id,user_id=guardian.id,is_active=True).first()
+            if not membership: continue
+            prefs=membership.notification_preferences or {}
+            phone=str(guardian.phone or "").strip()
+            for channel in ("sms","whatsapp"):
+                if not prefs.get(channel,False): continue
+                try:
+                    queued += int(_queue_channel_delivery(db,organization_id=m.organization_id,
+                        branch_id=row.branch_id,recipient_user_id=guardian.id,phone=phone,
+                        channel=channel,event_key=event_key,
+                        body=f"OneCore school {category} update: {message}"))
+                except Exception:
+                    # Preserve the in-app notification and report provider queue failure.
+                    continue
+    data=dict(row.data);data["queued_provider_deliveries"]=queued
+    data["status"]="queued" if queued else "in_app_only"
+    row.data=data
+    _audit(db,m,u,"school.guardian_notification.queued","guardian_notification",row.id,
+        f"provider_deliveries={queued}")
     _commit(db)
     return _data(row)
 
