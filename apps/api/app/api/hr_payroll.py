@@ -811,19 +811,29 @@ def list_leave_requests(status: str | None=None, membership=Depends(active_membe
 def decide_leave(request_id: int, payload: LeaveDecisionIn, membership=Depends(active_membership),
                  user: User=Depends(current_user), db: Session=Depends(get_db)):
     require_hr_write(membership)
-    row = db.query(HRLeaveRequest).filter_by(id=request_id, organization_id=membership.organization_id).with_for_update().first()
-    if not row or not can_access_branch(membership, row.branch_id): raise HTTPException(404, "Leave request not found")
+    candidate = db.query(HRLeaveRequest).filter_by(
+        id=request_id, organization_id=membership.organization_id
+    ).first()
+    if not candidate or not can_access_branch(membership, candidate.branch_id):
+        raise HTTPException(404, "Leave request not found")
+    # Payroll snapshot, leave accrual and leave approval all lock employee
+    # before dependent rows to keep one global lock order and avoid deadlocks.
+    employee = db.query(HREmployee).filter_by(
+        id=candidate.employee_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not employee or employee.branch_id != candidate.branch_id:
+        raise HTTPException(409, "Leave employee branch no longer matches the request")
+    row = db.query(HRLeaveRequest).filter_by(
+        id=request_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not row or row.employee_id != employee.id or row.branch_id != employee.branch_id:
+        raise HTTPException(409, "Leave request employee or branch changed during approval")
     if row.status != "pending": raise HTTPException(409, "Leave request has already been decided")
     if payload.decision=="approved" and db.query(HRLeaveRequest).filter(HRLeaveRequest.organization_id==membership.organization_id,
         HRLeaveRequest.employee_id==row.employee_id,HRLeaveRequest.id!=row.id,HRLeaveRequest.status=="approved",
         HRLeaveRequest.start_date<=row.end_date,HRLeaveRequest.end_date>=row.start_date).first():
         raise HTTPException(409,"Another approved leave request overlaps this period")
     if row.requested_by == user.id: raise HTTPException(409, "A requester cannot approve their own leave request")
-    employee = db.query(HREmployee).filter_by(
-        id=row.employee_id, organization_id=membership.organization_id
-    ).with_for_update().first()
-    if not employee or employee.branch_id != row.branch_id:
-        raise HTTPException(409, "Leave employee branch no longer matches the request")
     if payload.decision == "approved" and row.leave_type != "unpaid":
         policy = db.query(HRLeavePolicy).filter(
             HRLeavePolicy.organization_id == membership.organization_id,
