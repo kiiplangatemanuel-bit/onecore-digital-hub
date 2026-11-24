@@ -32,7 +32,7 @@ These are automated CI tests against disposable SQLite/PostgreSQL fixtures; they
 
 ## Configurable workflow engine
 
-The workflow_engine API is backed by the existing tenant-owned records table and audit_events; it adds no database or identity store.
+The workflow_engine API is backed by the existing tenant-owned records table and audit_events; it adds no database or identity store. It supports sequential steps and parallel `any`/`all`/`quorum` decisions within each step, plus definition version snapshots and controlled migration of pending instances.
 
 - GET /api/v1/workflows/definitions — list organization-visible definitions.
 - POST /api/v1/workflows/definitions — create a sequential approval chain (organization manage permission).
@@ -44,11 +44,11 @@ The workflow_engine API is backed by the existing tenant-owned records table and
 - GET /api/v1/workflows/notifications — list notifications addressed to the current user or membership role.
 - POST /api/v1/workflows/notifications/{id}/read — mark the current user's notification as read.
 
-Definitions support ordered steps, user/role assignment, SLA hours and a maker/checker switch. A maker cannot approve their own request when maker/checker is enabled. Each decision and lifecycle event is written to the existing audit log in the same transaction.
+Definitions support ordered steps, user/role assignment, SLA hours, maker/checker, and parallel approval modes (`any`, `all`, `quorum`) for explicit user assignees. Approver resolution is constrained to active members authorized for the workflow branch. A maker cannot approve their own request when maker/checker is enabled. Definition edits create version snapshots; pending instances can be migrated only to the current definition version with an explicit active-step key mapping. Decisions, version changes and lifecycle events are written to the existing audit log in the same transaction.
 
 Automated in-app escalation now runs from the API lifespan every five minutes. A PostgreSQL advisory lock prevents duplicate dispatch across API instances; each overdue workflow step creates one tenant/branch-scoped notification for the configured escalation role (default `org_admin`) and assigned users. The next approval step resets its escalation marker. Assignment, next-step and final-decision notifications are written in the same transaction as the workflow change. The workspace exposes the notification inbox and per-user read state.
 
-Remaining limitations: this implementation delivers in-app notifications only. Email, SMS, WhatsApp, push and webhook fan-out still require the central notification engine's durable multi-channel outbox, preferences, templates, provider receipts and retry policies. Parallel/quorum approvals and workflow version migration are also not implemented. Role assignment must be restricted to active members of the same organization.
+Notification implementation is broader than in-app delivery: workflow events can enqueue email through the identity-email outbox and opt-in SMS/WhatsApp through an encrypted, idempotent channel outbox. The dedicated worker code supports bounded retries and provider receipt callbacks; provider acceptance is distinct from final delivery. Push and generic webhook fan-out are not established by this workflow path. Runtime worker provisioning, live provider credentials, delivery receipts and restart/retry recovery still require environment-level acceptance. Parallel/quorum decisions and explicit pending-instance version migration are implemented in the API; they still require persisted HTTP-level, concurrent-approval and migration acceptance tests. Explicit assignees must be active members of the same organization and authorized for the workflow branch.
 
 ## Industry module integration map
 

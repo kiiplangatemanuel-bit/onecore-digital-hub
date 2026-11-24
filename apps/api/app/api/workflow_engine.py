@@ -775,6 +775,65 @@ def due_escalations(membership=Depends(active_membership), db: Session = Depends
 
 
 
+@router.get("/notifications/dead-letter")
+def list_dead_letter_deliveries(
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """List sanitized dead-letter metadata within the active tenant/branch scope."""
+    require_permission(membership, "manage")
+    query = db.query(WorkflowNotificationDelivery).filter_by(
+        organization_id=membership.organization_id, status="dead_letter",
+    )
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        if not allowed:
+            return []
+        query = query.filter(WorkflowNotificationDelivery.branch_id.in_(allowed))
+    rows = query.order_by(WorkflowNotificationDelivery.dead_letter_at.desc()).limit(200).all()
+    return [{
+        "id": row.id, "branch_id": row.branch_id, "channel": row.channel,
+        "recipient_user_id": row.recipient_user_id, "attempts": row.attempts,
+        "dead_letter_at": row.dead_letter_at.isoformat() if row.dead_letter_at else None,
+        "last_error": row.last_error, "provider_message_id": row.provider_message_id,
+        "provider_status": row.provider_status,
+    } for row in rows]
+
+
+@router.post("/notifications/dead-letter/{delivery_id}/retry")
+def retry_dead_letter_delivery(
+    delivery_id: int,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Explicitly requeue one dead-letter item; repeated retries cannot duplicate it."""
+    require_permission(membership, "manage")
+    row = db.query(WorkflowNotificationDelivery).filter_by(
+        id=delivery_id, organization_id=membership.organization_id,
+        status="dead_letter",
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Dead-letter delivery not found")
+    allowed = branch_scope_ids(membership)
+    if allowed is not None and (not allowed or row.branch_id not in allowed):
+        raise HTTPException(404, "Dead-letter delivery not found")
+    now = datetime.now(timezone.utc)
+    row.status = "pending"
+    row.attempts = 0
+    row.next_attempt_at = now
+    row.dead_letter_at = None
+    row.last_error = "manual_replay_requested"
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="notification.dead_letter_requeued",
+        resource_type="workflow_notification_delivery", resource_id=str(row.id),
+        detail=f"channel={row.channel};branch_id={row.branch_id or ''}",
+    ))
+    db.commit()
+    return {"id": row.id, "status": row.status, "next_attempt_at": row.next_attempt_at.isoformat()}
+
+
 @router.get("/notifications")
 def list_workflow_notifications(
     membership=Depends(active_membership), user: User = Depends(current_user),

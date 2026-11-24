@@ -196,7 +196,10 @@ def run_workflow_notification_delivery_worker(limit: int = BATCH_SIZE) -> int:
                     provider_message_id, provider_status = _send(row, payload)
                 except ProviderDeliveryError as exc:
                     retryable = exc.retryable
-                    if not retryable or row.attempts >= MAX_ATTEMPTS:
+                    if retryable and row.attempts >= MAX_ATTEMPTS:
+                        row.status = "dead_letter"
+                        row.dead_letter_at = now
+                    elif not retryable:
                         row.status = "failed"
                     else:
                         row.status = "pending"
@@ -210,7 +213,8 @@ def run_workflow_notification_delivery_worker(limit: int = BATCH_SIZE) -> int:
                     )
                 except httpx.RequestError as exc:
                     if row.attempts >= MAX_ATTEMPTS:
-                        row.status = "failed"
+                        row.status = "dead_letter"
+                        row.dead_letter_at = now
                     else:
                         row.status = "pending"
                         row.next_attempt_at = now + _retry_delay(row.attempts)

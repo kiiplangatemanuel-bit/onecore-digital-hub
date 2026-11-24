@@ -558,3 +558,128 @@ def test_provider_receipt_rejects_expired_token_even_with_old_provider_timestamp
             )
         assert error.value.status_code == 410
     engine.dispose()
+
+
+def test_workflow_notification_worker_moves_exhausted_transient_failures_to_dead_letter(tmp_path, monkeypatch):
+    import app.workers.workflow_notification_delivery as worker
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'worker-dead-letter.db'}")
+    WorkflowNotificationDelivery.__table__.create(engine)
+    now = datetime.now(timezone.utc)
+    with Session(engine) as db:
+        db.add(WorkflowNotificationDelivery(
+            organization_id=3, branch_id="branch-a", recipient_user_id=4,
+            channel="sms", event_key="e" * 64, callback_token_hash="f" * 64,
+            payload_ciphertext="encrypted", status="pending", attempts=worker.MAX_ATTEMPTS - 1,
+            next_attempt_at=now - timedelta(seconds=1), expires_at=now + timedelta(days=1),
+        ))
+        db.commit()
+
+    monkeypatch.setattr(worker, "_worker_engine", lambda: engine)
+    monkeypatch.setattr(worker, "decrypt_workflow_channel_payload", lambda _ciphertext: {
+        "to": "+254712345678", "body": "Approval", "callback_token": "token",
+        "callback_url": "https://api.test/token",
+    })
+    monkeypatch.setattr(
+        worker, "_send",
+        lambda _row, _payload: (_ for _ in ()).throw(
+            worker.ProviderDeliveryError("temporary provider outage", retryable=True)
+        ),
+    )
+
+    assert worker.run_workflow_notification_delivery_worker() == 1
+    with Session(engine) as db:
+        saved = db.query(WorkflowNotificationDelivery).one()
+        assert saved.status == "dead_letter"
+        assert saved.attempts == worker.MAX_ATTEMPTS
+        assert saved.dead_letter_at is not None
+        assert saved.branch_id == "branch-a"
+    engine.dispose()
+
+
+def test_workflow_notification_dead_letter_routes_are_registered():
+    from app.main import app
+
+    paths = app.openapi()["paths"]
+    assert "/api/v1/workflows/notifications/dead-letter" in paths
+    assert "/api/v1/workflows/notifications/dead-letter/{delivery_id}/retry" in paths
+
+
+def test_workflow_notification_dead_letter_migration_is_additive_and_chained():
+    from pathlib import Path
+
+    path = Path(__file__).parents[1] / "migrations" / "versions" / "0147_workflow_notification_dead_letter.py"
+    source = path.read_text(encoding="utf-8")
+    assert 'revision = "0147_workflow_notification_dead_letter"' in source
+    assert 'down_revision = "0146_restrict_developer_api_admin_execute"' in source
+    assert 'sa.Column("dead_letter_at"' in source
+    assert "'dead_letter'" in source
+    assert "ix_workflow_delivery_dead_letter" in source
+
+
+def test_dead_letter_operations_are_management_actions_and_tenant_scoped():
+    from app.core.authorization import request_module_action
+
+    assert request_module_action("/api/v1/workflows/notifications/dead-letter", "GET") == ("workflows", "read")
+    assert request_module_action("/api/v1/workflows/notifications/dead-letter/12/retry", "POST") == ("workflows", "update")
+
+
+def test_provider_receipt_token_expiry_is_enforced_server_side(tmp_path):
+    from app.api.workflow_notification_receipts import _apply_receipt
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'expired-receipt.db'}")
+    WorkflowNotificationDelivery.__table__.create(engine)
+    token = "expired-provider-callback-token-0123456789"
+    with Session(engine) as db:
+        db.add(WorkflowNotificationDelivery(
+            organization_id=9, branch_id="branch-z", recipient_user_id=15,
+            channel="sms", event_key="x" * 64,
+            callback_token_hash=hashlib.sha256(token.encode()).hexdigest(),
+            payload_ciphertext="encrypted", status="accepted", attempts=1,
+            next_attempt_at=datetime.now(timezone.utc),
+            expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+            provider_message_id="sms-expired",
+        ))
+        db.commit()
+        with pytest.raises(HTTPException) as error:
+            _apply_receipt(
+                {"status": "delivered", "provider_message_id": "sms-expired"},
+                token, db, "sms",
+            )
+        assert error.value.status_code == 410
+    engine.dispose()
+
+
+def test_workflow_notification_worker_recovers_stale_sending_delivery_after_restart(tmp_path, monkeypatch):
+    import app.workers.workflow_notification_delivery as worker
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'worker-stale-recovery.db'}")
+    WorkflowNotificationDelivery.__table__.create(engine)
+    now = datetime.now(timezone.utc)
+    with Session(engine) as db:
+        db.add(WorkflowNotificationDelivery(
+            organization_id=3, branch_id="branch-a", recipient_user_id=4,
+            channel="whatsapp", event_key="g" * 64, callback_token_hash="h" * 64,
+            payload_ciphertext="encrypted", status="sending", attempts=2,
+            next_attempt_at=now - timedelta(minutes=20),
+            expires_at=now + timedelta(days=1),
+            updated_at=now - timedelta(minutes=11),
+        ))
+        db.commit()
+
+    monkeypatch.setattr(worker, "_worker_engine", lambda: engine)
+    monkeypatch.setattr(worker, "decrypt_workflow_channel_payload", lambda _ciphertext: {
+        "to": "+254712345678", "body": "Approval", "callback_token": "opaque",
+        "callback_url": "https://api.test/opaque",
+    })
+    monkeypatch.setattr(worker, "_send", lambda _row, _payload: ("wamid.recovered", "accepted"))
+
+    assert worker.run_workflow_notification_delivery_worker() == 1
+    with Session(engine) as db:
+        saved = db.query(WorkflowNotificationDelivery).one()
+        assert saved.status == "accepted"
+        assert saved.attempts == 3
+        assert saved.provider_message_id == "wamid.recovered"
+        assert saved.provider_status == "accepted"
+        assert saved.branch_id == "branch-a"
+    engine.dispose()

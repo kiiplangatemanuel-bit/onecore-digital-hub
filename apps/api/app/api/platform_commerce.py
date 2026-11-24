@@ -607,6 +607,73 @@ async def upload_file_version(file_id: int, file: UploadFile = File(...),
             "name": row.name, "size_bytes": len(data), "sha256": digest, "scan_status": "clean"}
 
 
+@router.post("/files/{file_id}/versions/{version_id}/restore")
+def restore_file_version(file_id: int, version_id: int,
+                         membership=Depends(active_membership),
+                         user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Restore a previously scanned-clean version as a new immutable version."""
+    require_permission(membership, "manage")
+    row = db.query(ManagedFile).filter_by(
+        id=file_id, organization_id=membership.organization_id,
+        deleted_at=None, is_folder=False,
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "File not found")
+    _require_file_access(membership, row)
+    source = db.query(ManagedFileVersion).filter_by(
+        id=version_id, file_id=file_id,
+        organization_id=membership.organization_id, scan_status="clean",
+    ).first()
+    if not source:
+        raise HTTPException(404, "File version not found or not cleared for restore")
+
+    client = _s3()
+    restored_key = f"organizations/{membership.organization_id}/files/{uuid.uuid4().hex}"
+    try:
+        client.copy_object(
+            Bucket=settings.s3_bucket, Key=restored_key,
+            CopySource={"Bucket": settings.s3_bucket, "Key": source.object_key},
+            MetadataDirective="COPY",
+        )
+    except Exception:
+        raise HTTPException(502, "Private object storage could not restore the selected version")
+
+    latest = db.query(ManagedFileVersion).filter_by(
+        file_id=row.id, organization_id=membership.organization_id,
+    ).order_by(ManagedFileVersion.version_number.desc()).with_for_update().first()
+    next_version = (latest.version_number if latest else 0) + 1
+    restored = ManagedFileVersion(
+        organization_id=membership.organization_id, file_id=row.id,
+        version_number=next_version, uploaded_by=user.id, object_key=restored_key,
+        content_type=source.content_type, size_bytes=source.size_bytes,
+        sha256=source.sha256, scan_status="clean",
+    )
+    db.add(restored)
+    row.object_key = restored_key
+    row.content_type = source.content_type
+    row.size_bytes = source.size_bytes
+    row.sha256 = source.sha256
+    row.scan_status = "clean"
+    _audit(db, user.id, membership.organization_id, "file.version_restored",
+           "managed_file", row.id,
+           f"source_version={source.version_number};new_version={next_version};sha256={source.sha256}")
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        try:
+            client.delete_object(Bucket=settings.s3_bucket, Key=restored_key)
+        except Exception:
+            pass
+        raise
+    db.refresh(row)
+    return {
+        "file_id": row.id, "source_version_id": source.id,
+        "version_id": restored.id, "version_number": next_version,
+        "sha256": row.sha256, "scan_status": row.scan_status,
+    }
+
+
 @router.get("/files/{file_id}/versions/{version_id}/download")
 def download_file_version(file_id: int, version_id: int, membership=Depends(active_membership),
                           db: Session = Depends(get_db)):
