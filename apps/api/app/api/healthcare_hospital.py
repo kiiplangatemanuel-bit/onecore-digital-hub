@@ -928,7 +928,11 @@ def verify_invoice_payment(invoice_id:int,payment_id:int,payload:dict,m=Depends(
 def list_patient_invoices(patient_id: int, m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
     patient, emergency, _=_patient_access(db,m,u,patient_id,"patient.read",write=False)
     _need(db,m,u,"billing.manage",patient.branch_id)
-    rows=db.query(HealthcareResource).filter_by(organization_id=m.organization_id,patient_id=patient.id,resource_type="invoice").order_by(HealthcareResource.id.desc()).all()
+    rows=db.query(HealthcareResource).filter(
+        HealthcareResource.organization_id==m.organization_id,
+        HealthcareResource.patient_id==patient.id,
+        HealthcareResource.resource_type.in_(("invoice","pharmacy_invoice")),
+    ).order_by(HealthcareResource.id.desc()).all()
     _audit(db,m,u,patient,"billing.invoices.listed","",emergency);db.commit()
     return [_view(x) for x in rows]
 
