@@ -104,6 +104,12 @@ def _fx_journal_evidence(
         issues.append("journal_reference_mismatch")
     if expected_date is not None and journal.entry_date.date() != expected_date:
         issues.append("journal_date_mismatch")
+    if len(lines) < 2 or any(
+        Decimal(row.debit) < 0 or Decimal(row.credit) < 0
+        or ((Decimal(row.debit) > 0) == (Decimal(row.credit) > 0))
+        for row in lines
+    ):
+        issues.append("journal_line_structure_invalid")
     if any(row.branch_id != journal.branch_id for row in lines):
         issues.append("journal_line_branch_mismatch")
     account_ids = {row.account_id for row in lines}
