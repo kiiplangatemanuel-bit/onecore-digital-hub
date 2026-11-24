@@ -90,7 +90,7 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Approve tax note (different reviewer)",path:"/api/v1/tax/credit-debit-notes/{id}/approve"}
     ]),
     resource("tax-transmissions","eTIMS Transmission Outbox","/api/v1/tax/transmissions",undefined,undefined,[
-      {label:"Attempt authorized KRA dispatch (currently fail-closed pending taxpayer onboarding)",method:"POST",path:"/api/v1/tax/transmissions/{id}/dispatch",body:json({})}
+      {label:"Submit queued invoice through approved KRA OSCU environment",method:"POST",path:"/api/v1/tax/transmissions/{id}/dispatch",body:json({})}
     ]),
     resource("tax-periods","VAT Periods & Close Controls","/api/v1/tax/periods","/api/v1/tax/periods",{period_code:"2026-01",start_date:"2026-01-01",end_date:"2026-01-31"},[
       {label:"Prepare and review VAT workpaper",path:"/api/v1/tax/periods/{id}/review"},
