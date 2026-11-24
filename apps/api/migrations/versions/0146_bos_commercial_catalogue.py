@@ -205,14 +205,22 @@ def upgrade():
                 try:
                     monthly = sa.Numeric().python_type(str(configured.get("monthly_amount")))
                     annual = sa.Numeric().python_type(str(configured.get("annual_amount")))
+                    currency = str(configured.get("currency") or "KES").upper()
+                    if (not monthly.is_finite() or not annual.is_finite()
+                            or monthly <= 0 or annual <= 0 or len(currency) != 3
+                            or not currency.isalpha() or actor_id is None):
+                        continue
                 except Exception:
+                    # Legacy JSON may contain disabled, incomplete or malformed
+                    # commercial settings. Do not make a schema migration fail
+                    # because of a non-publishable price.
                     continue
                 bind.execute(sa.text("""
                     INSERT INTO platform_solution_category_prices
                       (category_id,version,monthly_amount,annual_amount,currency,is_current,change_reason,created_by_user_id)
                     VALUES (:category_id,1,:monthly,:annual,:currency,true,'Migrated from versioned category pricing',:actor)
                 """), {"category_id": category_ids[category], "monthly": monthly, "annual": annual,
-                       "currency": str(configured.get("currency") or "KES").upper(), "actor": actor_id})
+                       "currency": currency, "actor": actor_id})
 
     if bind.dialect.name == "postgresql":
         for table in ("platform_solution_categories", "platform_solution_capabilities", "platform_commercial_packages", "platform_package_categories", "platform_solution_category_prices"):
