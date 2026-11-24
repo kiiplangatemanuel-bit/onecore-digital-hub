@@ -1620,6 +1620,8 @@ def decide_pharmacy_lab_claim(claim_id:int,payload:dict,m=Depends(active_members
     claim=_get(db,m,claim_id,"insurance_claim",lock=True)
     _need(db,m,u,"insurance.manage",claim.branch_id)
     if claim.status!="submitted":raise HTTPException(409,"Only submitted claims can receive an insurer decision")
+    if claim.created_by==u.id:
+        raise HTTPException(403,"The claim submitter cannot approve their own insurance claim")
     decision=str(payload.get("decision",""))
     if decision not in {"approved","rejected"}:raise HTTPException(422,"Decision must be approved or rejected; use the settlement endpoint to reconcile payment")
     data=_payload(claim);data.update({"decision_note":_required_text(payload,"note",500),
