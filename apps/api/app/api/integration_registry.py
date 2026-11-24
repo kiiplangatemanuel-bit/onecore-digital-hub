@@ -165,7 +165,7 @@ def set_integration_assignment(
     provider = db.query(IntegrationProvider).filter_by(provider_key=provider_key).first()
     if provider is None:
         raise HTTPException(404, "Provider not found")
-    if payload.status == "assigned" and (provider.status not in {"certified", "active"} or not provider.is_available):
+    if payload.status == "assigned" and (provider.status not in {"sandbox", "certified", "active"} or not provider.is_available):
         raise HTTPException(409, "Provider must be certified and available before assignment")
     row = db.query(OrganizationIntegrationAssignment).filter_by(
         organization_id=organization_id, provider_id=provider.id
@@ -206,7 +206,7 @@ def workspace_integrations(
         OrganizationIntegrationAssignment.organization_id == membership.organization_id,
         OrganizationIntegrationAssignment.status == "assigned",
         IntegrationProvider.is_available.is_(True),
-        IntegrationProvider.status.in_(("certified", "active")),
+        IntegrationProvider.status.in_(("sandbox", "certified", "active")),
     ).order_by(IntegrationProvider.category, IntegrationProvider.name).all()
     return [{
         "id": config.id if config else None,
@@ -232,6 +232,21 @@ def configure_workspace_integration(
     ).filter(IntegrationProvider.status.in_(("certified", "active"))).first()
     if provider is None:
         raise HTTPException(404, "Assigned provider is unavailable")
+    if provider.provider_key == "bank_statement_api":
+        bank_name = str(payload.config.get("bank_name", "")).strip()
+        statement_format = str(payload.config.get("statement_format", "")).lower()
+        connection_mode = str(payload.config.get("connection_mode", "statement_file")).lower()
+        if not bank_name or len(bank_name) > 180:
+            raise HTTPException(422, "Generic bank integration requires a bank_name")
+        if statement_format not in {"camt053", "mt940", "csv"}:
+            raise HTTPException(422, "statement_format must be camt053, mt940 or csv")
+        if connection_mode not in {"statement_file", "api"}:
+            raise HTTPException(422, "connection_mode must be statement_file or api")
+        if connection_mode == "api":
+            base_url = str(payload.config.get("base_url", ""))
+            adapter_key = str(payload.config.get("adapter_key", "")).strip()
+            if not base_url.startswith("https://") or not adapter_key:
+                raise HTTPException(422, "API mode requires an HTTPS base_url and an adapter_key; provider-specific sandbox verification is still required")
     assignment = db.query(OrganizationIntegrationAssignment).filter_by(
         organization_id=membership.organization_id, provider_id=provider.id, status="assigned"
     ).first()
