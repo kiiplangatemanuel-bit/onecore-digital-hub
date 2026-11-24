@@ -152,6 +152,8 @@ def upgrade():
         sa.Column("issue_date", sa.DateTime(timezone=True), nullable=False),
         sa.Column("currency", sa.String(3), nullable=False, server_default="KES"),
         sa.Column("customer_pin", sa.String(16), nullable=False, server_default=""),
+        sa.Column("customer_name", sa.String(60), nullable=False, server_default=""),
+        sa.Column("payment_type_code", sa.String(5), nullable=False, server_default=""),
         sa.Column("lines", sa.JSON(), nullable=False),
         sa.Column("subtotal", sa.Numeric(18, 2), nullable=False),
         sa.Column("tax_total", sa.Numeric(18, 2), nullable=False),
