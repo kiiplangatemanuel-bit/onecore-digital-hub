@@ -25,17 +25,20 @@ def _tenant_branch_rls(table):
       USING (organization_id = NULLIF(current_setting('app.organization_id',true),'')::bigint)
       WITH CHECK (organization_id = NULLIF(current_setting('app.organization_id',true),'')::bigint)
     """)
+    if table == "hr_leave_policies":
+        branch_predicate = """branch_id IS NULL OR NULLIF(current_setting('app.branch_scope',true),'')='*'
+          OR (NULLIF(current_setting('app.branch_scope',true),'') IS NOT NULL
+          AND branch_id::text = ANY(string_to_array(current_setting('app.branch_scope',true),',')))"""
+    else:
+        branch_predicate = """NULLIF(current_setting('app.branch_scope',true),'')='*'
+          OR (NULLIF(current_setting('app.branch_scope',true),'') IS NOT NULL
+          AND branch_id IS NOT NULL
+          AND branch_id::text = ANY(string_to_array(current_setting('app.branch_scope',true),',')))"""
     op.execute(f"""
       CREATE POLICY onecore_branch_scope_restrictive ON public.{table}
       AS RESTRICTIVE FOR ALL TO {policy_roles}
-      USING (NULLIF(current_setting('app.branch_scope',true),'')='*'
-         OR (NULLIF(current_setting('app.branch_scope',true),'') IS NOT NULL
-         AND branch_id IS NOT NULL
-         AND branch_id::text = ANY(string_to_array(current_setting('app.branch_scope',true),','))))
-      WITH CHECK (NULLIF(current_setting('app.branch_scope',true),'')='*'
-         OR (NULLIF(current_setting('app.branch_scope',true),'') IS NOT NULL
-         AND branch_id IS NOT NULL
-         AND branch_id::text = ANY(string_to_array(current_setting('app.branch_scope',true),','))))
+      USING ({branch_predicate})
+      WITH CHECK ({branch_predicate})
     """)
     op.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON public.{table} TO {policy_roles}")
     op.execute(f"GRANT USAGE, SELECT ON SEQUENCE public.{table}_id_seq TO {policy_roles}")
