@@ -17,13 +17,15 @@ Implemented vertical slices:
 - Member savings deposits and share contributions recorded in separate tenant-scoped subledgers.
 - Savings withdrawals are pending until a different authorized manager approves; available balance is rechecked while the member row is locked.
 - Balances are derived from immutable signed ledger entries. PostgreSQL RLS, append-only triggers and restricted API grants protect financial records.
-- Member/KYC workspace and savings/share ledger controls at /sacco.
+- Loan origination, guarantor/collateral workflows, independent disbursement verification, repayment allocation and loan general-ledger reconciliation are implemented in the loan API slice.
+- Read-only member statements now report date-filtered savings/share ledger activity, opening and closing balances, and tenant/branch-scoped statement access.
+- Member/KYC workspace, savings/share ledger, loan lifecycle and statement controls are available through the OneCore workspace.
 
 See:
 - docs/SACCO_MEMBERSHIP_KYC.md for KYC roles, key configuration and operational caveats.
 - docs/SACCO_SAVINGS_LEDGER.md for financial posting, approvals, balances and API contracts.
 
 ## Remaining implementation
-Savings product configuration, withdrawal limits/notice periods, share redemption and member exit, accounting general-ledger journals, cash/bank reconciliation, correction/reversal workflows, groups/chama, loan products and applications, affordability assessment, guarantors/collateral, multi-level loan approvals, disbursement, interest/penalty schedules, repayments, arrears/restructuring, dividends, statements, member portals, meetings/voting, portfolio risk analytics, M-Pesa/bank adapters, monitoring, backup/restore, end-to-end UAT and production role rehearsal remain outstanding.
+Savings product configuration, withdrawal limits/notice periods, share redemption and member exit, savings/share general-ledger journals, cash/bank reconciliation, compensating correction/reversal workflows, group/chama membership and governance, advanced loan approval matrices, interest/penalty accrual and reversals, arrears/restructuring/write-offs, dividends, consolidated member loan statements, member self-service portal, meetings/voting, portfolio risk analytics, full savings M-Pesa/bank collection adapters, settlement reconciliation, monitoring, backup/restore, end-to-end UAT and production role rehearsal remain outstanding.
 
 Do not mark or expose this partial slice as a production-ready SACCO, Microfinance or Chama product until the complete category-specific acceptance evidence is reviewed.
