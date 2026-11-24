@@ -15,6 +15,7 @@ from app.core.models import (
 )
 from app.core.platform_catalog_models import TenantEntitlement
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
+from app.core.security import set_verified_organization_context, set_verified_branch_scope, set_verified_user_context
 
 
 DEFAULT_BRANCH_CODE = "MAIN"
@@ -43,6 +44,8 @@ def provision_organization(db: Session, organization_id: int, owner_user_id: int
     ).first()
     if owner is None or organization.owner_user_id != owner_user_id:
         raise ValueError("Provisioning owner does not match the organization owner")
+    set_verified_user_context(db, owner_user_id)
+    set_verified_organization_context(db, organization_id)
 
     subscription = db.query(OrganizationSubscription).filter_by(
         organization_id=organization_id, status="active"
@@ -68,6 +71,7 @@ def provision_organization(db: Session, organization_id: int, owner_user_id: int
         created["branch"] = True
     elif not branch.is_active:
         raise ValueError("The reserved default branch exists but is inactive")
+    set_verified_branch_scope(db, "*")
 
     membership = db.query(Membership).filter_by(
         organization_id=organization_id, user_id=owner_user_id
