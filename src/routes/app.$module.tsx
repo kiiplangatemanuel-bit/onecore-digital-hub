@@ -65,7 +65,7 @@ const modules: Record<string, ModuleConfig> = {
     resource("cash-flow","Cash Flow","/accounting/cash-flow"),
     resource("tax-summary","Tax Ledger Workpaper","/accounting/statutory-tax-summary"),
     resource("tax-registration","KRA Taxpayer Registration","/api/v1/tax/registration",undefined,undefined,[
-      {label:"Submit taxpayer PIN and VAT registration for independent review",method:"PUT",path:"/api/v1/tax/registration",body:json({kra_pin:"A123456789Z",legal_name:"Legal organisation name",vat_registered:true,vat_registration_number:"",integration_mode:"oscu",effective_from:new Date().toISOString()})},
+      {label:"Submit taxpayer PIN and VAT registration for independent review",method:"PUT",path:"/api/v1/tax/registration",body:json({kra_pin:"A123456789Z",legal_name:"Legal organisation name",trade_name:"Trade name",vat_registered:true,vat_registration_number:"",integration_mode:"oscu",effective_from:new Date().toISOString()})},
       {label:"Approve taxpayer registration (different reviewer)",path:"/api/v1/tax/registration/{id}/approve"}
     ]),
     resource("tax-branches","KRA Branch, Till & Device Registration","/api/v1/tax/branches",undefined,undefined,[
