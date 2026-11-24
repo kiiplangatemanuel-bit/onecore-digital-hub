@@ -219,7 +219,7 @@ def request_subscription_change(
     if current_plan.currency != requested_plan.currency:
         raise HTTPException(422, "Plan changes across currencies require a separately reviewed billing conversion")
     def monthly_price(plan):
-        return Decimal(str(plan.amount)) / Decimal("12") if plan.interval == "yearly" else Decimal(str(plan.amount))
+        return Decimal(str(plan.amount)) / Decimal("12") if plan.interval == "annual" else Decimal(str(plan.amount))
     current_value = monthly_price(current_plan)
     requested_value = monthly_price(requested_plan)
     if current_value == requested_value:
@@ -847,7 +847,7 @@ def review_subscription_payment(payment_id: int, payload: PaymentReviewIn,
             subscription.currency = plan.currency
             subscription.billing_interval = plan.interval
         now = _utc()
-        months = 12 if subscription.billing_interval == "yearly" else 1
+        months = 12 if subscription.billing_interval == "annual" else 1
         effective_status = _subscription_effective_status(subscription, now)
         if effective_status in {"pending_payment", "expired"}:
             # A first activation or an expired-term renewal starts a fresh term
