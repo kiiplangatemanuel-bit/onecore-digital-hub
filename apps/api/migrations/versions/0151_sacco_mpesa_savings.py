@@ -13,26 +13,21 @@ depends_on = None
 
 
 def upgrade():
-    op.add_column(
-        "mpesa_payment_intents",
-        sa.Column("sacco_financial_transaction_id", sa.Integer(), nullable=True),
-    )
-    op.create_foreign_key(
-        "fk_mpesa_intent_sacco_financial_transaction",
-        "mpesa_payment_intents", "sacco_financial_transactions",
-        ["sacco_financial_transaction_id"], ["id"], ondelete="RESTRICT",
-    )
-    op.drop_constraint(
-        "ck_mpesa_payment_intent_one_source", "mpesa_payment_intents",
-        type_="check",
-    )
-    op.create_check_constraint(
-        "ck_mpesa_payment_intent_one_source", "mpesa_payment_intents",
-        "((CASE WHEN payment_id IS NOT NULL THEN 1 ELSE 0 END) + "
-        "(CASE WHEN healthcare_invoice_id IS NOT NULL THEN 1 ELSE 0 END) + "
-        "(CASE WHEN sacco_loan_application_id IS NOT NULL THEN 1 ELSE 0 END) + "
-        "(CASE WHEN sacco_financial_transaction_id IS NOT NULL THEN 1 ELSE 0 END)) = 1",
-    )
+    with op.batch_alter_table("mpesa_payment_intents") as batch:
+        batch.add_column(sa.Column("sacco_financial_transaction_id", sa.Integer(), nullable=True))
+        batch.create_foreign_key(
+            "fk_mpesa_intent_sacco_financial_transaction",
+            "sacco_financial_transactions",
+            ["sacco_financial_transaction_id"], ["id"], ondelete="RESTRICT",
+        )
+        batch.drop_constraint("ck_mpesa_payment_intent_one_source", type_="check")
+        batch.create_check_constraint(
+            "ck_mpesa_payment_intent_one_source",
+            "((CASE WHEN payment_id IS NOT NULL THEN 1 ELSE 0 END) + "
+            "(CASE WHEN healthcare_invoice_id IS NOT NULL THEN 1 ELSE 0 END) + "
+            "(CASE WHEN sacco_loan_application_id IS NOT NULL THEN 1 ELSE 0 END) + "
+            "(CASE WHEN sacco_financial_transaction_id IS NOT NULL THEN 1 ELSE 0 END)) = 1",
+        )
     op.create_index(
         "ix_mpesa_payment_intents_sacco_financial_transaction_id",
         "mpesa_payment_intents", ["sacco_financial_transaction_id"],
@@ -59,15 +54,15 @@ def downgrade():
         "ix_mpesa_payment_intents_sacco_financial_transaction_id",
         table_name="mpesa_payment_intents",
     )
-    op.drop_constraint("ck_mpesa_payment_intent_one_source", "mpesa_payment_intents", type_="check")
-    op.create_check_constraint(
-        "ck_mpesa_payment_intent_one_source", "mpesa_payment_intents",
-        "((CASE WHEN payment_id IS NOT NULL THEN 1 ELSE 0 END) + "
-        "(CASE WHEN healthcare_invoice_id IS NOT NULL THEN 1 ELSE 0 END) + "
-        "(CASE WHEN sacco_loan_application_id IS NOT NULL THEN 1 ELSE 0 END)) = 1",
-    )
-    op.drop_constraint(
-        "fk_mpesa_intent_sacco_financial_transaction",
-        "mpesa_payment_intents", type_="foreignkey",
-    )
-    op.drop_column("mpesa_payment_intents", "sacco_financial_transaction_id")
+    with op.batch_alter_table("mpesa_payment_intents") as batch:
+        batch.drop_constraint("ck_mpesa_payment_intent_one_source", type_="check")
+        batch.create_check_constraint(
+            "ck_mpesa_payment_intent_one_source",
+            "((CASE WHEN payment_id IS NOT NULL THEN 1 ELSE 0 END) + "
+            "(CASE WHEN healthcare_invoice_id IS NOT NULL THEN 1 ELSE 0 END) + "
+            "(CASE WHEN sacco_loan_application_id IS NOT NULL THEN 1 ELSE 0 END)) = 1",
+        )
+        batch.drop_constraint(
+            "fk_mpesa_intent_sacco_financial_transaction", type_="foreignkey",
+        )
+        batch.drop_column("sacco_financial_transaction_id")
