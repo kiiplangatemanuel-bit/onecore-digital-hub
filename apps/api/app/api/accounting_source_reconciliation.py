@@ -10,7 +10,7 @@ from app.core.models import (
     AccountingCreditNote, AccountingInvoice, AccountingInvoicePayment,
     AccountingJournal, AccountingJournalLine, Organization, POSAccountingMapping,
     POSSale, POSSaleLine, POSReturn, POSReturnLine, InventoryStockMovement,
-    ProcurementGoodsReceipt, ProcurementGoodsReceiptLine, ProcurementPurchaseOrderLine,
+    ProcurementGoodsReceipt, ProcurementGoodsReceiptLine, ProcurementPurchaseOrderLine, ProcurementPurchaseOrder,
     ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine, AccountingProcurementLink,
 )
 from app.core.security import current_user
@@ -545,19 +545,7 @@ def accounting_source_reconciliation(
     ).limit(10001).all()
     supplier_invoices_truncated = len(supplier_invoices) > 10000
     for supplier_invoice in supplier_invoices[:10000]:
-        po = db.query(ProcurementPurchaseOrderLine).filter_by(
-            organization_id=organization_id,
-            id=db.query(ProcurementPurchaseOrderLine.id).filter_by(
-                organization_id=organization_id,
-                purchase_order_id=supplier_invoice.purchase_order_id,
-            ).order_by(ProcurementPurchaseOrderLine.id).first()[0]
-            if db.query(ProcurementPurchaseOrderLine.id).filter_by(
-                organization_id=organization_id,
-                purchase_order_id=supplier_invoice.purchase_order_id,
-            ).first() else -1,
-        ).first()
         # Resolve branch through the purchase order rather than trusting invoice input.
-        from app.core.models import ProcurementPurchaseOrder
         order = db.query(ProcurementPurchaseOrder).filter_by(
             id=supplier_invoice.purchase_order_id,
             organization_id=organization_id,
