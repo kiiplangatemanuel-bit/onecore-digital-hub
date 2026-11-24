@@ -5711,22 +5711,27 @@ def accounting_source_reconciliation(start_date: date | None=Query(default=None)
     if allowed is not None: pq=pq.filter(AccountingInvoice.branch_id.in_(allowed)) if allowed else pq.filter(AccountingInvoice.branch_id=="__none__")
     payment_rows=pq.order_by(AccountingInvoicePayment.id).all()
     journal_totals={}
-    control_totals={}
+    payment_groups={}
     cash_totals={}
     for payment,inv in payment_rows:
         journal_totals[payment.journal_id]=journal_totals.get(payment.journal_id,Decimal("0.00"))+Decimal(payment.amount)
-        control_sign=Decimal("-1") if inv.invoice_type=="receivable" else Decimal("1")
-        cash_sign=Decimal("1") if inv.invoice_type=="receivable" else Decimal("-1")
-        control_key=(payment.journal_id,inv.control_account_id)
+        key=(payment.journal_id,inv.control_account_id,payment.payment_account_id,inv.invoice_type,inv.branch_id)
+        group=payment_groups.setdefault(key,{"amount":Decimal("0.00"),"source_ids":[]})
+        group["amount"]+=Decimal(payment.amount)
+        group["source_ids"].append(payment.id)
         cash_key=(payment.journal_id,payment.payment_account_id)
-        control_totals[control_key]=control_totals.get(control_key,Decimal("0.00"))+control_sign*Decimal(payment.amount)
+        cash_sign=Decimal("1") if inv.invoice_type=="receivable" else Decimal("-1")
         cash_totals[cash_key]=cash_totals.get(cash_key,Decimal("0.00"))+cash_sign*Decimal(payment.amount)
-    for payment,inv in payment_rows:
-        if visible(inv.branch_id):
-            rows.append(evidence("invoice_payment",payment.id,payment.journal_id,payment.amount,
-                inv.control_account_id,control_totals[(payment.journal_id,inv.control_account_id)],
-                payment.payment_account_id,cash_totals[(payment.journal_id,payment.payment_account_id)],
-                inv.branch_id,journal_totals[payment.journal_id]))
+    for (journal_id,control_id,cash_id,invoice_type,branch_id),group in payment_groups.items():
+        if visible(branch_id):
+            total=group["amount"]
+            control_sign=Decimal("-1") if invoice_type=="receivable" else Decimal("1")
+            cash_delta=cash_totals[(journal_id,cash_id)]
+            row=evidence("invoice_payment",journal_id,journal_id,total,
+                control_id,control_sign*total,cash_id,cash_delta,branch_id,journal_totals[journal_id])
+            row["source_ids"]=group["source_ids"]
+            row["source_record_count"]=len(group["source_ids"])
+            rows.append(row)
     cq=db.query(AccountingCreditNote,AccountingInvoice).join(AccountingInvoice,
         AccountingInvoice.id==AccountingCreditNote.invoice_id).filter(
         AccountingCreditNote.organization_id==membership.organization_id,AccountingCreditNote.status=="posted",
