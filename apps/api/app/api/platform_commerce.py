@@ -24,7 +24,7 @@ from app.core.models import AuditEvent, Organization, User
 from app.core.platform_commerce_models import (
     ManagedFile, ManagedFileShare, ManagedFileVersion, OrganizationSubscription, SubscriptionPayment, SubscriptionPlan, SubscriptionChangeRequest,
 )
-from app.core.security import current_user, require_platform_admin, set_verified_user_context, set_verified_organization_context
+from app.core.security import current_user, require_platform_permission, set_verified_user_context, set_verified_organization_context
 from app.services.organization_provisioning import sync_subscription_entitlements
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission
@@ -788,7 +788,7 @@ def revoke_file_share(share_id: int, membership=Depends(active_membership), user
 
 @router.get("/admin/platform/subscription-payments")
 def admin_subscription_payments(status: str = Query(default="pending_verification"),
-                                user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+                                user: User = Depends(require_platform_permission("payments.read")), db: Session = Depends(get_db)):
     query = db.query(SubscriptionPayment)
     if status != "all":
         query = query.filter_by(status=status)
@@ -806,7 +806,7 @@ class PaymentReviewIn(BaseModel):
 
 @router.post("/admin/platform/subscription-payments/{payment_id}/review")
 def review_subscription_payment(payment_id: int, payload: PaymentReviewIn,
-                                user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+                                user: User = Depends(require_platform_permission("payments.review")), db: Session = Depends(get_db)):
     payment = db.query(SubscriptionPayment).filter_by(id=payment_id).with_for_update().first()
     if not payment or payment.status != "pending_verification":
         raise HTTPException(404, "Pending subscription payment not found")

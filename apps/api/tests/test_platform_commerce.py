@@ -4,7 +4,8 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -1112,3 +1113,41 @@ def test_subscription_snapshot_migration_is_chained_after_bos_catalogue():
     assert 'down_revision = "0146_bos_commercial_catalogue"' in source
     assert '"commercial_snapshot"' in source
     assert "UPDATE organization_subscriptions" in source
+
+
+def test_subscription_payment_admin_routes_enforce_read_and_review_permissions():
+    from app.api import platform_commerce
+    from app.core.database import get_db
+    from app.core.security import current_user
+
+    engine = _db()
+    with Session(engine) as db:
+        root = User(
+            email="payments-root@example.test", full_name="Root", password_hash="unused",
+            platform_role="root_superadmin",
+        )
+        recruiter = User(
+            email="payments-recruiter@example.test", full_name="Recruiter", password_hash="unused",
+            platform_role="recruitment_admin",
+        )
+        db.add_all([root, recruiter])
+        db.commit()
+        actor = {"user": root}
+        app = FastAPI()
+        app.include_router(platform_commerce.router)
+        app.dependency_overrides[platform_commerce.get_db] = lambda: db
+        app.dependency_overrides[get_db] = lambda: db
+        app.dependency_overrides[current_user] = lambda: actor["user"]
+        client = TestClient(app)
+        try:
+            assert client.get("/api/v1/admin/platform/subscription-payments").status_code == 200
+            actor["user"] = recruiter
+            assert client.get("/api/v1/admin/platform/subscription-payments").status_code == 403
+            denied = client.post(
+                "/api/v1/admin/platform/subscription-payments/1/review",
+                json={"decision": "verified", "note": "Provider receipt checked"},
+            )
+            assert denied.status_code == 403
+        finally:
+            client.close()
+    engine.dispose()

@@ -1305,12 +1305,150 @@ def list_company_verifications(
         organization = db.get(Organization, row.organization_id)
         if not organization:
             continue
+        owner = db.get(User, organization.owner_user_id) if organization.owner_user_id else None
+        order = db.query(OrganizationRegistrationOrder).filter_by(
+            organization_id=organization.id, user_id=organization.owner_user_id
+        ).first()
+        verification = db.query(EmailVerification).filter_by(
+            user_id=organization.owner_user_id
+        ).order_by(EmailVerification.id.desc()).first() if organization.owner_user_id else None
+        subscription = db.get(OrganizationSubscription, order.subscription_id) if order else None
+        email_verified = bool(verification and verification.consumed_at is not None)
+        payment_confirmed = bool(order and order.payment_status == "paid")
+        company_verified = data.get("status") == "verified"
         result.append({
             "organization_id": organization.id, "organization_name": organization.name,
             "organization_slug": organization.slug, "registration_number": data.get("registration_number", ""),
             "country": data.get("country", organization.country), "status": data.get("status", "pending_review"),
             "submitted_at": data.get("submitted_at"), "reviewed_at": data.get("reviewed_at"),
             "review_reason": data.get("review_reason", ""),
+            "owner_name": owner.full_name if owner else None,
+            "owner_email": owner.email if owner else None,
+            "organization_active": bool(organization.is_active),
+            "email_verified": email_verified,
+            "payment_status": order.payment_status if order else "missing",
+            "payment_confirmed": payment_confirmed,
+            "payment_amount": str(order.amount) if order else None,
+            "payment_currency": order.currency if order else None,
+            "billing_interval": order.billing_interval if order else None,
+            "paid_at": order.paid_at.isoformat() if order and order.paid_at else None,
+            "subscription_id": subscription.id if subscription else None,
+            "subscription_status": subscription.status if subscription else "missing",
+            "package_snapshot": order.pricing_snapshot if order else {},
+            "activation_ready": bool(company_verified and email_verified and payment_confirmed),
+            "activation_gates": {
+                "company_review": company_verified, "email_verification": email_verified,
+                "provider_payment": payment_confirmed,
+            },
+        })
+    return result
+
+
+@router.get("/registrations")
+def list_platform_registrations(
+    status: str = Query(default="all", pattern=r"^(all|pending_review|verified|rejected|payment_pending|ready_to_activate|email_verification_pending|awaiting_company_documents|active)$"),
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    """Unified registration queue showing the independent company, email and payment gates."""
+    orders = db.query(OrganizationRegistrationOrder).order_by(
+        OrganizationRegistrationOrder.created_at.desc(), OrganizationRegistrationOrder.id.desc()
+    ).limit(500).all()
+    if not orders:
+        return []
+    organization_ids = {row.organization_id for row in orders}
+    owner_ids = {row.user_id for row in orders}
+    subscription_ids = {row.subscription_id for row in orders}
+    organizations = {row.id: row for row in db.query(Organization).filter(
+        Organization.id.in_(organization_ids)
+    ).all()}
+    owners = {row.id: row for row in db.query(User).filter(User.id.in_(owner_ids)).all()}
+    subscriptions = {row.id: row for row in db.query(OrganizationSubscription).filter(
+        OrganizationSubscription.id.in_(subscription_ids)
+    ).all()}
+    email_rows = db.query(EmailVerification).filter(
+        EmailVerification.user_id.in_(owner_ids)
+    ).order_by(EmailVerification.id.desc()).all()
+    email_by_user = {}
+    for item in email_rows:
+        email_by_user.setdefault(item.user_id, item)
+    verification_rows = db.query(Record).filter(
+        Record.organization_id.in_(organization_ids),
+        Record.module_key == "customer-admin",
+        Record.record_type == "company_verification",
+        Record.branch_id.is_(None),
+    ).order_by(Record.id.desc()).all()
+    verification_by_org = {}
+    for item in verification_rows:
+        verification_by_org.setdefault(item.organization_id, item)
+
+    result = []
+    for order in orders:
+        organization = organizations.get(order.organization_id)
+        if not organization:
+            continue
+        owner = owners.get(order.user_id)
+        subscription = subscriptions.get(order.subscription_id)
+        verification = verification_by_org.get(order.organization_id)
+        verification_data = verification.data or {} if verification else {}
+        company_status = verification_data.get("status", "not_submitted")
+        email = email_by_user.get(order.user_id)
+        email_verified = bool(email and email.consumed_at is not None)
+        payment_confirmed = order.payment_status == "paid"
+        company_verified = company_status == "verified"
+        gates = {
+            "company_review": company_verified,
+            "email_verification": email_verified,
+            "provider_payment": payment_confirmed,
+        }
+        activation_ready = all(gates.values())
+        if organization.is_active:
+            registration_status = "active"
+        elif activation_ready:
+            registration_status = "ready_to_activate"
+        elif not payment_confirmed:
+            registration_status = "payment_pending"
+        elif not email_verified:
+            registration_status = "email_verification_pending"
+        elif company_status == "pending_review":
+            registration_status = "pending_review"
+        elif company_status == "rejected":
+            registration_status = "rejected"
+        else:
+            registration_status = "awaiting_company_documents"
+        if status != "all" and registration_status != status and company_status != status:
+            continue
+        result.append({
+            "registration_order_id": order.id,
+            "organization_id": organization.id,
+            "organization_name": organization.name,
+            "organization_slug": organization.slug,
+            "organization_active": bool(organization.is_active),
+            "owner_name": owner.full_name if owner else None,
+            "owner_email": owner.email if owner else None,
+            "company_verification_status": company_status,
+            "registration_number": verification_data.get("registration_number", ""),
+            "country": verification_data.get("country", organization.country),
+            "submitted_at": verification_data.get("submitted_at"),
+            "reviewed_at": verification_data.get("reviewed_at"),
+            "review_reason": verification_data.get("review_reason", ""),
+            "email_verified": email_verified,
+            "payment_status": order.payment_status,
+            "payment_confirmed": payment_confirmed,
+            "payment_amount": str(order.amount),
+            "payment_currency": order.currency,
+            "payment_receipt": order.mpesa_receipt_number,
+            "payment_result_description": order.result_description,
+            "billing_interval": order.billing_interval,
+            "paid_at": order.paid_at.isoformat() if order.paid_at else None,
+            "subscription_id": subscription.id if subscription else None,
+            "subscription_status": subscription.status if subscription else "missing",
+            "commercial_snapshot": subscription.commercial_snapshot if subscription else {},
+            "package_snapshot": order.pricing_snapshot or {},
+            "activation_ready": activation_ready,
+            "activation_gates": gates,
+            "registration_status": registration_status,
+            "created_at": order.created_at.isoformat(),
         })
     return result
 
@@ -1860,9 +1998,15 @@ def list_platform_subscriptions(status: str = Query(default="all"),
     return [{"id": x.id, "organization_id": x.organization_id,
              "organization": orgs[x.organization_id].name if x.organization_id in orgs else "Unknown",
              "plan": plans[x.plan_id].name if x.plan_id in plans else "Unknown",
-             "status": x.status, "starts_at": x.starts_at.isoformat() if x.starts_at else None,
+             "plan_code": plans[x.plan_id].code if x.plan_id in plans else None,
+             "status": x.status, "amount": str(x.amount), "currency": x.currency,
+             "billing_interval": x.billing_interval,
+             "commercial_snapshot": x.commercial_snapshot or {},
+             "auto_renew": bool(x.auto_renew),
+             "starts_at": x.starts_at.isoformat() if x.starts_at else None,
              "ends_at": x.ends_at.isoformat() if x.ends_at else None,
-             "created_at": x.created_at.isoformat()} for x in rows]
+             "created_at": x.created_at.isoformat(),
+             "updated_at": x.updated_at.isoformat() if x.updated_at else None} for x in rows]
 
 
 class PlatformSubscriptionLifecycleIn(BaseModel):
