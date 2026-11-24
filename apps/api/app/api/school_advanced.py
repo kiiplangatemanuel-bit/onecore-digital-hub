@@ -1309,6 +1309,7 @@ class FinancialAssistanceIn(BaseModel):
     amount: Decimal = Field(gt=0, le=Decimal("999999999999"), decimal_places=2)
     reason: str = Field(min_length=5, max_length=1000)
     evidence_reference: str = Field(min_length=3, max_length=300)
+    evidence_file_id: int = Field(gt=0)
 
 
 class FeeAdjustmentIn(BaseModel):
@@ -1317,6 +1318,7 @@ class FeeAdjustmentIn(BaseModel):
     direction: str = Field(pattern=r"^(credit|debit)$")
     reason: str = Field(min_length=5, max_length=1000)
     evidence_reference: str = Field(min_length=3, max_length=300)
+    evidence_file_id: int = Field(gt=0)
 
 
 class SchoolRefundIn(BaseModel):
@@ -1325,6 +1327,7 @@ class SchoolRefundIn(BaseModel):
     method: str = Field(pattern=r"^(mpesa|bank|cash)$")
     reason: str = Field(min_length=5, max_length=1000)
     destination_reference: str = Field(min_length=3, max_length=160)
+    evidence_file_id: int = Field(gt=0)
 
 
 class SchoolRefundBankVerifyIn(BaseModel):
@@ -1342,6 +1345,17 @@ class SchoolRefundPostIn(BaseModel):
 class SchoolBankMatchIn(BaseModel):
     statement_line_id: int = Field(gt=0)
     payment_id: int = Field(gt=0)
+
+
+def _school_financial_evidence(db: Session, m, file_id: int) -> dict:
+    managed_file=db.query(ManagedFile).filter_by(id=file_id,organization_id=m.organization_id,
+        deleted_at=None,is_folder=False,scan_status="clean").first()
+    if not managed_file:
+        raise HTTPException(404,"Private, malware-cleared financial evidence document not found")
+    if managed_file.content_type not in {"application/pdf","image/jpeg","image/png"} or managed_file.size_bytes>15_000_000 or managed_file.classification not in {"confidential","restricted"}:
+        raise HTTPException(422,"Financial evidence must be a private PDF/JPEG/PNG no larger than 15 MB")
+    return {"evidence_file_id":managed_file.id,"evidence_filename":managed_file.name,
+        "evidence_sha256":managed_file.sha256,"evidence_verified_by_storage_scan":True}
 
 
 def _admission_application(db, m, application_id: int, *, lock: bool = False):
@@ -1581,8 +1595,9 @@ def request_school_financial_assistance(payload: FinancialAssistanceIn,
         raise HTTPException(404,"Fee charge not found for learner")
     if payload.amount > Decimal(str(charge.data.get("balance","0"))):
         raise HTTPException(422,"Financial assistance exceeds the outstanding charge balance")
+    evidence=_school_financial_evidence(db,m,payload.evidence_file_id)
     row=_create(db,m,u,"fee_assistance",{
-        **payload.model_dump(mode="json"),"amount":str(payload.amount),"status":"pending_approval"})
+        **payload.model_dump(mode="json"),**evidence,"amount":str(payload.amount),"status":"pending_approval"})
     _audit(db,m,u,"school.fee.assistance_requested","fee_assistance",row.id,payload.reason)
     _commit(db)
     return _data(row)
@@ -1634,7 +1649,8 @@ def request_school_fee_adjustment(payload: FeeAdjustmentIn,
     balance=Decimal(str(charge.data.get("balance","0"))).quantize(Decimal("0.01"))
     if payload.direction=="credit" and amount>balance:
         raise HTTPException(422,"Credit adjustment exceeds outstanding charge balance")
-    row=_create(db,m,u,"fee_adjustment",{**payload.model_dump(mode="json"),
+    evidence=_school_financial_evidence(db,m,payload.evidence_file_id)
+    row=_create(db,m,u,"fee_adjustment",{**payload.model_dump(mode="json"),**evidence,
         "amount":str(amount),"learner_id":charge.data["learner_id"],"status":"pending_approval"})
     _audit(db,m,u,"school.fee.adjustment_requested","fee_adjustment",row.id,payload.reason)
     _commit(db)
@@ -1694,7 +1710,8 @@ def request_school_fee_refund(payload: SchoolRefundIn,
     amount=Decimal(str(payload.amount)).quantize(Decimal("0.01"))
     if amount+already>Decimal(str(payment.data["amount"])):
         raise HTTPException(422,"Refunds exceed the original verified receipt")
-    row=_create(db,m,u,"fee_refund",{**payload.model_dump(mode="json"),
+    evidence=_school_financial_evidence(db,m,payload.evidence_file_id)
+    row=_create(db,m,u,"fee_refund",{**payload.model_dump(mode="json"),**evidence,
         "learner_id":int(payment.data["learner_id"]),"branch_id":payment.branch_id,
         "amount":str(amount),"status":"pending_approval"})
     _audit(db,m,u,"school.fee.refund_requested","fee_refund",row.id,payload.reason)
