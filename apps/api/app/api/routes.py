@@ -5692,14 +5692,28 @@ def accounting_source_reconciliation(start_date: date | None=Query(default=None)
         row["source_currency"]=base_currency
         row["ledger_currency"]=base_currency
         return row
-    def non_base_currency(kind,source_id,journal_id,amount,currency,source_ids=None):
+    def non_base_currency(kind,source_id,journal_id,amount,currency,source_ids=None,branch_id=None):
+        journal=db.query(AccountingJournal).filter_by(
+            id=journal_id,organization_id=membership.organization_id).first() if journal_id else None
+        exceptions=["foreign_currency_requires_fx_adapter"]
+        status="not_comparable"
+        if journal is None:
+            status="missing_journal"
+            exceptions.append("linked_journal_missing")
+        elif journal.status!="posted":
+            status="journal_not_posted"
+            exceptions.append("linked_journal_not_posted")
+        elif journal.branch_id!=branch_id:
+            status="variance"
+            exceptions.append("journal_branch_mismatch")
         return {"source_type":kind,"source_id":source_id,"source_ids":source_ids or [source_id],
             "source_amount":str(Decimal(amount)),"source_currency":currency,
-            "ledger_currency":base_currency,"journal_id":journal_id,"journal_status":None,
+            "ledger_currency":base_currency,"journal_id":journal_id,
+            "journal_status":getattr(journal,"status",None),
             "debits":None,"credits":None,"journal_amount_expected":None,"journal_amount_variance":None,
             "control_account_id":None,"control_movement":None,"control_variance":None,
             "cash_account_id":None,"cash_movement":None,"cash_variance":None,
-            "status":"not_comparable","exceptions":["foreign_currency_requires_fx_adapter"]}
+            "status":status,"exceptions":exceptions}
     rows=[]
     iq=db.query(AccountingInvoice).filter(AccountingInvoice.organization_id==membership.organization_id,
         AccountingInvoice.status.in_(["posted","partially_paid","paid"]))
@@ -5715,7 +5729,7 @@ def accounting_source_reconciliation(start_date: date | None=Query(default=None)
             original_total=Decimal(inv.total)+credited
             if (inv.currency or base_currency).upper()!=base_currency:
                 rows.append(non_base_currency(inv.invoice_type+"_invoice",inv.id,inv.journal_id,
-                    original_total,inv.currency or base_currency))
+                    original_total,inv.currency or base_currency,branch_id=inv.branch_id))
                 continue
             sign=Decimal("1") if inv.invoice_type=="receivable" else Decimal("-1")
             rows.append(evidence(inv.invoice_type+"_invoice",inv.id,inv.journal_id,original_total,
@@ -5748,7 +5762,7 @@ def accounting_source_reconciliation(start_date: date | None=Query(default=None)
         if visible(branch_id):
             total=group["amount"]
             if currency!=base_currency or len(journal_currencies.get(journal_id,set()))>1:
-                row=non_base_currency("invoice_payment",journal_id,journal_id,total,currency,group["source_ids"])
+                row=non_base_currency("invoice_payment",journal_id,journal_id,total,currency,group["source_ids"],branch_id=branch_id)
                 row["source_record_count"]=len(group["source_ids"])
                 rows.append(row)
                 continue
@@ -5770,7 +5784,7 @@ def accounting_source_reconciliation(start_date: date | None=Query(default=None)
         if visible(credit.branch_id):
             if (credit.currency or base_currency).upper()!=base_currency:
                 rows.append(non_base_currency("credit_note",credit.id,credit.journal_id,
-                    credit.total,credit.currency or base_currency))
+                    credit.total,credit.currency or base_currency,branch_id=credit.branch_id))
                 continue
             sign=Decimal("-1") if inv.invoice_type=="receivable" else Decimal("1")
             rows.append(evidence("credit_note",credit.id,credit.journal_id,credit.total,
