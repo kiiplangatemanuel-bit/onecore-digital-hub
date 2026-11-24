@@ -454,3 +454,68 @@ Migration 0123 adds invoice-payment evidence linkage. Migration 0124 adds settle
 
 
 Supplier settlement verification also enforces maker-checker separation: the settlement creator cannot verify or post their own instruction. Direct AP invoice-payment posting is disabled; supplier payables must use the procurement settlement workflow. Customer receipts continue through the receivables payment endpoint and may optionally link a matching positive bank-statement deposit.
+
+
+## Shared source-to-GL reconciliation and allocation-based bank matching
+
+Migration `0149_accounting_bank_match_allocations` adds an append-only allocation ledger
+for bank statement matching. Existing exact matches are backfilled into allocation
+rows before the legacy unique journal-line pointer is relaxed. The pointer remains
+for compatibility with older consumers, but allocation rows are authoritative.
+
+### Allocation API
+
+- `POST /api/v1/accounting/bank-statements/{statement_id}/allocations`
+- Request: `statement_line_id`, `journal_line_id`, signed `amount`, and an
+  organization-unique `idempotency_key`.
+- One statement line may be settled by multiple posted bank journal lines; one
+  posted bank journal line may be allocated across multiple statement lines.
+- Every allocation must have the same sign as both movements, use the statement's
+  bank account, belong to the statement date range and authorized branch, and fit
+  within the unallocated balance on both sides.
+- The statement and statement line are row-locked, as is the journal line. The
+  aggregate capacity checks run after locks are acquired. Unique allocation-pair
+  and organization/idempotency constraints prevent duplicate rows and replay.
+- Replaying the same key and payload returns the existing allocation; changing
+  payload under the same key returns HTTP 409. Over-allocation returns HTTP 409;
+  sign/direction mismatch returns HTTP 422.
+- Statement reconciliation now requires the signed allocation total for every
+  statement line to equal that line's imported amount. It still independently
+  compares opening and closing statement balances with the posted bank GL balance.
+- The legacy exact-match endpoint remains available and writes a full allocation
+  record. Payment-created bank evidence links also write to the allocation ledger.
+- Amounts use the organization's base currency. Foreign-currency bank statement
+  matching is not introduced by this increment.
+
+### Shared source-to-GL report
+
+- `GET /api/v1/accounting/source-reconciliation?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`
+- The report is scoped to the active organization and permitted branches.
+- Implemented adapters in this increment: receivable invoices, payable invoices,
+  customer invoice payments, posted credit notes, and posted journal reversals.
+- Invoice adapters compare source totals with posted journal debit/credit totals
+  and the configured AR/AP control-account movement.
+- Payment adapters compare source totals, the AR control-account movement and the
+  cash/bank account movement.
+- Credit-note adapters compare source totals and the expected reversal movement
+  on the related AR/AP control account.
+- Journal reversals are compared account-by-account with the exact opposite of
+  the original posted journal.
+- The report returns source IDs, journal IDs, debit/credit totals, variances,
+  exception codes, adapter status and readiness. Missing or unposted journals
+  fail closed as exceptions; a zero-variance result is not inferred from a missing
+  source link.
+- Payroll, inventory/COGS, POS, procurement supplier settlement, industry
+  subledgers and FX revaluation/settlement adapters remain explicitly
+  `not_implemented`. The report must not be treated as full Finance readiness
+  until those adapters are implemented and independently accepted.
+
+### Acceptance evidence required
+
+The new service tests cover balanced source/journal agreement, missing/unposted
+journals, control-account and cash-account variances, statement-line split
+allocations, journal-line split allocations, signed outflows and over-allocation
+rejection. The route and migration still require a clean disposable PostgreSQL
+upgrade, RLS and two-tenant/branch tests, route-level API tests, concurrent
+allocation attempts, full accounting regression suites and evidence review.
+Migration 0149 is additive and must remain staging-only until those gates pass.
