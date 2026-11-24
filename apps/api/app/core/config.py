@@ -291,6 +291,8 @@ class Settings(BaseSettings):
             raise ValueError("BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD must be configured together")
         if self.bootstrap_admin_password and len(self.bootstrap_admin_password) < 14:
             raise ValueError("BOOTSTRAP_ADMIN_PASSWORD must contain at least 14 characters")
+        if self.etims_environment not in {"sandbox", "production"}:
+            raise ValueError("ETIMS_ENVIRONMENT must be sandbox or production")
         return self
 
 # Pydantic's default ValidationError string includes the raw input value for each
