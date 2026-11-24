@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.authorization import can_access_branch, branch_scope_ids
 from app.core.database import get_db
-from app.core.models import AccountingAccount, AccountingJournal, AuditEvent, Organization, Branch
+from app.core.models import AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingBankStatement, AccountingBankStatementLine, AuditEvent, Organization, Branch
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.hr_payroll_models import PayrollRun, PayrollPayslip, PayrollAccountingLink
@@ -167,6 +167,7 @@ class StatutoryPaymentIn(BaseModel):
     payment_date: date
     paid_amount: Decimal = Field(gt=0, max_digits=18, decimal_places=2)
     bank_account_id: int = Field(gt=0)
+    bank_statement_line_id: int = Field(gt=0)
     paye_payable_account_id: int = Field(gt=0)
     nssf_payable_account_id: int = Field(gt=0)
     shif_payable_account_id: int = Field(gt=0)
@@ -516,13 +517,63 @@ def record_statutory_payment(batch_id:int,payload:StatutoryPaymentIn,membership=
     if grand_total<=0: raise HTTPException(409,"There are no statutory amounts to remit")
     if money(payload.paid_amount)!=grand_total:
         raise HTTPException(409,f"Confirmed payment amount {money(payload.paid_amount)} does not match statutory batch total {grand_total}")
-    lines.append({"account_id":payload.bank_account_id,"description":"Statutory remittance bank settlement","debit":0,"credit":grand_total})
-    source_run=db.query(PayrollRun).filter(PayrollRun.organization_id==membership.organization_id,PayrollRun.id.in_(row.source_run_ids)).first()
-    journal=_accounting_make_journal(db,membership,user,payload.payment_date,payload.payment_reference,"Statutory payroll remittance settlement",lines,source_run.branch_id if source_run else None)
+    source_runs=db.query(PayrollRun).filter(
+        PayrollRun.organization_id==membership.organization_id,
+        PayrollRun.id.in_(row.source_run_ids)
+    ).order_by(PayrollRun.id).all()
+    if not source_runs or len(source_runs) != len(set(row.source_run_ids)):
+        raise HTTPException(409,"Statutory batch has missing or duplicate tenant-owned source payroll runs")
+    source_branches={run.branch_id for run in source_runs}
+    if len(source_branches) != 1:
+        raise HTTPException(409,"Split statutory remittance batches by branch before settlement")
+    source_branch=next(iter(source_branches))
+    bank_line=db.query(AccountingBankStatementLine).filter_by(
+        id=payload.bank_statement_line_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not bank_line:
+        raise HTTPException(404,"Imported bank statement evidence line not found")
+    statement=db.query(AccountingBankStatement).filter_by(
+        id=bank_line.statement_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not statement:
+        raise HTTPException(404,"Imported bank statement not found")
+    if statement.status == "reconciled":
+        raise HTTPException(409,"A fully reconciled bank statement cannot accept new payment matches")
+    if bank_line.matched_journal_line_id is not None:
+        raise HTTPException(409,"Bank statement evidence has already been reconciled")
+    if bank_line.bank_account_id != payload.bank_account_id or statement.bank_account_id != payload.bank_account_id:
+        raise HTTPException(409,"Statutory settlement bank account must match the imported statement account")
+    if money(bank_line.amount) != -grand_total:
+        raise HTTPException(409,"Imported bank debit does not equal the statutory payment total")
+    if bank_line.transaction_date.date() != payload.payment_date:
+        raise HTTPException(409,"Statutory payment date does not match the bank statement transaction date")
+    if bank_line.reference.strip().upper() != payload.payment_reference.strip().upper():
+        raise HTTPException(409,"Statutory payment reference must exactly match the imported bank statement")
+    if not statement.start_date.date() <= payload.payment_date <= statement.end_date.date():
+        raise HTTPException(409,"Statutory payment date falls outside the imported bank statement period")
+    if not can_access_branch(membership, statement.branch_id):
+        raise HTTPException(404,"Bank statement evidence is outside the active branch scope")
+    if source_branch is None and statement.branch_id is not None:
+        raise HTTPException(409,"An organization-wide statutory batch requires an organization-wide bank statement")
+    if source_branch is not None and statement.branch_id not in {None, source_branch}:
+        raise HTTPException(409,"Bank statement evidence belongs to a different payroll branch")
+    lines.append({"account_id":payload.bank_account_id,"description":"Bank-statement-confirmed statutory remittance","debit":0,"credit":grand_total})
+    journal=_accounting_make_journal(db,membership,user,payload.payment_date,payload.payment_reference,"Bank-statement-confirmed statutory payroll remittance",lines,source_branch)
+    bank_journal_line=db.query(AccountingJournalLine).filter_by(
+        organization_id=membership.organization_id, journal_id=journal.id,
+        account_id=payload.bank_account_id, branch_id=source_branch,
+    ).filter(AccountingJournalLine.credit==grand_total).first()
+    if not bank_journal_line:
+        raise HTTPException(500,"Could not link statutory settlement journal to its bank evidence")
+    bank_line.matched_journal_line_id=bank_journal_line.id
+    bank_line.matched_by=user.id
+    bank_line.matched_at=datetime.now(timezone.utc)
     row.payment_journal_id=journal.id
+    row.bank_statement_line_id=bank_line.id
     row.status="remitted";row.paid_by=user.id;row.payment_reference=payload.payment_reference;row.paid_at=datetime.now(timezone.utc)
-    _audit(db,user,membership.organization_id,"payroll.statutory_batch.remitted","payroll_statutory_batch",row.id,f"{payload.payment_reference}; journal {journal.id}; amount {grand_total}")
-    db.commit();return _statutory_payload(row)
+    _audit(db,user,membership.organization_id,"payroll.statutory_batch.remitted","payroll_statutory_batch",row.id,
+           f"{payload.payment_reference}; statement_line={bank_line.id}; journal {journal.id}; amount {grand_total}")
+    db.commit();return {**_statutory_payload(row),"bank_statement_line_id":bank_line.id}
 
 
 @router.get("/api/v1/payroll/statutory-batches/{batch_id}/return")

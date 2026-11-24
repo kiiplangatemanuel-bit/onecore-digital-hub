@@ -12,10 +12,12 @@ def test_alembic_migrations_have_one_merged_head():
 
     # Preserve both inventory/workflow branches and append BOS catalogue after
     # the current single migration head.
-    assert script.get_heads() == ["0150_bos_commercial_catalogue"]
-    current = script.get_revision("0150_bos_commercial_catalogue")
-    assert current.down_revision == "0149_inventory_cost_allocations_branch_scope"
-    branch_scope = script.get_revision(current.down_revision)
+    assert script.get_heads() == ["0151_kra_etims_tax_management"]
+    current = script.get_revision("0151_kra_etims_tax_management")
+    assert current.down_revision == "0150_bos_commercial_catalogue"
+    catalogue = script.get_revision(current.down_revision)
+    assert catalogue.down_revision == "0149_inventory_cost_allocations_branch_scope"
+    branch_scope = script.get_revision(catalogue.down_revision)
     assert branch_scope.down_revision == "0148_merge_workflow_inventory_cost_heads"
     merge_revision = script.get_revision(branch_scope.down_revision)
     assert set(merge_revision.down_revision) == {

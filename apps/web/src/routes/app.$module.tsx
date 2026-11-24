@@ -90,6 +90,41 @@ export const modules: Record<string, ModuleConfig> = {
     resource("credit-note-refunds","Credit Note Refunds","/accounting/refunds"),
     resource("cash-flow","Cash Flow","/accounting/cash-flow"),
     resource("tax-summary","Tax Ledger Workpaper","/accounting/statutory-tax-summary"),
+    resource("tax-registration","KRA Taxpayer Registration","/api/v1/tax/registration",undefined,undefined,[
+      {label:"Submit taxpayer PIN and VAT registration for independent review",method:"PUT",path:"/api/v1/tax/registration",body:json({kra_pin:"A123456789Z",legal_name:"Legal organisation name",trade_name:"Trade name",vat_registered:true,vat_registration_number:"",integration_mode:"oscu",effective_from:new Date().toISOString()})},
+      {label:"Approve taxpayer registration (different reviewer)",path:"/api/v1/tax/registration/{id}/approve"}
+    ]),
+    resource("tax-branches","KRA Branch, Till & Device Registration","/api/v1/tax/branches",undefined,undefined,[
+      {label:"Register branch/till/device for review",method:"POST",path:"/api/v1/tax/branches",body:json({branch_id:"",kra_branch_code:"",device_serial:"",effective_from:new Date().toISOString()})},
+      {label:"Approve branch/till/device registration (different reviewer)",path:"/api/v1/tax/branches/{id}/approve"},
+      {label:"Initialize approved OSCU device against configured KRA sandbox",method:"POST",path:"/api/v1/tax/branches/{id}/initialize",body:json({})},
+    ]),
+    resource("tax-codes","Tax Classifications & VAT Codes","/api/v1/tax/codes",undefined,undefined,[
+      {label:"Create inactive tax classification",method:"POST",path:"/api/v1/tax/codes",body:json({code:"VAT16",name:"Standard rated VAT",kra_tax_category:"KRA_APPROVED_CATEGORY",kra_tax_type:"A",treatment:"standard_rated",rate:"16",calculation_mode:"exclusive",effective_from:new Date().toISOString(),effective_to:null,exemption_reason:"",output_tax_account_id:null,input_tax_account_id:null})},
+      {label:"Approve tax classification (different reviewer)",path:"/api/v1/tax/codes/{id}/approve"}
+    ]),
+    resource("tax-item-mappings","KRA Product & Service Item Mappings","/api/v1/tax/items/mappings",undefined,undefined,[
+      {label:"Map POS product or GL account to KRA item code",method:"POST",path:"/api/v1/tax/items/mappings",body:json({source_type:"pos_product",source_id:1,tax_code_id:1,kra_item_code:"KRA-ITEM-CODE",item_classification_code:"",item_name:"Mapped product or service",product_type:"goods",packaging_unit_code:"NT",package_quantity:"1",quantity_unit_code:"U",country_code:"KE",effective_from:new Date().toISOString(),effective_to:null})},
+      {label:"Approve KRA item mapping (different reviewer)",path:"/api/v1/tax/items/mappings/{id}/approve"}
+    ]),
+    resource("tax-invoices","Tax Invoice Snapshots — Sales, POS & AP","/api/v1/tax/invoices",undefined,undefined,[
+      {label:"Create immutable snapshot from posted accounting invoice or POS sale",method:"POST",path:"/api/v1/tax/invoices/from-source",body:json({source_type:"accounting_invoice",source_id:1,customer_pin:"",customer_name:"",payment_type_code:""})},
+      {label:"Queue snapshot for eTIMS (idempotent)",method:"POST",path:"/api/v1/tax/invoices/{id}/enqueue",body:json({})}
+    ]),
+    resource("tax-notes","Tax Credit & Debit Notes","/api/v1/tax/credit-debit-notes",undefined,undefined,[
+      {label:"Create note against a KRA-accepted original invoice",method:"POST",path:"/api/v1/tax/credit-debit-notes",body:json({invoice_snapshot_id:1,note_type:"credit",note_number:"CN-001",reason:"Documented sales return or correction",subtotal:"100.00",tax_total:"16.00",idempotency_key:"tax-note-key-0001"})},
+      {label:"Approve tax note (different reviewer)",path:"/api/v1/tax/credit-debit-notes/{id}/approve"}
+    ]),
+    resource("tax-transmissions","eTIMS Transmission Outbox","/api/v1/tax/transmissions",undefined,undefined,[
+      {label:"Submit queued invoice through approved KRA OSCU environment",method:"POST",path:"/api/v1/tax/transmissions/{id}/dispatch",body:json({})}
+    ]),
+    resource("tax-periods","VAT Periods & Close Controls","/api/v1/tax/periods","/api/v1/tax/periods",{period_code:"2026-01",start_date:"2026-01-01",end_date:"2026-01-31"},[
+      {label:"Prepare and review VAT workpaper",path:"/api/v1/tax/periods/{id}/review"},
+      {label:"Lock reviewed VAT period",path:"/api/v1/tax/periods/{id}/lock"}
+    ]),
+    resource("vat-workpaper","VAT Workpaper & GL Reconciliation","/api/v1/tax/reports/vat?start_date=2026-01-01&end_date=2026-12-31",undefined,undefined,[
+      {label:"Reconcile VAT workpaper to mapped GL tax accounts",method:"GET",path:"/api/v1/tax/reconciliation?start_date=2026-01-01&end_date=2026-12-31"}
+    ]),
     resource("fx-rates","FX Rates","/api/v1/accounting/fx/rates","/api/v1/accounting/fx/rates",{currency:"USD",rate_date:"2026-11-13",units_per_base:"0.0076923077",source:"Treasury",reference:"FX-REF-001"}),
     resource("fx-postings","Foreign Currency Postings","/api/v1/accounting/fx/postings","/api/v1/accounting/fx/postings",{rate_id:1,entry_date:"2026-11-13",foreign_amount:"100",debit_account_id:1,credit_account_id:2,reference:"FX-001",memo:"USD transaction",idempotency_key:"fx-posting-001"}),
     resource("fx-revaluations","FX Revaluations","/api/v1/accounting/fx/revaluations","/api/v1/accounting/fx/revaluations",{currency:"USD",valuation_date:"2026-11-13",closing_rate:"0.0076923077",closing_rate_source:"Central Bank",closing_rate_reference:"CBK-REF",fx_gain_account_id:1,fx_loss_account_id:2,positions:[{account_id:3,position_type:"asset",foreign_balance:"100",carrying_base_amount:"13000"}],idempotency_key:"fx-revalue-001"}),
@@ -131,6 +166,14 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Activate signed contract",path:"/hr/workforce/contracts/{id}/transition",body:json({status:"active",reason:"Signature evidence checked and approved."})}
     ]),
     resource("leave","Leave Requests","/hr/leave-requests","",{},[{label:"Approve or reject leave",path:"/hr/leave-requests/{id}/decision",body:json({decision:"approved",note:"Approved"})}]),
+    resource("leave-policies","Leave Entitlement Policies","/hr/leave/policies","/hr/leave/policies",{branch_id:null,leave_type:"annual",annual_entitlement_days:"24",carry_forward_limit_days:"6",maximum_balance_days:null,allow_negative_balance:false,effective_from:"2026-01-01",effective_to:null,proration_basis:"calendar_days"},[
+      {label:"Submit policy for independent approval",path:"/hr/leave/policies/{id}/submit"},
+      {label:"Approve submitted policy",path:"/hr/leave/policies/{id}/approve"}
+    ]),
+    resource("leave-accruals","Post Leave Accruals","/hr/leave/balances","/hr/leave/accruals",{period_start:"2026-11-01",period_end:"2026-11-30",idempotency_key:"replace-with-unique-leave-period-key"}),
+    resource("leave-rollovers","Year-end Leave Carry-forward","/hr/leave/balances","/hr/leave/rollovers",{year_end:"2026-12-31",idempotency_key:"replace-with-unique-year-end-rollover-key"}),
+    resource("leave-balances","Leave Balance Ledger","/hr/leave/balances"),
+    resource("leave-settlements","Final Leave Encashment & Offboarding Settlement","/hr/leave/offboarding-settlements","/hr/leave/offboarding-settlements",{employee_id:1,leave_type:"annual",final_payroll_run_id:1,payroll_adjustment_id:1,reason:"Approved final payroll leave encashment with bank settlement evidence"}),
     resource("attendance","Attendance","/hr/attendance","/hr/attendance",{employee_id:1,work_date:"2026-11-13",clock_in:"2026-11-13T08:00:00+03:00",clock_out:"2026-11-13T17:00:00+03:00",break_minutes:60,scheduled_minutes:480,idempotency_key:"attendance-001"},[{label:"Approve or reject attendance",path:"/hr/attendance/{id}/decision",body:json({decision:"approved",note:"Reviewed"})}]),
     resource("rule-sets","Payroll Rule Sets","/payroll/rule-sets","/payroll/rule-sets",{effective_from:"2026-01-01",effective_to:null,currency:"KES",paye_bands:[],personal_relief:"0",pension_tax_deductible_limit:"0",nssf_tiers:[],shif_rate:"0",shif_minimum:"",housing_levy_employee_rate:"0",housing_levy_employer_rate:"0",insurance_relief_rate:"",insurance_relief_monthly_limit:"",mortgage_interest_monthly_limit:"",post_retirement_medical_monthly_limit:"",source_evidence:[]},[
       {label:"Submit rule set",path:"/payroll/rule-sets/{id}/submit"},{label:"Approve rule set",path:"/payroll/rule-sets/{id}/approve"}
@@ -142,7 +185,8 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"View payslip email delivery status",method:"GET",path:"/payroll/runs/{id}/payslips/email-status"},
       {label:"Retry a failed payslip email (enter payslip ID)",method:"POST",path:"/payroll/runs/{id}/payslips/retry-email",body:json({payslip_id:0})},
       {label:"Payment status is confirmed only after bank statement reconciliation",method:"GET",path:"/payroll/bank-statements"},
-      {label:"Post to accounting",path:"/payroll/runs/{id}/post-to-accounting"}
+      {label:"Post to accounting",path:"/payroll/runs/{id}/post-to-accounting"},
+      {label:"Reconcile payroll, payslips, GL, bank and statutory evidence",method:"GET",path:"/payroll/runs/{id}/source-reconciliation"}
     ]),
     resource("payment-batches","Payroll Payment Batches","/payroll/payment-batches","/payroll/payment-batches",{payroll_run_ids:[1],idempotency_key:"payroll-batch-001"},[
       {label:"Submit batch",path:"/payroll/payment-batches/{id}/submit"},{label:"Approve batch",path:"/payroll/payment-batches/{id}/approve"},
@@ -157,7 +201,7 @@ export const modules: Record<string, ModuleConfig> = {
     resource("statutory","Statutory Remittance Batches","/api/v1/payroll/statutory-batches","/api/v1/payroll/statutory-batches",{payroll_run_ids:[1],idempotency_key:"statutory-batch-001"},[
       {label:"Submit batch",path:"/api/v1/payroll/statutory-batches/{id}/submit"},{label:"Approve batch",path:"/api/v1/payroll/statutory-batches/{id}/approve"},
       {label:"Download statutory return schedule",method:"GET",path:"/api/v1/payroll/statutory-batches/{id}/return"},
-      {label:"Record confirmed payment",path:"/api/v1/payroll/statutory-batches/{id}/record-payment",body:json({payment_reference:"BANK-REF",payment_date:"2026-11-30",paid_amount:"1000.00",bank_account_id:1,paye_payable_account_id:2,nssf_payable_account_id:3,shif_payable_account_id:4,housing_levy_payable_account_id:5,pension_payable_account_id:6})}
+      {label:"Reconcile statutory remittance against imported bank statement evidence",path:"/api/v1/payroll/statutory-batches/{id}/record-payment",body:json({payment_reference:"BANK-REF",payment_date:"2026-11-30",paid_amount:"1000.00",bank_account_id:1,bank_statement_line_id:1,paye_payable_account_id:2,nssf_payable_account_id:3,shif_payable_account_id:4,housing_levy_payable_account_id:5,pension_payable_account_id:6})}
     ])
   ]},
   crm: { title:"CRM & Sales", description:"Manage contacts, leads, activities, quotes, orders, campaigns and sales forecasts.", resources:[
@@ -1053,7 +1097,7 @@ function ModulePage() {
         {module==="customer-admin" && current?.id==="role-permissions" && <RolePermissionEditor org={org} role={access.data.role ?? ""}/>}
         {module==="customer-admin" && current?.id==="module-activation" && <ModuleActivationEditor org={org} role={access.data.role ?? ""}/>}
         {module==="finance" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Finance controls:</strong> FX rates are entered as foreign-currency units per one unit of your base currency. With KES base and USD 1 = KES 130, use about 0.0076923077 USD per KES. Budget creation requires an open fiscal-period ID and revenue/expense ledger accounts.</div>}
-        {module==="hr" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Payroll controls:</strong> HR administrators, HR managers and payroll managers can prepare monthly payroll. A different authorized payroll approver must approve it. After approval, use Load payslips then Download official PDF or Print. The PDF is generated from the approved payroll snapshot. Activate a statutory rule set only after independent review of current official KRA, NSSF and SHA evidence. Payment batches record externally confirmed payment references; they do not initiate transfers.</div>}
+        {module==="hr" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Payroll controls:</strong> HR administrators, HR managers and payroll managers can prepare monthly payroll. A different authorized payroll approver must approve it. After approval, use Load payslips then Download official PDF or Print. The PDF is generated from the approved payroll snapshot. Activate a statutory rule set only after independent review of current official KRA, NSSF and SHA evidence. Payment batches are confirmed only against imported bank statements; direct bank API transfers are not enabled. Attendance entries are manually submitted and supervisor-approved; biometric device capture is not yet enabled.</div>}
         <div className="grid gap-5 lg:grid-cols-[220px_240px_minmax(0,1fr)]">
           <aside aria-label="Workspace sidebar" className="rounded-xl border bg-card p-3"><p className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Workspace modules</p><nav className="space-y-1">{Object.entries(modules).filter(([key])=>access.data.modules.includes(key)).map(([key,item])=><a key={key} href={"/app/"+key} aria-current={module===key?"page":undefined} className={"block rounded-lg px-3 py-2 text-sm "+(module===key?"bg-primary text-primary-foreground font-semibold":"hover:bg-muted")}>{item.title}</a>)}{access.data.modules.includes("ai") && <a href="/app/ai" className="block rounded-lg px-3 py-2 text-sm hover:bg-muted">OneCore AI</a>}{access.data.modules.includes("workflows") && <a href="/app/workflows" className="block rounded-lg px-3 py-2 text-sm hover:bg-muted">Workflows</a>}</nav><a href="/app" className="mt-3 block rounded-lg px-3 py-2 text-sm font-semibold text-primary hover:bg-muted">Workspace home</a></aside>
           <nav aria-label="Module resources" className="space-y-1 rounded-xl border bg-card p-3">

@@ -298,3 +298,107 @@ initiate bank transfers without a configured, certified provider.
 ## Explicit HR release boundaries
 
 Employee onboarding/offboarding, attendance submission and approval, leave request/approval, payroll calculation and accounting/payment controls are implemented as API workflows. Leave entitlement accrual/balance calculation is not yet a configured policy engine in this release; offboarding requires HR to review and attest the employee leave balance externally. Do not represent leave balances as automatically accrued until the organization configures and accepts a leave policy implementation. Biometric clock identity, statutory filing and external payment initiation also require provider/device acceptance.
+
+## Stage 18 — Workforce and Payroll Completion
+
+This stage closes the remaining operational gaps in the canonical HR/payroll domain; it does not duplicate the existing employee, attendance, payroll, payslip, payment-batch or accounting implementation.
+
+### Required implementation work
+
+- **Leave entitlement ledger:** add tenant/branch-scoped, effective-dated leave policies and employee entitlement transactions. Accrual frequency, entitlement, carry-forward cap, expiry, negative-balance policy, proration and rounding must be organization-configured and versioned; no statutory entitlement is silently hardcoded. Approved leave must reserve/deduct the correct balance atomically. Reversal/cancellation must append compensating entries rather than edit history. Offboarding must calculate a traceable balance from this ledger, not rely solely on an HR attestation.
+- **Payroll source reconciliation:** expose a read-only, tenant/branch-scoped reconciliation for payroll run totals versus immutable payslip totals, posted accrual journal, payment-batch items, settlement journals and statutory return snapshots. Any missing, duplicate, truncated or arithmetic-mismatched source must fail closed.
+- **Statutory remittance evidence:** distinguish calculated schedules, approved filing packages, submitted returns, authority acknowledgements, assessed liabilities and confirmed payments. A typed receipt/reference must not be treated as provider confirmation. Provider callback signatures, idempotency, duplicate receipts and amount/currency matching require adapter-level verification before a filing/payment is marked accepted or settled.
+- **Payslip delivery:** retain private per-employee PDF retrieval and delivery status; verify authenticated employee ownership, tenant/branch scope, no-store headers, encrypted outbox payloads, provider webhook authenticity, retries and bounce/complaint handling.
+- **Operational acceptance:** test recruitment-to-hire, onboarding, employee self-service, attendance/leave approval, payroll calculation, independent approval, PDF retrieval, accrual posting/reversal, payment batch settlement and statutory reconciliation against PostgreSQL with FORCE RLS enabled.
+
+### Stage 18 release blockers identified from the current implementation
+
+1. Leave entitlement accrual and balance calculation are explicitly not implemented; final offboarding currently depends on an HR-reviewed leave balance attestation.
+2. Statutory filing and payment workflows are operational records, not certified KRA/NSSF/SHA electronic submission or provider-confirmed payment integrations.
+3. Bank/M-Pesa payroll transfer initiation is not implemented; the existing payment-batch flow records instructions and reconciles imported bank evidence.
+4. Biometric/time-clock identity and vendor device acceptance are not implemented by the attendance API.
+5. The existing payroll and workforce suites have not yet been demonstrated in this stage against a disposable PostgreSQL database with two-tenant/branch FORCE RLS, concurrency and browser-to-database acceptance evidence.
+
+Do not mark Stage 18 accepted until the above blockers are either implemented and tested or explicitly accepted as external-provider dependencies with real sandbox evidence. Do not apply migrations to production or deploy this stage as part of this PR.
+
+
+## Stage 18 — configured leave entitlement ledger
+
+The API supports tenant- and branch-scoped leave policy configuration under `/api/v1/hr/leave/policies`. A policy is created as a draft, submitted by HR and approved by a different authorized user. Policies are effective-dated and explicitly configure annual entitlement, carry-forward cap, maximum balance, negative-balance behavior and proration basis; no leave entitlement rate is silently assumed.
+
+- `POST /api/v1/hr/leave/accruals` posts period accruals for eligible employees under approved policies. The client supplies a bounded period and idempotency key. Employee and policy rows are locked during calculation; unique source and idempotency constraints prevent duplicate ledger entries.
+- `POST /api/v1/hr/leave/requests/{request_id}/consume` converts an approved leave request into a negative ledger entry after checking the effective policy and available balance. Replays return the already-posted entry.
+- `GET /api/v1/hr/leave/balances` reports balances from the append-only ledger.
+- `POST /api/v1/hr/leave/ledger/{entry_id}/reverse` appends a compensating entry; it never edits or deletes the original transaction and requires a different authorized actor.
+- Migration 0151 creates the policy and ledger tables with tenant RLS, FORCE RLS, restrictive branch scope and unique replay/source keys.
+
+The leave entitlement ledger is an initial runtime increment, not full Stage 18 acceptance. Existing payroll calculation still requires end-to-end evidence that approved paid-leave consumption, unpaid leave and leave balances remain consistent across payroll snapshots and offboarding. PostgreSQL migration, RLS, concurrency, payroll reconciliation, statutory provider callbacks and payslip delivery webhooks remain release gates. Do not apply migration 0151 to production before disposable PostgreSQL and staging acceptance.
+
+## Stage 18 verification hardening
+
+### Leave → payroll → offboarding
+- Paid leave approval now locks the employee and requires an effective approved leave policy. It posts the leave debit to the append-only ledger in the same transaction as approval; a requester cannot approve their own request.
+- Payroll calculation rejects an approved paid-leave request without its corresponding ledger debit and records paid leave days plus per-type opening and closing ledger balances in the immutable calculation snapshot.
+- Leave accrual balances are evaluated as of the accrual period end. Organization-wide policies are visible to authorized branch members as fallback, while branch-specific policies take precedence.
+- Offboarding now calculates balances from the leave ledger through the final working date. A non-zero balance blocks completion; a checked boolean or free-text note cannot override the actual balance.
+- Policy approval serializes on the organization row. Employee row locks and unique source/idempotency keys serialize leave accrual, approval and reversal operations.
+
+### Payroll source reconciliation
+- GET /api/v1/payroll/runs/{run_id}/source-reconciliation is a read-only check of run totals against immutable payslips, posted payroll accrual journal balance and branch lines, matched bank statement evidence, settlement journal and statutory filing receipts.
+- A manually typed filing status or payment reference is not accepted as provider evidence. Manual transitions to statutory accepted/paid/reconciled and generic payment-instruction confirmed are blocked.
+
+### Payslip delivery receipts
+- The email worker stores Resend's provider message ID and records accepted separately from inbox delivery.
+- POST /api/v1/webhooks/resend/payslips verifies the Resend/Svix signature using RESEND_WEBHOOK_SECRET, enforces a five-minute timestamp tolerance and bounded raw body, then records delivered, bounced, complained, delayed or failed outcomes against the provider message ID.
+- delivered_at is written only after a verified email.delivered webhook. Replayed or out-of-order outcomes cannot regress terminal delivery state.
+- Configure RESEND_WEBHOOK_SECRET in the existing OneCore API service and configure the Resend webhook destination to the route above. This configuration has not been applied or verified in staging.
+
+### Provider and hardware acceptance boundary
+- KRA has documented a GavaConnect / Enterprise API programme and has described the simplified PAYE API rollout as phased. Access for a specific taxpayer and the exact PAYE filing API contract must be confirmed with KRA before an adapter can submit live returns.
+- NSSF employer instructions currently document the employer self-service SF24 conversion/upload, electronic payment order and receipt workflow. No public, generally available employer API contract has been verified in this implementation.
+- SHA exposes an employer portal for employee registration, contributions and payments; no public employer API contract or webhook specification has been verified here.
+- Therefore this branch does not pretend to submit KRA/NSSF/SHA returns or mark statutory liabilities paid. Those actions remain blocked pending authorized provider credentials, approved API specifications, sandbox access and real receipt callbacks.
+- Bank payment confirmation remains based on exact imported bank-statement evidence and the generated settlement journal. Direct bank transfer initiation/confirmation requires the selected bank's corporate API contract, sandbox, credentials and callback/statement evidence.
+- Biometric/time-clock attendance has not been accepted against physical devices. Device make/model, protocol or SDK, device identity provisioning, signed event format, clock synchronization, offline replay behavior and test hardware are required. Manual attendance is not described as biometric-verified.
+
+### Test and release evidence
+The new source-contract tests cover the new route contracts, signature verification, leave snapshot linkage, offboarding blocking and manual provider-status guards. They are not substitutes for running tests. Disposable PostgreSQL migration 0151/0152, tenant/branch RLS negative tests, concurrent payroll/leave posting, authenticated browser-to-API-to-database flows and staging provider/device acceptance remain required. Do not apply either migration to production or deploy this branch until those gates pass.
+- `POST /api/v1/hr/leave/offboarding-settlements` clears a positive final leave balance only when a paid final payroll run contains an approved/applied earning adjustment explicitly labelled `Leave encashment: <leave_type>`, the bank-settlement evidence exists, and the reviewer is independent of the offboarding and payroll makers/approvers. It appends a ledger adjustment; it does not edit prior balances.
+
+- Statutory remittance posting now requires an unmatched imported accounting bank-statement line: exact bank account, outgoing signed amount, transaction date, payment reference, statement period and branch must match. The line is locked and linked to the resulting statutory settlement journal. A typed reference alone cannot mark a batch remitted.
+
+- Migration 0153 persists the exact statutory remittance bank statement line on the batch with a unique reference. The source-reconciliation endpoint now cross-checks that statement debit, matched journal line, posted remittance journal and provider filing receipt records.
+
+- `POST /api/v1/hr/leave/rollovers` posts a year-end carry-forward expiry entry under the approved policy cap. It uses the policy's carry-forward limit, branch override precedence, employee locks and unique source/idempotency keys; original ledger entries are never edited. The rollover requires a separate HR administrator from the policy maker/approver.
+
+## Stage 18 follow-up fixes
+
+- Payroll snapshot creation now locks eligible employees, attendance rows and leave requests before reading payroll inputs. Leave approval, accrual and reversal operations lock the same employee row, preventing a payroll snapshot from racing with leave entitlement mutations.
+- Approved paid leave must have its append-only ledger debit; the snapshot stores paid leave days, request IDs and opening/closing leave balances through the payroll period end.
+- Offboarding stores the final ledger balance snapshot and blocks on any non-zero balance. Final payroll completion now requires the exact run-level payment item, matched bank statement reference/amount/currency/account, posted settlement journal, expected journal reference, branch consistency and tenant-owned bank/payable accounts.
+- Payroll accrual reconciliation now checks each mapped expense/liability account against payslip-derived totals, not merely the aggregate debit/credit balance.
+- Provider delivery acceptance is separate from actual delivery. Signed Resend events set delivered/bounced/complained/delayed/failed state; only the verified delivered event sets delivered_at.
+- The generic statutory status endpoint cannot set accepted, rejected, paid or reconciled. The reconciliation route only treats provider receipts as verified when the provider signature-verification evidence and receipt timestamp are present. There is no fabricated KRA/NSSF/SHA API contract or synthetic receipt.
+
+## External acceptance still required
+
+KRA, NSSF and SHA submission/receipt callbacks remain unimplemented until the organisation's authorised provider contracts, endpoint specifications, credentials, sandbox and signed callback formats are available. Bank transfer initiation is not implemented: payroll payment instructions are not fund movement, and payment is only settled from exact imported bank statement evidence plus a posted settlement journal. Biometric attendance is not certified: the current attendance API remains supervisor-approved attendance, not proof of biometric identity. A named clock model/vendor, SDK/protocol, test device and normalized signed event contract are required for hardware acceptance.
+
+PostgreSQL RLS, concurrency, migration upgrade/downgrade, full browser-to-database acceptance and provider/device UAT remain release gates. The source-contract tests added in Stage 18 do not replace a successful CI run or staging evidence.
+### Kenya provider contract research (24 November 2026)
+
+- KRA's GavaConnect public catalogue describes 16+ APIs, including PIN/TCC checkers and selected filing services. KRA's public PAYE notice says the simplified PAYE API rollout was initially integrated for selected government MDAs and would be exposed to other willing taxpayers gradually; this does not establish that this employer has PAYE API access. Do not infer PAYE filing capability from a GavaConnect developer account alone.
+- NSSF's public employer self-service workflow documents payroll-file conversion to SF24, upload/submission, payment-order generation and receipt retrieval. This supports controlled export/import and human-confirmed receipt evidence, but is not a published general-purpose employer API contract.
+- SHA's official employer portal supports employee registration, contribution submission and payment through the portal. No public employer API specification or callback contract has been verified for this project.
+- Co-operative Bank publicly describes Co-op Connect API capabilities including Pesalink-to-phone/account, account-to-M-Pesa, internal funds transfer, balance enquiry, full/mini statements and instant transaction notifications; its corporate offerings also list salary/payroll processing and bulk payment channels. The exact API product, employer eligibility, payment initiation contract, authorization model, sandbox and callback specifications must be obtained directly from the bank before enabling a live payroll adapter.
+- These official public descriptions are discovery evidence only. They do not prove that OneCore has been onboarded, authorized, credentialed, sandbox-tested or accepted by any provider.
+- Concurrency lock order is now consistent: payroll run creation and leave-policy approval serialize on the organization row before dependent work; leave approval/consumption lock employee before request and policy; accrual locks employees in deterministic employee-number order. This avoids the previous employee/request/policy/organization lock inversion that could deadlock payroll and leave operations.
+- API integration coverage now exercises a complete payroll run through approval, accrual journal, payment batch, imported/matched bank statement, settlement journal and read-only source reconciliation; it also exercises final offboarding after settlement. A signed webhook integration test persists delivery, delay, failure, bounce and complaint events. A PostgreSQL runtime-role test checks tenant and branch RLS for shared and branch-specific leave policies.
+- These tests are committed but remain unverified until GitHub Actions allocates runners and reports completed job steps. No local test execution is available in this session.
+Official provider references reviewed:
+- KRA simplified PAYE rollout notice: https://www.kra.go.ke/news-center/public-notices/2230-kra-simplifies-the-paye-return-filing-process
+- KRA GavaConnect API catalogue: https://developer.go.ke/apis
+- NSSF employer self-service and SF24/payment-order resources: https://selfservice.nssf.or.ke/employers/
+- NSSF employer guide: https://www.selfservice.nssf.or.ke/wp-content/uploads/download-manager-files/NSSF%20Employer%20Self%20Service%20Guide.pdf
+- SHA employer portal: https://employers.sha.go.ke/registration/corporate
+- Co-operative Bank corporate and Co-op Connect information: https://www.co-opbank.co.ke/corporate/corporates/

@@ -6,7 +6,7 @@ All workspace modules use the authenticated API client and the selected `X-Organ
 
 - `/app/billing`: subscription plans/current subscriptions/payment references, invoices, invoice approval/post/cancel/payment, aging.
 - `/app/finance`: chart of accounts, journals, trial balance, statements, cash flow, FX rates/postings/revaluations, bank statements and fiscal periods.
-- `/app/hr`: employees, leave, attendance, payroll rules/runs, payment batches and statutory remittance batches with submit/approve/record-payment actions.
+- `/app/hr`: employees, leave, attendance, payroll rules/runs, payment batches and statutory remittance batches with submit/approve and bank-statement-evidence-backed remittance actions.
 - `/app/crm`: contacts, leads/stages, activities, quotes/issue/accept/conversion, orders, campaigns and forecast.
 - `/app/inventory`: products, stock ledger movements, warehouse transfers, reservations and consumption/release, batch receipt/issue, stocktakes with approval, replenishment, demand forecast, valuation, dashboard and alerts.
 - `/app/pos`: catalog, cashier-owned shifts, server-priced checkout, payment allocations, returns/refunds, cash-in/cash-out/safe drops, cash-count close, independent shift review, reconciliation, customers, devices, offline sync and conflicts.
@@ -104,7 +104,7 @@ Payroll frontend workflows:
 - Delivery status is visible through `GET /payroll/runs/{id}/payslips/email-status`; failed items can be retried individually through `POST /payroll/runs/{id}/payslips/retry-email`. Repeat bulk-send clicks are idempotent. Provider acceptance is not an inbox delivery receipt.
 - Payroll accounting mappings are loaded and saved through `GET/PUT /payroll/accounting-mapping`; approved payroll is posted to accounting using the dedicated workflow.
 - Payment batches are submitted, independently approved and settled only with externally confirmed per-run payment references. Bank statement imports use structured transaction lines; exact matches are reconciled automatically and ambiguous exceptions require an audited manual resolution using the statement line ID.
-- Statutory batches are created from approved payroll runs and use explicitly versioned `/api/v1/payroll/statutory-batches` routes. The return endpoint exports the calculation schedule; it does not file with KRA/NSSF/SHA or execute provider payments.
+- Statutory batches are created from approved payroll runs and use explicitly versioned `/api/v1/payroll/statutory-batches` routes. The return endpoint exports the calculation schedule; it does not file with KRA/NSSF/SHA or execute provider payments. Statutory remittance requires an exact imported bank statement line; a manually typed payment reference is not proof.
 
 These screens invoke live API requests and display API errors rather than substituting sample data. The frontend changes do not establish that a deployed API is reachable or that a production tenant has been tested. Run the backend integration suite and isolated-tenant acceptance checks before enabling production payroll or finance operations. Do not use example IDs, dates, rates, or idempotency keys as live transaction data.
 

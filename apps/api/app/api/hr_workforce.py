@@ -14,8 +14,8 @@ from app.core.database import get_db
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.security import current_user
 from app.core.tenancy import active_membership
-from app.core.models import AuditEvent, User, Organization, Membership, Record
-from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip, PayrollPaymentBatchItem
+from app.core.models import AuditEvent, User, Organization, Membership, Record, AccountingAccount, AccountingJournal, AccountingJournalLine
+from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip, PayrollPaymentBatchItem, PayrollBankStatementLine, PayrollAccountingMapping
 from app.api.hr_payroll import LeaveIn, EmployeeIn, _validate_employee_manager, _validate_employee_department
 from app.core.hr_workforce_models import HRWorkforceRecord, HRInterview, HRInterviewPanelist, HRInterviewEvaluation, HRInterviewEvaluationScore, HROnboardingTask, HROffer
 from app.api.hr_payroll import require_hr_read, require_hr_write, branch_or_404, is_single_member_organization
@@ -541,6 +541,16 @@ def transition_workforce_record(collection: str,record_id: int,payload: Transiti
     if kind == "statutory_filing" and payload.status in {"ready_to_submit","submitted","accepted","rejected","paid","reconciled"}:
         if role not in {"org_admin","payroll_payment","accountant","payroll_manager"}:
             raise HTTPException(403,"A payroll/compliance operator must record statutory submission and settlement")
+    if kind == "statutory_filing" and payload.status in {"accepted", "rejected", "paid", "reconciled"}:
+        raise HTTPException(
+            409,
+            "Statutory acceptance and payment states can only be set by a verified KRA/NSSF/SHA provider receipt callback; manual status changes are disabled.",
+        )
+    if kind == "payment_instruction" and payload.status == "confirmed":
+        raise HTTPException(
+            409,
+            "Payment confirmation requires provider-authenticated bank evidence or an independently reconciled bank statement; manual confirmation is disabled.",
+        )
     if kind == "payment_instruction" and payload.status in {"queued","sent","confirmed","failed","reversed"}:
         if role not in {"org_admin","payroll_payment"}:
             raise HTTPException(403,"Only an authorized payroll payment operator may process payment instructions")
@@ -1807,6 +1817,29 @@ def complete_offboarding(record_id: int, payload: OffboardingCompletionIn,
         raise HTTPException(409, "Offboarding cannot be finalized before the approved final working date")
     if not payload.leave_balance_reviewed:
         raise HTTPException(422, "Outstanding leave balance must be reviewed before offboarding")
+    from app.core.hr_leave_models import HRLeaveLedgerEntry
+    leave_balances = db.query(
+        HRLeaveLedgerEntry.leave_type,
+        func.coalesce(func.sum(HRLeaveLedgerEntry.days_delta), 0).label("balance_days"),
+    ).filter(
+        HRLeaveLedgerEntry.organization_id == membership.organization_id,
+        HRLeaveLedgerEntry.employee_id == employee.id,
+        HRLeaveLedgerEntry.effective_date <= final_date,
+    ).group_by(HRLeaveLedgerEntry.leave_type).all()
+    final_leave_balances = {
+        item.leave_type: str(Decimal(str(item.balance_days or 0)).quantize(Decimal("0.01")))
+        for item in leave_balances
+    }
+    outstanding_leave = {
+        leave_type: balance for leave_type, balance in final_leave_balances.items()
+        if Decimal(balance) != 0
+    }
+    if outstanding_leave:
+        raise HTTPException(
+            409,
+            {"message": "Offboarding is blocked until every leave balance is settled through an approved, auditable leave-ledger adjustment.",
+             "outstanding_leave_balances": outstanding_leave},
+        )
     assets = request_data.get("assets_to_return") or []
     if assets and (not payload.assets_returned or not payload.asset_return_note.strip()):
         raise HTTPException(409, "All listed assets must be returned or formally cleared with evidence")
@@ -1825,9 +1858,66 @@ def complete_offboarding(record_id: int, payload: OffboardingCompletionIn,
         payment_item = db.query(PayrollPaymentBatchItem).filter_by(
             organization_id=membership.organization_id, payroll_run_id=run.id,
             status="paid",
+        ).with_for_update().first()
+        payment_statement = db.query(PayrollBankStatementLine).filter_by(
+            organization_id=membership.organization_id,
+            batch_item_id=payment_item.id if payment_item else -1,
+            status="matched",
         ).first()
-        if not payment_item or not payment_item.settlement_journal_id or not payment_item.paid_at:
-            raise HTTPException(409, "Final net pay must be confirmed by payroll bank-statement reconciliation before offboarding")
+        payment_journal = db.query(AccountingJournal).filter_by(
+            id=payment_item.settlement_journal_id,
+            organization_id=membership.organization_id,
+            status="posted",
+        ).first() if payment_item and payment_item.settlement_journal_id else None
+        payment_mapping = db.query(PayrollAccountingMapping).filter_by(
+            organization_id=membership.organization_id,
+        ).first()
+        payment_lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id,
+            journal_id=payment_journal.id if payment_journal else -1,
+        ).all()
+        payment_debits = sum((Decimal(str(x.debit or 0)) for x in payment_lines), Decimal("0"))
+        payment_credits = sum((Decimal(str(x.credit or 0)) for x in payment_lines), Decimal("0"))
+        payment_branch_valid = bool(payment_lines) and all(
+            x.branch_id == payment_journal.branch_id == run.branch_id for x in payment_lines
+        )
+        payment_account_ids = {
+            payment_mapping.net_payable_account_id, payment_mapping.bank_account_id
+        } if payment_mapping else set()
+        payment_account_rows = db.query(AccountingAccount).filter(
+            AccountingAccount.organization_id == membership.organization_id,
+            AccountingAccount.id.in_(payment_account_ids or {-1}),
+        ).all()
+        payment_accounts_by_id = {x.id: x for x in payment_account_rows}
+        payment_accounts_valid = bool(payment_mapping and payment_journal
+            and payment_accounts_by_id.get(payment_mapping.net_payable_account_id)
+            and payment_accounts_by_id[payment_mapping.net_payable_account_id].account_type == "liability"
+            and payment_accounts_by_id.get(payment_mapping.bank_account_id)
+            and payment_accounts_by_id[payment_mapping.bank_account_id].account_type == "asset"
+            and any(
+                x.account_id == payment_mapping.net_payable_account_id
+                and Decimal(str(x.debit or 0)) == Decimal(str(payment_item.amount))
+                for x in payment_lines
+            ) and any(
+                x.account_id == payment_mapping.bank_account_id
+                and Decimal(str(x.credit or 0)) == Decimal(str(payment_item.amount))
+                for x in payment_lines
+            ))
+        if not (
+            run.status == "paid" and payment_item and payment_item.paid_at
+            and payment_item.amount == run.net_total and payment_item.currency == run.currency
+            and payment_item.payment_reference and payment_statement
+            and payment_statement.reference == payment_item.payment_reference
+            and payment_statement.amount == payment_item.amount
+            and payment_statement.currency == payment_item.currency
+            and payment_mapping and payment_statement.bank_account_id == payment_mapping.bank_account_id
+            and payment_statement.matched_by and payment_statement.matched_at
+            and payment_journal and payment_journal.reference == f"PAYROLL-BATCH-{payment_item.batch_id}-RUN-{run.id}"
+            and payment_journal.branch_id == run.branch_id
+            and payment_debits == payment_credits == Decimal(str(payment_item.amount))
+            and payment_branch_valid and payment_accounts_valid
+        ):
+            raise HTTPException(409, "Final net pay must be reconciled to an exact matched bank statement and posted settlement journal before offboarding")
     if run.period_start.date() > final_date or run.period_end.date() < final_date:
         raise HTTPException(409, "Final payroll period must include the approved final working date")
     if run.branch_id is not None and run.branch_id != employee.branch_id:
@@ -1870,6 +1960,7 @@ def complete_offboarding(record_id: int, payload: OffboardingCompletionIn,
         "completed_by": user.id,
         "completed_at": datetime.now(timezone.utc).isoformat(),
         "employee_access_deactivated": deactivated_memberships > 0,
+        "final_leave_balances": final_leave_balances,
     }
     row.updated_by = user.id
     _audit(db, user, membership.organization_id, "hr.employee.offboarding_completed",
