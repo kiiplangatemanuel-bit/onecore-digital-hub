@@ -7,12 +7,15 @@ self-approve when no second member exists.
 """
 from calendar import monthrange
 import base64
+import hashlib
+import hmac
+import os
 import uuid
 from datetime import date, datetime, time, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import and_, or_, func
 from sqlalchemy.exc import IntegrityError
@@ -1533,7 +1536,7 @@ def payroll_payslip_email_status(
     for payslip_id, slip in slips.items():
         row = latest.get(payslip_id)
         if row:
-            delivery_status = "accepted_by_provider" if row.status == "delivered" else row.status
+            delivery_status = row.provider_delivery_status or ("accepted" if row.status == "delivered" else row.status)
             result.append({"payslip_id": payslip_id, "employee_name": slip.employee_name,
                            "employee_number": slip.employee_number, "status": delivery_status,
                            "attempts": row.attempts, "last_error": row.last_error,
@@ -2700,3 +2703,71 @@ def payroll_source_reconciliation(run_id: int, membership=Depends(active_members
         "checks": checks,
         "reconciliation_note": "Read-only evidence check; no journal, payment, filing or source record is modified.",
     }
+
+
+@router.post("/webhooks/resend/payslips")
+async def resend_payslip_delivery_webhook(request: Request, db: Session = Depends(get_db)):
+    """Verify Resend/Svix signature before applying idempotent payslip delivery outcomes."""
+    secret = os.environ.get("RESEND_WEBHOOK_SECRET", "").strip()
+    if not secret:
+        raise HTTPException(503, "Resend webhook verification is not configured")
+    event_id = request.headers.get("svix-id", "").strip()
+    timestamp = request.headers.get("svix-timestamp", "").strip()
+    signatures = request.headers.get("svix-signature", "").split()
+    raw_body = await request.body()
+    if len(raw_body) > 256_000 or not event_id or len(event_id) > 200:
+        raise HTTPException(400, "Invalid or oversized provider event")
+    try:
+        timestamp_int = int(timestamp)
+    except (TypeError, ValueError):
+        raise HTTPException(401, "Invalid provider timestamp")
+    if abs(int(datetime.now(timezone.utc).timestamp()) - timestamp_int) > 300:
+        raise HTTPException(401, "Provider webhook timestamp is outside the accepted window")
+    encoded_secret = secret.removeprefix("whsec_")
+    try:
+        signing_key = base64.b64decode(encoded_secret + "=" * (-len(encoded_secret) % 4), validate=True)
+    except Exception:
+        raise HTTPException(503, "Resend webhook secret is malformed")
+    signed_content = event_id.encode("utf-8") + b"." + timestamp.encode("ascii") + b"." + raw_body
+    expected = base64.b64encode(hmac.new(signing_key, signed_content, hashlib.sha256).digest()).decode("ascii")
+    valid = any(
+        part.startswith("v1,") and hmac.compare_digest(part[3:], expected)
+        for part in signatures
+    )
+    if not valid:
+        raise HTTPException(401, "Provider webhook signature is invalid")
+    try:
+        event = request.json()
+        if hasattr(event, "__await__"):
+            event = await event
+    except Exception:
+        raise HTTPException(400, "Provider event body is invalid JSON")
+    event_type = str((event or {}).get("type", ""))
+    data = (event or {}).get("data") or {}
+    provider_id = str(data.get("email_id") or data.get("id") or "").strip()
+    outcomes = {
+        "email.delivered": "delivered",
+        "email.bounced": "bounced",
+        "email.complained": "complained",
+        "email.delivery_delayed": "delayed",
+        "email.failed": "failed",
+    }
+    outcome = outcomes.get(event_type)
+    if not outcome or not provider_id:
+        raise HTTPException(422, "Unsupported Resend event or missing provider email ID")
+    delivery = db.query(IdentityEmailDelivery).filter_by(
+        provider_message_id=provider_id, purpose="payroll_payslip"
+    ).with_for_update().first()
+    if not delivery:
+        raise HTTPException(404, "Payslip email delivery not found")
+    priority = {"pending": 0, "accepted": 1, "delayed": 2, "failed": 2,
+                "delivered": 3, "bounced": 4, "complained": 5}
+    current = delivery.provider_delivery_status or "pending"
+    if priority.get(outcome, 0) >= priority.get(current, 0):
+        delivery.provider_delivery_status = outcome
+        delivery.updated_at = datetime.now(timezone.utc)
+        if outcome in {"bounced", "complained", "failed"}:
+            delivery.last_error = outcome
+        db.commit()
+    return {"accepted": True, "delivery_id": delivery.id,
+            "provider_delivery_status": delivery.provider_delivery_status}
