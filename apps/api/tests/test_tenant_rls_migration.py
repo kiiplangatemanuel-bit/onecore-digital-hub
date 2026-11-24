@@ -102,3 +102,17 @@ def test_production_readiness_unions_model_tables_with_critical_security_tables(
     assert "_tenant_owned_model_table_names()" in source
     assert "set(required_tables) | metadata_tenant_tables" in source
     assert "relrowsecurity" in source and "relforcerowsecurity" in source
+
+
+def test_school_fee_mpesa_migration_extends_existing_callback_intent_rls_tables():
+    from pathlib import Path
+    root=Path(__file__).parents[1]
+    migration=(root/"migrations"/"versions"/"0151_school_fee_mpesa_intents.py").read_text()
+    model=(root/"app"/"core"/"models.py").read_text()
+    assert 'revision = "0151_school_fee_mpesa_intents"' in migration
+    assert 'down_revision = "0150_bos_commercial_catalogue"' in migration
+    assert '"school_fee_payment_id"' in migration
+    assert '"school_fee_refund_id"' in migration
+    assert "school_fee_payment_id" in model and "school_fee_refund_id" in model
+    assert "ck_mpesa_payment_intent_one_source" in migration
+    assert "ck_mpesa_refund_intent_one_source" in migration
