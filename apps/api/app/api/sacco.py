@@ -435,7 +435,9 @@ def get_member_statement(
         entries_query = entries_query.filter(SaccoLedgerEntry.created_at < end_exclusive)
     entries = entries_query.order_by(
         SaccoLedgerEntry.created_at.asc(), SaccoLedgerEntry.id.asc()
-    ).limit(5000).all()
+    ).limit(5001).all()
+    truncated = len(entries) > 5000
+    entries = entries[:5000]
     transaction_ids = [entry.transaction_id for entry in entries]
     transactions = {
         row.id: row for row in db.query(SaccoFinancialTransaction).filter(
@@ -481,7 +483,7 @@ def get_member_statement(
         "closing_balances": {key: format(value, ".2f") for key, value in closing.items()},
         "entries": activity,
         "entry_count": len(activity),
-        "truncated": len(activity) == 5000,
+        "truncated": truncated,
         "source": "append_only_member_ledger",
     }
 
