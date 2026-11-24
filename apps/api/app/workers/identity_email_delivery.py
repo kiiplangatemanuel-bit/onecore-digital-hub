@@ -1,7 +1,7 @@
 """Dedicated least-privilege worker for encrypted identity email delivery."""
 import logging
 import os
-import threading
+import signal
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -239,52 +239,21 @@ def _worker_loop() -> None:
     logger.info("Identity email worker stopped cleanly")
 
 
-def main() -> None:
-    """Run the queue consumer with a tiny HTTP health endpoint for Render web services.
-
-    The existing Render resource is a web service, not a background worker. Binding
-    a health port keeps that service deployable while the actual queue consumer runs
-    in a managed thread. The endpoint exposes health only; no queue or delivery data.
-    """
+def _handle_shutdown(_signum, _frame) -> None:
+    """Ask the polling loop to stop after its current operation."""
     global _shutdown_requested
-    import uvicorn
-    from contextlib import asynccontextmanager
-    from fastapi import FastAPI
+    _shutdown_requested = True
+    logger.info("Identity email worker received shutdown signal")
 
+
+def main() -> None:
+    """Run as a private Render background worker with no inbound HTTP listener."""
+    global _shutdown_requested
     logging.basicConfig(level=logging.INFO)
-
-    @asynccontextmanager
-    async def lifespan(_app):
-        global _shutdown_requested
-        _shutdown_requested = False
-        consumer = threading.Thread(
-            target=_worker_loop,
-            name="identity-email-consumer",
-            daemon=True,
-        )
-        consumer.start()
-        try:
-            yield
-        finally:
-            _shutdown_requested = True
-            consumer.join(timeout=45)
-            if consumer.is_alive():
-                logger.error("Identity email worker did not stop within the shutdown grace period")
-
-    app = FastAPI(title="OneCore identity email worker", lifespan=lifespan)
-
-    @app.get("/health")
-    @app.get("/ready")
-    def health():
-        return {"status": "ok", "service": "identity-email-worker"}
-
-    uvicorn.run(
-        app,
-        host="0.0.0.0",
-        port=int(os.getenv("PORT", "8000")),
-        log_level=os.getenv("LOG_LEVEL", "info").lower(),
-        access_log=False,
-    )
+    _shutdown_requested = False
+    signal.signal(signal.SIGTERM, _handle_shutdown)
+    signal.signal(signal.SIGINT, _handle_shutdown)
+    _worker_loop()
 
 
 if __name__ == "__main__":
