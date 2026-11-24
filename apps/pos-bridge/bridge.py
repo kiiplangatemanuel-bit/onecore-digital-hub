@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import socket
+import sqlite3
 import subprocess
 import threading
 import time
@@ -184,6 +185,7 @@ def api_request(config: dict[str, Any], method: str, path: str, body: dict | Non
 
 def process_remote_command(config: dict[str, Any], command: dict[str, Any]) -> None:
     command_id = int(command["id"])
+    delivery_attempt = int(command.get("delivery_attempt") or 0)
     try:
         payload = command.get("payload") or {}
         expires_at = payload.get("expires_at")
@@ -216,7 +218,7 @@ def process_remote_command(config: dict[str, Any], command: dict[str, Any]) -> N
         status = "failed"
     api_request(config, "POST",
         f"/pos/devices/{int(config['device_id'])}/peripherals/commands/{command_id}/ack",
-        {"status": status, "result": result})
+        {"status": status, "result": result, "delivery_attempt": delivery_attempt})
 
 
 def poll_loop(config: dict[str, Any], stop: threading.Event) -> None:
