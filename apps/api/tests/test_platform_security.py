@@ -696,6 +696,7 @@ def test_catalogue_publication_routes_require_independent_approval_and_rejection
     }
     assert "/api/v1/admin/platform/products/{product_id}/publish-request" in routes
     assert "/api/v1/admin/platform/products/{product_id}/publish" in routes
+    assert "/api/v1/admin/platform/catalogue/publish-ready" in routes
     assert "/api/v1/admin/platform/products/{product_id}/publish-approval" in routes
     assert "/api/v1/admin/platform/products/{product_id}/publish-rejection" in routes
     assert "/api/v1/admin/platform/modules/{module_id}/publish-request" in routes
