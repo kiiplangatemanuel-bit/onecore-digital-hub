@@ -144,6 +144,7 @@ class TaxSourceInvoiceIn(BaseModel):
 class TaxItemMappingIn(BaseModel):
     source_type: str = Field(pattern=r"^(pos_product|accounting_account)$")
     source_id: int = Field(gt=0)
+    tax_code_id: int = Field(gt=0)
     kra_item_code: str = Field(min_length=1, max_length=20)
     item_classification_code: str = Field(default="", max_length=10)
     item_name: str = Field(min_length=1, max_length=200)
@@ -519,6 +520,12 @@ def create_tax_item_mapping(payload: TaxItemMappingIn, membership=Depends(active
         ).first()
     if not source:
         raise HTTPException(404, "Tenant source product or posting account not found")
+    tax_code = db.query(TaxCode).filter_by(
+        id=payload.tax_code_id, organization_id=membership.organization_id, is_active=True
+    ).filter(TaxCode.effective_from <= payload.effective_from,
+             (TaxCode.effective_to.is_(None) | (TaxCode.effective_to > payload.effective_from))).first()
+    if not tax_code:
+        raise HTTPException(422, "Select an active tenant tax code effective on the item mapping start date")
     versions = db.query(TaxItemMapping).filter_by(
         organization_id=membership.organization_id,
         source_type=payload.source_type, source_id=payload.source_id
@@ -562,7 +569,7 @@ def list_tax_item_mappings(membership=Depends(active_membership), db: Session = 
         organization_id=membership.organization_id
     ).order_by(TaxItemMapping.source_type, TaxItemMapping.source_id, TaxItemMapping.effective_from.desc()).all()
     return [{"id": r.id, "source_type": r.source_type, "source_id": r.source_id,
-             "kra_item_code": r.kra_item_code, "item_name": r.item_name,
+             "tax_code_id": r.tax_code_id, "kra_item_code": r.kra_item_code, "item_name": r.item_name,
              "product_type": r.product_type, "packaging_unit_code": r.packaging_unit_code,
              "package_quantity": str(r.package_quantity), "quantity_unit_code": r.quantity_unit_code,
              "is_active": r.is_active, "approved_by": r.approved_by} for r in rows]
@@ -620,7 +627,7 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
             lines.append({"description": line.description, "quantity": str(line.quantity),
                           "unit_price": str(line.unit_price), "subtotal": str(line.subtotal),
                           "tax_rate": str(line.tax_rate), "tax_amount": str(line.tax_amount),
-                          "total": str(line.total), "kra_item_code": mapping.kra_item_code,
+                          "total": str(line.total), "tax_code_id": mapping.tax_code_id, "kra_item_code": mapping.kra_item_code,
                           "item_classification_code": mapping.item_classification_code,
                           "item_name": mapping.item_name, "product_type": mapping.product_type,
                           "packaging_unit_code": mapping.packaging_unit_code,
@@ -654,7 +661,7 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
                           "unit_price": str(line.unit_price),
                           "subtotal": str(money(_decimal(line.line_total) - _decimal(line.tax_amount))),
                           "tax_rate": str(line.tax_rate), "tax_amount": str(line.tax_amount),
-                          "total": str(line.line_total), "kra_item_code": mapping.kra_item_code,
+                          "total": str(line.line_total), "tax_code_id": mapping.tax_code_id, "kra_item_code": mapping.kra_item_code,
                           "item_classification_code": mapping.item_classification_code,
                           "item_name": mapping.item_name, "product_type": mapping.product_type,
                           "packaging_unit_code": mapping.packaging_unit_code,
@@ -675,12 +682,18 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
             or money(calculated_tax) != money(source_tax)
             or money(calculated_total) != money(source_total)):
         raise HTTPException(409, "Source invoice line totals do not reconcile to its posted header")
-    codes = _tax_codes(db, membership.organization_id, issue_date)
     for line in lines:
-        code = _code_for_rate(codes, line["tax_rate"])
-        line.update({"tax_code_id": code.id, "tax_code": code.code,
-                     "kra_tax_category": code.kra_tax_category, "kra_tax_type": code.kra_tax_type,
-                     "treatment": code.treatment, "calculation_mode": code.calculation_mode})
+        code = db.query(TaxCode).filter_by(
+            id=line["tax_code_id"], organization_id=membership.organization_id, is_active=True
+        ).filter(TaxCode.effective_from <= issue_date,
+                 (TaxCode.effective_to.is_(None) | (TaxCode.effective_to > issue_date))).first()
+        if not code:
+            raise HTTPException(409, "Invoice line tax code is not approved or not effective on the invoice date")
+        if _decimal(code.rate) != _decimal(line["tax_rate"]):
+            raise HTTPException(409, "Invoice line tax rate does not match its approved KRA tax code")
+        line.update({"tax_code": code.code, "kra_tax_category": code.kra_tax_category,
+                     "kra_tax_type": code.kra_tax_type, "treatment": code.treatment,
+                     "calculation_mode": code.calculation_mode})
     snapshot_payload = {"organization_id": membership.organization_id, "source_type": payload.source_type,
                         "source_id": payload.source_id, "source_revision": 1, "branch_id": branch_id,
                         "invoice_reference": invoice_ref, "issue_date": issue_date.isoformat(),
