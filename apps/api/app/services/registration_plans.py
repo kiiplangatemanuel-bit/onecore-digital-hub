@@ -135,7 +135,7 @@ BOS_REQUIRED_CAPABILITIES = {
     "healthcare-management": {"hospital", "pharmacy", "laboratory"},
     "hospitality-property": {"hotel", "restaurant", "property"},
     "financial-institutions": {"sacco"},
-    "platform-intelligence": {"ai", "developer"},
+    "platform-intelligence": {"developer", "documents", "reports", "workflows"},
 }
 
 

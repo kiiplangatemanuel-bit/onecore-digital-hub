@@ -90,7 +90,7 @@ SOLUTION_CATEGORIES = (
         "name": "Platform & Intelligence",
         "description": "Provide governed platform intelligence, AI, developer services, automation and cross-solution reporting.",
         "workflow": "Authorised request → policy and entitlement checks → approval where required → API-mediated execution → audit and reporting",
-        "legacy_module_keys": ("ai", "developer"),
+        "legacy_module_keys": ("developer", "documents", "reports", "workflows"),
         "capability_module_keys": ("ai", "developer", "documents", "document", "reports", "workflows", "customer-admin", "integration", "integrations", "automation", "analytics"),
         "shared_engines": ("organisation", "identity", "permissions", "workflow", "documents", "notifications", "audit", "reporting", "integrations"),
     },
