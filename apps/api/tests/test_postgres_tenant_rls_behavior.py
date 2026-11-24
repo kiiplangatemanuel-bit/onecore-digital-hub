@@ -969,8 +969,8 @@ def test_healthcare_provider_booking_row_lock_prevents_concurrent_double_booking
 
     def book_slot():
         with Session.begin() as db:
-            db.query(User).filter_by(id=user_id,is_active=True).with_for_update().one()
             barrier.wait(timeout=15)
+            db.query(User).filter_by(id=user_id,is_active=True).with_for_update().one()
             conflict=db.query(HealthcareAppointment.id).filter(
                 HealthcareAppointment.organization_id==org_id,
                 HealthcareAppointment.provider_user_id==user_id,
