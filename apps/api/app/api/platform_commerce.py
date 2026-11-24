@@ -25,6 +25,7 @@ from app.core.platform_commerce_models import (
     ManagedFile, ManagedFileShare, ManagedFileVersion, OrganizationSubscription, SubscriptionPayment, SubscriptionPlan, SubscriptionChangeRequest,
 )
 from app.core.security import current_user, require_platform_admin
+from app.services.organization_provisioning import sync_subscription_entitlements
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission
 
@@ -883,6 +884,10 @@ def review_subscription_payment(payment_id: int, payload: PaymentReviewIn,
         else:
             raise HTTPException(409, "Subscription cannot be activated or renewed in its current state")
         subscription.status = "active"
+        try:
+            sync_subscription_entitlements(db, subscription, plan, user.id)
+        except ValueError as exc:
+            raise HTTPException(409, "The selected subscription plan has no valid entitlements and cannot be activated.") from exc
     else:
         if change_request:
             change_request.status = "rejected"
