@@ -1695,6 +1695,7 @@ def request_school_fee_refund(payload: SchoolRefundIn,
     if amount+already>Decimal(str(payment.data["amount"])):
         raise HTTPException(422,"Refunds exceed the original verified receipt")
     row=_create(db,m,u,"fee_refund",{**payload.model_dump(mode="json"),
+        "learner_id":int(payment.data["learner_id"]),"branch_id":payment.branch_id,
         "amount":str(amount),"status":"pending_approval"})
     _audit(db,m,u,"school.fee.refund_requested","fee_refund",row.id,payload.reason)
     _commit(db)
@@ -1997,8 +1998,24 @@ def school_guardian_notification_deliveries(notification_id: int,
         WorkflowNotificationDelivery.recipient_user_id.in_(recipients or {-1}),
         WorkflowNotificationDelivery.event_key==notification.data.get("delivery_event_key",""),
     ).all()
-    return {"notification_id":notification.id,"deliveries":[{"recipient_user_id":x.recipient_user_id,
+    deliveries=[{"recipient_user_id":x.recipient_user_id,
         "channel":x.channel,"status":x.status,"provider_status":x.provider_status,
         "provider_message_id":x.provider_message_id,"attempts":x.attempts,
         "delivered_at":x.delivered_at.isoformat() if x.delivered_at else None,
-        "last_error":x.last_error} for x in rows]}
+        "last_error":x.last_error} for x in rows]
+    statuses=[x["status"] for x in deliveries]
+    if not deliveries:
+        delivery_status="in_app_only"
+    elif all(x=="delivered" for x in statuses):
+        delivery_status="delivered"
+    elif any(x=="delivered" for x in statuses):
+        delivery_status="partially_delivered"
+    elif any(x in {"pending","sending","accepted"} for x in statuses):
+        delivery_status="pending"
+    else:
+        delivery_status="failed"
+    return {"notification_id":notification.id,"notification_status":notification.data.get("status"),
+        "delivery_status":delivery_status,"delivery_count":len(deliveries),
+        "delivered_count":sum(x=="delivered" for x in statuses),
+        "failed_count":sum(x in {"failed","dead_letter"} for x in statuses),
+        "deliveries":deliveries}
