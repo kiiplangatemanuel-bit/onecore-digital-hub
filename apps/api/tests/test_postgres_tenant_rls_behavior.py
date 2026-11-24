@@ -937,3 +937,40 @@ def test_postgres_api_enforces_two_tenant_and_multi_branch_isolation(monkeypatch
             connection.execute(delete(Branch).where(Branch.id.in_([branch_a1, branch_a2, branch_b1])))
             connection.execute(delete(Organization).where(Organization.id.in_([org_a, org_b])))
             connection.execute(delete(User).where(User.id.in_([user_a, user_b])))
+
+
+def test_school_fee_idempotency_key_is_serialized_across_postgres_sessions():
+    """Two concurrent API-equivalent receipt submissions cannot pass the same key lock."""
+    import threading
+    import time
+    from sqlalchemy.orm import sessionmaker
+    from app.api.school_advanced import _lock_fee_payment_key
+
+    if engine.dialect.name != "postgresql":
+        pytest.skip("PostgreSQL advisory-lock concurrency test")
+    SessionLocal=sessionmaker(bind=engine,autoflush=False,expire_on_commit=False)
+    barrier=threading.Barrier(2)
+    acquired=[]
+    failures=[]
+
+    def contender():
+        try:
+            with SessionLocal() as db:
+                db.begin()
+                barrier.wait(timeout=5)
+                _lock_fee_payment_key(db,987654321,"school-fee-concurrency-probe","reference")
+                acquired.append(time.monotonic())
+                time.sleep(0.2)
+                db.commit()
+        except Exception as exc:
+            failures.append(exc)
+
+    threads=[threading.Thread(target=contender) for _ in range(2)]
+    started=time.monotonic()
+    for thread in threads:thread.start()
+    for thread in threads:thread.join(timeout=10)
+    assert not any(thread.is_alive() for thread in threads)
+    assert failures==[]
+    assert len(acquired)==2
+    assert abs(acquired[1]-acquired[0])>=0.15
+    assert time.monotonic()-started>=0.35
