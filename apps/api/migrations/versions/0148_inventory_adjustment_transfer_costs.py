@@ -64,6 +64,12 @@ def upgrade():
     op.create_index("ix_inventory_adjustment_stocktake", "inventory_adjustment_cost_allocations",
                     ["organization_id", "stocktake_id"])
 
+    for col in ("organization_id", "transfer_id", "transfer_line_id", "source_batch_id"):
+        op.create_index(f"ix_inventory_transfer_cost_allocations_{col}",
+                        "inventory_transfer_cost_allocations", [col])
+    for col in ("organization_id", "branch_id", "stocktake_id", "batch_id", "product_id", "journal_id"):
+        op.create_index(f"ix_inventory_adjustment_cost_allocations_{col}",
+                        "inventory_adjustment_cost_allocations", [col])
     if op.get_bind().dialect.name == "postgresql":
         for table in ("inventory_transfer_cost_allocations", "inventory_adjustment_cost_allocations"):
             op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
@@ -98,6 +104,12 @@ def downgrade():
             op.execute(f"DROP POLICY IF EXISTS tenant_scope_access ON {table}")
             op.execute(f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY")
             op.execute(f"ALTER TABLE {table} DISABLE ROW LEVEL SECURITY")
+    for col in ("organization_id", "branch_id", "stocktake_id", "batch_id", "product_id", "journal_id"):
+        op.drop_index(f"ix_inventory_adjustment_cost_allocations_{col}",
+                      table_name="inventory_adjustment_cost_allocations")
+    for col in ("organization_id", "transfer_id", "transfer_line_id", "source_batch_id"):
+        op.drop_index(f"ix_inventory_transfer_cost_allocations_{col}",
+                      table_name="inventory_transfer_cost_allocations")
     op.drop_index("ix_inventory_adjustment_stocktake", table_name="inventory_adjustment_cost_allocations")
     op.drop_index("uq_inventory_adjustment_org_key", table_name="inventory_adjustment_cost_allocations")
     op.drop_table("inventory_adjustment_cost_allocations")
