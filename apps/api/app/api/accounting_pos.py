@@ -343,9 +343,7 @@ def _post_inventory_cost_journal(db, organization_id, branch_id, source_type,
         ).order_by(POSSaleLine.id).all()
         # Use the exact warehouse issue movements committed by checkout. Never
         # cost a sale from a different warehouse merely because it has stock.
-        issue_rows = db.query(InventoryStockMovement).filter_by(
-            organization_id=organization_id, product_id=None
-        ).all() if False else db.query(InventoryStockMovement).filter(
+        issue_rows = db.query(InventoryStockMovement).filter(
             InventoryStockMovement.organization_id == organization_id,
             InventoryStockMovement.reference == source.client_transaction_id,
             InventoryStockMovement.movement_type == "issue",
@@ -573,6 +571,8 @@ def post_pos_source(db: Session, organization_id: int, branch_id: str,
             account_id=account_id, branch_id=branch_id,
             description=description, debit=debit_amount, credit=credit_amount,
         ))
+    if bool(mapping.inventory_asset_account_id) != bool(mapping.cogs_expense_account_id):
+        raise HTTPException(409, "Configure both inventory asset and COGS expense accounts together")
     if mapping.inventory_asset_account_id and mapping.cogs_expense_account_id:
         _post_inventory_cost_journal(db, organization_id, branch_id, source_type,
                                      source_id, actor_user_id, mapping)
