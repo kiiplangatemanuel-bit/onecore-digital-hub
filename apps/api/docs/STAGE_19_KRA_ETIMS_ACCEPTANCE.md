@@ -13,7 +13,7 @@ Draft PR: [#476 — Stage 19 KRA eTIMS](https://github.com/kiiplangatemanuel-bit
 - Independent tax-code approval and overlap prevention for versions of the same tax code.
 - Exact-decimal VAT calculation service with half-up currency rounding.
 - Immutable tax invoice snapshots sourced from posted receivable/payable accounting invoices and posted POS sales. Supplier input invoices use the tenant supplier's stored KRA PIN and are not sent as outgoing sales invoices.
-- Database uniqueness for source invoice revisions and eTIMS transmission idempotency; immutable snapshot source values and append-only attempt evidence.
+- Database uniqueness for source invoice revisions and eTIMS transmission idempotency; immutable snapshot source values and immutable attempt request evidence with one-way outcome transitions.
 - Durable eTIMS outbox records, attempt history, concurrency-safe claim helper, direct OSCU v2.0 sales submission, normalized receipt response application, unknown-outcome state and retry release only after provider-confirmed non-receipt.
 - Credit/debit note records linked to KRA-accepted original sales invoices, cumulative credit limits and independent approval. KRA note submission remains outstanding.
 - VAT period workpapers, output/input tax breakdown, period review/lock controls and GL tax-account reconciliation.
@@ -36,7 +36,7 @@ For that reason:
 - Non-success or ambiguous provider responses are recorded as `unknown`; no blind retry is allowed. The public OSCU v2.0 document does not provide a generic invoice-status lookup for this flow, so provider reconciliation must be performed before an internal retry release.
 - VSCU adapter, KRA purchase confirmation, KRA credit/debit-note submission, KRA code-list synchronization and approved QR rendering are not yet implemented.
 - The outbox state-machine helpers accept only normalized results from a future internally approved adapter; they are not a KRA callback endpoint.
-- No KRA receipt, invoice number, QR payload, acceptance or rejection is fabricated.
+- No KRA receipt, invoice number, QR payload, acceptance or rejection is fabricated. OSCU success receipts are stored using the provider-returned counters, internal data, signature and timestamp; no QR is generated until the official rendering rule is confirmed.
 - Credit/debit notes can only be created against an invoice that has a real accepted KRA result and receipt; note transmission still requires the authorized adapter.
 - No live invoices, KRA filings or tax payments have been submitted.
 
