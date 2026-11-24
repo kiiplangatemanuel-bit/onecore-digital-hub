@@ -1854,12 +1854,31 @@ def set_organization_status(organization_id: int, payload: OrganizationStatusIn,
     if not row:
         raise HTTPException(404, "Organization not found")
     if row.is_active == payload.is_active:
-        return _org(row)
+        from app.services.organization_access import resolve_organization_access
+        state = resolve_organization_access(db, row.id)
+        return {**_org(row), "access_state": state["state"], "access_allowed": state["allowed"]}
+    if payload.is_active:
+        # Reactivation is not a substitute for payment or subscription renewal.
+        # Require a currently valid subscription and active plan before restoring
+        # tenant login/API access.
+        from app.services.organization_access import resolve_organization_access
+        state = resolve_organization_access(db, row.id, allow_suspended=True)
+        if not state["allowed"]:
+            raise HTTPException(
+                409,
+                detail={
+                    "code": "SUBSCRIPTION_REQUIRED",
+                    "message": "The organization cannot be reactivated until it has a valid active subscription and plan.",
+                    "access_state": state["state"],
+                },
+            )
     row.is_active = payload.is_active
     _audit(db, user, row.id, "platform.organization_status_changed", "organization", row.id,
            f"is_active={payload.is_active};reason={payload.reason.strip()}")
     db.commit(); db.refresh(row)
-    return _org(row)
+    from app.services.organization_access import resolve_organization_access
+    state = resolve_organization_access(db, row.id)
+    return {**_org(row), "access_state": state["state"], "access_allowed": state["allowed"]}
 
 
 @router.get("/users")

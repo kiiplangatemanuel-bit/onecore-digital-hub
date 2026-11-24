@@ -73,23 +73,13 @@ def resolve_tenant_entitlement(db: Session, organization_id: int, entitlement_ke
     key = str(entitlement_key or "").strip().lower()
     if not key:
         return {"enabled": False, "limit": None, "source": "invalid_entitlement"}
-    org = db.query(Organization).filter_by(id=organization_id, is_active=True).first()
-    if not org:
-        return {"enabled": False, "limit": None, "source": "inactive_or_missing_tenant"}
-
     now = datetime.now(timezone.utc)
-    subscription = db.query(OrganizationSubscription).filter(
-        OrganizationSubscription.organization_id == organization_id,
-        OrganizationSubscription.status.in_(("active", "trialing")),
-    ).order_by(OrganizationSubscription.created_at.desc(), OrganizationSubscription.id.desc()).first()
-    if not subscription:
-        return {"enabled": False, "limit": None, "source": "no_active_subscription"}
-    if not _in_window(subscription.starts_at, subscription.ends_at, now):
-        return {"enabled": False, "limit": None, "source": "subscription_outside_term"}
-
-    plan = db.get(SubscriptionPlan, subscription.plan_id)
-    if not plan or not plan.is_active:
-        return {"enabled": False, "limit": None, "source": "inactive_plan"}
+    from app.services.organization_access import resolve_organization_access
+    lifecycle = resolve_organization_access(db, organization_id, now)
+    if not lifecycle["allowed"]:
+        return {"enabled": False, "limit": None, "source": lifecycle["state"]}
+    subscription = lifecycle["subscription"]
+    plan = lifecycle["plan"]
 
     module = db.query(PlatformModule).filter_by(module_key=key).first()
     product = db.get(PlatformProduct, module.product_id) if module else None
@@ -111,6 +101,19 @@ def resolve_tenant_entitlement(db: Session, organization_id: int, entitlement_ke
         return {
             "enabled": bool(override.enabled), "limit": override.limit_value,
             "source": f"{override.source}_override",
+        }
+
+    product_override = None
+    if product_key:
+        product_override = db.query(TenantEntitlement).filter_by(
+            organization_id=organization_id, entitlement_key=product_key
+        ).first()
+    if product_override and product_override.source in {"manual", "contract"}:
+        if not _in_window(product_override.starts_at, product_override.expires_at, now):
+            return {"enabled": False, "limit": product_override.limit_value, "source": "override_outside_window"}
+        return {
+            "enabled": bool(product_override.enabled), "limit": product_override.limit_value,
+            "source": f"{product_override.source}_product_override",
         }
 
     category_override = None

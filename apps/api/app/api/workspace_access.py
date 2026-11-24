@@ -41,26 +41,12 @@ def _entitled_modules(entitlements: dict | None) -> set[str]:
 
 
 def _active_subscription(db: Session, organization_id: int):
-    now = datetime.now(timezone.utc)
-    rows = db.query(OrganizationSubscription).filter(
-        OrganizationSubscription.organization_id == organization_id,
-        OrganizationSubscription.status.in_(("active", "trialing")),
-    ).order_by(OrganizationSubscription.created_at.desc()).all()
-    for row in rows:
-        # Match the API entitlement guard: a future-dated subscription is not
-        # active yet, and a naive database timestamp is interpreted as UTC.
-        start = row.starts_at
-        end = row.ends_at
-        if start is not None and start.tzinfo is None:
-            start = start.replace(tzinfo=timezone.utc)
-        if end is not None and end.tzinfo is None:
-            end = end.replace(tzinfo=timezone.utc)
-        if (start is not None and start > now) or (end is not None and end <= now):
-            continue
-        plan = db.get(SubscriptionPlan, row.plan_id)
-        if plan and plan.is_active:
-            return row, plan
-    return None, None
+    """Use the shared tenant lifecycle decision for workspace capability discovery."""
+    from app.services.organization_access import resolve_organization_access
+    state = resolve_organization_access(db, organization_id)
+    if not state["allowed"]:
+        return None, None
+    return state["subscription"], state["plan"]
 
 
 
@@ -588,9 +574,14 @@ def workspace_access(
         branch_query = branch_query.filter(Branch.id.in_(branch_ids)) if branch_ids else branch_query.filter(False)
     branches = branch_query.order_by(Branch.name).all()
 
+    from app.services.organization_access import resolve_organization_access
+    lifecycle = resolve_organization_access(db, membership.organization_id)
+
     return {
         "organization_id": membership.organization_id,
         "membership_id": membership.id,
+        "access_state": lifecycle["state"],
+        "access_allowed": lifecycle["allowed"],
         "role": role,
         "platform_role": user.platform_role,
         "subscription": {
