@@ -397,10 +397,14 @@ def create_appointment(patient_id:int,payload:dict,m=Depends(active_membership),
             organization_id=m.organization_id,user_id=provider_id,is_active=True,branch_id=None).all()}
     if not provider_roles.intersection({"healthcare_admin","clinician","nurse"}):
         raise HTTPException(422,"Appointment provider must have an active clinical role")
+    # Serialize bookings for this provider. A plain overlap SELECT permits two
+    # concurrent requests to both observe an empty slot under READ COMMITTED.
+    provider_user=db.query(User).filter_by(id=provider_id,is_active=True).with_for_update().first()
+    if not provider_user:raise HTTPException(404,"Active provider user not found")
     conflict=db.query(HealthcareAppointment.id).filter(
         HealthcareAppointment.organization_id==m.organization_id,
         HealthcareAppointment.provider_user_id==provider_id,
-        HealthcareAppointment.status=="scheduled",
+        HealthcareAppointment.status.in_(("scheduled","checked_in","in_progress")),
         HealthcareAppointment.starts_at<ends,
         HealthcareAppointment.ends_at>starts).first()
     if conflict:raise HTTPException(409,"Provider already has an appointment in this time window")
@@ -410,6 +414,62 @@ def create_appointment(patient_id:int,payload:dict,m=Depends(active_membership),
     db.add(row);_audit(db,m,u,p,"appointment.created");db.commit()
     return {"id":row.id,"patient_id":p.id,"provider_user_id":provider_id,
         "starts_at":row.starts_at.isoformat(),"ends_at":row.ends_at.isoformat(),"status":row.status}
+
+
+@router.get("/appointments")
+def list_appointments(branch_id:str|None=None,patient_id:int|None=None,status:str|None=None,
+    limit:int=Query(100,ge=1,le=500),m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    _require(db,m,u,"appointment.manage",branch_id,allow_unscoped=branch_id is None)
+    query=db.query(HealthcareAppointment).filter_by(organization_id=m.organization_id)
+    if branch_id is not None:query=query.filter(HealthcareAppointment.branch_id==branch_id)
+    if patient_id is not None:query=query.filter(HealthcareAppointment.patient_id==patient_id)
+    if status is not None:
+        if status not in {"scheduled","checked_in","in_progress","completed","cancelled","no_show"}:
+            raise HTTPException(422,"Unsupported appointment status")
+        query=query.filter(HealthcareAppointment.status==status)
+    rows=query.order_by(HealthcareAppointment.starts_at.asc(),HealthcareAppointment.id.asc()).limit(limit).all()
+    result=[]
+    for row in rows:
+        if not can_access_branch(m,row.branch_id):continue
+        patient=_patient(db,row.patient_id,m)
+        emergency,_=_require(db,m,u,"appointment.manage",patient.branch_id,patient.id,True)
+        result.append({"id":row.id,"patient_id":row.patient_id,"provider_user_id":row.provider_user_id,
+            "branch_id":row.branch_id,"starts_at":row.starts_at.isoformat(),
+            "ends_at":row.ends_at.isoformat(),"status":row.status})
+        _audit(db,m,u,patient,"appointment.listed","",emergency)
+    if result:db.commit()
+    return result
+
+
+@router.post("/appointments/{appointment_id}/status")
+def update_appointment_status(appointment_id:int,payload:dict,m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    row=db.query(HealthcareAppointment).filter_by(
+        id=appointment_id,organization_id=m.organization_id).with_for_update().first()
+    if not row or not can_access_branch(m,row.branch_id):raise HTTPException(404,"Appointment not found")
+    patient=_patient(db,row.patient_id,m)
+    emergency,roles=_require(db,m,u,"appointment.manage",patient.branch_id,patient.id,True)
+    target=str(payload.get("status",""))
+    transitions={
+        "scheduled":{"checked_in","cancelled","no_show"},
+        "checked_in":{"in_progress","cancelled","no_show"},
+        "in_progress":{"completed"},
+    }
+    if target not in transitions.get(row.status,set()):
+        raise HTTPException(409,f"Appointment cannot move from {row.status} to {target}")
+    if target in {"in_progress","completed"} and not roles.intersection({"healthcare_admin","clinician","nurse"}):
+        raise HTTPException(403,"Only clinical staff may start or complete an appointment")
+    if target=="checked_in" and not roles.intersection({"healthcare_admin","receptionist","ward_clerk"}):
+        raise HTTPException(403,"Reception or healthcare administration must check in the patient")
+    if target=="no_show" and not roles.intersection({"healthcare_admin","receptionist"}):
+        raise HTTPException(403,"Reception or healthcare administration must record a no-show")
+    if target=="cancelled" and u.id not in {row.created_by,row.provider_user_id} and "healthcare_admin" not in roles:
+        raise HTTPException(403,"Only the booking creator, assigned provider or healthcare administrator may cancel")
+    row.status=target
+    _audit(db,m,u,patient,f"appointment.{target}",str(payload.get("reason",""))[:500],emergency)
+    db.commit()
+    return {"id":row.id,"status":row.status}
 
 
 @router.post("/patients/{patient_id}/encounters",status_code=201)
