@@ -24,7 +24,7 @@ from app.core.models import AuditEvent, Organization, User
 from app.core.platform_commerce_models import (
     ManagedFile, ManagedFileShare, ManagedFileVersion, OrganizationSubscription, SubscriptionPayment, SubscriptionPlan, SubscriptionChangeRequest,
 )
-from app.core.security import current_user, require_platform_admin, require_platform_permission, set_verified_user_context, set_verified_organization_context
+from app.core.security import current_user, require_platform_permission, set_verified_user_context, set_verified_organization_context
 from app.services.organization_provisioning import sync_subscription_entitlements
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission
