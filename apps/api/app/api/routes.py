@@ -5605,7 +5605,12 @@ def allocate_accounting_bank_statement_line(statement_id: int, payload: Accounti
     try: db.flush()
     except IntegrityError:
         db.rollback()
-        raise HTTPException(409,"This statement/journal line pair already has an allocation; use a new unmatched pair")
+        replay=db.query(AccountingBankMatchAllocation).filter_by(
+            organization_id=membership.organization_id,idempotency_key=payload.idempotency_key).first()
+        if replay and replay.statement_id==statement_id and replay.statement_line_id==payload.statement_line_id and replay.journal_line_id==payload.journal_line_id and Decimal(replay.amount)==amount:
+            return {"id":replay.id,"status":"already_applied","statement_line_id":replay.statement_line_id,
+                    "journal_line_id":replay.journal_line_id,"allocated_amount":str(replay.amount)}
+        raise HTTPException(409,"Bank allocation conflicted with an existing idempotency key")
     all_allocations=db.query(AccountingBankMatchAllocation).filter_by(
         organization_id=membership.organization_id,statement_line_id=line.id).all()
     allocated_total=sum((Decimal(x.amount) for x in all_allocations),Decimal("0.00"))
