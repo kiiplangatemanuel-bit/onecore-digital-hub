@@ -763,7 +763,6 @@ def update_batch_status(batch_id:int,payload:BatchStatusIn,membership=Depends(ac
     if row.status in ("available","quarantined") and payload.status in ("damaged","expired","quarantined") and dec(row.quantity_on_hand)>0:
         wh=get_warehouse(db,membership.organization_id,row.warehouse_id,membership)
         quantity=dec(row.quantity_on_hand)
-        was_available=row.status=="available"
         if payload.status in ("damaged","expired"):
             mapping=db.query(POSAccountingMapping).filter_by(organization_id=membership.organization_id).first()
             if not mapping or not mapping.inventory_asset_account_id or not mapping.writeoff_expense_account_id:
