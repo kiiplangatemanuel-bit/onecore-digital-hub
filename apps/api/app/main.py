@@ -381,7 +381,7 @@ app.include_router(platform_admin_router)
 app.include_router(integration_registry_router)
 app.include_router(qa_tenants_router)
 app.include_router(public_catalog_router)
-app.include_router(solution_catalog_router)
+# The public_catalog router owns /api/v1/catalog/solutions from the normalized BOS catalogue.
 app.include_router(website_router)
 app.include_router(public_homepage_media_router)
 app.include_router(industry_workflows_router)
