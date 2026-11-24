@@ -13,7 +13,8 @@ from app.core.config import settings
 from app.core.models import (User, Branch, InventoryProduct, InventoryStockMovement, AuditEvent, ProcurementRequisition, ProcurementRequisitionLine, AccountingAccount, AccountingJournal, AccountingJournalLine, POSAccountingMapping)
 from app.core.inventory_models import (InventoryWarehouse, InventoryTransfer, InventoryTransferLine,
     InventoryReservation, InventoryBatch, InventoryStocktake, InventoryStocktakeLine,
-    InventoryReorderRule, InventoryPriceList, InventoryPrice, InventoryReplenishmentRun,\n    InventoryAdjustmentCostAllocation, InventoryTransferCostAllocation)
+    InventoryReorderRule, InventoryPriceList, InventoryPrice, InventoryReplenishmentRun,
+    InventoryAdjustmentCostAllocation, InventoryTransferCostAllocation)
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
@@ -1213,7 +1214,10 @@ def inventory_valuation_reconciliation(
         "valuation_reconciled": difference == 0,
         "movement_quantity": str(sum(movement_qty.values(), Decimal("0")).quantize(Q3)),
         "batch_quantity": str(sum(batch_qty.values(), Decimal("0")).quantize(Q3)),
-        "batch_value": str(subledger_value), "in_transit_value": str(transit_value),\n        "gl_inventory_balance": str(gl_balance), "gl_in_transit_balance": str(transit_gl_balance),\n        "gl_total_inventory_value": str(total_gl_balance), "subledger_total_value": str(total_subledger_value),\n        "difference": str(difference),
+        "batch_value": str(subledger_value), "in_transit_value": str(transit_value),
+        "gl_inventory_balance": str(gl_balance), "gl_in_transit_balance": str(transit_gl_balance),
+        "gl_total_inventory_value": str(total_gl_balance), "subledger_total_value": str(total_subledger_value),
+        "difference": str(difference),
         "status": "reconciled" if quantity_ok and difference == 0 else "discrepancy_detected",
         "products": product_report,
     }
