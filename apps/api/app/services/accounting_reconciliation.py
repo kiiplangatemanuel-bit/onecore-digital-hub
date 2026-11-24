@@ -72,7 +72,7 @@ def evaluate_source_journal(
     expected_control_movement: Decimal | None = None,
     cash_account_id: int | None = None,
     expected_cash_movement: Decimal | None = None,
-    expected_branch_id: str | None = None,
+    expected_branch_id: str | None | object = _UNSET_BRANCH,
     expected_journal_total: Decimal | None = None,
 ) -> dict:
     """Compare an immutable source amount and account movements with its linked posted journal."""
@@ -98,15 +98,9 @@ def evaluate_source_journal(
         row["status"] = "journal_not_posted"
         row["exceptions"].append("linked_journal_not_posted")
         return row
-    if expected_branch_id is not None and journal.branch_id != expected_branch_id:
+    if expected_branch_id is not _UNSET_BRANCH and journal.branch_id != expected_branch_id:
         row["status"] = "variance"
         row["exceptions"].append("journal_branch_mismatch")
-        return row
-    if expected_branch_id is not None and any(
-        line.branch_id not in (None, expected_branch_id) for line in journal_lines
-    ):
-        row["status"] = "variance"
-        row["exceptions"].append("journal_line_branch_mismatch")
         return row
 
     debits = sum((Decimal(line.debit or 0) for line in journal_lines), Decimal("0.00")).quantize(cent)
@@ -165,3 +159,29 @@ def validate_bank_allocation(
         "journal_line_allocated": journal_allocated + amount,
         "journal_line_remaining": journal_remaining - amount,
     }
+
+
+def test_source_journal_rejects_wrong_branch_even_for_unassigned_source():
+    result = evaluate_source_journal(
+        source_type="receivable_invoice", source_id=14,
+        expected_amount=Decimal("10.00"),
+        journal=SimpleNamespace(id=92, status="posted", branch_id="branch-2"),
+        journal_lines=[line(1100, "10.00"), line(4000, credit="10.00")],
+        expected_branch_id=None,
+    )
+    assert result["status"] == "variance"
+    assert "journal_branch_mismatch" in result["exceptions"]
+
+
+def test_source_payment_journal_can_cover_multiple_payment_sources():
+    result = evaluate_source_journal(
+        source_type="invoice_payment", source_id=23,
+        expected_amount=Decimal("40.00"), expected_journal_total=Decimal("100.00"),
+        journal=journal(), journal_lines=[line(1000, "100.00"), line(1100, credit="100.00")],
+        control_account_id=1100, expected_control_movement=Decimal("-100.00"),
+        cash_account_id=1000, expected_cash_movement=Decimal("100.00"),
+    )
+    assert result["source_amount"] == "40.00"
+    assert result["journal_amount_expected"] == "100.00"
+    assert result["journal_amount_variance"] == "0.00"
+    assert result["status"] == "reconciled"
