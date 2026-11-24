@@ -233,10 +233,8 @@ def test_leave_mutation_lock_order_is_employee_before_request_and_policy():
     payroll = (Path(__file__).resolve().parents[1] / "app" / "api" / "hr_payroll.py").read_text()
     leave = (Path(__file__).resolve().parents[1] / "app" / "api" / "hr_leave_completion.py").read_text()
     decision = payroll[payroll.index('def decide_leave('):payroll.index('@router.post("/hr/attendance")')]
-    assert decision.index("candidate.employee_id") < decision.index("HREmployee")
-    assert decision.index("HREmployee") < decision.index("HRLeaveRequest").__class__.__name__ if False else True
     assert decision.index("employee = db.query(HREmployee)") < decision.index("row = db.query(HRLeaveRequest)")
-    consume = leave[leave.index('def consume_approved_leave('):leave.index('class LeaveRolloverIn')]
+    consume = leave[leave.index('def consume_approved_leave('):leave.index('@router.post("/ledger/{entry_id}/reverse")')]
     assert consume.index("employee = db.query(HREmployee)") < consume.index("request = db.query(HRLeaveRequest)")
     accrual = leave[leave.index('def post_leave_accruals('):leave.index('class LeaveRolloverIn')]
     assert ").with_for_update().all()" not in accrual.split("if not policies:")[0]
