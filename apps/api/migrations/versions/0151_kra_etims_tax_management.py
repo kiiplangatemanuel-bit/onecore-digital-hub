@@ -80,7 +80,7 @@ def upgrade():
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.UniqueConstraint("organization_id", name="uq_tax_registration_organization"),
-        sa.CheckConstraint("status IN ('draft','pending_review','verified','suspended')", name="ck_tax_registration_status"),
+        sa.CheckConstraint("status IN ('draft','pending_review','approved_internal','suspended')", name="ck_tax_registration_status"),
     )
     op.create_index("ix_tax_registrations_organization_id", "tax_registrations", ["organization_id"])
 
@@ -97,7 +97,7 @@ def upgrade():
         sa.Column("updated_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.UniqueConstraint("organization_id", "branch_id", name="uq_tax_branch_registration"),
-        sa.CheckConstraint("status IN ('draft','pending_review','verified','suspended')", name="ck_tax_branch_registration_status"),
+        sa.CheckConstraint("status IN ('draft','pending_review','approved_internal','suspended')", name="ck_tax_branch_registration_status"),
     )
     op.create_index("ix_tax_branch_registrations_organization_id", "tax_branch_registrations", ["organization_id"])
     op.create_index("ix_tax_branch_registrations_branch_id", "tax_branch_registrations", ["branch_id"])
