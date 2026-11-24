@@ -840,8 +840,15 @@ def dispatch_etims_transmission(transmission_id: int, membership=Depends(active_
         raise HTTPException(404, "Transmission not found")
     if row.status != "queued":
         raise HTTPException(409, "Only queued transmissions can be dispatched; unknown outcomes must be reconciled before retry")
+    if row.attempts >= 5:
+        raise HTTPException(409, "Maximum OSCU attempts reached; manual KRA support review is required")
     if row.attempts:
-        raise HTTPException(409, "A previous dispatch exists; only provider-confirmed non-receipt can authorize another attempt")
+        previous = db.query(TaxTransmissionAttempt).filter_by(
+            transmission_id=row.id, attempt_number=row.attempts
+        ).first()
+        if (previous is None or previous.outcome != "unknown"
+                or not row.last_error.startswith("Provider lookup confirmed the prior request was not received")):
+            raise HTTPException(409, "A previous dispatch exists; only provider-confirmed non-receipt can authorize another attempt")
     if not settings.integration_etims_enabled:
         raise HTTPException(503, "ETIMS integration is disabled in this environment")
     base_url = _etims_base_url()
