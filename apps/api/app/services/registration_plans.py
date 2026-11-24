@@ -150,7 +150,7 @@ def _bos_category(module, category_capabilities=None):
     return None
 
 
-def build_bos_packages(eligible, selected_categories=None, category_pricing=None, category_settings=None, category_capabilities=None, category_names=None, starter_categories=None, enterprise_categories=None):
+def build_bos_packages(eligible, selected_categories=None, category_pricing=None, category_settings=None, category_capabilities=None, category_names=None, starter_categories=None, enterprise_categories=None, enterprise_discount_percent=10):
     """Compose the fixed Starter, selected-category Custom, and full Enterprise packages."""
     rows = list(eligible)
     by_key = {row[0].module_key: row for row in rows}
@@ -251,5 +251,5 @@ def build_bos_packages(eligible, selected_categories=None, category_pricing=None
     return [item for item in (
         pack("starter", "Starter", "A fixed entry package with integrated finance and sales essentials.", starter_category_keys),
         pack("custom", "Custom", "Select the integrated solution categories your organisation needs.", custom_categories),
-        pack("enterprise", "Enterprise", "The complete configured OneCore solution portfolio.", enterprise_category_keys, Decimal("0.10")),
+        pack("enterprise", "Enterprise", "The complete configured OneCore solution portfolio.", enterprise_category_keys, Decimal(str(enterprise_discount_percent)) / Decimal("100")),
     ) if item]
