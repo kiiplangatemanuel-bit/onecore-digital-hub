@@ -586,6 +586,7 @@ export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next
 
 
 
+type BankStatementSummary = {id:number;statement_reference:string;status:string;matched_count:number;line_count:number};
 type BankStatementRow = {
   id:number; statement_reference:string; status:string;
   lines:Array<{id:number;line_number:number;transaction_date:string;description:string;reference:string;
@@ -644,9 +645,12 @@ function BankStatementMatchPanel({org,onComplete}:{org:string;onComplete:()=>Pro
   return <div className="rounded-xl border bg-card p-5 space-y-4">
     <div><h3 className="font-semibold">Allocation-based bank reconciliation</h3>
       <p className="mt-1 text-xs text-muted-foreground">Allocate all or part of a bank statement movement to posted bank journal lines. A statement line can be split across several journal lines, and a journal line can be split across statement lines. The API enforces signed amounts, remaining capacity, tenant/branch scope, period and idempotency.</p></div>
-    <label className="block text-sm">Bank statement ID<input inputMode="numeric" className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={statementId}
-      onChange={event=>{setStatementId(event.target.value.trim());setStatementLineId("");setJournalLineId("");setAllocationAmount("");setAllocationKey("");}}
-      placeholder="Enter a statement ID returned by the Bank Statements list"/></label>
+    <label className="block text-sm">Bank statement<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={statementId}
+      onChange={event=>{setStatementId(event.target.value);setStatementLineId("");setJournalLineId("");setAllocationAmount("");setAllocationKey("");}}>
+      <option value="">{statements.isPending?"Loading bank statements…":"Select a bank statement"}</option>
+      {statements.data?.map(item=><option key={item.id} value={item.id}>#{item.id} · {item.statement_reference} · {item.status} · {item.matched_count}/{item.line_count} lines allocated</option>)}
+    </select></label>
+    {statements.isError&&<p role="alert" className="text-sm text-destructive">{describeApiError(statements.error)}</p>}
     {statement.isPending&&validId&&<p className="text-sm text-muted-foreground">Loading statement…</p>}
     {statement.isError&&<p role="alert" className="text-sm text-destructive">{describeApiError(statement.error)}</p>}
     {statement.data&&<div className="space-y-3">
