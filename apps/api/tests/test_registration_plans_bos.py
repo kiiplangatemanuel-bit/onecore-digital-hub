@@ -84,3 +84,45 @@ def test_disabled_solution_category_cannot_be_selected_for_custom_subscription()
             selected_categories=["inventory-supply-chain"],
             category_settings={"inventory-supply-chain": {"enabled": False}},
         )
+
+
+def test_explicit_category_ownership_does_not_use_display_name_substrings():
+    eligible = [
+        _eligible("unknown_finance_dashboard", "Finance and Accounting", 100, 1000),
+        _eligible("finance", "General Ledger", 200, 2000),
+    ]
+    packages = build_bos_packages(
+        eligible,
+        selected_categories=["finance-accounting"],
+        category_capabilities={"finance-accounting": {"finance"}},
+        category_names={"finance-accounting": "Finance & Accounting"},
+        starter_categories=("finance-accounting",),
+        enterprise_categories=("finance-accounting",),
+    )
+    custom = next(item for item in packages if item["code"] == "custom")
+    assert custom["module_keys"] == ["finance"]
+
+
+def test_enterprise_discount_comes_from_commercial_package_configuration():
+    eligible = [
+        _eligible("finance", "General Ledger", 100, 1000),
+        _eligible("inventory", "Stock Control", 200, 2000),
+    ]
+    packages = build_bos_packages(
+        eligible,
+        category_capabilities={
+            "finance-accounting": {"finance"},
+            "inventory-supply-chain": {"inventory"},
+        },
+        category_names={
+            "finance-accounting": "Finance & Accounting",
+            "inventory-supply-chain": "Inventory & Supply Chain",
+        },
+        starter_categories=("finance-accounting",),
+        enterprise_categories=("finance-accounting", "inventory-supply-chain"),
+        enterprise_discount_percent=25,
+    )
+    enterprise = next(item for item in packages if item["code"] == "enterprise")
+    assert enterprise["discount_percent"] == 25
+    assert enterprise["monthly_amount"] == "225"
+    assert enterprise["annual_amount"] == "2250"
