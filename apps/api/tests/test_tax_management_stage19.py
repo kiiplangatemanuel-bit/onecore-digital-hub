@@ -1,4 +1,6 @@
 from decimal import Decimal
+from datetime import datetime, timezone
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -10,6 +12,7 @@ from app.core.tax_models import (
 )
 from app.services.tax_calculation import calculate_tax_line
 from app.services.etims_outbox import normalize_oscu_sales_response
+from app.services.etims_oscu import build_oscu_sales_request
 from app.api.tax_management import TaxCodeIn, TaxRegistrationIn, TaxSourceInvoiceIn
 from app.main import app
 
@@ -145,3 +148,47 @@ def test_oscu_response_normalization_uses_actual_kra_receipt_evidence():
     )
     assert failed["status"] == "unknown"
     assert "999" in failed["rejection_reason"]
+
+def test_oscu_sales_payload_uses_tax_types_and_reconciled_item_mappings():
+    taxpayer = SimpleNamespace(kra_pin="A123456789Z", legal_name="Example Limited")
+    branch = SimpleNamespace(kra_branch_code="00", kra_scu_id="SCU0000000000001")
+    invoice = SimpleNamespace(
+        id=101, tax_direction="output", currency="KES", invoice_reference="INV-101",
+        issue_date=datetime(2026, 11, 24, 10, 0, tzinfo=timezone.utc),
+        customer_pin="", customer_name="Walk-in customer", payment_type_code="01",
+        subtotal=Decimal("200.00"), tax_total=Decimal("32.00"), total=Decimal("232.00"),
+        lines=[{
+            "kra_tax_type": "A", "tax_rate": "16", "quantity": "2",
+            "unit_price": "100", "subtotal": "200.00", "tax_amount": "32.00",
+            "total": "232.00", "kra_item_code": "KE1NTXU0000001",
+            "item_classification_code": "5022110801", "item_name": "Sample item",
+            "product_type": "goods", "packaging_unit_code": "NT",
+            "package_quantity": "1", "quantity_unit_code": "U", "country_code": "KE",
+        }],
+    )
+    payload = build_oscu_sales_request(
+        taxpayer=taxpayer, branch=branch, invoice=invoice, cmc_key="test-cmc-key",
+    )
+    assert payload["tin"] == taxpayer.kra_pin
+    assert payload["bhfId"] == "00"
+    assert payload["salesTyCd"] == "N"
+    assert payload["rcptTyCd"] == "S"
+    assert payload["salesSttsCd"] == "02"
+    assert payload["totTaxblAmt"] == 200.0
+    assert payload["taxAmtA"] == 32.0
+    assert payload["itemList"][0]["itemCd"] == "KE1NTXU0000001"
+    assert payload["itemList"][0]["taxTyCd"] == "A"
+    assert payload["cmcKey"] == "test-cmc-key"
+
+
+def test_oscu_sales_payload_rejects_unreconciled_or_non_kes_invoice():
+    taxpayer = SimpleNamespace(kra_pin="A123456789Z", legal_name="Example Limited")
+    branch = SimpleNamespace(kra_branch_code="00", kra_scu_id="SCU0000000000001")
+    invoice = SimpleNamespace(
+        id=1, tax_direction="output", currency="USD", invoice_reference="INV-1",
+        issue_date=datetime(2026, 11, 24, tzinfo=timezone.utc), customer_pin="",
+        customer_name="", payment_type_code="", subtotal=Decimal("10"),
+        tax_total=Decimal("0"), total=Decimal("10"), lines=[],
+    )
+    with pytest.raises(ValueError):
+        build_oscu_sales_request(taxpayer=taxpayer, branch=branch, invoice=invoice, cmc_key="key")
