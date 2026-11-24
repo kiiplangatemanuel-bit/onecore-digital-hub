@@ -853,8 +853,26 @@ def post_school_fee_payment(payment_id: int, payload: FeePaymentPostIn,
 
     if data.get("status") != "verified":
         raise HTTPException(409, "Fee receipt must be independently verified before accounting posting")
-    if data.get("method") != "cash" and not data.get("bank_statement_line_id"):
-        raise HTTPException(409, "Non-cash receipt requires imported bank-statement verification evidence")
+    if data.get("method") == "mpesa":
+        # A Daraja callback confirms the customer payment; the Safaricom
+        # settlement statement independently confirms the collection batch.
+        from app.core.models import MpesaPaymentIntent
+        from app.core.mpesa_settlement_models import MpesaSettlementLine
+        intent=db.query(MpesaPaymentIntent).filter_by(
+            id=data.get("provider_intent_id"),organization_id=m.organization_id,
+            school_fee_payment_id=payment.id,status="success").with_for_update().first()
+        if not intent or not intent.mpesa_receipt_number:
+            raise HTTPException(409,"M-Pesa receipt requires a successful token-bound Daraja callback")
+        settlement=db.query(MpesaSettlementLine).filter_by(
+            organization_id=m.organization_id,receipt_number=intent.mpesa_receipt_number,
+            transaction_type="collection",matched_type="collection",matched_id=intent.id,
+            status="matched").with_for_update().first()
+        if (not settlement or Decimal(str(settlement.amount)).quantize(Decimal("0.01"))
+                != Decimal(str(data.get("amount","0"))).quantize(Decimal("0.01"))):
+            raise HTTPException(409,"M-Pesa receipt must match a Safaricom settlement statement before ledger posting")
+        data["mpesa_settlement_line_id"]=settlement.id
+    elif data.get("method") != "cash" and not data.get("bank_statement_line_id"):
+        raise HTTPException(409, "Non-cash bank/card receipt requires imported bank-statement verification evidence")
     allocations = data.get("allocations", [])
     allocated_total = sum((Decimal(str(x.get("amount", "0"))) for x in allocations), Decimal("0.00"))
     if allocated_total != Decimal(str(data.get("amount", "0"))) or Decimal(str(data.get("unallocated", "0"))) != 0:
@@ -1344,8 +1362,12 @@ def school_reconciliation(m=Depends(active_membership),db:Session=Depends(get_db
             if kind=="payment" and data.get("method") in {"bank","card"}:
                 line_id=data.get("bank_statement_line_id")
                 line=db.query(AccountingBankStatementLine).filter_by(id=line_id,organization_id=m.organization_id).first() if line_id else None
-                if not line or line.matched_journal_line_id not in {x.id for x in lines}:
-                    bank_issues.append({"payment_id":source.id,"reason":"bank_statement_line_not_matched_to_receipt_journal"})
+                statement=db.query(AccountingBankStatement).filter_by(
+                    id=line.statement_id if line else -1,organization_id=m.organization_id).first()
+                if (not line or line.matched_journal_line_id not in {x.id for x in lines}
+                    or not statement or statement.status!="reconciled"):
+                    bank_issues.append({"payment_id":source.id,
+                        "reason":"bank_statement_line_not_matched_to_receipt_journal_or_statement_not_reconciled"})
             if kind=="payment" and data.get("method")=="mpesa":
                 from app.core.models import MpesaPaymentIntent
                 from app.core.mpesa_settlement_models import MpesaSettlementLine
@@ -2099,12 +2121,35 @@ def school_bank_reconciliation(m=Depends(active_membership),db:Session=Depends(g
         "bank_account_id":x.bank_account_id,"transaction_date":x.transaction_date.isoformat(),
         "reference":x.reference,"amount":str(x.amount),"description":x.description}
         for x in lines if Decimal(str(x.amount))>0]
-    issues=len(missing_journals)+len(unbankmatched)+len(unmatched_lines)
+    statement_summaries=[]
+    statement_unreconciled=0
+    for statement in db.query(AccountingBankStatement).filter_by(
+            organization_id=m.organization_id).order_by(AccountingBankStatement.start_date.desc()).all():
+        if not can_access_branch(m,statement.branch_id):
+            continue
+        statement_lines=db.query(AccountingBankStatementLine).filter_by(
+            organization_id=m.organization_id,statement_id=statement.id).all()
+        matched_count=sum(1 for x in statement_lines if x.matched_journal_line_id is not None)
+        unmatched_count=len(statement_lines)-matched_count
+        if statement.status!="reconciled":
+            statement_unreconciled += 1
+        statement_summaries.append({
+            "statement_id":statement.id,"statement_reference":statement.statement_reference,
+            "bank_account_id":statement.bank_account_id,
+            "start_date":statement.start_date.isoformat(),"end_date":statement.end_date.isoformat(),
+            "opening_balance":str(statement.opening_balance),"closing_balance":str(statement.closing_balance),
+            "line_count":len(statement_lines),"matched_lines":matched_count,
+            "unmatched_lines":unmatched_count,"status":statement.status,
+            "can_finalize":unmatched_count==0 and statement.status!="reconciled",
+        })
+    issues=len(missing_journals)+len(unbankmatched)+len(unmatched_lines)+statement_unreconciled
     return {"status":"reconciled" if issues==0 else "exceptions",
         "verified_receipts":len(payments),"matched_receipts":len(matched),
         "receipts_missing_journals":len(missing_journals),
         "posted_receipts_missing_bank_matches":len(unbankmatched),
         "unmatched_incoming_statement_lines":len(unmatched_lines),
+        "unreconciled_statements":statement_unreconciled,
+        "statements":statement_summaries,
         "missing_journals":missing_journals,"unmatched_receipts":unbankmatched,
         "unmatched_statement_lines":unmatched_lines,"matched":matched}
 
