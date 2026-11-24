@@ -3,7 +3,7 @@
 This endpoint is the UI's source of truth. It does not replace endpoint-level
 authorization; business APIs must continue enforcing their own permissions.
 """
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import re
 import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import AuditEvent, Branch, Organization, Record, User
+from app.core.models import AccountingFiscalPeriod, AuditEvent, Branch, Organization, Record, User
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
 from app.core.platform_catalog_models import PlatformModule
 from app.core.module_registry import grouped_module_catalog, missing_module_dependencies
@@ -216,6 +216,18 @@ def save_organization_first_login_setup(
     import calendar
     if payload.financial_year_start_day > calendar.monthrange(2024, payload.financial_year_start_month)[1]:
         raise HTTPException(422, "Financial year start day is invalid for the selected month")
+    local_today = datetime.now(ZoneInfo(payload.timezone)).date()
+    configured_start = (payload.financial_year_start_month, payload.financial_year_start_day)
+    fiscal_start_year = local_today.year if configured_start <= (local_today.month, local_today.day) else local_today.year - 1
+
+    def fiscal_anniversary(year: int) -> date:
+        day = min(payload.financial_year_start_day, calendar.monthrange(year, payload.financial_year_start_month)[1])
+        return date(year, payload.financial_year_start_month, day)
+
+    fiscal_start = fiscal_anniversary(fiscal_start_year)
+    next_fiscal_start = fiscal_anniversary(fiscal_start_year + 1)
+    fiscal_end = next_fiscal_start - timedelta(days=1)
+    fiscal_code = f"FY{fiscal_start.year}-{next_fiscal_start.year}"
     normalized_departments = []
     seen = set()
     for name in payload.departments:
@@ -234,7 +246,43 @@ def save_organization_first_login_setup(
     if not organization:
         raise HTTPException(404, "Organization not found")
 
+    fiscal_start_at = datetime.combine(fiscal_start, datetime.min.time(), tzinfo=timezone.utc)
+    fiscal_end_at = datetime.combine(fiscal_end, datetime.max.time(), tzinfo=timezone.utc)
+    matching_period = db.query(AccountingFiscalPeriod).filter(
+        AccountingFiscalPeriod.organization_id == organization.id,
+        AccountingFiscalPeriod.start_date == fiscal_start_at,
+        AccountingFiscalPeriod.end_date == fiscal_end_at,
+    ).with_for_update().first()
+    if matching_period:
+        if matching_period.status != "open":
+            raise HTTPException(409, "The configured financial year already exists but is not open")
+        fiscal_period = matching_period
+        fiscal_period_action = "reused"
+    else:
+        overlapping_period = db.query(AccountingFiscalPeriod).filter(
+            AccountingFiscalPeriod.organization_id == organization.id,
+            AccountingFiscalPeriod.start_date <= fiscal_end_at,
+            AccountingFiscalPeriod.end_date >= fiscal_start_at,
+        ).with_for_update().first()
+        if overlapping_period:
+            raise HTTPException(
+                409,
+                "Existing accounting periods overlap the configured financial year. Resolve the period calendar before changing first-login financial-year settings.",
+            )
+        fiscal_period = AccountingFiscalPeriod(
+            organization_id=organization.id,
+            code=fiscal_code,
+            start_date=fiscal_start_at,
+            end_date=fiscal_end_at,
+            status="open",
+            created_by=user.id,
+        )
+        db.add(fiscal_period)
+        db.flush()
+        fiscal_period_action = "created"
+
     changed = (
+        fiscal_period_action == "created"
         organization.currency != payload.currency
         or organization.timezone != payload.timezone
         or bool(organization.mfa_required) != payload.mfa_required
@@ -326,7 +374,7 @@ def save_organization_first_login_setup(
             actor_user_id=user.id, organization_id=organization.id,
             action="workspace.organization_first_login_setup_completed",
             resource_type="organization", resource_id=str(organization.id),
-            detail=f"branch={branch.code};currency={organization.currency};financial_year={payload.financial_year_start_month:02d}-{payload.financial_year_start_day:02d};departments_created={departments_created};mfa_required={organization.mfa_required}",
+            detail=f"branch={branch.code};currency={organization.currency};financial_year={payload.financial_year_start_month:02d}-{payload.financial_year_start_day:02d};fiscal_period_id={fiscal_period.id};fiscal_period_action={fiscal_period_action};departments_created={departments_created};mfa_required={organization.mfa_required}",
         ))
     db.commit()
     return {
@@ -337,6 +385,7 @@ def save_organization_first_login_setup(
         "timezone": organization.timezone,
         "financial_year_start_month": payload.financial_year_start_month,
         "financial_year_start_day": payload.financial_year_start_day,
+        "fiscal_period": {"id": fiscal_period.id, "code": fiscal_period.code, "start_date": fiscal_start.isoformat(), "end_date": fiscal_end.isoformat(), "action": fiscal_period_action},
         "departments_created": departments_created,
         "mfa_required": organization.mfa_required,
     }
