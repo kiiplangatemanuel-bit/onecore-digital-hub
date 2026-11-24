@@ -502,7 +502,8 @@ def create_encounter_from_directory(payload:dict,m=Depends(active_membership),
             "diagnoses":payload.get("diagnoses",[])}
     reason=str(payload.get("reason","")).strip()
     if not reason:raise HTTPException(422,"Clinical encounter reason is required")
-    normalized={"encounter_type":payload.get("encounter_type","consultation"),"clinical_note":note}
+    normalized={"encounter_type":payload.get("encounter_type","consultation"),"clinical_note":note,
+        "appointment_id":payload.get("appointment_id")}
     return create_encounter(patient_id,normalized,reason,m,u,db)
 
 
