@@ -8,7 +8,7 @@ Draft PR: [#476 — Stage 19 KRA eTIMS](https://github.com/kiiplangatemanuel-bit
 ## Implemented in this increment
 
 - Tenant-scoped taxpayer PIN, legal name, VAT registration and effective date records with independent submit/review controls.
-- Tenant/branch-scoped KRA branch, till and device registration with maker-checker approval.
+- Tenant/branch-scoped KRA branch, till and device registration with maker-checker approval, OSCU device initialization against the configured HTTPS KRA endpoint, and Fernet-encrypted per-device communication keys.
 - Effective-dated tax codes with KRA classification labels, standard-rated/zero-rated/exempt/out-of-scope treatments, inclusive/exclusive calculation mode, exemption evidence and output/input GL mappings.
 - Independent tax-code approval and overlap prevention for versions of the same tax code.
 - Exact-decimal VAT calculation service with half-up currency rounding.
@@ -33,7 +33,7 @@ For that reason:
 
 ## Remaining implementation and acceptance work
 
-1. Confirm the taxpayer's approved OSCU or VSCU path from the KRA portal. Validate the public OSCU v2.0/VSCU v2.0 contract against the latest onboarding pack, then implement the selected adapter, secure device communication-key lifecycle, response mapping and reconciliation lookup.
+1. Confirm the taxpayer's approved OSCU or VSCU path from the KRA portal. Validate the public OSCU v2.0/VSCU v2.0 contract against the latest onboarding pack. Complete the sales transaction adapter, invoice payload, payment-type mapping, KRA response/QR evidence and reconciliation lookup; VSCU adapter remains outstanding.
 2. Register the adapter in the existing integration registry and implement the internal outbox worker schedule with lease recovery, bounded retries, provider lookup and dead-letter/operations visibility.
 3. Run KRA sandbox acceptance for accepted/rejected invoice, duplicate dispatch, timeout after dispatch, query/reconcile, confirmed-not-received retry, credit note, debit note and response persistence.
 4. Complete end-to-end POS/accounting/AP source-to-tax-to-GL reconciliation, including real KRA receipt and QR verification.
@@ -43,4 +43,4 @@ For that reason:
 
 ## Production safety
 
-No production database migration, production credential, Render deployment, Vercel deployment, KRA request, filing or payment was performed by this branch. The Stage 19 migration is a proposed Alembic migration and must be tested in isolated staging before any release approval.
+No production database migration, production credential, Render deployment, Vercel deployment, live KRA sales invoice, filing or payment was performed by this branch. The OSCU initialization route can contact only the explicitly configured KRA endpoint and remains disabled by default through INTEGRATION_ETIMS_ENABLED=false. The Stage 19 migration is a proposed Alembic migration and must be tested in isolated staging before any release approval.
