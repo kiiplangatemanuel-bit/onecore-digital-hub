@@ -22,6 +22,13 @@ This is a local companion service for OneCore POS. It runs on the cashier workst
 
 Protect the config file with OS user-only permissions (POSIX mode 0600). Do not share device tokens. Rotate/re-register a device after compromise.
 
+## Durable command recovery
+
+- The bridge keeps a local SQLite receipt journal at `~/.config/onecore-pos-bridge/commands.sqlite3` by default. Override with the non-secret `state_db` config path when the workstation image requires a different persistent directory.
+- Keep this file on durable local storage with user-only permissions. It stores command IDs and terminal outcomes so a reclaimed command after a lost HTTP acknowledgement can resend the acknowledgement without repeating the physical print or drawer pulse.
+- If the bridge restarts while a physical action was in progress, its outcome is ambiguous. The bridge fails the command as `uncertain` and does not automatically reprint or pulse the drawer. An operator must inspect the device before issuing a new command.
+- Do not delete the receipt journal during normal upgrades or service restarts; removing it discards duplicate-action protection for previously delivered commands.
+
 ## Security boundaries
 
 - HTTP listener binds only to \`127.0.0.1\`; never expose port 17650 to the LAN.
