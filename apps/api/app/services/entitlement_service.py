@@ -73,6 +73,7 @@ def resolve_tenant_entitlement(db: Session, organization_id: int, entitlement_ke
     key = str(entitlement_key or "").strip().lower()
     if not key:
         return {"enabled": False, "limit": None, "source": "invalid_entitlement"}
+    now = datetime.now(timezone.utc)
     from app.services.organization_access import resolve_organization_access
     lifecycle = resolve_organization_access(db, organization_id, now)
     if not lifecycle["allowed"]:
