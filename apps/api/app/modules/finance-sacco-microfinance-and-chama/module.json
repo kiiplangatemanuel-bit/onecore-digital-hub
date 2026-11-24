@@ -12,7 +12,8 @@
     "Derived balances from append-only ledger entries",
     "PostgreSQL forced RLS and CI runtime-role isolation tests for member and financial records",
     "Tenant- and branch-scoped member financial statements from the append-only savings/share ledger, including period opening and closing balances",
-    "Member statement workspace with date filters, period balances and append-only ledger activity"
+    "Member statement workspace with date filters, period balances and append-only ledger activity",
+    "Provider-confirmed Daraja STK savings collections with callback amount, payer, receipt, idempotency and tenant/branch validation"
   ],
   "required_before_production": [
     "Savings product configuration, minimum balances, limits, fees, interest and withdrawal notice policies",
@@ -23,7 +24,7 @@
     "Consolidated member statements including loan balances and schedules",
     "Group/chama membership, contributions, meetings, voting and resolutions",
     "Member self-service access, statement delivery and notification receipts",
-    "Verified M-Pesa/bank collection and settlement adapters for savings and shares",
+    "Bank collection adapters, M-Pesa settlement statement reconciliation and provider sandbox/staging UAT",
     "PostgreSQL tenant/branch RLS, concurrency, restore and migration acceptance",
     "Production role/key rehearsal, monitoring, security review and role-based UAT"
   ]
