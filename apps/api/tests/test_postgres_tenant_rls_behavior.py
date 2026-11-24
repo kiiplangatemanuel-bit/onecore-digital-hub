@@ -158,6 +158,19 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
             ).returning(Record.id)
         ).scalar_one()
 
+        # Exercise the exact generic-record namespace used by advanced school
+        # admissions, fee charges and learner records under PostgreSQL RLS.
+        school_fee_record_a_id = connection.execute(insert(Record).values(
+            organization_id=org_a_id, module_key="school_advanced",
+            record_type="fee_charge", data={"learner_id": 101, "tenant": "a"},
+            branch_id=None, created_by=user_a_id, created_at=now, updated_at=now,
+        ).returning(Record.id)).scalar_one()
+        school_fee_record_b_id = connection.execute(insert(Record).values(
+            organization_id=org_b_id, module_key="school_advanced",
+            record_type="fee_charge", data={"learner_id": 202, "tenant": "b"},
+            branch_id=None, created_by=user_b_id, created_at=now, updated_at=now,
+        ).returning(Record.id)).scalar_one()
+
         industry_resources = [
             ("school", "students"), ("hospital", "patients"),
             ("pharmacy", "dispensing"), ("laboratory", "orders"),
@@ -200,6 +213,16 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
                 created_at=now, updated_at=now,
             ).returning(Record.id)
         ).scalar_one()
+        school_branch_a1_id = connection.execute(insert(Record).values(
+            organization_id=org_a_id, module_key="school_advanced",
+            record_type="fee_charge", data={"branch": "a1"},
+            branch_id=branch_a1_id, created_by=user_a_id, created_at=now, updated_at=now,
+        ).returning(Record.id)).scalar_one()
+        school_branch_a2_id = connection.execute(insert(Record).values(
+            organization_id=org_a_id, module_key="school_advanced",
+            record_type="fee_charge", data={"branch": "a2"},
+            branch_id=branch_a2_id, created_by=user_a_id, created_at=now, updated_at=now,
+        ).returning(Record.id)).scalar_one()
 
         inventory_product_a_id = connection.execute(insert(InventoryProduct).values(
             organization_id=org_a_id, sku=f"RLS-A-{suffix[:12]}",
@@ -471,6 +494,12 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
         ).scalars().all())
         assert visible_records == {record_a_id}
 
+        visible_school_records = set(connection.execute(
+            text("SELECT id FROM records WHERE id IN (:a, :b)"),
+            {"a": school_fee_record_a_id, "b": school_fee_record_b_id},
+        ).scalars().all())
+        assert visible_school_records == {school_fee_record_a_id}
+
         visible_industry_records = set(connection.execute(
             select(Record.id).where(Record.id.in_(industry_record_ids_a + industry_record_ids_b))
         ).scalars().all())
@@ -530,6 +559,11 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
             {"orgwide": record_a_id, "a1": branch_a1_record_id, "a2": branch_a2_record_id},
         ).scalars().all())
         assert visible_branch_records == {record_a_id, branch_a1_record_id}
+        visible_school_branch_records = set(connection.execute(
+            text("SELECT id FROM records WHERE id IN (:orgwide, :a1, :a2)"),
+            {"orgwide": school_fee_record_a_id, "a1": school_branch_a1_id, "a2": school_branch_a2_id},
+        ).scalars().all())
+        assert visible_school_branch_records == {school_fee_record_a_id, school_branch_a1_id}
         visible_branch_deliveries = set(connection.execute(
             text("SELECT id FROM workflow_notification_deliveries WHERE id IN (:orgwide, :a1, :a2)"),
             {"orgwide": delivery_orgwide_id, "a1": delivery_a1_id, "a2": delivery_a2_id},
