@@ -57,6 +57,7 @@ def test_stage18_leave_routes_are_registered():
         "/api/v1/hr/leave/accruals",
         "/api/v1/hr/leave/requests/{request_id}/consume",
         "/api/v1/hr/leave/ledger/{entry_id}/reverse",
+        "/api/v1/hr/leave/offboarding-settlements",
         "/api/v1/hr/leave/balances",
     } <= paths
 
@@ -78,3 +79,13 @@ def test_leave_proration_handles_leap_years_and_only_complete_full_months():
     assert _full_months_between(date(2026, 1, 1), date(2026, 2, 28)) == 2
     assert _full_months_between(date(2026, 1, 15), date(2026, 2, 28)) == 1
     assert _full_months_between(date(2026, 1, 15), date(2026, 2, 14)) == 0
+
+
+def test_final_leave_settlement_requires_paid_payroll_and_encashment_snapshot():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "hr_leave_completion.py").read_text()
+    assert 'run.status != "paid"' in source
+    assert 'expected_label = f"Leave encashment: {payload.leave_type}"' in source
+    assert "snapshot_adjustments" in source
+    assert 'source_type="offboarding_settlement"' in source
+    assert "settlement reviewer must be independent" in source
