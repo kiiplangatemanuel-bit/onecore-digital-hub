@@ -474,8 +474,11 @@ for compatibility with older consumers, but allocation rows are authoritative.
   bank account, belong to the statement date range and authorized branch, and fit
   within the unallocated balance on both sides.
 - The statement and statement line are row-locked, as is the journal line. The
-  aggregate capacity checks run after locks are acquired. Unique allocation-pair
-  and organization/idempotency constraints prevent duplicate rows and replay.
+  aggregate capacity checks run after locks are acquired. Multiple immutable partial
+  rows may be appended for the same statement/journal pair; organization/idempotency
+  uniqueness prevents replay. Each allocation stores the journal line's branch, and
+  RLS scopes allocation visibility by that branch. This lets a branch user see capacity
+  already consumed by an organization-wide statement without exposing other branches.
 - Replaying the same key and payload returns the existing allocation; changing
   payload under the same key returns HTTP 409. Over-allocation returns HTTP 409;
   sign/direction mismatch returns HTTP 422.
@@ -495,8 +498,8 @@ for compatibility with older consumers, but allocation rows are authoritative.
   receivable and payable invoice payments (including batched supplier settlements), posted credit notes, and posted journal reversals.
 - Invoice adapters compare source totals with posted journal debit/credit totals
   and the configured AR/AP control-account movement.
-- Payment adapters compare source totals, the AR control-account movement and the
-  cash/bank account movement.
+- Payment adapters compare source totals, the relevant AR/AP control-account movement
+  and the cash/bank account movement.
 - Credit-note adapters compare source totals and the expected reversal movement
   on the related AR/AP control account.
 - Journal reversals are compared account-by-account with the exact opposite of
@@ -515,7 +518,8 @@ for compatibility with older consumers, but allocation rows are authoritative.
 The new service tests cover balanced source/journal agreement, missing/unposted
 journals, control-account and cash-account variances, statement-line split
 allocations, journal-line split allocations, signed outflows and over-allocation
-rejection. The route and migration still require a clean disposable PostgreSQL
-upgrade, RLS and two-tenant/branch tests, route-level API tests, concurrent
-allocation attempts, full accounting regression suites and evidence review.
+rejection. A SQLite API acceptance test covers split allocations, idempotent replay,
+over-allocation denial and final statement reconciliation. PostgreSQL acceptance
+still requires a clean disposable upgrade, RLS and two-tenant/branch tests,
+concurrent allocation attempts, full accounting regression suites and evidence review.
 The allocation ledger is append-only for the API runtime role (SELECT/INSERT only); corrections require a separately reviewed compensating workflow. Migration 0149 is additive and must remain staging-only until those gates pass.
