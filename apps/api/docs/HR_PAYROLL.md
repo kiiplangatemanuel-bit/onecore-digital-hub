@@ -370,3 +370,18 @@ The new source-contract tests cover the new route contracts, signature verificat
 - Migration 0153 persists the exact statutory remittance bank statement line on the batch with a unique reference. The source-reconciliation endpoint now cross-checks that statement debit, matched journal line, posted remittance journal and provider filing receipt records.
 
 - `POST /api/v1/hr/leave/rollovers` posts a year-end carry-forward expiry entry under the approved policy cap. It uses the policy's carry-forward limit, branch override precedence, employee locks and unique source/idempotency keys; original ledger entries are never edited. The rollover requires a separate HR administrator from the policy maker/approver.
+
+## Stage 18 follow-up fixes
+
+- Payroll snapshot creation now locks eligible employees, attendance rows and leave requests before reading payroll inputs. Leave approval, accrual and reversal operations lock the same employee row, preventing a payroll snapshot from racing with leave entitlement mutations.
+- Approved paid leave must have its append-only ledger debit; the snapshot stores paid leave days, request IDs and opening/closing leave balances through the payroll period end.
+- Offboarding stores the final ledger balance snapshot and blocks on any non-zero balance. Final payroll completion now requires the exact run-level payment item, matched bank statement reference/amount/currency/account, posted settlement journal, expected journal reference, branch consistency and tenant-owned bank/payable accounts.
+- Payroll accrual reconciliation now checks each mapped expense/liability account against payslip-derived totals, not merely the aggregate debit/credit balance.
+- Provider delivery acceptance is separate from actual delivery. Signed Resend events set delivered/bounced/complained/delayed/failed state; only the verified delivered event sets delivered_at.
+- The generic statutory status endpoint cannot set accepted, rejected, paid or reconciled. The reconciliation route only treats provider receipts as verified when the provider signature-verification evidence and receipt timestamp are present. There is no fabricated KRA/NSSF/SHA API contract or synthetic receipt.
+
+## External acceptance still required
+
+KRA, NSSF and SHA submission/receipt callbacks remain unimplemented until the organisation's authorised provider contracts, endpoint specifications, credentials, sandbox and signed callback formats are available. Bank transfer initiation is not implemented: payroll payment instructions are not fund movement, and payment is only settled from exact imported bank statement evidence plus a posted settlement journal. Biometric attendance is not certified: the current attendance API remains supervisor-approved attendance, not proof of biometric identity. A named clock model/vendor, SDK/protocol, test device and normalized signed event contract are required for hardware acceptance.
+
+PostgreSQL RLS, concurrency, migration upgrade/downgrade, full browser-to-database acceptance and provider/device UAT remain release gates. The source-contract tests added in Stage 18 do not replace a successful CI run or staging evidence.
