@@ -231,3 +231,6 @@ Additional API workflows now include:
 Admission supporting evidence is linked to existing organization-owned ManagedFile objects only when the object is private, malware-cleared, within size/type limits and not deleted. This API does not accept arbitrary public URLs or client-supplied object keys.
 
 **Acceptance still required before production:** run CI on the completion PR; execute PostgreSQL two-tenant/two-branch negative tests and concurrent replay tests; exercise the Safaricom Daraja sandbox with actual callbacks and duplicate/replay/timeout cases; validate bank statement sign/account/reference/date behavior; verify private storage download authorization; test SMS/WhatsApp provider delivery receipts; and complete signed registrar, teacher, bursar and guardian UAT plus safeguarding review. Browser workflows must use the deployed staging API and disposable staging data. No production database or live payment collection is authorized by this change.
+
+
+Provider callbacks are looked up through `MpesaPaymentIntent` / `MpesaRefundIntent` under the existing `app.provider_callback_token_hash` policy; the callback handler sets a temporary broad branch scope only for that token-bound lookup, then narrows to the intent's tenant and branch before touching the school receipt/refund record.
