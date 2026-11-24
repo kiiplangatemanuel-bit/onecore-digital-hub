@@ -1187,6 +1187,9 @@ def inventory_valuation_reconciliation(
     gl_balance = dec(gl_query.scalar() or 0).quantize(MONEY, rounding=ROUND_HALF_UP)
     transit_gl_balance=Decimal("0.00")
     transit_value=Decimal("0.00")
+    transit_qty=Decimal("0.000")
+    transit_qty_by_product={}
+    transit_value_by_product={}
     if mapping.inventory_in_transit_account_id:
         transit_gl_balance=dec(db.query(
             func.coalesce(func.sum(AccountingJournalLine.debit-AccountingJournalLine.credit),0)
@@ -1196,18 +1199,36 @@ def inventory_valuation_reconciliation(
             AccountingJournal.status=="posted",
             AccountingJournalLine.branch_id.in_(branch_ids or ["__none__"]),
         ).scalar() or 0).quantize(MONEY,rounding=ROUND_HALF_UP)
-        transit_query=db.query(func.coalesce(func.sum(InventoryTransferCostAllocation.cost_amount),0)).join(
-            InventoryTransfer,InventoryTransfer.id==InventoryTransferCostAllocation.transfer_id
-        ).join(InventoryWarehouse,InventoryWarehouse.id==InventoryTransfer.source_warehouse_id).filter(
+        transit_rows=db.query(
+            InventoryTransferLine.product_id,
+            func.coalesce(func.sum(InventoryTransferCostAllocation.quantity),0),
+            func.coalesce(func.sum(InventoryTransferCostAllocation.cost_amount),0),
+        ).join(InventoryTransferCostAllocation,
+            InventoryTransferCostAllocation.transfer_line_id==InventoryTransferLine.id
+        ).join(InventoryTransfer,
+            InventoryTransfer.id==InventoryTransferCostAllocation.transfer_id
+        ).join(InventoryWarehouse,
+            InventoryWarehouse.id==InventoryTransfer.source_warehouse_id
+        ).filter(
             InventoryTransferCostAllocation.organization_id==organization_id,
             InventoryTransferCostAllocation.status=="in_transit",
             InventoryWarehouse.branch_id.in_(branch_ids or ["__none__"]),
-        )
-        destination_scope=db.query(InventoryWarehouse).filter(
-            InventoryWarehouse.id==InventoryTransfer.destination_warehouse_id,
-            InventoryWarehouse.branch_id.in_(branch_ids or ["__none__"]),
-        ).exists()
-        transit_value=dec(transit_query.filter(destination_scope).scalar() or 0).quantize(MONEY,rounding=ROUND_HALF_UP)
+            db.query(InventoryWarehouse.id).filter(
+                InventoryWarehouse.id==InventoryTransfer.destination_warehouse_id,
+                InventoryWarehouse.branch_id.in_(branch_ids or ["__none__"]),
+            ).exists(),
+        ).group_by(InventoryTransferLine.product_id).all()
+        transit_qty_by_product={int(pid):dec(qty or 0) for pid,qty,_ in transit_rows}
+        transit_value_by_product={int(pid):dec(value or 0) for pid,_,value in transit_rows}
+        transit_qty=sum(transit_qty_by_product.values(),Decimal("0")).quantize(Q3)
+        transit_value=sum(transit_value_by_product.values(),Decimal("0")).quantize(MONEY,rounding=ROUND_HALF_UP)
+        for item in product_report:
+            product_id=item["product_id"]
+            item["in_transit_quantity"]=str(transit_qty_by_product.get(product_id,Decimal("0")).quantize(Q3))
+            item["in_transit_value"]=str(transit_value_by_product.get(product_id,Decimal("0")).quantize(MONEY,rounding=ROUND_HALF_UP))
+            item["total_quantity_including_transit"]=str(
+                (movement_qty.get(product_id,Decimal("0"))+transit_qty_by_product.get(product_id,Decimal("0"))).quantize(Q3)
+            )
     subledger_value = sum(batch_value.values(), Decimal("0")).quantize(MONEY, rounding=ROUND_HALF_UP)
     total_subledger_value=(subledger_value+transit_value).quantize(MONEY,rounding=ROUND_HALF_UP)
     total_gl_balance=(gl_balance+transit_gl_balance).quantize(MONEY,rounding=ROUND_HALF_UP)
@@ -1220,7 +1241,8 @@ def inventory_valuation_reconciliation(
         "valuation_reconciled": difference == 0,
         "movement_quantity": str(sum(movement_qty.values(), Decimal("0")).quantize(Q3)),
         "batch_quantity": str(sum(batch_qty.values(), Decimal("0")).quantize(Q3)),
-        "batch_value": str(subledger_value), "in_transit_value": str(transit_value),
+        "batch_value": str(subledger_value), "in_transit_quantity": str(transit_qty), "in_transit_value": str(transit_value),
+        "total_quantity_including_transit": str((sum(movement_qty.values(),Decimal("0"))+transit_qty).quantize(Q3)),
         "gl_inventory_balance": str(gl_balance), "gl_in_transit_balance": str(transit_gl_balance),
         "gl_total_inventory_value": str(total_gl_balance), "subledger_total_value": str(total_subledger_value),
         "difference": str(difference),
