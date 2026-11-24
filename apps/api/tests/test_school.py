@@ -368,9 +368,9 @@ def test_school_mpesa_callbacks_use_token_bound_branch_scope_before_lookup():
 def test_school_fee_adjustment_debit_increases_gross_billed_amount_and_receivable():
     from pathlib import Path
     source=(Path(__file__).resolve().parents[1]/"app"/"api"/"school_advanced.py").read_text(encoding="utf-8")
-    assert 'if data["direction"]=="debit":' in source
-    assert 'charge_data["amount"]=str(Decimal(str(charge_data.get("amount","0")))+amount)' in source
-    assert 'expected_outstanding=charge_total-allocated+refund_total-credits' in source
+    assert 'new_gross=gross-amount if data["direction"]=="credit" else gross+amount' in source
+    assert 'charge_data["amount"]=str(new_gross)' in source
+    assert 'expected_outstanding=charge_total-allocated+refund_total' in source
 
 
 def test_school_admission_approval_requires_verified_documents_and_safeguarding():
