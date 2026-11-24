@@ -13,6 +13,7 @@ on:
     branches: [main, "feat/**", "qa/**"]
     paths:
       - "apps/api/**"
+      - "apps/pos-bridge/**"
       - "apps/web/src/test/api-live.integration.test.ts"
       - ".github/workflows/backend-ci.yml"
 
