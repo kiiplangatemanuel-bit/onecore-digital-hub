@@ -5,7 +5,7 @@ authorized OSCU/VSCU contract and credentials have been onboarded and tested.
 """
 import hashlib
 import json
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -407,7 +407,7 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
                           "subtotal": str(money(_decimal(line.line_total) - _decimal(line.tax_amount))),
                           "tax_rate": str(line.tax_rate), "tax_amount": str(line.tax_amount),
                           "total": str(line.line_total)})
-        source_subtotal, source_tax, source_total = _decimal(source.subtotal_amount), _decimal(source.tax_amount), _decimal(source.total_amount)
+        source_subtotal, source_tax, source_total = (_decimal(source.subtotal_amount) - _decimal(source.discount_amount) - _decimal(source.loyalty_discount_amount), _decimal(source.tax_amount), _decimal(source.total_amount))
     if not lines:
         raise HTTPException(409, "Source invoice has no tax lines")
     calculated_subtotal = sum((_decimal(x["subtotal"]) for x in lines), Decimal("0.00"))
@@ -468,7 +468,7 @@ def list_tax_invoices(start_date: date | None = None, end_date: date | None = No
     if start_date:
         q = q.filter(TaxInvoiceSnapshot.issue_date >= datetime.combine(start_date, time.min, tzinfo=timezone.utc))
     if end_date:
-        q = q.filter(TaxInvoiceSnapshot.issue_date < datetime.combine(end_date, time.max, tzinfo=timezone.utc))
+        q = q.filter(TaxInvoiceSnapshot.issue_date < datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=timezone.utc))
     return [{"id": r.id, "source_type": r.source_type, "source_id": r.source_id,
              "direction": r.tax_direction, "invoice_reference": r.invoice_reference,
              "issue_date": r.issue_date.isoformat(), "subtotal": str(r.subtotal),
@@ -559,8 +559,17 @@ def create_tax_note(payload: TaxNoteIn, membership=Depends(active_membership),
     if invoice.etims_status != "accepted" or not invoice.kra_receipt_number:
         raise HTTPException(409, "Credit/debit notes require an original KRA-accepted invoice and receipt reference")
     total = money(payload.subtotal + payload.tax_total)
-    if payload.note_type == "credit" and total > money(invoice.total):
-        raise HTTPException(422, "Credit note cannot exceed the original invoice value")
+    if payload.note_type == "credit":
+        prior_credits = db.query(func.coalesce(func.sum(TaxCreditDebitNote.total), 0)).filter(
+            TaxCreditDebitNote.organization_id == membership.organization_id,
+            TaxCreditDebitNote.invoice_snapshot_id == invoice.id,
+            TaxCreditDebitNote.note_type == "credit",
+            TaxCreditDebitNote.status.in_(("pending_review", "approved", "queued", "unknown", "accepted")),
+        ).scalar() or 0
+        if money(_decimal(prior_credits) + total) > money(invoice.total):
+            raise HTTPException(422, "Cumulative credit notes cannot exceed the original invoice value")
+        if money(payload.tax_total) > money(invoice.tax_total):
+            raise HTTPException(422, "Credit-note tax cannot exceed the original invoice tax")
     prior = db.query(TaxCreditDebitNote).filter_by(
         organization_id=membership.organization_id, idempotency_key=payload.idempotency_key
     ).first()
@@ -584,11 +593,50 @@ def create_tax_note(payload: TaxNoteIn, membership=Depends(active_membership),
     return {"id": row.id, "status": row.status, "original_invoice_id": invoice.id}
 
 
+
+@router.post("/credit-debit-notes/{note_id}/approve")
+def approve_tax_note(note_id: int, membership=Depends(active_membership),
+                     user=Depends(current_user), db: Session = Depends(get_db)):
+    _admin(membership)
+    row = db.query(TaxCreditDebitNote).filter_by(
+        id=note_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Tax credit/debit note not found")
+    if row.created_by == user.id:
+        raise HTTPException(409, "Maker-checker control: the creator cannot approve their own tax note")
+    if row.status != "pending_review":
+        raise HTTPException(409, "Only pending tax notes can be approved")
+    original = db.query(TaxInvoiceSnapshot).filter_by(
+        id=row.invoice_snapshot_id, organization_id=membership.organization_id,
+        etims_status="accepted"
+    ).first()
+    if not original or not original.kra_receipt_number:
+        raise HTTPException(409, "Original KRA-accepted invoice evidence is required")
+    row.status = "approved"
+    row.reviewed_by = user.id
+    _audit(db, user, membership, "tax.note.approved", "tax_credit_debit_note", row.id)
+    db.commit()
+    return {"id": row.id, "status": row.status, "original_invoice_id": original.id,
+            "message": "Approved note is recorded; KRA submission remains blocked until the authorized adapter is enabled"}
+
+@router.get("/credit-debit-notes")
+def list_tax_notes(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    q = db.query(TaxCreditDebitNote).filter_by(organization_id=membership.organization_id)
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        q = q.filter(TaxCreditDebitNote.branch_id.in_(allowed))
+    return [{"id": r.id, "invoice_snapshot_id": r.invoice_snapshot_id, "note_type": r.note_type,
+             "note_number": r.note_number, "reason": r.reason, "subtotal": str(r.subtotal),
+             "tax_total": str(r.tax_total), "total": str(r.total), "status": r.status,
+             "reviewed_by": r.reviewed_by} for r in q.order_by(TaxCreditDebitNote.created_at.desc()).limit(500).all()]
+
 def _vat_report(db, membership, start_date, end_date):
     q = db.query(TaxInvoiceSnapshot).filter(
         TaxInvoiceSnapshot.organization_id == membership.organization_id,
         TaxInvoiceSnapshot.issue_date >= datetime.combine(start_date, time.min, tzinfo=timezone.utc),
-        TaxInvoiceSnapshot.issue_date < datetime.combine(end_date, time.max, tzinfo=timezone.utc),
+        TaxInvoiceSnapshot.issue_date < datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=timezone.utc),
     )
     allowed = branch_scope_ids(membership)
     if allowed is not None:
