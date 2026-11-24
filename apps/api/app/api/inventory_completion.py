@@ -1110,14 +1110,21 @@ def inventory_valuation_reconciliation(
     batch_rows = db.query(
         InventoryBatch.product_id,
         func.coalesce(func.sum(InventoryBatch.quantity_on_hand), 0),
-        func.coalesce(func.sum(InventoryBatch.quantity_on_hand * InventoryBatch.unit_cost), 0),
     ).filter(
         InventoryBatch.organization_id == organization_id,
         InventoryBatch.warehouse_id.in_(warehouse_ids),
         InventoryBatch.status == "available",
     ).group_by(InventoryBatch.product_id).all()
-    batch_qty = {int(pid): dec(qty or 0) for pid, qty, _ in batch_rows}
-    batch_value = {int(pid): dec(value or 0) for pid, _, value in batch_rows}
+    batch_qty = {int(pid): dec(qty or 0) for pid, qty in batch_rows}
+    value_rows = db.query(
+        InventoryBatch.product_id,
+        func.coalesce(func.sum(InventoryBatch.quantity_on_hand * InventoryBatch.unit_cost), 0),
+    ).filter(
+        InventoryBatch.organization_id == organization_id,
+        InventoryBatch.warehouse_id.in_(warehouse_ids),
+        InventoryBatch.status.in_(["available", "quarantined"]),
+    ).group_by(InventoryBatch.product_id).all()
+    batch_value = {int(pid): dec(value or 0) for pid, value in value_rows}
 
     products = db.query(InventoryProduct).filter_by(
         organization_id=organization_id, is_active=True
@@ -1169,8 +1176,33 @@ def inventory_valuation_reconciliation(
     if branch_ids:
         gl_query = gl_query.filter(AccountingJournalLine.branch_id.in_(branch_ids))
     gl_balance = dec(gl_query.scalar() or 0).quantize(MONEY, rounding=ROUND_HALF_UP)
+    transit_gl_balance=Decimal("0.00")
+    transit_value=Decimal("0.00")
+    if mapping.inventory_in_transit_account_id:
+        transit_gl_balance=dec(db.query(
+            func.coalesce(func.sum(AccountingJournalLine.debit-AccountingJournalLine.credit),0)
+        ).join(AccountingJournal,AccountingJournal.id==AccountingJournalLine.journal_id).filter(
+            AccountingJournalLine.organization_id==organization_id,
+            AccountingJournalLine.account_id==mapping.inventory_in_transit_account_id,
+            AccountingJournal.status=="posted",
+            AccountingJournalLine.branch_id.in_(branch_ids or ["__none__"]),
+        ).scalar() or 0).quantize(MONEY,rounding=ROUND_HALF_UP)
+        transit_query=db.query(func.coalesce(func.sum(InventoryTransferCostAllocation.cost_amount),0)).join(
+            InventoryTransfer,InventoryTransfer.id==InventoryTransferCostAllocation.transfer_id
+        ).join(InventoryWarehouse,InventoryWarehouse.id==InventoryTransfer.source_warehouse_id).filter(
+            InventoryTransferCostAllocation.organization_id==organization_id,
+            InventoryTransferCostAllocation.status=="in_transit",
+            InventoryWarehouse.branch_id.in_(branch_ids or ["__none__"]),
+        )
+        destination_scope=db.query(InventoryWarehouse).filter(
+            InventoryWarehouse.id==InventoryTransfer.destination_warehouse_id,
+            InventoryWarehouse.branch_id.in_(branch_ids or ["__none__"]),
+        ).exists()
+        transit_value=dec(transit_query.filter(destination_scope).scalar() or 0).quantize(MONEY,rounding=ROUND_HALF_UP)
     subledger_value = sum(batch_value.values(), Decimal("0")).quantize(MONEY, rounding=ROUND_HALF_UP)
-    difference = (gl_balance - subledger_value).quantize(MONEY, rounding=ROUND_HALF_UP)
+    total_subledger_value=(subledger_value+transit_value).quantize(MONEY,rounding=ROUND_HALF_UP)
+    total_gl_balance=(gl_balance+transit_gl_balance).quantize(MONEY,rounding=ROUND_HALF_UP)
+    difference = (total_gl_balance - total_subledger_value).quantize(MONEY, rounding=ROUND_HALF_UP)
     quantity_ok = all(x["quantity_status"] == "reconciled" for x in product_report)
     return {
         "organization_id": organization_id, "currency": "KES",
@@ -1179,8 +1211,7 @@ def inventory_valuation_reconciliation(
         "valuation_reconciled": difference == 0,
         "movement_quantity": str(sum(movement_qty.values(), Decimal("0")).quantize(Q3)),
         "batch_quantity": str(sum(batch_qty.values(), Decimal("0")).quantize(Q3)),
-        "batch_value": str(subledger_value), "gl_inventory_balance": str(gl_balance),
-        "difference": str(difference),
+        "batch_value": str(subledger_value), "in_transit_value": str(transit_value),\n        "gl_inventory_balance": str(gl_balance), "gl_in_transit_balance": str(transit_gl_balance),\n        "gl_total_inventory_value": str(total_gl_balance), "subledger_total_value": str(total_subledger_value),\n        "difference": str(difference),
         "status": "reconciled" if quantity_ok and difference == 0 else "discrepancy_detected",
         "products": product_report,
     }
