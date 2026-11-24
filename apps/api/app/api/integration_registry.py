@@ -405,3 +405,57 @@ def approve_integration_production(
     db.commit()
     return {"integration_id": row.id, "environment": row.environment, "status": row.status,
             "approved": True, "secret_exposed": False}
+
+class ProviderCreateIn(BaseModel):
+    provider_key: str = Field(min_length=2, max_length=100, pattern=r"^[a-z][a-z0-9_]*$")
+    name: str = Field(min_length=2, max_length=180)
+    category: str = Field(min_length=2, max_length=60)
+    description: str = Field(default="", max_length=2000)
+    capabilities: list[str] = Field(default_factory=list, max_length=30)
+
+
+@router.post("/api/v1/admin/platform/integrations/catalog", status_code=201)
+def create_integration_provider(
+    payload: ProviderCreateIn,
+    user: User = Depends(require_platform_permission("integrations.manage")),
+    db: Session = Depends(get_db),
+):
+    if db.query(IntegrationProvider.id).filter_by(provider_key=payload.provider_key).first():
+        raise HTTPException(409, "Provider key already exists")
+    if any(not item or len(item) > 80 for item in payload.capabilities):
+        raise HTTPException(422, "Capabilities must be non-empty labels of at most 80 characters")
+    row = IntegrationProvider(provider_key=payload.provider_key, name=payload.name.strip(),
+        category=payload.category.strip().lower(), description=payload.description.strip(),
+        capabilities=payload.capabilities, status="draft", is_available=False,
+        certification_reference="")
+    db.add(row)
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=None,
+        action="platform.integration_provider_created", resource_type="integration_provider",
+        resource_id=payload.provider_key, detail=f"category={payload.category}; status=draft"))
+    db.commit()
+    return {"provider_key": row.provider_key, "status": row.status, "is_available": row.is_available}
+
+
+@router.get("/api/v1/admin/platform/integrations/health")
+def integration_registry_health(
+    user: User = Depends(require_platform_permission("integrations.read")),
+    db: Session = Depends(get_db),
+):
+    providers = db.query(IntegrationProvider).order_by(IntegrationProvider.category, IntegrationProvider.name).all()
+    output = []
+    for provider in providers:
+        assignments = db.query(OrganizationIntegrationAssignment).filter_by(
+            provider_id=provider.id, status="assigned").count()
+        configs = db.query(OrganizationIntegration).filter_by(provider_id=provider.id).all()
+        latest = db.query(IntegrationVerificationEvent).filter(
+            IntegrationVerificationEvent.integration_id.in_([item.id for item in configs] or [-1])
+        ).order_by(IntegrationVerificationEvent.id.desc()).first()
+        output.append({
+            "provider_key": provider.provider_key, "catalogue_status": provider.status,
+            "available": bool(provider.is_available), "assigned_organizations": int(assignments),
+            "configured_organizations": len(configs),
+            "sandbox_evidence": latest.outcome if latest else "not_tested",
+            "last_evidence_at": latest.created_at.isoformat() if latest else None,
+            "live_connectivity": "not_asserted",
+        })
+    return {"providers": output, "note": "Registry health summarizes recorded evidence and lifecycle state; it does not imply a live provider probe."}
