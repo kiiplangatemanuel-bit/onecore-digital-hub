@@ -118,6 +118,7 @@ def upgrade():
         sa.Column("input_tax_account_id", sa.Integer(), sa.ForeignKey("accounting_accounts.id"), nullable=True),
         sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
+        sa.Column("approved_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.UniqueConstraint("organization_id", "code", "effective_from", name="uq_tax_code_effective_version"),
         sa.CheckConstraint("treatment IN ('standard_rated','zero_rated','exempt','out_of_scope')", name="ck_tax_code_treatment"),
