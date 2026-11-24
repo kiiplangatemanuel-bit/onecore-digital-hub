@@ -87,7 +87,7 @@ def test_first_login_setup_rejects_branch_from_another_organization():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Branch.__table__,
-        Record.__table__, AuditEvent.__table__,
+        AccountingFiscalPeriod.__table__, Record.__table__, AuditEvent.__table__,
     ])
     try:
         with Session(engine) as db:
