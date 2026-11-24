@@ -750,7 +750,13 @@ def list_tax_invoices(start_date: date | None = None, end_date: date | None = No
              "direction": r.tax_direction, "invoice_reference": r.invoice_reference,
              "issue_date": r.issue_date.isoformat(), "subtotal": str(r.subtotal),
              "tax_total": str(r.tax_total), "total": str(r.total),
-             "etims_status": r.etims_status, "snapshot_hash": r.snapshot_hash}
+             "etims_status": r.etims_status, "snapshot_hash": r.snapshot_hash,
+             "kra_receipt_number": r.kra_receipt_number,
+             "kra_current_receipt_number": r.kra_current_receipt_number,
+             "kra_total_receipt_number": r.kra_total_receipt_number,
+             "kra_scu_id": r.kra_scu_id,
+             "kra_sdc_datetime": r.kra_sdc_datetime,
+             "qr_payload_available": bool(r.kra_qr_payload)}
             for r in q.order_by(TaxInvoiceSnapshot.issue_date.desc(), TaxInvoiceSnapshot.id.desc()).limit(500).all()]
 
 
@@ -802,9 +808,13 @@ def enqueue_etims_transmission(snapshot_id: int, membership=Depends(active_membe
 @router.get("/transmissions")
 def list_transmissions(membership=Depends(active_membership), db: Session = Depends(get_db)):
     require_permission(membership, "read")
-    rows = db.query(TaxTransmission).filter_by(
-        organization_id=membership.organization_id
-    ).order_by(TaxTransmission.created_at.desc()).limit(500).all()
+    q = db.query(TaxTransmission).filter_by(organization_id=membership.organization_id)
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        q = q.join(TaxInvoiceSnapshot, TaxInvoiceSnapshot.id == TaxTransmission.invoice_snapshot_id).filter(
+            TaxInvoiceSnapshot.branch_id.in_(allowed)
+        )
+    rows = q.order_by(TaxTransmission.created_at.desc()).limit(500).all()
     return [{"id": r.id, "invoice_snapshot_id": r.invoice_snapshot_id, "status": r.status,
              "attempts": r.attempts, "provider_correlation_id": r.provider_correlation_id,
              "last_error": r.last_error, "created_at": r.created_at.isoformat()} for r in rows]
