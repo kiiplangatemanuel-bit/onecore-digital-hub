@@ -8,7 +8,7 @@ import json
 
 from sqlalchemy.orm import Session
 
-from app.core.tax_models import TaxInvoiceSnapshot, TaxTransmission, TaxTransmissionAttempt
+from app.core.tax_models import TaxBranchRegistration, TaxInvoiceSnapshot, TaxTransmission, TaxTransmissionAttempt
 
 
 class TaxTransmissionStateError(ValueError):
@@ -87,10 +87,19 @@ def record_provider_result(db: Session, transmission_id: int, result: dict):
     ).with_for_update().first()
     if invoice is None:
         raise TaxTransmissionStateError("Tax invoice snapshot is missing")
-    receipt = str(result.get("receipt_number") or "").strip()
-    invoice_number = str(result.get("invoice_number") or "").strip()
-    if status == "accepted" and (not receipt or not invoice_number):
-        raise TaxTransmissionStateError("Accepted KRA response must include its actual receipt and invoice identifiers")
+    receipt = str(result.get("current_receipt_number") or "").strip()
+    total_receipts = str(result.get("total_receipt_number") or "").strip()
+    internal_data = str(result.get("internal_data") or "").strip()
+    receipt_signature = str(result.get("receipt_signature") or "").strip()
+    sdc_datetime = str(result.get("sdc_datetime") or "").strip()
+    branch = None
+    if invoice.branch_id:
+        branch = db.query(TaxBranchRegistration).filter_by(
+            organization_id=invoice.organization_id, branch_id=invoice.branch_id
+        ).first()
+    scu_id = str(result.get("scu_id") or (branch.kra_scu_id if branch else "")).strip()
+    if status == "accepted" and not all((receipt, total_receipts, internal_data, receipt_signature, sdc_datetime, scu_id)):
+        raise TaxTransmissionStateError("Accepted OSCU response must include receipt counters, internal data, signature, control-unit time and SCU identity")
     rejection = str(result.get("rejection_reason") or "").strip()
     if status == "rejected" and not rejection:
         raise TaxTransmissionStateError("Rejected KRA response must include the provider rejection reason")
@@ -99,9 +108,14 @@ def record_provider_result(db: Session, transmission_id: int, result: dict):
     row.last_error = rejection[:500] if status == "rejected" else ""
     invoice.etims_status = status
     if status == "accepted":
-        invoice.kra_invoice_number = invoice_number[:120]
         invoice.kra_receipt_number = receipt[:120]
         invoice.kra_qr_payload = str(result.get("qr_payload") or "")[:4000]
+        invoice.kra_current_receipt_number = receipt[:20]
+        invoice.kra_total_receipt_number = total_receipts[:20]
+        invoice.kra_internal_data = internal_data[:26]
+        invoice.kra_receipt_signature = receipt_signature[:16]
+        invoice.kra_sdc_datetime = sdc_datetime[:14]
+        invoice.kra_scu_id = scu_id[:18]
     attempt.outcome = status
     attempt.response_digest = _digest(result)
     attempt.provider_reference = receipt[:120]
