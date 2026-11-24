@@ -2718,6 +2718,7 @@ def payroll_source_reconciliation(run_id: int, membership=Depends(active_members
         HRWorkforceRecord.record_type == "statutory_filing",
         HRWorkforceRecord.branch_id == run.branch_id,
     ).limit(5001).all()
+    filings_truncated = len(filings) > 5000
     statutory = []
     for filing in filings:
         payload = filing.payload or {}
@@ -2738,11 +2739,35 @@ def payroll_source_reconciliation(run_id: int, membership=Depends(active_members
     batch_rows = db.query(PayrollStatutoryBatch).filter_by(
         organization_id=membership.organization_id
     ).order_by(PayrollStatutoryBatch.id.desc()).limit(5001).all()
+    batches_truncated = len(batch_rows) > 5000
     remittance_batches = []
     for batch in batch_rows:
         if run.id not in (batch.source_run_ids or []):
             continue
         totals = batch.totals or {}
+        batch_run_ids = list(batch.source_run_ids or [])
+        batch_runs = db.query(PayrollRun).filter(
+            PayrollRun.organization_id == membership.organization_id,
+            PayrollRun.id.in_(batch_run_ids),
+        ).all() if batch_run_ids else []
+        batch_slips = db.query(PayrollPayslip).filter(
+            PayrollPayslip.organization_id == membership.organization_id,
+            PayrollPayslip.payroll_run_id.in_(batch_run_ids),
+        ).all() if batch_run_ids else []
+        source_totals = {
+            "PAYE": rounded(sum((dec(x.paye) for x in batch_slips), ZERO)),
+            "NSSF_EMPLOYEE": rounded(sum((dec(x.nssf_employee) for x in batch_slips), ZERO)),
+            "NSSF_EMPLOYER": rounded(sum((dec(x.nssf_employer) for x in batch_slips), ZERO)),
+            "SHIF": rounded(sum((dec(x.shif_employee) for x in batch_slips), ZERO)),
+            "HOUSING_LEVY_EMPLOYEE": rounded(sum((dec(x.housing_levy_employee) for x in batch_slips), ZERO)),
+            "HOUSING_LEVY_EMPLOYER": rounded(sum((dec(x.housing_levy_employer) for x in batch_slips), ZERO)),
+            "PENSION": rounded(sum((dec(x.pension_employee) for x in batch_slips), ZERO)),
+        }
+        source_totals_valid = bool(
+            batch_run_ids and len(batch_runs) == len(set(batch_run_ids))
+            and len(batch_slips) > 0 and {x.branch_id for x in batch_runs} == {run.branch_id}
+            and all(rounded(totals.get(key, 0)) == amount for key, amount in source_totals.items())
+        )
         remittance_total = rounded(
             dec(totals.get("PAYE", 0))
             + dec(totals.get("NSSF_EMPLOYEE", 0)) + dec(totals.get("NSSF_EMPLOYER", 0))
@@ -2777,6 +2802,7 @@ def payroll_source_reconciliation(run_id: int, membership=Depends(active_members
             and journal and journal.status == "posted"
             and journal.reference == batch.payment_reference
             and debit_total == credit_total == remittance_total
+            and source_totals_valid
             and bank_journal_line and bank_journal_line.account_id == bank_line.bank_account_id
             and rounded(bank_journal_line.credit) == remittance_total
             and branch_valid
@@ -2786,13 +2812,15 @@ def payroll_source_reconciliation(run_id: int, membership=Depends(active_members
             "payment_reference": batch.payment_reference,
             "bank_statement_line_id": bank_line.id if bank_line else None,
             "payment_journal_id": journal.id if journal else None,
-            "amount": str(remittance_total), "ready": verified,
+            "amount": str(remittance_total), "source_totals_valid": source_totals_valid, "ready": verified,
         })
     statutory_check = {
-        "ready": len(statutory) >= 3 and {"KRA", "NSSF", "SHA"} <= {x["authority"] for x in statutory}
+        "ready": not filings_truncated and not batches_truncated
+            and len(statutory) >= 3 and {"KRA", "NSSF", "SHA"} <= {x["authority"] for x in statutory}
             and all(x["ready"] for x in statutory)
             and bool(remittance_batches) and all(x["ready"] for x in remittance_batches),
         "filings": statutory, "bank_statement_confirmed_remittances": remittance_batches,
+        "filing_scan_truncated": filings_truncated, "remittance_batch_scan_truncated": batches_truncated,
         "note": "A filing package or manually typed reference is not a provider acknowledgement or payment receipt.",
     }
 
