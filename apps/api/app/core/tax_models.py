@@ -168,6 +168,7 @@ class TaxCreditDebitNote(Base):
     idempotency_key: Mapped[str] = mapped_column(String(100), nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft")
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now)
     __table_args__ = (
         UniqueConstraint("organization_id", "note_number", name="uq_tax_note_number"),
