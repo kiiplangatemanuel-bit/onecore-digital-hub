@@ -6,6 +6,7 @@ on:
     branches: [main, "feat/**"]
     paths:
       - "apps/api/**"
+      - "apps/pos-bridge/**"
       - "apps/web/src/test/api-live.integration.test.ts"
       - ".github/workflows/backend-ci.yml"
   push:
@@ -199,6 +200,9 @@ jobs:
       - name: Run backend API, migration, and tenant-isolation tests
         id: backend_tests
         run: python -m pytest -q 2>&1 | tee /tmp/onecore-backend-pytest.log
+      - name: Run POS bridge command delivery and recovery tests
+        working-directory: ${{ github.workspace }}
+        run: python -m pytest -q apps/pos-bridge/tests/test_bridge.py
       - name: Rehearse PostgreSQL backup, checksum verification, and isolated restore
         id: postgres_restore
         run: |
