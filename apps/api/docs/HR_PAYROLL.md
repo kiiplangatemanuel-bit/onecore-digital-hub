@@ -298,3 +298,25 @@ initiate bank transfers without a configured, certified provider.
 ## Explicit HR release boundaries
 
 Employee onboarding/offboarding, attendance submission and approval, leave request/approval, payroll calculation and accounting/payment controls are implemented as API workflows. Leave entitlement accrual/balance calculation is not yet a configured policy engine in this release; offboarding requires HR to review and attest the employee leave balance externally. Do not represent leave balances as automatically accrued until the organization configures and accepts a leave policy implementation. Biometric clock identity, statutory filing and external payment initiation also require provider/device acceptance.
+
+## Stage 18 — Workforce and Payroll Completion
+
+This stage closes the remaining operational gaps in the canonical HR/payroll domain; it does not duplicate the existing employee, attendance, payroll, payslip, payment-batch or accounting implementation.
+
+### Required implementation work
+
+- **Leave entitlement ledger:** add tenant/branch-scoped, effective-dated leave policies and employee entitlement transactions. Accrual frequency, entitlement, carry-forward cap, expiry, negative-balance policy, proration and rounding must be organization-configured and versioned; no statutory entitlement is silently hardcoded. Approved leave must reserve/deduct the correct balance atomically. Reversal/cancellation must append compensating entries rather than edit history. Offboarding must calculate a traceable balance from this ledger, not rely solely on an HR attestation.
+- **Payroll source reconciliation:** expose a read-only, tenant/branch-scoped reconciliation for payroll run totals versus immutable payslip totals, posted accrual journal, payment-batch items, settlement journals and statutory return snapshots. Any missing, duplicate, truncated or arithmetic-mismatched source must fail closed.
+- **Statutory remittance evidence:** distinguish calculated schedules, approved filing packages, submitted returns, authority acknowledgements, assessed liabilities and confirmed payments. A typed receipt/reference must not be treated as provider confirmation. Provider callback signatures, idempotency, duplicate receipts and amount/currency matching require adapter-level verification before a filing/payment is marked accepted or settled.
+- **Payslip delivery:** retain private per-employee PDF retrieval and delivery status; verify authenticated employee ownership, tenant/branch scope, no-store headers, encrypted outbox payloads, provider webhook authenticity, retries and bounce/complaint handling.
+- **Operational acceptance:** test recruitment-to-hire, onboarding, employee self-service, attendance/leave approval, payroll calculation, independent approval, PDF retrieval, accrual posting/reversal, payment batch settlement and statutory reconciliation against PostgreSQL with FORCE RLS enabled.
+
+### Stage 18 release blockers identified from the current implementation
+
+1. Leave entitlement accrual and balance calculation are explicitly not implemented; final offboarding currently depends on an HR-reviewed leave balance attestation.
+2. Statutory filing and payment workflows are operational records, not certified KRA/NSSF/SHA electronic submission or provider-confirmed payment integrations.
+3. Bank/M-Pesa payroll transfer initiation is not implemented; the existing payment-batch flow records instructions and reconciles imported bank evidence.
+4. Biometric/time-clock identity and vendor device acceptance are not implemented by the attendance API.
+5. The existing payroll and workforce suites have not yet been demonstrated in this stage against a disposable PostgreSQL database with two-tenant/branch FORCE RLS, concurrency and browser-to-database acceptance evidence.
+
+Do not mark Stage 18 accepted until the above blockers are either implemented and tested or explicitly accepted as external-provider dependencies with real sandbox evidence. Do not apply migrations to production or deploy this stage as part of this PR.
