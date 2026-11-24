@@ -1044,8 +1044,13 @@ def initiate_school_fee_b2c_refund(refund_id: int,payload: SchoolFeeB2CRefundIn,
     amount=Decimal(str(data["amount"])).quantize(CENT)
     if currency!="KES" or amount<=0 or amount!=amount.quantize(Decimal("1")):
         raise HTTPException(422,"School fee M-Pesa refunds require a positive whole-KES amount and KES organization")
-    try: phone=normalize_phone(payload.phone_number)
-    except ValueError as exc: raise HTTPException(422,str(exc)) from exc
+    try:
+        phone=normalize_phone(payload.phone_number)
+        expected_phone=normalize_phone(str(data.get("destination_reference","")))
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from exc
+    if phone!=expected_phone:
+        raise HTTPException(422,"M-Pesa payout phone must match the approved refund destination")
     existing=db.query(MpesaRefundIntent).filter_by(organization_id=membership.organization_id,
         school_fee_refund_id=refund.id).with_for_update().first()
     if existing and _b2c_retry_is_blocked(existing.status):
