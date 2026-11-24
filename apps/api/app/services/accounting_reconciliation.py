@@ -121,3 +121,33 @@ def evaluate_source_journal(
             row["exceptions"].append("cash_account_movement_mismatch")
     row["status"] = "reconciled" if not row["exceptions"] else "variance"
     return row
+
+
+def validate_bank_allocation(
+    *,
+    amount: Decimal,
+    statement_amount: Decimal,
+    statement_allocated: Decimal,
+    journal_movement: Decimal,
+    journal_allocated: Decimal,
+) -> dict:
+    """Validate signed allocation and return remaining capacities for both sides."""
+    amount = Decimal(amount).quantize(Decimal("0.01"))
+    statement_amount = Decimal(statement_amount).quantize(Decimal("0.01"))
+    statement_allocated = Decimal(statement_allocated).quantize(Decimal("0.01"))
+    journal_movement = Decimal(journal_movement).quantize(Decimal("0.01"))
+    journal_allocated = Decimal(journal_allocated).quantize(Decimal("0.01"))
+    if amount == 0 or amount * statement_amount <= 0 or amount * journal_movement <= 0:
+        raise ValueError("allocation_sign_mismatch")
+    statement_remaining = statement_amount - statement_allocated
+    journal_remaining = journal_movement - journal_allocated
+    if abs(amount) > abs(statement_remaining):
+        raise ValueError("statement_line_overallocated")
+    if abs(amount) > abs(journal_remaining):
+        raise ValueError("journal_line_overallocated")
+    return {
+        "statement_line_allocated": statement_allocated + amount,
+        "statement_line_remaining": statement_remaining - amount,
+        "journal_line_allocated": journal_allocated + amount,
+        "journal_line_remaining": journal_remaining - amount,
+    }
