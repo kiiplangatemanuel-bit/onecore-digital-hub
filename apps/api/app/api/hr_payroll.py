@@ -2639,14 +2639,49 @@ def payroll_source_reconciliation(run_id: int, membership=Depends(active_members
             ))
             expected_journal_total = rounded(slip_gross + employer_contributions)
             branch_valid = all(x.branch_id == journal.branch_id for x in lines)
+            mapping_snapshot = link.mapping_snapshot or {}
+            expected_debits = {}
+            expected_credits = {}
+            def add_expected(target, account_id, amount):
+                if account_id is not None and dec(amount) != ZERO:
+                    target[account_id] = rounded(target.get(account_id, ZERO) + dec(amount))
+            add_expected(expected_debits, mapping_snapshot.get("salary_expense_account_id"), slip_gross)
+            add_expected(expected_debits, mapping_snapshot.get("employer_contribution_expense_account_id"), employer_contributions)
+            add_expected(expected_credits, mapping_snapshot.get("net_payable_account_id"), slip_net)
+            add_expected(expected_credits, mapping_snapshot.get("paye_payable_account_id"),
+                         sum((dec(x.paye) for x in slips), ZERO))
+            add_expected(expected_credits, mapping_snapshot.get("nssf_payable_account_id"),
+                         sum((dec(x.nssf_employee) + dec(x.nssf_employer) for x in slips), ZERO))
+            add_expected(expected_credits, mapping_snapshot.get("shif_payable_account_id"),
+                         sum((dec(x.shif_employee) for x in slips), ZERO))
+            add_expected(expected_credits, mapping_snapshot.get("housing_levy_payable_account_id"),
+                         sum((dec(x.housing_levy_employee) + dec(x.housing_levy_employer) for x in slips), ZERO))
+            add_expected(expected_credits, mapping_snapshot.get("pension_payable_account_id"),
+                         sum((dec(x.pension_employee) for x in slips), ZERO))
+            other_deductions = sum((dec((x.snapshot or {}).get("one_off_deductions", 0)) for x in slips), ZERO)
+            add_expected(expected_credits, mapping_snapshot.get("other_deductions_payable_account_id"), other_deductions)
+            actual_debits, actual_credits = {}, {}
+            for line in lines:
+                actual_debits[line.account_id] = rounded(actual_debits.get(line.account_id, ZERO) + dec(line.debit))
+                actual_credits[line.account_id] = rounded(actual_credits.get(line.account_id, ZERO) + dec(line.credit))
+            account_lines_valid = actual_debits == expected_debits and actual_credits == expected_credits
+            account_ids = set(actual_debits) | set(actual_credits)
+            account_rows = db.query(AccountingAccount).filter(
+                AccountingAccount.organization_id == membership.organization_id,
+                AccountingAccount.id.in_(account_ids or {-1}),
+            ).all()
+            account_ownership_valid = {x.id for x in account_rows} == account_ids
             journal_check = {
                 "ready": journal.status == "posted" and journal.reference == f"PAYROLL-RUN-{run.id}"
                     and journal.branch_id == run.branch_id and len(lines) >= 2
-                    and debits == credits == expected_journal_total and branch_valid,
+                    and debits == credits == expected_journal_total and branch_valid
+                    and account_lines_valid and account_ownership_valid,
                 "journal_id": journal.id, "status": journal.status,
                 "debits": str(debits), "credits": str(credits),
                 "expected_total": str(expected_journal_total),
                 "line_count": len(lines), "branch_lines_valid": branch_valid,
+                "account_lines_valid": account_lines_valid,
+                "account_ownership_valid": account_ownership_valid,
             }
         else:
             journal_check = {"ready": False, "journal_id": link.journal_id, "status": "missing_journal"}
