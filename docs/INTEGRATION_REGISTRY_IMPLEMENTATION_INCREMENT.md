@@ -73,7 +73,7 @@ The migration must be additive, have explicit indexes/unique constraints/FKs, an
 - `POST /api/v1/workspace/integrations/{id}/production-request` — request approval; never directly activate production
 - `GET /api/v1/workspace/integrations/{id}/events` — tenant-scoped sanitized history
 
-The first governance routes are now implemented in `apps/api/app/api/integration_registry.py`: catalogue GET/POST/PATCH, organization assignments GET/PUT, registry health, organization integration instance listing, reviewed sandbox evidence recording, and separate production request/approval. The Organization Admin UI can configure the generic bank provider and request production review; the Superadmin UI can create providers, manage lifecycle metadata, inspect instances, record evidence and approve production. These are not yet provider connectivity tests. Existing generic programme resources were not destructively reinterpreted or migrated.
+The first governance routes are now implemented in `apps/api/app/api/integration_registry.py`: catalogue GET/POST/PATCH, organization assignments GET/PUT, registry health, organization integration instance listing, reviewed sandbox evidence recording, and separate production request/approval. The Organization Admin UI can configure the generic bank provider, inspect tenant-scoped verification history and request production review; the Superadmin UI can create providers, manage lifecycle metadata, inspect instances, view health, record evidence and approve production. These are not yet provider connectivity tests. Existing generic programme resources were not destructively reinterpreted or migrated.
 
 
 ## Evidence-based status for this increment
@@ -90,7 +90,7 @@ The first governance routes are now implemented in `apps/api/app/api/integration
 ### Remaining before production acceptance
 
 - Implement provider-specific sandbox probes and adapter contracts (including generic bank adapter implementations for the actual bank interfaces selected by each organization).
-- Add tenant-scoped integration event/history views and connect provider webhook deliveries to the registry UI without widening tenant visibility.
+- Connect provider webhook deliveries to a unified registry UI drill-down without widening tenant visibility.
 - Test catalogue and lifecycle authorization, secret rejection/serialization, tenant isolation, branch restrictions, evidence ordering and production approval against disposable PostgreSQL.
 - Run the root frontend and `apps/web` builds, backend test suite and POS bridge idempotency tests in CI; complete staging end-to-end and physical-device acceptance.
 
