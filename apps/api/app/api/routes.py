@@ -3845,8 +3845,10 @@ def _accounting_validate_payment_bank_evidence(db, membership, invoice, payment_
         raise HTTPException(404, "Bank statement evidence not found")
     if bank_line.bank_account_id != payment_account.id or statement.bank_account_id != payment_account.id:
         raise HTTPException(422, "Payment account must match the bank account that supplied the statement evidence")
-    if bank_line.matched_journal_line_id is not None:
-        raise HTTPException(409, "Bank statement evidence has already been reconciled")
+    if bank_line.matched_journal_line_id is not None or db.query(AccountingBankMatchAllocation.id).filter_by(
+        organization_id=membership.organization_id, statement_line_id=bank_line.id,
+    ).first():
+        raise HTTPException(409, "Bank statement evidence has already been allocated or reconciled")
     expected_amount = -payload.amount if invoice.invoice_type == "payable" else payload.amount
     if Decimal(bank_line.amount) != expected_amount:
         raise HTTPException(409, "Bank statement amount does not match the invoice payment direction and amount")
@@ -3923,6 +3925,13 @@ def record_accounting_invoice_payment(invoice_id:int,payload:AccountingInvoicePa
         bank_evidence.matched_journal_line_id = evidence_journal_line.id
         bank_evidence.matched_by = user.id
         bank_evidence.matched_at = datetime.now(timezone.utc)
+        db.add(AccountingBankMatchAllocation(
+            organization_id=membership.organization_id, statement_id=bank_evidence.statement_id,
+            statement_line_id=bank_evidence.id, journal_line_id=evidence_journal_line.id,
+            amount=Decimal(evidence_journal_line.debit)-Decimal(evidence_journal_line.credit),
+            idempotency_key="invoice-payment-bank-" + hashlib.sha256(payload.idempotency_key.encode()).hexdigest(),
+            allocated_by=user.id,
+        ))
     payment=AccountingInvoicePayment(
         organization_id=membership.organization_id,invoice_id=invoice.id,payment_account_id=payment_account.id,
         journal_id=journal.id,bank_statement_line_id=bank_evidence.id if bank_evidence else None,
@@ -4641,9 +4650,6 @@ def accounting_bank_statement_match_candidates(statement_id:int,membership=Depen
         id=statement_id,organization_id=membership.organization_id).first()
     if not statement or (statement.branch_id is None and branch_scope_ids(membership) is not None) or (statement.branch_id and not can_access_branch(membership,statement.branch_id)):
         raise HTTPException(404,"Bank statement not found")
-    matched_ids={row[0] for row in db.query(AccountingBankStatementLine.matched_journal_line_id).filter(
-        AccountingBankStatementLine.organization_id==membership.organization_id,
-        AccountingBankStatementLine.matched_journal_line_id.isnot(None)).all()}
     query=db.query(AccountingJournalLine,AccountingJournal).join(
         AccountingJournal,AccountingJournal.id==AccountingJournalLine.journal_id).filter(
         AccountingJournalLine.organization_id==membership.organization_id,
@@ -4660,12 +4666,18 @@ def accounting_bank_statement_match_candidates(statement_id:int,membership=Depen
             if not allowed:return []
             query=query.filter((AccountingJournalLine.branch_id==None)|(AccountingJournalLine.branch_id.in_(allowed)))
     rows=query.order_by(AccountingJournal.entry_date.desc(),AccountingJournal.id.desc()).limit(1000).all()
-    return [{"id":line.id,"journal_id":journal.id,"journal_number":journal.journal_number,
-        "entry_date":journal.entry_date.date().isoformat(),"description":line.description,
-        "reference":journal.reference,"debit":str(line.debit),"credit":str(line.credit),
-        "amount":str(Decimal(line.debit)-Decimal(line.credit))}
-        for line,journal in rows if line.id not in matched_ids]
-
+    output=[]
+    for line,journal in rows:
+        movement=Decimal(line.debit)-Decimal(line.credit)
+        allocated=Decimal(str(db.query(func.coalesce(func.sum(AccountingBankMatchAllocation.amount),0)).filter_by(
+            organization_id=membership.organization_id,journal_line_id=line.id).scalar() or 0))
+        remaining=movement-allocated
+        if remaining==0: continue
+        output.append({"id":line.id,"journal_id":journal.id,"journal_number":journal.journal_number,
+            "entry_date":journal.entry_date.date().isoformat(),"description":line.description,
+            "reference":journal.reference,"debit":str(line.debit),"credit":str(line.credit),
+            "amount":str(movement),"allocated_amount":str(allocated),"available_amount":str(remaining)})
+    return output
 
 @router.post("/accounting/bank-statements/{statement_id}/match")
 def match_accounting_bank_statement_line(statement_id:int,payload:AccountingBankMatchIn,
@@ -5574,11 +5586,19 @@ def allocate_accounting_bank_statement_line(statement_id: int, payload: Accounti
     allocation=AccountingBankMatchAllocation(
         organization_id=membership.organization_id,statement_id=statement.id,statement_line_id=line.id,
         journal_line_id=journal_line.id,amount=amount,idempotency_key=payload.idempotency_key,allocated_by=user.id)
-    db.add(allocation);db.flush()
+    db.add(allocation)
+    try: db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409,"This statement/journal line pair already has an allocation; use a new unmatched pair")
     all_allocations=db.query(AccountingBankMatchAllocation).filter_by(
         organization_id=membership.organization_id,statement_line_id=line.id).all()
     allocated_total=sum((Decimal(x.amount) for x in all_allocations),Decimal("0.00"))
-    if allocated_total==Decimal(line.amount) and len(all_allocations)==1:
+    journal_allocations=db.query(AccountingBankMatchAllocation).filter_by(
+        organization_id=membership.organization_id,journal_line_id=journal_line.id).all()
+    journal_allocated_total=sum((Decimal(x.amount) for x in journal_allocations),Decimal("0.00"))
+    if (allocated_total==Decimal(line.amount) and len(all_allocations)==1
+        and journal_allocated_total==movement and len(journal_allocations)==1):
         line.matched_journal_line_id=journal_line.id;line.matched_by=user.id;line.matched_at=datetime.now(timezone.utc)
     else:
         line.matched_journal_line_id=None
