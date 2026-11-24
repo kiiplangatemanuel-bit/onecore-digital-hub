@@ -786,7 +786,6 @@ def _stk_callback(db: Session, token: str, body: dict):
             db.commit()
             return True
         if intent.sacco_financial_transaction_id is not None:
-            from app.api.sacco import _audit_financial
             transaction = db.query(SaccoFinancialTransaction).filter_by(
                 id=intent.sacco_financial_transaction_id,
                 organization_id=intent.organization_id,
@@ -821,11 +820,10 @@ def _stk_callback(db: Session, token: str, body: dict):
             intent.mpesa_receipt_number = receipt[:40]
             intent.status = "success"
             intent.completed_at = datetime.now(timezone.utc)
-            _audit_financial(
-                db, type("Actor", (), {"id": intent.requested_by})(),
-                type("Membership", (), {"organization_id": intent.organization_id})(),
-                "sacco.savings.mpesa_collected", transaction.id,
-                f"receipt={receipt};amount={paid:.2f};currency=KES",
+            _audit(
+                db, intent.organization_id, intent.requested_by,
+                "sacco.savings.mpesa_collected", "sacco_financial_transaction",
+                transaction.id, f"receipt={receipt};amount={paid:.2f};currency=KES",
             )
             db.commit()
             return True
