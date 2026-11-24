@@ -19,6 +19,7 @@ Implemented vertical slices:
 - Balances are derived from immutable signed ledger entries. PostgreSQL RLS, append-only triggers and restricted API grants protect financial records.
 - Loan origination, guarantor/collateral workflows, independent disbursement verification, repayment allocation and loan general-ledger reconciliation are implemented in the loan API slice.
 - Read-only member statements now report date-filtered savings/share ledger activity, opening and closing balances, and tenant/branch-scoped statement access; the workspace renders the statement and period balances.
+- Provider-confirmed Daraja STK savings collection creates a pending transaction and posts one immutable savings ledger entry only after a valid amount/phone/receipt callback; failed callbacks reject the pending request.
 - Member/KYC workspace, savings/share ledger, loan lifecycle and statement controls are available through the OneCore workspace.
 
 See:
@@ -26,6 +27,6 @@ See:
 - docs/SACCO_SAVINGS_LEDGER.md for financial posting, approvals, balances and API contracts.
 
 ## Remaining implementation
-Savings product configuration, withdrawal limits/notice periods, share redemption and member exit, savings/share general-ledger journals, cash/bank reconciliation, compensating correction/reversal workflows, group/chama membership and governance, advanced loan approval matrices, interest/penalty accrual and reversals, arrears/restructuring/write-offs, dividends, consolidated member loan statements, member self-service portal, meetings/voting, portfolio risk analytics, full savings M-Pesa/bank collection adapters, settlement reconciliation, monitoring, backup/restore, end-to-end UAT and production role rehearsal remain outstanding.
+Savings product configuration, withdrawal limits/notice periods, share redemption and member exit, savings/share general-ledger journals, cash/bank reconciliation, compensating correction/reversal workflows, group/chama membership and governance, advanced loan approval matrices, interest/penalty accrual and reversals, arrears/restructuring/write-offs, dividends, consolidated member loan statements, member self-service portal, meetings/voting, portfolio risk analytics, bank collection adapters and savings/share settlement reconciliation (Daraja STK callback posting is implemented but provider statement and staging acceptance remain open), monitoring, backup/restore, end-to-end UAT and production role rehearsal remain outstanding.
 
 Do not mark or expose this partial slice as a production-ready SACCO, Microfinance or Chama product until the complete category-specific acceptance evidence is reviewed.
