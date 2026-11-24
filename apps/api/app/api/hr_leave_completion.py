@@ -1,5 +1,5 @@
 """Configurable, tenant-scoped leave entitlement policy and immutable balance ledger."""
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
@@ -61,6 +61,19 @@ class LeaveAccrualIn(BaseModel):
         if self.period_end < self.period_start or (self.period_end - self.period_start).days > 366:
             raise ValueError("Leave accrual period must be ordered and no longer than one year")
         return self
+
+
+def _prorated_entitlement(annual_days: Decimal, start: date, end: date) -> Decimal:
+    """Accrue an annual entitlement over exact calendar days, respecting leap years."""
+    total = Decimal("0")
+    cursor = start
+    while cursor <= end:
+        segment_end = min(end, date(cursor.year, 12, 31))
+        leap_year = cursor.year % 4 == 0 and (cursor.year % 100 != 0 or cursor.year % 400 == 0)
+        denominator = Decimal("366" if leap_year else "365")
+        total += annual_days * Decimal((segment_end - cursor).days + 1) / denominator
+        cursor = segment_end + timedelta(days=1)
+    return total.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
 def _balance(db, organization_id, employee_id, leave_type):
@@ -199,7 +212,7 @@ def post_leave_accruals(payload: LeaveAccrualIn, membership=Depends(active_membe
                 months = (end.year - start.year) * 12 + end.month - start.month + 1
                 accrual = (policy.annual_entitlement_days / Decimal("12") * Decimal(months)).quantize(CENT, rounding=ROUND_HALF_UP)
             else:
-                accrual = (policy.annual_entitlement_days / Decimal("365") * Decimal((end - start).days + 1)).quantize(CENT, rounding=ROUND_HALF_UP)
+                accrual = _prorated_entitlement(Decimal(str(policy.annual_entitlement_days)), start, end)
             if accrual <= 0:
                 continue
             key = f"{payload.idempotency_key}:{policy.id}:{employee.id}"
