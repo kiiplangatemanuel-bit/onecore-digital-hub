@@ -885,6 +885,7 @@ def verify_invoice_payment(invoice_id:int,payment_id:int,payload:dict,m=Depends(
             id=line.statement_id if line else -1,organization_id=m.organization_id).first()
         expected_reference=str(pdata.get("reference","")).strip()
         if (not line or not statement or statement.status=="reconciled"
+            or statement.branch_id!=patient.branch_id
             or not can_access_branch(m,statement.branch_id)
             or line.matched_journal_line_id is not None
             or Decimal(str(line.amount)).quantize(Decimal("0.01"))!=amount
@@ -1027,6 +1028,7 @@ def settle_claim(claim_id: int, payload: dict, m=Depends(active_membership), u: 
         id=bank_line.statement_id if bank_line else -1,organization_id=m.organization_id).first()
     settlement_reference=_required_text(payload,"settlement_reference",100)
     if (not bank_line or not bank_statement or bank_statement.status=="reconciled"
+        or bank_statement.branch_id!=claim.branch_id
         or not can_access_branch(m,bank_statement.branch_id)
         or bank_line.matched_journal_line_id is not None
         or Decimal(str(bank_line.amount)).quantize(Decimal("0.01"))!=amount
@@ -1037,7 +1039,9 @@ def settle_claim(claim_id: int, payload: dict, m=Depends(active_membership), u: 
     invoice=None; invoice_data=None
     if data.get("invoice_id"):
         invoice=_resource(db,m,int(data["invoice_id"]),lock=True)
-        if invoice.resource_type not in {"invoice", "pharmacy_invoice"} or invoice.patient_id!=patient.id: raise HTTPException(409,"Claim invoice patient mismatch")
+        if (invoice.resource_type not in {"invoice", "pharmacy_invoice"}
+            or invoice.patient_id!=patient.id or invoice.currency!=claim.currency):
+            raise HTTPException(409,"Claim invoice patient or currency mismatch")
         invoice_data=_payload(invoice)
         outstanding=Decimal(invoice_data.get("balance",str(invoice.amount or "0")))
         if amount>outstanding: raise HTTPException(422,"Insurance settlement exceeds invoice balance")
