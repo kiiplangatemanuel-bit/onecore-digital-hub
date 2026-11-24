@@ -301,6 +301,8 @@ def post_inventory_transfer_journal(db, organization_id, journal_number, referen
             raise HTTPException(409,"Existing inventory transfer journal conflicts with transfer")
         return existing
     account_ids={item[0] for item in lines}
+    if len(account_ids)<2:
+        raise HTTPException(409,"Inventory asset and in-transit accounts must be different")
     accounts=db.query(AccountingAccount).filter(
         AccountingAccount.organization_id==organization_id,
         AccountingAccount.id.in_(account_ids),
