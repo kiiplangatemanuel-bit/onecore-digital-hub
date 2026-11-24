@@ -1215,7 +1215,7 @@ def school_reconciliation(m=Depends(active_membership),db:Session=Depends(get_db
     require_permission(m,"read")
     charges=_visible_rows(db,m,"fee_charge"); payments=_visible_rows(db,m,"fee_payment")
     refunds=_visible_rows(db,m,"fee_refund"); adjustments=_visible_rows(db,m,"fee_adjustment")
-    errors=[]; source_issues=[]; bank_issues=[]
+    errors=[]; source_issues=[]; bank_issues=[]; provider_issues=[]
     charge_total=sum((Decimal(x.data["amount"]) for x in charges),Decimal("0"))
     charge_balance=sum((Decimal(x.data["balance"]) for x in charges),Decimal("0"))
     verified_payments=[x for x in payments if x.data.get("status") in {"verified","posted"}]
@@ -1246,11 +1246,24 @@ def school_reconciliation(m=Depends(active_membership),db:Session=Depends(get_db
             if not journal or journal.status!="posted" or journal.reference!=f"{prefix}{source.id}" or journal.branch_id!=source.branch_id or len(lines)!=2 or amount<=0 or debit!=amount or credit!=amount:
                 source_issues.append({"source_type":kind,"source_id":source.id,"reason":"missing_or_unbalanced_source_journal"})
                 continue
-            if kind=="payment" and data.get("method")!="cash":
+            if kind=="payment" and data.get("method") in {"bank","card"}:
                 line_id=data.get("bank_statement_line_id")
                 line=db.query(AccountingBankStatementLine).filter_by(id=line_id,organization_id=m.organization_id).first() if line_id else None
                 if not line or line.matched_journal_line_id not in {x.id for x in lines}:
                     bank_issues.append({"payment_id":source.id,"reason":"bank_statement_line_not_matched_to_receipt_journal"})
+            if kind=="payment" and data.get("method")=="mpesa":
+                from app.core.mpesa_models import MpesaPaymentIntent
+                from app.core.mpesa_settlement_models import MpesaSettlementLine
+                intent=db.query(MpesaPaymentIntent).filter_by(
+                    id=data.get("provider_intent_id"),organization_id=m.organization_id,
+                    school_fee_payment_id=source.id,status="success").first() if data.get("provider_intent_id") else None
+                settlement=db.query(MpesaSettlementLine).filter_by(
+                    organization_id=m.organization_id,receipt_number=intent.mpesa_receipt_number,
+                    transaction_type="collection",matched_type="collection",
+                    matched_id=intent.id,status="matched").first() if intent and intent.mpesa_receipt_number else None
+                if not settlement:
+                    provider_issues.append({"payment_id":source.id,
+                        "reason":"provider_confirmed_mpesa_receipt_missing_settlement_statement_match"})
             if kind=="refund" and data.get("method")=="mpesa" and not data.get("provider_reference"):
                 source_issues.append({"source_type":"refund","source_id":source.id,"reason":"missing_provider_refund_receipt"})
  
@@ -1271,7 +1284,8 @@ def school_reconciliation(m=Depends(active_membership),db:Session=Depends(get_db
             source_issues.append({"source_type":"fee_adjustment","source_id":adjustment.id,
                 "reason":"missing_or_unbalanced_adjustment_journal"})
     if source_issues: errors.append("One or more school source records do not reconcile to posted general-ledger journals")
-    if bank_issues: errors.append("One or more non-cash fee receipts are not reconciled to imported bank statement lines")
+    if bank_issues: errors.append("One or more bank/card fee receipts are not reconciled to imported bank statement lines")
+    if provider_issues: errors.append("One or more M-Pesa fee receipts are not reconciled to an imported Safaricom settlement statement")
     return {"status":"passed" if not errors else "failed","errors":errors,
         "charges":{"billed":str(charge_total),"outstanding":str(charge_balance)},
         "payments":{"verified_received":str(payment_total),"pending_verification":str(pending_total),
@@ -1280,6 +1294,7 @@ def school_reconciliation(m=Depends(active_membership),db:Session=Depends(get_db
         "refunds":{"posted":str(refund_total),"count":len(posted_refunds)},
         "general_ledger":{"source_issues":source_issues},
         "bank_reconciliation":{"issues":bank_issues},
+        "mpesa_settlement_reconciliation":{"issues":provider_issues},
         "difference":{"receipt_allocation":str(payment_total-allocated-unallocated),
             "student_receivables":str(balance_difference)}}
 
