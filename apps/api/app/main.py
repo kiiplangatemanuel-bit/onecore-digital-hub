@@ -38,6 +38,7 @@ from app.api.platform_programme import router as platform_programme_router
 from app.api.accounting_statements import router as accounting_statements_router
 from app.api.accounting_completion import router as accounting_completion_router
 from app.api.accounting_bank_allocations import router as accounting_bank_allocations_router
+from app.api.accounting_source_reconciliation import router as accounting_source_reconciliation_router
 from app.api.accounting_pos import router as accounting_pos_router
 from app.api.mpesa import router as mpesa_router
 from app.api.mpesa_settlements import router as mpesa_settlements_router
@@ -341,6 +342,7 @@ app.include_router(platform_programme_router)
 app.include_router(accounting_statements_router)
 app.include_router(accounting_completion_router)
 app.include_router(accounting_bank_allocations_router)
+app.include_router(accounting_source_reconciliation_router)
 app.include_router(accounting_pos_router)
 app.include_router(mpesa_router)
 app.include_router(mpesa_settlements_router)
