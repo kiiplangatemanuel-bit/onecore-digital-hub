@@ -517,12 +517,16 @@ def record_statutory_payment(batch_id:int,payload:StatutoryPaymentIn,membership=
     if grand_total<=0: raise HTTPException(409,"There are no statutory amounts to remit")
     if money(payload.paid_amount)!=grand_total:
         raise HTTPException(409,f"Confirmed payment amount {money(payload.paid_amount)} does not match statutory batch total {grand_total}")
-    source_run=db.query(PayrollRun).filter(
+    source_runs=db.query(PayrollRun).filter(
         PayrollRun.organization_id==membership.organization_id,
         PayrollRun.id.in_(row.source_run_ids)
-    ).order_by(PayrollRun.id).first()
-    if not source_run:
-        raise HTTPException(409,"Statutory batch has no tenant-owned source payroll run")
+    ).order_by(PayrollRun.id).all()
+    if not source_runs or len(source_runs) != len(set(row.source_run_ids)):
+        raise HTTPException(409,"Statutory batch has missing or duplicate tenant-owned source payroll runs")
+    source_branches={run.branch_id for run in source_runs}
+    if len(source_branches) != 1:
+        raise HTTPException(409,"Split statutory remittance batches by branch before settlement")
+    source_branch=next(iter(source_branches))
     bank_line=db.query(AccountingBankStatementLine).filter_by(
         id=payload.bank_statement_line_id, organization_id=membership.organization_id
     ).with_for_update().first()
@@ -533,6 +537,8 @@ def record_statutory_payment(batch_id:int,payload:StatutoryPaymentIn,membership=
     ).with_for_update().first()
     if not statement:
         raise HTTPException(404,"Imported bank statement not found")
+    if statement.status == "reconciled":
+        raise HTTPException(409,"A fully reconciled bank statement cannot accept new payment matches")
     if bank_line.matched_journal_line_id is not None:
         raise HTTPException(409,"Bank statement evidence has already been reconciled")
     if bank_line.bank_account_id != payload.bank_account_id or statement.bank_account_id != payload.bank_account_id:
@@ -547,13 +553,15 @@ def record_statutory_payment(batch_id:int,payload:StatutoryPaymentIn,membership=
         raise HTTPException(409,"Statutory payment date falls outside the imported bank statement period")
     if not can_access_branch(membership, statement.branch_id):
         raise HTTPException(404,"Bank statement evidence is outside the active branch scope")
-    if source_run.branch_id and statement.branch_id not in {None, source_run.branch_id}:
+    if source_branch is None and statement.branch_id is not None:
+        raise HTTPException(409,"An organization-wide statutory batch requires an organization-wide bank statement")
+    if source_branch is not None and statement.branch_id not in {None, source_branch}:
         raise HTTPException(409,"Bank statement evidence belongs to a different payroll branch")
     lines.append({"account_id":payload.bank_account_id,"description":"Bank-statement-confirmed statutory remittance","debit":0,"credit":grand_total})
-    journal=_accounting_make_journal(db,membership,user,payload.payment_date,payload.payment_reference,"Bank-statement-confirmed statutory payroll remittance",lines,source_run.branch_id)
+    journal=_accounting_make_journal(db,membership,user,payload.payment_date,payload.payment_reference,"Bank-statement-confirmed statutory payroll remittance",lines,source_branch)
     bank_journal_line=db.query(AccountingJournalLine).filter_by(
         organization_id=membership.organization_id, journal_id=journal.id,
-        account_id=payload.bank_account_id, branch_id=source_run.branch_id,
+        account_id=payload.bank_account_id, branch_id=source_branch,
     ).filter(AccountingJournalLine.credit==grand_total).first()
     if not bank_journal_line:
         raise HTTPException(500,"Could not link statutory settlement journal to its bank evidence")
