@@ -26,6 +26,7 @@ from app.core import identity_models  # noqa: F401 - register account-owned iden
 from app.core import platform_control_models  # noqa: F401 - register platform feature flags
 from app.core import platform_operations_models  # noqa: F401 - register maintenance and incident records
 from app.core import platform_catalog_models  # noqa: F401 - register products, global config and tenant entitlements
+from app.core import platform_solution_models  # noqa: F401 - register BOS solution and commercial catalogue tables
 from app.core import developer_access_models  # noqa: F401 - register developer access approvals
 from app.core.security import hash_password, set_verified_user_context
 from app.api.routes import router
