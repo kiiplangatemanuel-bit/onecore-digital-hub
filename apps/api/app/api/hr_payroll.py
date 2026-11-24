@@ -23,7 +23,8 @@ from sqlalchemy.orm import Session
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, HRAttendanceRecord, PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingMapping, PayrollAccountingLink, PayrollPaymentBatch, PayrollPaymentBatchItem, PayrollBankStatementLine, PayrollAdjustment, HRLeavePolicy, HRLeaveLedgerEntry
+from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, HRAttendanceRecord, PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingMapping, PayrollAccountingLink, PayrollPaymentBatch, PayrollPaymentBatchItem, PayrollBankStatementLine, PayrollAdjustment
+from app.core.hr_leave_models import HRLeavePolicy, HRLeaveLedgerEntry
 from app.core.identity_models import IdentityEmailDelivery
 from app.services.identity_email import queue_payroll_payslip_email, payroll_payslip_event_key
 from app.core.models import AuditEvent, Branch, Organization, User, Membership, Record, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingFiscalPeriod, AccountingBankStatement, AccountingBankStatementLine
