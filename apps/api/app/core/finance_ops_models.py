@@ -73,6 +73,7 @@ class PayrollStatutoryBatch(Base):
     employee_lines: Mapped[list] = mapped_column(JSON, default=list)
     source_run_ids: Mapped[list] = mapped_column(JSON)
     payment_journal_id: Mapped[int | None] = mapped_column(ForeignKey("accounting_journals.id"), nullable=True, unique=True)
+    bank_statement_line_id: Mapped[int | None] = mapped_column(ForeignKey("accounting_bank_statement_lines.id"), nullable=True, unique=True)
     idempotency_key: Mapped[str] = mapped_column(String(100))
     payload_hash: Mapped[str] = mapped_column(String(64))
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
