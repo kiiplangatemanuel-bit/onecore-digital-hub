@@ -48,3 +48,8 @@ FX rate creation, period-end revaluation and realized settlement all retain the 
 ### Automated restore drill
 
 Use the manual GitHub Actions workflow `.github/workflows/onecore-restore-drill.yml` to download a selected archive and adjacent manifest from private S3, verify its checksum and PostgreSQL archive listing, restore it into an explicitly configured empty recovery database, and run the core OneCore schema smoke test. Configure `ONECORE_RESTORE_DATABASE_URL` and `ONECORE_RESTORE_DATABASE_NAME` as repository secrets, alongside the backup S3 credentials. The recovery database must be a separate isolated target, not production. Each drill requires a fresh empty target (or an operator-provisioned replacement); the workflow intentionally refuses to overwrite a prior restored database. Capture measured RPO/RTO and complete application-level checks before sign-off.
+
+
+## Payroll-to-GL reconciliation
+
+Use `GET /api/v1/accounting/source-reconciliation` to include approved payroll accruals in the shared source-to-GL report. The payroll adapter checks the payslip population and totals, frozen account mapping, journal status/date/branch, balanced journal totals and each mapped expense/liability account movement. It reports reversed accruals and missing/unposted journals as exceptions. Payroll payment-batch settlement and statutory remittance settlement remain separate controls; a clean accrual report does not prove external payment or filing.
