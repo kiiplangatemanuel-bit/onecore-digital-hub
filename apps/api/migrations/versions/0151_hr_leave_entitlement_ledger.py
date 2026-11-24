@@ -28,11 +28,13 @@ def _tenant_branch_rls(table):
     op.execute(f"""
       CREATE POLICY onecore_branch_scope_restrictive ON public.{table}
       AS RESTRICTIVE FOR ALL TO {policy_roles}
-      USING (branch_id IS NULL OR NULLIF(current_setting('app.branch_scope',true),'')='*'
+      USING (NULLIF(current_setting('app.branch_scope',true),'')='*'
          OR (NULLIF(current_setting('app.branch_scope',true),'') IS NOT NULL
+         AND branch_id IS NOT NULL
          AND branch_id::text = ANY(string_to_array(current_setting('app.branch_scope',true),','))))
-      WITH CHECK (branch_id IS NULL OR NULLIF(current_setting('app.branch_scope',true),'')='*'
+      WITH CHECK (NULLIF(current_setting('app.branch_scope',true),'')='*'
          OR (NULLIF(current_setting('app.branch_scope',true),'') IS NOT NULL
+         AND branch_id IS NOT NULL
          AND branch_id::text = ANY(string_to_array(current_setting('app.branch_scope',true),','))))
     """)
     op.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON public.{table} TO {policy_roles}")
