@@ -144,3 +144,41 @@ This matches the landed-cost basis used by inventory valuation and POS COGS,
 preventing freight, duty and other capitalized receipt costs from appearing as
 unexplained inventory-asset GL variances. The reconciliation remains read-only;
 it does not create balancing journals or modify stock.
+
+
+## Inventory end-to-end source acceptance — Stage 16
+
+The read-only `GET /api/v1/inventory/source-reconciliation` control now checks
+stocktake gains/losses and damaged/expired write-offs against their cost
+allocations, immutable stock movement, and posted balanced journal. It also
+checks transfer dispatch/receipt custody: allocated batch quantities, dispatch
+and receipt journals, source/destination movement keys, and destination batch
+custody. The report is tenant-scoped, respects branch visibility, limits scans
+to 10,000 records per source family, reports truncation, and fails closed when
+evidence is missing or inconsistent.
+
+The inventory valuation control now includes quarantined batches in physical
+quantity reconciliation. Quarantine excludes stock from issue/availability,
+but does not remove the stock from physical on-hand until an approved
+write-off/disposition movement is recorded.
+
+### Stage 16 acceptance boundary
+
+This is a read-only code-level reconciliation control and regression coverage,
+not proof of a successful production-like lifecycle. Before release, run the
+full receipt → reservation → issue/return → transfer → stocktake → disposition
+workflow against a disposable PostgreSQL database. Include two-tenant and
+branch-scope negative cases, concurrent reservation/issue/transfer/stocktake
+transactions, migration-upgrade checks, and inventory-to-GL reconciliation
+after each posted source. Attach commit SHA, PostgreSQL version, migration
+head, test-run metadata and sanitized outcomes. SQLite/source-contract tests
+do not prove PostgreSQL locking or Supabase RLS behavior.
+
+No production database mutation, production migration, or deployment is
+authorized by this stage.
+
+
+Stage 16 additionally reconciles POS sale and return batch-cost allocations to their
+source-specific posted COGS/return journal, validates allocation arithmetic and
+batch/branch ownership, and reports POS allocation counts separately from
+stocktake/write-off counts. The acceptance report remains read-only and bounded.
