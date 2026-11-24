@@ -398,8 +398,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="OneCore local POS printer and drawer bridge")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--check-config", action="store_true")
+    parser.add_argument("--discover-windows", action="store_true",
+                        help="List installed Windows printer queues and paired serial ports")
+    parser.add_argument("--discover-ble", action="store_true",
+                        help="Scan nearby Bluetooth LE advertisements")
     args = parser.parse_args()
     logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
+    if args.discover_windows:
+        print(json.dumps(discover_windows_devices(), indent=2))
+        return
+    if args.discover_ble:
+        print(json.dumps(asyncio.run(discover_ble_devices()), indent=2))
+        return
     config = json.loads(args.config.read_text(encoding="utf-8"))
     validate_config(config)
     if args.check_config:
