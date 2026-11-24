@@ -841,6 +841,15 @@ def record_invoice_payment(invoice_id: int, payload: dict, m=Depends(active_memb
     return {"invoice":_view(invoice),"payment":_view(payment),"message":"Payment is pending independent verification; the invoice balance and general ledger are unchanged."}
 
 
+@router.post("/billing/invoices/{invoice_id}/payments/verify")
+def verify_invoice_payment_from_directory(invoice_id:int,payload:dict,m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    try:payment_id=int(payload.get("payment_id",0))
+    except (TypeError,ValueError):payment_id=0
+    if payment_id<=0:raise HTTPException(422,"payment_id is required")
+    return verify_invoice_payment(invoice_id,payment_id,payload,m,u,db)
+
+
 @router.post("/billing/invoices/{invoice_id}/payments/{payment_id}/verify")
 @router.post("/invoices/{invoice_id}/payments/{payment_id}/verify")
 def verify_invoice_payment(invoice_id:int,payment_id:int,payload:dict,m=Depends(active_membership),
