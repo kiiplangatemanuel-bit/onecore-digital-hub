@@ -5650,12 +5650,13 @@ def accounting_source_reconciliation(start_date: date | None=Query(default=None)
     allowed=branch_scope_ids(membership)
     def visible(branch_id):
         return can_access_branch(membership,branch_id) and not (allowed is not None and branch_id is None)
-    def evidence(kind,source_id,journal_id,amount,control_id=None,control_delta=None,cash_id=None,cash_delta=None):
+    def evidence(kind,source_id,journal_id,amount,control_id=None,control_delta=None,cash_id=None,cash_delta=None,branch_id=None):
         journal=db.query(AccountingJournal).filter_by(id=journal_id,organization_id=membership.organization_id).first() if journal_id else None
         lines=db.query(AccountingJournalLine).filter_by(organization_id=membership.organization_id,journal_id=journal_id).all() if journal else []
         return evaluate_source_journal(source_type=kind,source_id=source_id,expected_amount=amount,
             journal=journal,journal_lines=lines,control_account_id=control_id,
-            expected_control_movement=control_delta,cash_account_id=cash_id,expected_cash_movement=cash_delta)
+            expected_control_movement=control_delta,cash_account_id=cash_id,expected_cash_movement=cash_delta,
+            expected_branch_id=branch_id)
     rows=[]
     iq=db.query(AccountingInvoice).filter(AccountingInvoice.organization_id==membership.organization_id,
         AccountingInvoice.status.in_(["posted","partially_paid","paid"]))
@@ -5664,9 +5665,14 @@ def accounting_source_reconciliation(start_date: date | None=Query(default=None)
     if allowed is not None: iq=iq.filter(AccountingInvoice.branch_id.in_(allowed)) if allowed else iq.filter(AccountingInvoice.branch_id=="__none__")
     for inv in iq.order_by(AccountingInvoice.id).all():
         if visible(inv.branch_id):
+            # Credit-note posting reduces the live invoice balance fields. Rebuild
+            # the original invoiced gross amount before checking its immutable journal.
+            credited=Decimal(str(db.query(func.coalesce(func.sum(AccountingCreditNote.total),0)).filter_by(
+                organization_id=membership.organization_id,invoice_id=inv.id,status="posted").scalar() or 0))
+            original_total=Decimal(inv.total)+credited
             sign=Decimal("1") if inv.invoice_type=="receivable" else Decimal("-1")
-            rows.append(evidence(inv.invoice_type+"_invoice",inv.id,inv.journal_id,inv.total,
-                inv.control_account_id,sign*Decimal(inv.total)))
+            rows.append(evidence(inv.invoice_type+"_invoice",inv.id,inv.journal_id,original_total,
+                inv.control_account_id,sign*original_total,branch_id=inv.branch_id))
     pq=db.query(AccountingInvoicePayment,AccountingInvoice).join(AccountingInvoice,
         AccountingInvoice.id==AccountingInvoicePayment.invoice_id).filter(
         AccountingInvoicePayment.organization_id==membership.organization_id,
@@ -5677,7 +5683,7 @@ def accounting_source_reconciliation(start_date: date | None=Query(default=None)
     for payment,inv in pq.order_by(AccountingInvoicePayment.id).all():
         if visible(inv.branch_id):
             rows.append(evidence("invoice_payment",payment.id,payment.journal_id,payment.amount,
-                inv.control_account_id,-Decimal(payment.amount),payment.payment_account_id,Decimal(payment.amount)))
+                inv.control_account_id,-Decimal(payment.amount),payment.payment_account_id,Decimal(payment.amount),inv.branch_id))
     cq=db.query(AccountingCreditNote,AccountingInvoice).join(AccountingInvoice,
         AccountingInvoice.id==AccountingCreditNote.invoice_id).filter(
         AccountingCreditNote.organization_id==membership.organization_id,AccountingCreditNote.status=="posted",
@@ -5689,7 +5695,7 @@ def accounting_source_reconciliation(start_date: date | None=Query(default=None)
         if visible(credit.branch_id):
             sign=Decimal("-1") if inv.invoice_type=="receivable" else Decimal("1")
             rows.append(evidence("credit_note",credit.id,credit.journal_id,credit.total,
-                inv.control_account_id,sign*Decimal(credit.total)))
+                inv.control_account_id,sign*Decimal(credit.total),branch_id=credit.branch_id))
     rq=db.query(AccountingJournal).filter(AccountingJournal.organization_id==membership.organization_id,
         AccountingJournal.status=="posted",AccountingJournal.reversal_of_id.is_not(None))
     if start: rq=rq.filter(AccountingJournal.entry_date>=start)
@@ -5700,7 +5706,7 @@ def accounting_source_reconciliation(start_date: date | None=Query(default=None)
         rlines=db.query(AccountingJournalLine).filter_by(organization_id=membership.organization_id,journal_id=rev.id).all()
         olines=db.query(AccountingJournalLine).filter_by(organization_id=membership.organization_id,journal_id=original.id).all() if original else []
         total=sum((Decimal(x.debit) for x in olines),Decimal("0.00"))
-        row=evidence("journal_reversal",rev.id,rev.id,total)
+        row=evidence("journal_reversal",rev.id,rev.id,total,branch_id=rev.branch_id)
         before={};after={}
         for x in olines: before[x.account_id]=before.get(x.account_id,Decimal("0.00"))+Decimal(x.debit)-Decimal(x.credit)
         for x in rlines: after[x.account_id]=after.get(x.account_id,Decimal("0.00"))+Decimal(x.debit)-Decimal(x.credit)
