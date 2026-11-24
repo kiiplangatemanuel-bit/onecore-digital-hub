@@ -911,7 +911,9 @@ def dispatch_etims_transmission(transmission_id: int, membership=Depends(active_
             "current_receipt_number": normalized["current_receipt_number"],
             "total_receipt_number": normalized["total_receipt_number"],
             "scu_id": branch.kra_scu_id,
-            "qr_payload": "not_returned_by_OSCU_response"}
+            "qr_payload_available": False,
+            "receipt_signature_stored": True,
+            "internal_data_stored": True}
 
 
 @router.post("/credit-debit-notes", status_code=201)
