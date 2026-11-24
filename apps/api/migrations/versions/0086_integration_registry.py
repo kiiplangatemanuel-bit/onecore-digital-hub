@@ -11,6 +11,7 @@ PROVIDERS = [
     ("mpesa_daraja", "M-Pesa Daraja", "payments", ["collections", "callbacks", "settlements"]),
     ("card_terminal", "Card terminal", "payments", ["terminal_transactions", "refunds"]),
     ("bank_transfer", "Bank transfer", "payments", ["payouts", "collections"]),
+    ("bank_statement_api", "Generic bank integration", "banking", ["statement_import", "statement_sync", "reconciliation", "camt053", "mt940", "csv"]),
     ("cooperative_bank", "Co-operative Bank", "banking", ["statement_import", "reconciliation"]),
     ("kra_etims", "KRA eTIMS", "tax", ["invoice_submission", "fiscal_receipts"]),
     ("sha", "Social Health Authority", "statutory", ["member_validation", "remittance"]),
