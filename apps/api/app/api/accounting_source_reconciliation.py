@@ -613,6 +613,85 @@ def accounting_source_reconciliation(
             "accounting_link_id": link.id if link else None,
         })
 
+    landed_query = db.query(ProcurementLandedCost).filter(
+        ProcurementLandedCost.organization_id == organization_id,
+        in_period(ProcurementLandedCost.created_at),
+    )
+    landed_costs = landed_query.order_by(ProcurementLandedCost.id).limit(10001).all()
+    landed_costs_truncated = len(landed_costs) > 10000
+    for landed in landed_costs[:10000]:
+        receipt = db.query(ProcurementGoodsReceipt).filter_by(
+            id=landed.goods_receipt_id, organization_id=organization_id,
+        ).first()
+        if not receipt or not visible(receipt.branch_id):
+            continue
+        allocations = db.query(ProcurementLandedCostAllocation).filter_by(
+            organization_id=organization_id, landed_cost_id=landed.id,
+        ).order_by(ProcurementLandedCostAllocation.id).all()
+        exceptions = []
+        allocated_amount = sum(
+            (Decimal(str(row.allocation_amount)) for row in allocations),
+            Decimal("0.00"),
+        ).quantize(Decimal("0.01"))
+        allocated_quantity = sum(
+            (Decimal(str(row.accepted_quantity)) for row in allocations),
+            Decimal("0.000"),
+        ).quantize(Decimal("0.001"))
+        if not allocations:
+            exceptions.append("landed_cost_allocations_missing")
+        if allocated_amount != Decimal(str(landed.amount)).quantize(Decimal("0.01")):
+            exceptions.append("landed_cost_allocation_total_mismatch")
+        for allocation in allocations:
+            receipt_line = db.query(ProcurementGoodsReceiptLine).filter_by(
+                id=allocation.goods_receipt_line_id,
+                organization_id=organization_id,
+                goods_receipt_id=receipt.id,
+            ).first()
+            batch = db.query(InventoryBatch).filter_by(
+                id=allocation.inventory_batch_id,
+                organization_id=organization_id,
+            ).first()
+            if (
+                not receipt_line
+                or receipt_line.inventory_batch_id != allocation.inventory_batch_id
+                or Decimal(str(receipt_line.quantity_accepted)) != Decimal(str(allocation.accepted_quantity))
+            ):
+                exceptions.append("landed_cost_allocation_does_not_match_accepted_GRN_line")
+            if not batch or not receipt_line or batch.product_id != receipt_line.product_id:
+                exceptions.append("landed_cost_allocation_batch_product_mismatch")
+        ap_invoice = db.query(AccountingInvoice).filter_by(
+            id=landed.accounting_invoice_id,
+            organization_id=organization_id,
+            invoice_type="payable",
+        ).first()
+        if not ap_invoice:
+            exceptions.append("landed_cost_AP_invoice_missing")
+        elif ap_invoice.currency.upper() != landed.currency.upper():
+            exceptions.append("landed_cost_AP_currency_mismatch")
+        if landed.status == "capitalized" and (
+            not ap_invoice or ap_invoice.status not in {"posted", "partially_paid", "paid"}
+        ):
+            exceptions.append("landed_cost_capitalized_before_AP_posting")
+        if landed.status == "capitalized" and not allocations:
+            exceptions.append("capitalized_landed_cost_has_no_batch_allocations")
+        if landed.status != "capitalized" and landed.capitalized_at is not None:
+            exceptions.append("landed_cost_capitalization_timestamp_status_mismatch")
+        results.append({
+            "source_type": "procurement_landed_cost",
+            "source_id": landed.id,
+            "journal_id": ap_invoice.journal_id if ap_invoice else None,
+            "source_amount": str(landed.amount),
+            "source_currency": landed.currency,
+            "ledger_currency": currency,
+            "allocated_amount": str(allocated_amount),
+            "allocated_accepted_quantity": str(allocated_quantity),
+            "status": "reconciled" if not exceptions else "variance",
+            "exceptions": sorted(set(exceptions)),
+            "branch_id": receipt.branch_id,
+            "capitalization_status": landed.status,
+            "accounting_invoice_id": landed.accounting_invoice_id,
+        })
+
     status_counts = {}
     totals = {}
     for row in results:
@@ -635,6 +714,7 @@ def accounting_source_reconciliation(
         "pos_returns": pos_returns_truncated,
         "procurement_goods_receipts": receipts_truncated,
         "procurement_supplier_invoices": supplier_invoices_truncated,
+        "procurement_landed_costs": landed_costs_truncated,
     }
     return {
         "organization_id": organization_id,
