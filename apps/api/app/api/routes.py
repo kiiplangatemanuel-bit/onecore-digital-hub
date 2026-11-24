@@ -3928,6 +3928,7 @@ def record_accounting_invoice_payment(invoice_id:int,payload:AccountingInvoicePa
         db.add(AccountingBankMatchAllocation(
             organization_id=membership.organization_id, statement_id=bank_evidence.statement_id,
             statement_line_id=bank_evidence.id, journal_line_id=evidence_journal_line.id,
+            branch_id=evidence_journal_line.branch_id,
             amount=Decimal(evidence_journal_line.debit)-Decimal(evidence_journal_line.credit),
             idempotency_key="invoice-payment-bank-" + hashlib.sha256(payload.idempotency_key.encode()).hexdigest(),
             allocated_by=user.id,
@@ -4753,7 +4754,7 @@ def match_accounting_bank_statement_line(statement_id:int,payload:AccountingBank
     line.matched_journal_line_id=journal_line.id;line.matched_by=user.id;line.matched_at=datetime.now(timezone.utc)
     db.add(AccountingBankMatchAllocation(
         organization_id=membership.organization_id,statement_id=statement.id,
-        statement_line_id=line.id,journal_line_id=journal_line.id,amount=movement,
+        statement_line_id=line.id,journal_line_id=journal_line.id,branch_id=journal_line.branch_id,amount=movement,
         idempotency_key=f"legacy-bank-match-{statement.id}-{line.id}-{journal_line.id}",
         allocated_by=user.id,
     ))
@@ -5624,7 +5625,7 @@ def allocate_accounting_bank_statement_line(statement_id: int, payload: Accounti
         raise HTTPException(409,"Allocation exceeds remaining statement-line or journal-line amount")
     allocation=AccountingBankMatchAllocation(
         organization_id=membership.organization_id,statement_id=statement.id,statement_line_id=line.id,
-        journal_line_id=journal_line.id,amount=amount,idempotency_key=payload.idempotency_key,allocated_by=user.id)
+        journal_line_id=journal_line.id,branch_id=journal_line.branch_id,amount=amount,idempotency_key=payload.idempotency_key,allocated_by=user.id)
     db.add(allocation)
     try: db.flush()
     except IntegrityError:
