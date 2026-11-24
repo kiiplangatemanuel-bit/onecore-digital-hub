@@ -436,3 +436,11 @@ def test_school_dashboard_and_learner_statement_report_net_refunds():
     assert 'fee_refunds' in source
     assert '"adjustments":[_data(x) for x in adjustments]' in source
     assert '"refunds":[_data(x) for x in refunds]' in source
+
+
+def test_school_mpesa_refund_payout_must_match_approved_destination():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/"app"/"api"/"mpesa.py").read_text(encoding="utf-8")
+    assert 'expected_phone=normalize_phone(str(data.get("destination_reference","")))' in source
+    assert 'if phone!=expected_phone:' in source
+    assert 'M-Pesa payout phone must match the approved refund destination' in source
