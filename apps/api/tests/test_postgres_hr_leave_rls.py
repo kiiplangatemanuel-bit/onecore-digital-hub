@@ -20,7 +20,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def test_leave_policy_inheritance_and_ledger_branch_rls_are_enforced():
+def test_leave_policy_inheritance_and_ledger_branch_rls_are_enforced(monkeypatch):
     from app.core.config import settings
     from app.core.runtime_role import apply_runtime_database_role
 
@@ -158,9 +158,8 @@ def test_leave_policy_inheritance_and_ledger_branch_rls_are_enforced():
 
     from app.core.config import settings
     from app.core.runtime_role import apply_runtime_database_role
-    old_env = settings.app_env
-    settings.app_env = "production"
-    os.environ["ONECORE_DATABASE_RUNTIME_ROLE"] = CI_RUNTIME_ROLE
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setenv("ONECORE_DATABASE_RUNTIME_ROLE", CI_RUNTIME_ROLE)
     try:
         with engine.begin() as connection:
             assert apply_runtime_database_role(connection) == CI_RUNTIME_ROLE
@@ -190,7 +189,6 @@ def test_leave_policy_inheritance_and_ledger_branch_rls_are_enforced():
                         idempotency_key=f"forbid-b-{suffix}", created_by=user_a, created_at=now,
                     ))
     finally:
-        settings.app_env = old_env
         with engine.begin() as cleanup:
             cleanup.execute(delete(HRLeaveLedgerEntry).where(HRLeaveLedgerEntry.id.in_(
                 [ledger_a1, ledger_a2, ledger_b1, null_branch_ledger]
