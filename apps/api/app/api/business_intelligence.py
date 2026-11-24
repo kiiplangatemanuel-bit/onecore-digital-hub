@@ -320,16 +320,33 @@ def invoice_general_ledger_reconciliation(
         ).group_by(AccountingJournalLine.journal_id).all()
         totals = {jid: (Decimal(str(debit or 0)), Decimal(str(credit or 0)))
                   for jid, debit, credit in lines}
+    control_totals = {}
+    if journal_ids:
+        control_lines = db.query(AccountingJournalLine.journal_id, AccountingJournalLine.account_id,
+            func.coalesce(func.sum(AccountingJournalLine.debit), 0),
+            func.coalesce(func.sum(AccountingJournalLine.credit), 0)).filter(
+            AccountingJournalLine.organization_id == membership.organization_id,
+            AccountingJournalLine.journal_id.in_(journal_ids),
+        ).group_by(AccountingJournalLine.journal_id, AccountingJournalLine.account_id).all()
+        control_totals = {(jid, account_id): (Decimal(str(debit or 0)), Decimal(str(credit or 0)))
+                          for jid, account_id, debit, credit in control_lines}
     rows = []
     for invoice in invoices:
         debit, credit = totals.get(invoice.journal_id, (Decimal("0"), Decimal("0")))
+        control_debit, control_credit = control_totals.get((invoice.journal_id, invoice.control_account_id), (Decimal("0"), Decimal("0")))
+        source_total = Decimal(str(invoice.total or 0))
+        gl_control_amount = control_debit if invoice.invoice_type == "receivable" else control_credit
         rows.append({"invoice_id": invoice.id, "invoice_number": invoice.invoice_number,
             "invoice_type": invoice.invoice_type, "currency": invoice.currency,
             "source_total": _decimal(invoice.total), "journal_id": invoice.journal_id,
             "gl_debits": _decimal(debit), "gl_credits": _decimal(credit),
+            "gl_control_debit": _decimal(control_debit), "gl_control_credit": _decimal(control_credit),
+            "gl_control_amount": _decimal(gl_control_amount),
+            "source_matches_gl_control": bool(invoice.journal_id is not None and source_total == gl_control_amount),
             "journal_balanced": bool(invoice.journal_id is not None and debit == credit),
             "source_journal_linked": invoice.journal_id is not None})
     return {"period": {"start_date": start_date.isoformat(), "end_date": end_date.isoformat()},
         "invoice_count": len(rows), "unlinked_count": sum(not x["source_journal_linked"] for x in rows),
         "unbalanced_journal_count": sum(not x["journal_balanced"] for x in rows),
+        "source_gl_mismatch_count": sum(not x["source_matches_gl_control"] for x in rows),
         "rows": rows}
