@@ -346,7 +346,7 @@ def upgrade():
         # Only provider result fields may change as KRA responses are reconciled.
         op.execute("""
             CREATE OR REPLACE FUNCTION public.onecore_tax_snapshot_guard()
-            RETURNS trigger LANGUAGE plpgsql AS $
+            RETURNS trigger LANGUAGE plpgsql AS $fn$
             BEGIN
               IF TG_OP = 'DELETE' THEN
                 RAISE EXCEPTION 'Tax invoice snapshots are append-only';
@@ -354,47 +354,69 @@ def upgrade():
               IF ROW(NEW.organization_id, NEW.branch_id, NEW.source_type, NEW.source_id,
                      NEW.source_revision, NEW.tax_direction, NEW.invoice_reference,
                      NEW.issue_date, NEW.currency, NEW.customer_pin, NEW.customer_name,
-                     NEW.payment_type_code, NEW.subtotal,
-                     NEW.tax_total, NEW.total, NEW.snapshot_hash, NEW.created_by,
-                     NEW.created_at)
+                     NEW.payment_type_code, NEW.subtotal, NEW.tax_total, NEW.total,
+                     NEW.snapshot_hash, NEW.created_by, NEW.created_at)
                  IS DISTINCT FROM
                  ROW(OLD.organization_id, OLD.branch_id, OLD.source_type, OLD.source_id,
                      OLD.source_revision, OLD.tax_direction, OLD.invoice_reference,
                      OLD.issue_date, OLD.currency, OLD.customer_pin, OLD.customer_name,
-                     OLD.payment_type_code, OLD.subtotal,
-                     OLD.tax_total, OLD.total, OLD.snapshot_hash, OLD.created_by,
-                     OLD.created_at)
+                     OLD.payment_type_code, OLD.subtotal, OLD.tax_total, OLD.total,
+                     OLD.snapshot_hash, OLD.created_by, OLD.created_at)
                  OR NEW.lines::text IS DISTINCT FROM OLD.lines::text THEN
                 RAISE EXCEPTION 'Tax invoice source snapshots cannot be edited';
               END IF;
               RETURN NEW;
             END;
-            $;
+            $fn$;
             REVOKE ALL ON FUNCTION public.onecore_tax_snapshot_guard() FROM PUBLIC;
             GRANT EXECUTE ON FUNCTION public.onecore_tax_snapshot_guard() TO onecore_api;
-            DO $ BEGIN
+            DO $grant$
+            BEGIN
               IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='onecore_ci_runtime') THEN
                 GRANT EXECUTE ON FUNCTION public.onecore_tax_snapshot_guard() TO onecore_ci_runtime;
               END IF;
-            END $;
+            END
+            $grant$;
             CREATE TRIGGER trg_tax_invoice_snapshot_immutable
             BEFORE UPDATE OR DELETE ON public.tax_invoice_snapshots
             FOR EACH ROW EXECUTE FUNCTION public.onecore_tax_snapshot_guard();
         """)
         op.execute("""
             CREATE OR REPLACE FUNCTION public.onecore_tax_attempt_guard()
-            RETURNS trigger LANGUAGE plpgsql AS $
+            RETURNS trigger LANGUAGE plpgsql AS $fn$
             BEGIN
-              RAISE EXCEPTION 'Tax transmission attempts are append-only';
+              IF TG_OP = 'DELETE' THEN
+                RAISE EXCEPTION 'Tax transmission attempts cannot be deleted';
+              END IF;
+              IF ROW(NEW.organization_id, NEW.transmission_id, NEW.attempt_number,
+                     NEW.request_hash, NEW.created_at)
+                 IS DISTINCT FROM
+                 ROW(OLD.organization_id, OLD.transmission_id, OLD.attempt_number,
+                     OLD.request_hash, OLD.created_at) THEN
+                RAISE EXCEPTION 'Tax transmission attempt request evidence is immutable';
+              END IF;
+              IF OLD.outcome IN ('accepted','rejected') AND
+                 ROW(NEW.outcome, NEW.response_digest, NEW.provider_reference, NEW.detail)
+                 IS DISTINCT FROM
+                 ROW(OLD.outcome, OLD.response_digest, OLD.provider_reference, OLD.detail) THEN
+                RAISE EXCEPTION 'Terminal tax transmission attempt evidence cannot be changed';
+              END IF;
+              IF NEW.outcome NOT IN ('prepared','unknown','accepted','rejected')
+                 OR (OLD.outcome = 'unknown' AND NEW.outcome = 'prepared') THEN
+                RAISE EXCEPTION 'Invalid tax transmission attempt state transition';
+              END IF;
+              RETURN NEW;
             END;
-            $;
+            $fn$;
             REVOKE ALL ON FUNCTION public.onecore_tax_attempt_guard() FROM PUBLIC;
             GRANT EXECUTE ON FUNCTION public.onecore_tax_attempt_guard() TO onecore_api;
-            DO $ BEGIN
+            DO $grant$
+            BEGIN
               IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='onecore_ci_runtime') THEN
                 GRANT EXECUTE ON FUNCTION public.onecore_tax_attempt_guard() TO onecore_ci_runtime;
               END IF;
-            END $;
+            END
+            $grant$;
             CREATE TRIGGER trg_tax_transmission_attempt_immutable
             BEFORE UPDATE OR DELETE ON public.tax_transmission_attempts
             FOR EACH ROW EXECUTE FUNCTION public.onecore_tax_attempt_guard();
