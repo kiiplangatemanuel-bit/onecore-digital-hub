@@ -343,6 +343,8 @@ def initiate_school_fee_stk_push(payment_id: int, payload: SchoolFeeSTKPushIn,
         module_key="school_advanced",record_type="fee_payment").with_for_update().first()
     if not payment or not can_access_branch(membership,payment.branch_id):
         raise HTTPException(404,"School fee receipt not found")
+    if not payment.branch_id:
+        raise HTTPException(409,"Configure a school branch before initiating M-Pesa collection")
     data=dict(payment.data or {})
     if data.get("method")!="mpesa" or data.get("status") not in {"pending_verification","pending_provider"}:
         raise HTTPException(409,"Only pending M-Pesa school fee receipts can start STK collection")
@@ -1029,6 +1031,8 @@ def initiate_school_fee_b2c_refund(refund_id: int,payload: SchoolFeeB2CRefundIn,
         module_key="school_advanced",record_type="fee_refund").with_for_update().first()
     if not refund or not can_access_branch(membership,refund.branch_id):
         raise HTTPException(404,"School fee refund not found")
+    if not refund.branch_id:
+        raise HTTPException(409,"Configure a school branch before initiating M-Pesa refund")
     data=dict(refund.data or {})
     if data.get("status")!="approved_pending_provider" or data.get("method")!="mpesa":
         raise HTTPException(409,"Only approved M-Pesa school refunds can be sent to Daraja")
