@@ -15,7 +15,7 @@ from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.hr_payroll_models import PayrollRun, PayrollPayslip, PayrollAccountingLink
-from app.core.inventory_models import InventoryCostAllocation
+from app.core.inventory_models import InventoryCostAllocation, InventoryBatch, InventoryWarehouse
 from app.services.accounting_reconciliation import evaluate_source_journal, evaluate_inventory_cost_journal
 
 router = APIRouter(prefix="/api/v1/accounting", tags=["accounting-source-reconciliation"])
@@ -349,6 +349,18 @@ def accounting_source_reconciliation(
                 for line_id, quantity in line_quantities.items()
             ):
                 result["exceptions"].append("sale_line_batch_allocation_mismatch")
+            for allocation in allocation_rows:
+                sale_line = next((line for line in source_lines if line.id == allocation.sale_line_id), None)
+                batch = db.query(InventoryBatch).filter_by(
+                    id=allocation.batch_id, organization_id=organization_id,
+                ).first()
+                warehouse = db.query(InventoryWarehouse).filter_by(
+                    id=batch.warehouse_id, organization_id=organization_id,
+                ).first() if batch else None
+                if not sale_line or not batch or batch.product_id != sale_line.product_id:
+                    result["exceptions"].append("sale_cost_allocation_batch_product_mismatch")
+                if not warehouse or warehouse.branch_id != source.branch_id:
+                    result["exceptions"].append("sale_cost_allocation_batch_branch_mismatch")
         else:
             source_lines = db.query(POSReturnLine).filter_by(
                 organization_id=organization_id, return_id=source.id,
@@ -366,6 +378,30 @@ def accounting_source_reconciliation(
                 for line_id, quantity in line_quantities.items()
             ):
                 result["exceptions"].append("return_line_original_cost_allocation_mismatch")
+            for allocation in allocation_rows:
+                original = db.query(InventoryCostAllocation).filter_by(
+                    id=allocation.original_allocation_id,
+                    organization_id=organization_id,
+                    allocation_type="sale",
+                    sale_id=source.sale_id,
+                    sale_line_id=allocation.sale_line_id,
+                ).first() if allocation.original_allocation_id else None
+                if (
+                    not original
+                    or original.batch_id != allocation.batch_id
+                    or Decimal(str(original.unit_cost)) != Decimal(str(allocation.unit_cost))
+                ):
+                    result["exceptions"].append("return_cost_allocation_does_not_match_original_sale_cost")
+                    continue
+                returned_quantity = db.query(
+                    func.coalesce(func.sum(InventoryCostAllocation.quantity), 0)
+                ).filter_by(
+                    organization_id=organization_id,
+                    allocation_type="return",
+                    original_allocation_id=original.id,
+                ).scalar() or Decimal("0.000")
+                if Decimal(str(returned_quantity)) > Decimal(str(original.quantity)):
+                    result["exceptions"].append("return_cost_allocation_exceeds_original_quantity")
         result["source_amount"] = result["allocation_cost"]
         result["source_currency"] = currency
         result["ledger_currency"] = currency
