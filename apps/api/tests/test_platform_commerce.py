@@ -145,6 +145,17 @@ def test_subscription_payment_is_idempotent_and_activates_only_after_admin_verif
         assert concurrent_pending.value.status_code == 409
         row = db.query(OrganizationSubscription).filter_by(id=subscription["id"]).one()
         assert row.status == "pending_payment"
+        assert row.commercial_snapshot["package_code"] == "starter"
+        assert row.commercial_snapshot["quoted_total"] == "2500.00"
+        assert row.commercial_snapshot["capability_keys"] == ["school"]
+        # A later catalogue/plan edit must not rewrite this paid-contract quote.
+        plan.amount = Decimal("3900.00")
+        db.flush()
+        from app.api.platform_commerce import _subscription_out
+        frozen = _subscription_out(row, plan)["commercial_snapshot"]
+        assert frozen["quoted_total"] == "2500.00"
+        assert row.amount == Decimal("2500.00")
+        plan.amount = Decimal("2500.00")
         assert _has_active_module_entitlement(db, org.id, "school") is False
         assert row.amount == Decimal("2500.00")
         assert row.currency == "KES"
