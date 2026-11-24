@@ -1487,3 +1487,70 @@ def test_sacco_portfolio_accounting_reconciliation_reports_empty_tenant_scope():
     finally:
         db.close()
         engine.dispose()
+
+def test_loan_arrears_report_ages_contractual_outstanding_and_is_tenant_scoped():
+    from app.api.sacco_loans import get_loan_arrears
+
+    engine, db = _database()
+    try:
+        org, application, requester, reviewer = _active_loan_for_repayment(db)
+        today = datetime.now(ZoneInfo("Africa/Nairobi")).date()
+        installment = db.query(SaccoLoanInstallment).filter_by(
+            organization_id=org.id, application_id=application.id,
+            installment_number=1,
+        ).one()
+        installment.due_date = today - timedelta(days=45)
+        installment.status = "overdue"
+        db.commit()
+
+        report = get_loan_arrears(
+            as_of=today, membership=_membership(org.id, "sacco_auditor"), db=db,
+        )
+        assert report["loan_count"] == 1
+        assert report["totals"]["31_60_days"] == "11200.00"
+        assert report["total_overdue"] == "11200.00"
+        assert report["items"][0]["application_id"] == application.id
+        assert report["items"][0]["member_number"]
+        assert report["source"] == "contractual_installments_after_verified_disbursement"
+
+        other_org = Organization(name="Other Arrears SACCO", slug="other-arrears-sacco")
+        db.add(other_org)
+        db.commit()
+        isolated = get_loan_arrears(
+            as_of=today, membership=_membership(other_org.id, "sacco_auditor"), db=db,
+        )
+        assert isolated["loan_count"] == 0
+        assert isolated["total_overdue"] == "0.00"
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_loan_arrears_report_excludes_future_and_waived_installments():
+    from app.api.sacco_loans import get_loan_arrears
+
+    engine, db = _database()
+    try:
+        org, application, requester, reviewer = _active_loan_for_repayment(db)
+        today = datetime.now(ZoneInfo("Africa/Nairobi")).date()
+        first = db.query(SaccoLoanInstallment).filter_by(
+            organization_id=org.id, application_id=application.id,
+        ).one()
+        first.status = "waived"
+        first.due_date = today - timedelta(days=10)
+        db.add(SaccoLoanInstallment(
+            organization_id=org.id, application_id=application.id,
+            installment_number=2, due_date=today + timedelta(days=15),
+            principal_due=Decimal("500.00"), interest_due=Decimal("50.00"),
+            total_due=Decimal("550.00"), currency="KES", status="projected",
+        ))
+        db.commit()
+        report = get_loan_arrears(
+            as_of=today, membership=_membership(org.id, "sacco_auditor"), db=db,
+        )
+        assert report["loan_count"] == 0
+        assert report["total_due_including_today"] == "0.00"
+    finally:
+        db.close()
+        engine.dispose()
+
