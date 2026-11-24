@@ -1368,6 +1368,7 @@ class AdmissionEvidenceIn(BaseModel):
 
 
 class AdmissionEvidenceReviewIn(BaseModel):
+    managed_file_id: int = Field(gt=0)
     decision: str = Field(pattern=r"^(verify|reject)$")
     reason: str = Field(min_length=5, max_length=500)
 
@@ -1531,6 +1532,15 @@ def review_admission_evidence(application_id: int, managed_file_id: int,
         f"managed_file_id={managed_file_id};{payload.reason}")
     _commit(db)
     return _data(row)
+
+
+@router.post("/school/admissions/applications/{application_id}/evidence/review")
+def review_admission_evidence_from_body(application_id: int,
+        payload: AdmissionEvidenceReviewIn, m=Depends(active_membership),
+        u: User=Depends(current_user), db: Session=Depends(get_db)):
+    return review_admission_evidence(application_id,payload.managed_file_id,
+        AdmissionEvidenceReviewIn(decision=payload.decision,reason=payload.reason),
+        m,u,db)
 
 
 @router.post("/school/admissions/applications/{application_id}/safeguarding")
