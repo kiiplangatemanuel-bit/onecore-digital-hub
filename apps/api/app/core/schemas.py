@@ -486,6 +486,13 @@ class AccountingBankAllocationIn(BaseModel):
                             multiple_of=Decimal("0.01"))
     idempotency_key: str = Field(min_length=8, max_length=100)
 
+    @field_validator("idempotency_key")
+    @classmethod
+    def nonblank_idempotency_key(cls, value):
+        value = value.strip()
+        if len(value) < 8:
+            raise ValueError("A nonblank allocation idempotency key is required")
+        return value
 
 
 class CRMQuoteLineIn(BaseModel):
