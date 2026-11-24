@@ -29,9 +29,15 @@ def claim_next_transmission(db: Session):
     if row is None:
         return None
     if row.attempts:
-        raise TaxTransmissionStateError("A prior attempt exists; reconcile the provider outcome before retrying")
+        previous = db.query(TaxTransmissionAttempt).filter_by(
+            transmission_id=row.id, attempt_number=row.attempts
+        ).first()
+        if (previous is None or previous.outcome != "unknown"
+                or not row.last_error.startswith("Provider lookup confirmed the prior request was not received")):
+            raise TaxTransmissionStateError("A prior attempt exists; reconcile the provider outcome before retrying")
     row.status = "dispatching"
     row.attempts += 1
+    row.last_error = ""
     db.add(TaxTransmissionAttempt(
         organization_id=row.organization_id, transmission_id=row.id,
         attempt_number=row.attempts, outcome="prepared",
