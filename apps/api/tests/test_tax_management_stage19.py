@@ -1,0 +1,100 @@
+from decimal import Decimal
+
+import pytest
+from pydantic import ValidationError
+
+from app.core.tax_models import (
+    TaxRegistration, TaxBranchRegistration, TaxCode, TaxInvoiceSnapshot,
+    TaxTransmission, TaxTransmissionAttempt, TaxCreditDebitNote, TaxPeriod,
+)
+from app.services.tax_calculation import calculate_tax_line
+from app.api.tax_management import TaxCodeIn, TaxRegistrationIn, TaxSourceInvoiceIn
+from app.main import app
+
+
+def test_stage19_models_are_registered_and_tenant_owned():
+    expected = {
+        "tax_registrations", "tax_branch_registrations", "tax_codes",
+        "tax_invoice_snapshots", "tax_transmissions", "tax_transmission_attempts",
+        "tax_credit_debit_notes", "tax_periods",
+    }
+    from app.core.database import Base
+    assert expected.issubset(Base.metadata.tables)
+    for table_name in expected:
+        assert "organization_id" in Base.metadata.tables[table_name].c
+
+
+def test_tax_calculation_exclusive_and_inclusive_rounding():
+    exclusive = calculate_tax_line(
+        quantity="1", unit_price="1000.00", discount="0",
+        rate="16", calculation_mode="exclusive",
+    )
+    assert exclusive == {
+        "gross": "1000.00", "discount": "0.00",
+        "taxable_amount": "1000.00", "tax": "160.00", "total": "1160.00",
+    }
+    inclusive = calculate_tax_line(
+        quantity="1", unit_price="1160.00", discount="0",
+        rate="16", calculation_mode="inclusive",
+    )
+    assert inclusive["taxable_amount"] == "1000.00"
+    assert inclusive["tax"] == "160.00"
+    assert inclusive["total"] == "1160.00"
+
+
+def test_tax_calculation_rejects_invalid_discount_and_mode():
+    with pytest.raises(ValueError):
+        calculate_tax_line(quantity="1", unit_price="10", discount="11", rate="16")
+    with pytest.raises(ValueError):
+        calculate_tax_line(quantity="1", unit_price="10", discount="0", rate="16", calculation_mode="other")
+
+
+def test_tax_code_requires_coherent_treatment_and_exemption_reason():
+    with pytest.raises(ValidationError):
+        TaxCodeIn(
+            code="EXEMPT", name="Exempt", kra_tax_category="EXEMPT",
+            treatment="exempt", rate="0", effective_from="2026-01-01T00:00:00Z",
+        )
+    with pytest.raises(ValidationError):
+        TaxCodeIn(
+            code="STD", name="Standard", kra_tax_category="STANDARD",
+            treatment="standard_rated", rate="0", effective_from="2026-01-01T00:00:00Z",
+        )
+    valid = TaxCodeIn(
+        code="STD16", name="Standard rated", kra_tax_category="STANDARD",
+        treatment="standard_rated", rate="16", effective_from="2026-01-01T00:00:00Z",
+    )
+    assert valid.rate == Decimal("16")
+
+
+def test_taxpayer_pin_and_source_payload_validation():
+    valid = TaxRegistrationIn(
+        kra_pin="A123456789Z", legal_name="Example Limited",
+        effective_from="2026-01-01T00:00:00Z",
+    )
+    assert valid.kra_pin == "A123456789Z"
+    with pytest.raises(ValidationError):
+        TaxRegistrationIn(
+            kra_pin="not-a-pin", legal_name="Example Limited",
+            effective_from="2026-01-01T00:00:00Z",
+        )
+    with pytest.raises(ValidationError):
+        TaxSourceInvoiceIn(source_type="arbitrary", source_id=1)
+
+
+def test_tax_api_routes_are_registered():
+    paths = {route.path for route in app.routes}
+    assert "/api/v1/tax/registration" in paths
+    assert "/api/v1/tax/codes" in paths
+    assert "/api/v1/tax/invoices/from-source" in paths
+    assert "/api/v1/tax/transmissions/{transmission_id}/dispatch" in paths
+    assert "/api/v1/tax/reports/vat" in paths
+    assert "/api/v1/tax/reconciliation" in paths
+
+
+def test_tax_transmission_has_database_unique_constraints():
+    constraints = {constraint.name for constraint in TaxTransmission.__table__.constraints}
+    assert "uq_tax_transmission_idempotency" in constraints
+    assert "uq_tax_transmission_invoice" in constraints
+    snapshot_constraints = {constraint.name for constraint in TaxInvoiceSnapshot.__table__.constraints}
+    assert "uq_tax_invoice_source_revision" in snapshot_constraints
