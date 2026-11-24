@@ -5,7 +5,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import delete, insert, select, text
+from sqlalchemy import delete, insert, select, text, update
 from sqlalchemy.exc import DBAPIError
 
 from app.core.database import engine
@@ -184,6 +184,16 @@ def test_leave_policy_inheritance_and_ledger_branch_rls_are_enforced(monkeypatch
             assert visible_policies == {shared_policy, branch_policy}
             visible_ledger = set(connection.execute(select(HRLeaveLedgerEntry.id)).scalars().all())
             assert visible_ledger == {ledger_a1}
+            with pytest.raises(DBAPIError):
+                with connection.begin_nested():
+                    connection.execute(update(HRLeaveLedgerEntry).where(
+                        HRLeaveLedgerEntry.id == ledger_a1
+                    ).values(days_delta=Decimal("99")))
+            with pytest.raises(DBAPIError):
+                with connection.begin_nested():
+                    connection.execute(delete(HRLeaveLedgerEntry).where(
+                        HRLeaveLedgerEntry.id == ledger_a1
+                    ))
             with pytest.raises(DBAPIError):
                 with connection.begin_nested():
                     connection.execute(insert(HRLeavePolicy).values(
