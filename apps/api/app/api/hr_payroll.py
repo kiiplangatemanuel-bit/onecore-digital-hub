@@ -2701,11 +2701,12 @@ def payroll_source_reconciliation(run_id: int, membership=Depends(active_members
     }
 
     from app.core.hr_workforce_models import HRWorkforceRecord
+    from app.core.finance_ops_models import PayrollStatutoryBatch
     filings = db.query(HRWorkforceRecord).filter(
         HRWorkforceRecord.organization_id == membership.organization_id,
         HRWorkforceRecord.record_type == "statutory_filing",
         HRWorkforceRecord.branch_id == run.branch_id,
-    ).all()
+    ).limit(5001).all()
     statutory = []
     for filing in filings:
         payload = filing.payload or {}
@@ -2723,10 +2724,64 @@ def payroll_source_reconciliation(run_id: int, membership=Depends(active_members
                 and payload.get("provider_receipt_signature_verified") is True
                 and bool(payload.get("provider_receipt_verified_at")),
         })
+    batch_rows = db.query(PayrollStatutoryBatch).filter_by(
+        organization_id=membership.organization_id
+    ).order_by(PayrollStatutoryBatch.id.desc()).limit(5001).all()
+    remittance_batches = []
+    for batch in batch_rows:
+        if run.id not in (batch.source_run_ids or []):
+            continue
+        totals = batch.totals or {}
+        remittance_total = rounded(
+            dec(totals.get("PAYE", 0))
+            + dec(totals.get("NSSF_EMPLOYEE", 0)) + dec(totals.get("NSSF_EMPLOYER", 0))
+            + dec(totals.get("SHIF", 0))
+            + dec(totals.get("HOUSING_LEVY_EMPLOYEE", 0)) + dec(totals.get("HOUSING_LEVY_EMPLOYER", 0))
+            + dec(totals.get("PENSION", 0))
+        )
+        bank_line = db.query(AccountingBankStatementLine).filter_by(
+            id=batch.bank_statement_line_id, organization_id=membership.organization_id
+        ).first() if batch.bank_statement_line_id else None
+        bank_statement = db.query(AccountingBankStatement).filter_by(
+            id=bank_line.statement_id, organization_id=membership.organization_id
+        ).first() if bank_line else None
+        journal = db.query(AccountingJournal).filter_by(
+            id=batch.payment_journal_id, organization_id=membership.organization_id
+        ).first() if batch.payment_journal_id else None
+        journal_lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id, journal_id=journal.id
+        ).all() if journal else []
+        debit_total = rounded(sum((dec(x.debit) for x in journal_lines), ZERO))
+        credit_total = rounded(sum((dec(x.credit) for x in journal_lines), ZERO))
+        bank_journal_line = next((x for x in journal_lines if bank_line and x.id == bank_line.matched_journal_line_id), None)
+        branch_valid = bool(journal and journal.branch_id == run.branch_id
+            and all(x.branch_id == run.branch_id for x in journal_lines))
+        verified = bool(
+            batch.status == "remitted" and batch.paid_at and batch.payment_reference
+            and bank_line and bank_statement and bank_line.matched_journal_line_id
+            and bank_line.matched_by and bank_line.matched_at
+            and bank_line.reference.strip().upper() == batch.payment_reference.strip().upper()
+            and rounded(-dec(bank_line.amount)) == remittance_total
+            and bank_statement.bank_account_id == bank_line.bank_account_id
+            and journal and journal.status == "posted"
+            and journal.reference == batch.payment_reference
+            and debit_total == credit_total == remittance_total
+            and bank_journal_line and bank_journal_line.account_id == bank_line.bank_account_id
+            and rounded(bank_journal_line.credit) == remittance_total
+            and branch_valid
+        )
+        remittance_batches.append({
+            "batch_id": batch.id, "status": batch.status,
+            "payment_reference": batch.payment_reference,
+            "bank_statement_line_id": bank_line.id if bank_line else None,
+            "payment_journal_id": journal.id if journal else None,
+            "amount": str(remittance_total), "ready": verified,
+        })
     statutory_check = {
-        "ready": len(statutory) >= 3 and {x["authority"] for x in statutory} >= {"KRA", "NSSF", "SHA"}
-            and all(x["ready"] for x in statutory),
-        "filings": statutory,
+        "ready": len(statutory) >= 3 and {"KRA", "NSSF", "SHA"} <= {x["authority"] for x in statutory}
+            and all(x["ready"] for x in statutory)
+            and bool(remittance_batches) and all(x["ready"] for x in remittance_batches),
+        "filings": statutory, "bank_statement_confirmed_remittances": remittance_batches,
         "note": "A filing package or manually typed reference is not a provider acknowledgement or payment receipt.",
     }
 
