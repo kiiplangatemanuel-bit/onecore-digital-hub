@@ -85,6 +85,7 @@ def test_mpesa_intent_models_and_api_routes_are_registered():
     paths = set(app.openapi()["paths"])
     assert "/api/v1/integrations/mpesa/healthcare/invoices/{invoice_id}/stk-push" in paths
     assert "/api/v1/integrations/mpesa/sacco/loan-applications/{application_id}/stk-push" in paths
+    assert "/api/v1/integrations/mpesa/sacco/members/{member_id}/savings/stk-push" in paths
     assert "/api/v1/integrations/mpesa/pos/sales/{sale_id}/payments/{payment_id}/stk-push" in paths
     assert "/api/v1/integrations/mpesa/callbacks/stk/{token}" in paths
     assert "/api/v1/integrations/mpesa/pos/returns/{return_id}/refunds/{refund_id}/b2c" in paths
