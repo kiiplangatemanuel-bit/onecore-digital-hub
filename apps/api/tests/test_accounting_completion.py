@@ -228,3 +228,18 @@ def test_finance_reconciliation_checks_refund_journals_and_bank_statement_eviden
     assert '"bank_statement_ledger_evidence"' in source
     assert "refunds_truncated" in source
     assert "bank_lines_truncated" in source
+
+
+def test_fx_reconciliation_checks_postings_revaluations_and_settlements():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "app" / "api" / "accounting_completion.py").read_text(encoding="utf-8")
+    assert "AccountingFxPosting" in source
+    assert "AccountingFxRevaluation" in source
+    assert "AccountingFxSettlement" in source
+    assert "base_amount_or_rate_date_mismatch" in source
+    assert "position_snapshot_gain_loss_mismatch" in source
+    assert "settlement_rate_or_realized_fx_mismatch" in source
+    assert "journal_total_or_balance_mismatch" in source
+    assert '"fx_source_to_gl"' in source
+    assert '"fx_reconciliation_scan_limit"' in source
