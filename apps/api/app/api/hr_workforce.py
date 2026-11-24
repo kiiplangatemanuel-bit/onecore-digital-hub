@@ -1897,6 +1897,7 @@ def complete_offboarding(record_id: int, payload: OffboardingCompletionIn,
             and payment_statement.reference == payment_item.payment_reference
             and payment_statement.amount == payment_item.amount
             and payment_statement.currency == payment_item.currency
+            and payment_mapping and payment_statement.bank_account_id == payment_mapping.bank_account_id
             and payment_statement.matched_by and payment_statement.matched_at
             and payment_journal and payment_journal.reference == f"PAYROLL-BATCH-{payment_item.batch_id}-RUN-{run.id}"
             and payment_journal.branch_id == run.branch_id
