@@ -9,13 +9,16 @@ from app.core.database import get_db
 from app.core.models import (
     AccountingCreditNote, AccountingInvoice, AccountingInvoicePayment,
     AccountingJournal, AccountingJournalLine, Organization, POSAccountingMapping,
-    POSSale, POSSaleLine, POSReturn, POSReturnLine,
+    POSSale, POSSaleLine, POSReturn, POSReturnLine, InventoryStockMovement,
+    ProcurementGoodsReceipt, ProcurementGoodsReceiptLine, ProcurementPurchaseOrderLine,
+    ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine, AccountingProcurementLink,
 )
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.hr_payroll_models import PayrollRun, PayrollPayslip, PayrollAccountingLink
 from app.core.inventory_models import InventoryCostAllocation, InventoryBatch, InventoryWarehouse
+from app.core.procurement_workflow_models import ProcurementLandedCost, ProcurementLandedCostAllocation
 from app.services.accounting_reconciliation import evaluate_source_journal, evaluate_inventory_cost_journal
 
 router = APIRouter(prefix="/api/v1/accounting", tags=["accounting-source-reconciliation"])
@@ -447,6 +450,181 @@ def accounting_source_reconciliation(
         expected_quantity = sum((Decimal(str(line.quantity)) for line in return_lines), Decimal("0.000"))
         results.append(inventory_cost_result("return", returned, expected_quantity, allocations))
 
+    # Goods receipts are inventory subledger events. They do not create a GL
+    # journal by themselves; the supplier AP integration is the accounting event.
+    receipts_query = db.query(ProcurementGoodsReceipt).filter(
+        ProcurementGoodsReceipt.organization_id == organization_id,
+        in_period(ProcurementGoodsReceipt.created_at),
+    )
+    if allowed is not None:
+        receipts_query = receipts_query.filter(
+            ProcurementGoodsReceipt.branch_id.in_(allowed)
+        ) if allowed else receipts_query.filter(False)
+    receipts = receipts_query.order_by(ProcurementGoodsReceipt.id).limit(10001).all()
+    receipts_truncated = len(receipts) > 10000
+    for receipt in receipts[:10000]:
+        if not visible(receipt.branch_id):
+            continue
+        receipt_lines = db.query(ProcurementGoodsReceiptLine).filter_by(
+            organization_id=organization_id, goods_receipt_id=receipt.id,
+        ).order_by(ProcurementGoodsReceiptLine.id).all()
+        exceptions = []
+        accepted_total = Decimal("0.000")
+        received_total = Decimal("0.000")
+        rejected_total = Decimal("0.000")
+        for receipt_line in receipt_lines:
+            received = Decimal(str(receipt_line.quantity_received))
+            accepted = Decimal(str(receipt_line.quantity_accepted))
+            rejected = Decimal(str(receipt_line.quantity_rejected))
+            received_total += received
+            accepted_total += accepted
+            rejected_total += rejected
+            if received <= 0 or accepted < 0 or rejected < 0 or accepted + rejected != received:
+                exceptions.append("grn_received_accepted_rejected_quantity_mismatch")
+            po_line = db.query(ProcurementPurchaseOrderLine).filter_by(
+                id=receipt_line.purchase_order_line_id,
+                organization_id=organization_id,
+            ).first()
+            if not po_line or po_line.product_id != receipt_line.product_id:
+                exceptions.append("grn_purchase_order_line_product_mismatch")
+            if accepted > 0:
+                batch = db.query(InventoryBatch).filter_by(
+                    id=receipt_line.inventory_batch_id,
+                    organization_id=organization_id,
+                ).first() if receipt_line.inventory_batch_id else None
+                if not batch or batch.product_id != receipt_line.product_id:
+                    exceptions.append("grn_accepted_line_batch_missing_or_wrong_product")
+                else:
+                    warehouse = db.query(InventoryWarehouse).filter_by(
+                        id=batch.warehouse_id, organization_id=organization_id,
+                    ).first()
+                    if not warehouse or warehouse.branch_id != receipt.branch_id:
+                        exceptions.append("grn_batch_branch_mismatch")
+                movements = db.query(InventoryStockMovement).filter_by(
+                    organization_id=organization_id,
+                    idempotency_key="grn-accepted-" + str(receipt_line.id),
+                    movement_type="receipt",
+                    reference=receipt.receipt_number,
+                ).all()
+                if len(movements) != 1:
+                    exceptions.append("grn_stock_ledger_receipt_missing_or_duplicated")
+                elif (
+                    movements[0].product_id != receipt_line.product_id
+                    or movements[0].branch_id != receipt.branch_id
+                    or Decimal(str(movements[0].quantity_delta)) != accepted
+                ):
+                    exceptions.append("grn_stock_ledger_receipt_quantity_or_scope_mismatch")
+            elif receipt_line.inventory_batch_id is not None:
+                exceptions.append("grn_zero_accepted_quantity_has_inventory_batch")
+        if receipt.status != "inspected":
+            exceptions.append("grn_not_inspected")
+        results.append({
+            "source_type": "procurement_goods_receipt",
+            "source_id": receipt.id,
+            "journal_id": None,
+            "source_amount": "0.00",
+            "source_currency": currency,
+            "ledger_currency": currency,
+            "received_quantity": str(received_total),
+            "accepted_quantity": str(accepted_total),
+            "rejected_quantity": str(rejected_total),
+            "status": "reconciled" if receipt_lines and not exceptions else "variance",
+            "exceptions": sorted(set(exceptions or ([] if receipt_lines else ["grn_has_no_lines"]))),
+            "branch_id": receipt.branch_id,
+            "accounting_treatment": "inventory_receipt_subledger; supplier_AP_invoice_posts_to_GL",
+        })
+
+    # Three-way matched procurement invoices must retain an explicit link to the
+    # AP invoice that is independently reconciled above.
+    supplier_invoices_query = db.query(ProcurementSupplierInvoice).filter(
+        ProcurementSupplierInvoice.organization_id == organization_id,
+        in_period(ProcurementSupplierInvoice.created_at),
+    )
+    supplier_invoices = supplier_invoices_query.order_by(
+        ProcurementSupplierInvoice.id
+    ).limit(10001).all()
+    supplier_invoices_truncated = len(supplier_invoices) > 10000
+    for supplier_invoice in supplier_invoices[:10000]:
+        po = db.query(ProcurementPurchaseOrderLine).filter_by(
+            organization_id=organization_id,
+            id=db.query(ProcurementPurchaseOrderLine.id).filter_by(
+                organization_id=organization_id,
+                purchase_order_id=supplier_invoice.purchase_order_id,
+            ).order_by(ProcurementPurchaseOrderLine.id).first()[0]
+            if db.query(ProcurementPurchaseOrderLine.id).filter_by(
+                organization_id=organization_id,
+                purchase_order_id=supplier_invoice.purchase_order_id,
+            ).first() else -1,
+        ).first()
+        # Resolve branch through the purchase order rather than trusting invoice input.
+        from app.core.models import ProcurementPurchaseOrder
+        order = db.query(ProcurementPurchaseOrder).filter_by(
+            id=supplier_invoice.purchase_order_id,
+            organization_id=organization_id,
+        ).first()
+        if not order or not visible(order.branch_id):
+            continue
+        invoice_lines = db.query(ProcurementSupplierInvoiceLine).filter_by(
+            organization_id=organization_id, invoice_id=supplier_invoice.id,
+        ).all()
+        exceptions = []
+        line_total = Decimal("0.00")
+        for invoice_line in invoice_lines:
+            quantity = Decimal(str(invoice_line.quantity))
+            unit_cost = Decimal(str(invoice_line.unit_cost))
+            if quantity <= 0 or unit_cost < 0:
+                exceptions.append("supplier_invoice_line_has_invalid_quantity_or_cost")
+            line_total += (quantity * unit_cost).quantize(Decimal("0.01"))
+            po_line = db.query(ProcurementPurchaseOrderLine).filter_by(
+                id=invoice_line.purchase_order_line_id,
+                organization_id=organization_id,
+                purchase_order_id=supplier_invoice.purchase_order_id,
+            ).first()
+            if not po_line:
+                exceptions.append("supplier_invoice_line_purchase_order_link_missing")
+            elif quantity > Decimal(str(po_line.quantity_received)):
+                exceptions.append("supplier_invoice_quantity_exceeds_received_quantity")
+            elif unit_cost != Decimal(str(po_line.unit_cost)):
+                exceptions.append("supplier_invoice_unit_cost_differs_from_purchase_order")
+        source_total = (Decimal(str(supplier_invoice.subtotal)) + Decimal(str(supplier_invoice.tax_total))).quantize(Decimal("0.01"))
+        if line_total != Decimal(str(supplier_invoice.subtotal)).quantize(Decimal("0.01")):
+            exceptions.append("supplier_invoice_line_total_differs_from_subtotal")
+        link = db.query(AccountingProcurementLink).filter_by(
+            organization_id=organization_id,
+            procurement_invoice_id=supplier_invoice.id,
+        ).first()
+        ap_invoice = db.query(AccountingInvoice).filter_by(
+            id=link.accounting_invoice_id, organization_id=organization_id,
+            invoice_type="payable",
+        ).first() if link else None
+        if supplier_invoice.status == "matched" and not link:
+            exceptions.append("matched_supplier_invoice_missing_AP_link")
+        if link and not ap_invoice:
+            exceptions.append("procurement_AP_link_target_missing_or_not_payable")
+        if ap_invoice:
+            if ap_invoice.currency.upper() != supplier_invoice.currency.upper():
+                exceptions.append("procurement_AP_currency_mismatch")
+            if Decimal(str(ap_invoice.total)).quantize(Decimal("0.01")) != source_total:
+                exceptions.append("procurement_AP_total_differs_from_supplier_invoice")
+            if ap_invoice.branch_id != order.branch_id:
+                exceptions.append("procurement_AP_branch_differs_from_purchase_order")
+            if ap_invoice.status not in {"posted", "partially_paid", "paid", "draft", "pending_approval"}:
+                exceptions.append("procurement_AP_invoice_has_unexpected_status")
+        if supplier_invoice.status in {"matched", "integrated", "posted"} and not invoice_lines:
+            exceptions.append("matched_supplier_invoice_has_no_lines")
+        results.append({
+            "source_type": "procurement_supplier_invoice",
+            "source_id": supplier_invoice.id,
+            "journal_id": ap_invoice.journal_id if ap_invoice else None,
+            "source_amount": str(source_total),
+            "source_currency": supplier_invoice.currency,
+            "ledger_currency": currency,
+            "status": "reconciled" if link and ap_invoice and ap_invoice.status in {"posted", "partially_paid", "paid"} and not exceptions else ("missing_journal" if link and ap_invoice and not ap_invoice.journal_id else "variance"),
+            "exceptions": sorted(set(exceptions or ([] if link and ap_invoice else ["supplier_invoice_not_integrated_to_AP"]))),
+            "branch_id": order.branch_id,
+            "accounting_link_id": link.id if link else None,
+        })
+
     status_counts = {}
     totals = {}
     for row in results:
@@ -467,6 +645,8 @@ def accounting_source_reconciliation(
         "payroll_runs": payroll_truncated,
         "pos_sales": pos_sales_truncated,
         "pos_returns": pos_returns_truncated,
+        "procurement_goods_receipts": receipts_truncated,
+        "procurement_supplier_invoices": supplier_invoices_truncated,
     }
     return {
         "organization_id": organization_id,
@@ -488,7 +668,7 @@ def accounting_source_reconciliation(
         "results": results,
         "limitations": [
             "Foreign-currency source rows are not comparable until an evidenced FX conversion adapter is available.",
-            "Inventory COGS and return relief are reconciled from immutable POS sale-line-to-batch allocations; inventory adjustments, transfer custody, supplier GRNs and the industry subledgers still require their own source-specific reconciliation adapters.",
+            "POS COGS, procurement GRN inventory receipts and procurement supplier-invoice/AP links are reconciled from source evidence; inventory adjustments, transfer custody, supplier statement settlement and industry subledgers still require their own source-specific adapters.",
             "A clean report is not a substitute for PostgreSQL RLS, concurrency, bank/provider settlement and operational acceptance tests.",
         ],
     }
