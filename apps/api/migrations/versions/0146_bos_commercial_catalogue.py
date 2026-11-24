@@ -5,7 +5,6 @@ Revises: 0145_global_organization_knowledge
 """
 from alembic import op
 import sqlalchemy as sa
-import json
 
 revision = "0146_bos_commercial_catalogue"
 down_revision = "0145_global_organization_knowledge"
