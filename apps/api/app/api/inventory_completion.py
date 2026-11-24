@@ -14,7 +14,7 @@ from app.core.models import (User, Branch, InventoryProduct, InventoryStockMovem
 from app.core.inventory_models import (InventoryWarehouse, InventoryTransfer, InventoryTransferLine,
     InventoryReservation, InventoryBatch, InventoryStocktake, InventoryStocktakeLine,
     InventoryReorderRule, InventoryPriceList, InventoryPrice, InventoryReplenishmentRun,
-    InventoryAdjustmentCostAllocation, InventoryTransferCostAllocation)
+    InventoryAdjustmentCostAllocation, InventoryTransferCostAllocation, InventoryCostAllocation)
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
@@ -1334,6 +1334,63 @@ def inventory_source_reconciliation(
     checked_adjustments = 0
     checked_transfers = 0
     truncated = False
+
+    # POS sale/return batch-cost evidence must resolve to its own posted,
+    # balanced COGS/return journal. Keep this query tenant- and branch-scoped.
+    pos_rows = db.query(InventoryCostAllocation).filter(
+        InventoryCostAllocation.organization_id == organization_id,
+        InventoryCostAllocation.branch_id.in_(visible_branch_ids or ["__none__"]),
+    ).order_by(InventoryCostAllocation.id).limit(10001).all()
+    if len(pos_rows) > 10000:
+        truncated = True
+        pos_rows = pos_rows[:10000]
+    pos_groups = {}
+    for allocation in pos_rows:
+        checked_adjustments += 1
+        expected_reference = (
+            f"POS-COGS:SALE:{allocation.sale_id}"
+            if allocation.allocation_type == "sale"
+            else f"POS-COGS:RETURN:{allocation.return_id}"
+        )
+        if allocation.allocation_type not in ("sale", "return") or dec(allocation.quantity) <= 0:
+            exceptions.append({"source": "pos_inventory_cost", "id": allocation.id,
+                               "issue": "allocation_type_or_quantity_invalid"})
+            continue
+        expected_cost = (dec(allocation.quantity) * dec(allocation.unit_cost)).quantize(
+            MONEY, rounding=ROUND_HALF_UP
+        )
+        if expected_cost != dec(allocation.cost_amount):
+            exceptions.append({"source": "pos_inventory_cost", "id": allocation.id,
+                               "issue": "allocation_cost_mismatch"})
+        group = pos_groups.setdefault(allocation.journal_id, {
+            "reference": expected_reference, "amount": Decimal("0.00"),
+            "branch_ids": set(),
+        })
+        if group["reference"] != expected_reference:
+            exceptions.append({"source": "pos_inventory_cost", "id": allocation.id,
+                               "issue": "multiple_sources_share_journal"})
+        group["amount"] += dec(allocation.cost_amount)
+        group["branch_ids"].add(allocation.branch_id)
+        batch = db.query(InventoryBatch).filter_by(
+            id=allocation.batch_id, organization_id=organization_id
+        ).first()
+        if not batch:
+            exceptions.append({"source": "pos_inventory_cost", "id": allocation.id,
+                               "issue": "costed_batch_missing"})
+        else:
+            warehouse = db.query(InventoryWarehouse).filter_by(
+                id=batch.warehouse_id, organization_id=organization_id
+            ).first()
+            if not warehouse or warehouse.branch_id != allocation.branch_id:
+                exceptions.append({"source": "pos_inventory_cost", "id": allocation.id,
+                                   "issue": "costed_batch_branch_mismatch"})
+    for journal_id, group in pos_groups.items():
+        for issue in _inventory_source_journal_check(
+            db, organization_id, journal_id, group["reference"], group["amount"],
+            group["branch_ids"],
+        ):
+            exceptions.append({"source": "pos_inventory_cost", "journal_id": journal_id,
+                               "issue": issue})
 
     adjustment_rows = db.query(InventoryAdjustmentCostAllocation).filter(
         InventoryAdjustmentCostAllocation.organization_id == organization_id,
