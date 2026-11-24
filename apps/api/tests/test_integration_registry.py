@@ -152,7 +152,7 @@ def test_registry_exposes_evidenced_sandbox_and_production_approval_lifecycle():
     assert "sandbox-verification" in source
     assert "production-request" in source
     assert "production-approval" in source
-    assert "provider_probe_performed": False" in source
+    assert '"provider_probe_performed": False' in source
     assert "Latest sandbox verification must have passed" in source
     assert "An approved secret-manager reference is required before production activation" in source
 
