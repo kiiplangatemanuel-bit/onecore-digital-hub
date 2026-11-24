@@ -139,3 +139,29 @@ def test_bank_allocation_can_append_a_second_partial_allocation_to_same_pair():
     )
     assert second["statement_line_allocated"] == Decimal("50.00")
     assert second["journal_line_allocated"] == Decimal("50.00")
+
+
+def test_source_journal_rejects_wrong_branch_even_for_unassigned_source():
+    result = evaluate_source_journal(
+        source_type="receivable_invoice", source_id=14,
+        expected_amount=Decimal("10.00"),
+        journal=SimpleNamespace(id=92, status="posted", branch_id="branch-2"),
+        journal_lines=[line(1100, "10.00"), line(4000, credit="10.00")],
+        expected_branch_id=None,
+    )
+    assert result["status"] == "variance"
+    assert "journal_branch_mismatch" in result["exceptions"]
+
+
+def test_source_payment_journal_can_cover_multiple_payment_sources():
+    result = evaluate_source_journal(
+        source_type="invoice_payment", source_id=23,
+        expected_amount=Decimal("40.00"), expected_journal_total=Decimal("100.00"),
+        journal=journal(), journal_lines=[line(1000, "100.00"), line(1100, credit="100.00")],
+        control_account_id=1100, expected_control_movement=Decimal("-100.00"),
+        cash_account_id=1000, expected_cash_movement=Decimal("100.00"),
+    )
+    assert result["source_amount"] == "40.00"
+    assert result["journal_amount_expected"] == "100.00"
+    assert result["journal_amount_variance"] == "0.00"
+    assert result["status"] == "reconciled"
