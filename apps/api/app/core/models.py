@@ -833,8 +833,8 @@ class AccountingBankMatchAllocation(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
     statement_id: Mapped[int] = mapped_column(ForeignKey("accounting_bank_statements.id"), index=True)
-    statement_line_id: Mapped[int] = mapped_column(ForeignKey("accounting_bank_statement_lines.id"), index=True)
-    journal_line_id: Mapped[int] = mapped_column(ForeignKey("accounting_journal_lines.id"), index=True)
+    statement_line_id: Mapped[int] = mapped_column(ForeignKey("accounting_bank_statement_lines.id"))
+    journal_line_id: Mapped[int] = mapped_column(ForeignKey("accounting_journal_lines.id"))
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
     idempotency_key: Mapped[str] = mapped_column(String(100))
     allocated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
@@ -845,8 +845,8 @@ class AccountingBankMatchAllocation(Base):
         UniqueConstraint("organization_id", "idempotency_key",
                          name="uq_accounting_bank_allocation_idempotency"),
         CheckConstraint("amount <> 0", name="ck_accounting_bank_allocation_nonzero"),
-        Index("ix_accounting_bank_allocation_statement", "organization_id", "statement_id", "statement_line_id"),
-        Index("ix_accounting_bank_allocation_journal", "organization_id", "journal_line_id"),
+        Index("ix_accounting_bank_match_allocations_statement", "organization_id", "statement_id", "statement_line_id"),
+        Index("ix_accounting_bank_match_allocations_journal", "organization_id", "journal_line_id"),
     )
 
 
