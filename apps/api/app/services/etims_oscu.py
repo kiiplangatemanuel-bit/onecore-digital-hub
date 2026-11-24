@@ -137,7 +137,7 @@ def build_oscu_sales_request(*, taxpayer, branch, invoice, cmc_key, register_id=
             "custTin": invoice.customer_pin or None,
             "custMblNo": None,
             "rcptPbctDt": validated_at.strftime("%Y%m%d%H%M%S"),
-            "trdeNm": taxpayer.legal_name,
+            "trdeNm": taxpayer.trade_name,
             "adrs": None,
             "topMsg": None,
             "btmMsg": None,
