@@ -277,3 +277,46 @@ Provider callbacks are looked up through `MpesaPaymentIntent` / `MpesaRefundInte
 | Guardian | Sign in through linked guardian account, view only linked learner's attendance/results/fees, receive a school notification | Cross-learner and cross-tenant denial, delivery provider receipt, no access to unlinked learner documents |
 
 For each persona capture the test tenant, branch, test account, request IDs, audit event IDs, screenshots, statement/journal references and signed acceptance result. A successful HTTP response alone is not UAT evidence.
+
+
+## Stage 21 completion controls — 24 November 2026
+
+The completion slice adds the following guarded workflows to the existing API:
+
+- Admission applications, private malware-cleared managed-file evidence, independent
+  evidence review, safeguarding clearance/referral, maker/checker admission decision,
+  capacity-aware waitlisting and separately authorised enrolment.
+- Bursary/scholarship/waiver, credit/debit adjustment and refund requests with private
+  evidence. Approval and posting are separate operations; source-linked balanced
+  journals update the same learner receivable record.
+- Daraja STK callback verification for school fee receipts and Daraja B2C result
+  callbacks for M-Pesa refunds. A school M-Pesa receipt must also match an imported
+  Safaricom settlement statement before ledger posting; a customer-entered receipt
+  reference is not provider proof.
+- Bank/card fee receipts must match an imported bank statement line and the posted
+  cash journal line. The school reconciliation report exposes unmatched receipt
+  lines, missing journals, unmatched incoming statement credits and statement
+  closing status. Use the shared
+  `POST /api/v1/accounting/bank-statements/{statement_id}/reconcile` operation
+  to finalize a statement only after every line is matched and opening/closing
+  balances agree with the bank ledger.
+- Published report cards and transcripts are downloadable as private PDF responses.
+  They contain published results only and include SHA-256 integrity headers.
+- Guardian notification events fan out to the encrypted retrying SMS/WhatsApp
+  outbox. The delivery endpoint reports provider-confirmed delivered, pending,
+  partially delivered, failed or in-app-only state; queue acceptance is not delivery.
+
+### Required acceptance before release
+
+Run backend tests and the admission capacity race against a disposable migrated
+PostgreSQL database named for test/staging/acceptance. Run tenant A/B and branch
+A/B negative-access checks under the NOBYPASSRLS runtime role. Verify M-Pesa STK
+and B2C callbacks plus Safaricom settlement imports using provider sandbox
+credentials only. Verify SMS/WhatsApp provider delivery callbacks. Run browser
+acceptance against a disposable API/database for registrar, teacher, bursar and
+guardian roles, then record school safeguarding and UAT sign-off.
+
+The repository's generic live API smoke test is not a school browser-to-database
+acceptance test. Until the above evidence exists, do not mark Stage 21 accepted,
+merge the completion PR or promote a deployment. Never use production database
+records or live payment transactions for acceptance.
