@@ -10,9 +10,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.authorization import branch_scope_ids, can_access_branch
-from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip, PayrollAdjustment, PayrollPaymentBatchItem, PayrollBankStatementLine
+from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip, PayrollAdjustment, PayrollPaymentBatchItem, PayrollBankStatementLine, PayrollAccountingMapping
 from app.core.hr_leave_models import HRLeavePolicy, HRLeaveLedgerEntry
-from app.core.models import AuditEvent, User, Organization, AccountingJournal
+from app.core.models import AuditEvent, User, Organization, AccountingJournal, AccountingJournalLine
 from app.core.hr_workforce_models import HRWorkforceRecord
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -461,6 +461,21 @@ def settle_offboarding_leave_balance(payload: LeaveOffboardingSettlementIn,
     payment_journal = db.query(AccountingJournal).filter_by(
         id=payment.settlement_journal_id, organization_id=membership.organization_id, status="posted"
     ).first() if payment and payment.settlement_journal_id else None
+    payroll_mapping = db.query(PayrollAccountingMapping).filter_by(
+        organization_id=membership.organization_id
+    ).first()
+    payment_journal_lines = db.query(AccountingJournalLine).filter_by(
+        organization_id=membership.organization_id, journal_id=payment_journal.id
+    ).all() if payment_journal else []
+    payment_journal_evidence = bool(
+        payment and payment_journal and payroll_mapping
+        and payment_journal.reference == f"PAYROLL-BATCH-{payment.batch_id}-RUN-{run.id}"
+        and payment_journal.branch_id == run.branch_id
+        and any(x.account_id == payroll_mapping.net_payable_account_id
+                and Decimal(str(x.debit)) == Decimal(str(payment.amount)) for x in payment_journal_lines)
+        and any(x.account_id == payroll_mapping.bank_account_id
+                and Decimal(str(x.credit)) == Decimal(str(payment.amount)) for x in payment_journal_lines)
+    )
     if (not payment or not payment.paid_at or not payment.payment_reference
             or Decimal(str(payment.amount)) != Decimal(str(slip.net_pay))
             or not payment_statement_line or not payment_statement_line.matched_by
@@ -468,8 +483,9 @@ def settle_offboarding_leave_balance(payload: LeaveOffboardingSettlementIn,
             or payment_statement_line.reference != payment.payment_reference
             or Decimal(str(payment_statement_line.amount)) != Decimal(str(payment.amount))
             or payment_statement_line.currency != payment.currency
-            or not payment_journal):
-        raise HTTPException(409, "Final payroll must be exactly matched to its payslip, imported bank statement line and posted settlement journal")
+            or not payroll_mapping or payment_statement_line.bank_account_id != payroll_mapping.bank_account_id
+            or not payment_journal_evidence):
+        raise HTTPException(409, "Final payroll must be exactly matched to its payslip, bank statement line, mapped accounts and posted settlement journal")
     source_id = f"{employee.id}:{payload.leave_type}:{run.id}:{adjustment.id}"
     existing = db.query(HRLeaveLedgerEntry).filter_by(
         organization_id=membership.organization_id, source_type="offboarding_settlement",
