@@ -170,3 +170,20 @@ def test_identity_email_worker_sigterm_requests_graceful_shutdown(monkeypatch):
     worker._handle_shutdown(worker.signal.SIGTERM, None)
     assert worker._shutdown_requested is True
     assert worker.BATCH_SIZE <= 10
+
+
+def test_identity_email_worker_main_runs_without_an_http_server(monkeypatch):
+    registered_signals = {}
+    loop_calls = []
+    monkeypatch.setattr(worker, "_worker_loop", lambda: loop_calls.append("started"))
+    monkeypatch.setattr(
+        worker.signal,
+        "signal",
+        lambda signum, handler: registered_signals.__setitem__(signum, handler),
+    )
+
+    worker.main()
+
+    assert loop_calls == ["started"]
+    assert registered_signals[worker.signal.SIGTERM] is worker._handle_shutdown
+    assert registered_signals[worker.signal.SIGINT] is worker._handle_shutdown
