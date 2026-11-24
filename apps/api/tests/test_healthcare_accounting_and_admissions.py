@@ -529,3 +529,12 @@ def test_stage22_appointment_requires_a_linked_closed_consultation_before_comple
     assert 'A linked closed clinical encounter is required before completing this appointment' in privacy
     assert 'appointment.encounter_id=row.id' in privacy
     assert 'encounter.clinician_user_id!=row.provider_user_id' in privacy
+
+
+def test_stage22_laboratory_invoice_reconciles_to_laboratory_revenue_account():
+    hospital=(Path(__file__).resolve().parents[1]/"app"/"api"/"healthcare_hospital.py").read_text(encoding="utf-8")
+    pharmacy_lab=(Path(__file__).resolve().parents[1]/"app"/"api"/"pharmacy_lab.py").read_text(encoding="utf-8")
+    assert '"revenue_kind":"clinical"' in hospital
+    assert '"revenue_kind":"laboratory" if source_type=="laboratory_order"' in pharmacy_lab
+    assert 'mapping.laboratory_revenue_account_id' in hospital
+    assert 'revenue_kind=_payload(source).get("revenue_kind","clinical")' in hospital
