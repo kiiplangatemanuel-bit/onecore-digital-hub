@@ -787,7 +787,9 @@ def record_invoice_payment(invoice_id: int, payload: dict, m=Depends(active_memb
 @router.post("/invoices/{invoice_id}/payments/{payment_id}/verify")
 def verify_invoice_payment(invoice_id:int,payment_id:int,payload:dict,m=Depends(active_membership),
     u:User=Depends(current_user),db:Session=Depends(get_db)):
-    invoice=_resource(db,m,invoice_id,"invoice",lock=True)
+    invoice=_resource(db,m,invoice_id,lock=True)
+    if invoice.resource_type not in {"invoice","pharmacy_invoice"}:
+        raise HTTPException(404,"Healthcare invoice not found")
     payment=_resource(db,m,payment_id,"invoice_payment",lock=True)
     if payment.parent_id!=invoice.id or payment.patient_id!=invoice.patient_id:
         raise HTTPException(404,"Invoice payment not found")
@@ -946,8 +948,8 @@ def settle_claim(claim_id: int, payload: dict, m=Depends(active_membership), u: 
     patient, emergency, _ = _patient_access(db, m, u, claim.patient_id, "patient.read", write=False)
     _need(db, m, u, "insurance.manage", patient.branch_id)
     amount = _money(payload.get("settled_amount"))
-    if claim.status not in {"submitted","partially_settled"}:
-        raise HTTPException(409,"Only submitted or partially settled insurance claims can receive a settlement")
+    if claim.status not in {"approved","partially_settled"}:
+        raise HTTPException(409,"Only independently approved or partially settled insurance claims can receive a settlement")
     if claim.created_by==u.id:
         raise HTTPException(403,"The claim submitter cannot independently verify the insurer settlement")
     try:bank_line_id=int(payload.get("bank_statement_line_id",0))
