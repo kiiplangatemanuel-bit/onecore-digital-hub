@@ -13,7 +13,7 @@ from fastapi import HTTPException
 
 from app.api.mpesa import normalize_phone, stk_password
 from app.core.database import Base
-from app.core.models import (AuditEvent, HealthcareResource, MpesaPaymentIntent, MpesaRefundIntent, POSPayment, POSSale, POSRefund, POSReturn)
+from app.core.models import (AuditEvent, Organization, HealthcareResource, MpesaPaymentIntent, MpesaRefundIntent, POSPayment, POSSale, POSRefund, POSReturn)
 from app.core.schemas import POSPaymentIn, POSRefundIn
 from app.core.sacco_loan_models import (
     SaccoLoanApplication, SaccoLoanProduct, SaccoLoanDisbursement,
@@ -130,7 +130,7 @@ def test_pos_workspace_keeps_safe_retry_for_mpesa_payout():
 def _mpesa_test_session():
     engine = create_engine("sqlite://")
     tables = [
-        AuditEvent.__table__, POSSale.__table__, POSPayment.__table__,
+        AuditEvent.__table__, Organization.__table__, POSSale.__table__, POSPayment.__table__,
         MpesaPaymentIntent.__table__, HealthcareResource.__table__, POSReturn.__table__, POSRefund.__table__,
         MpesaRefundIntent.__table__,
         SaccoLoanProduct.__table__, SaccoLoanApplication.__table__,
@@ -1304,4 +1304,41 @@ def test_sacco_savings_failed_provider_callback_rejects_without_fake_approval():
     assert transaction.decided_by is None
     assert transaction.decided_at is None
     assert db.query(SaccoLedgerEntry).filter_by(transaction_id=transaction.id).count() == 0
+    db.close()
+
+
+def test_pos_stk_definitive_provider_failure_does_not_touch_sacco_transaction(monkeypatch):
+    from app.api import mpesa
+    db = _mpesa_test_session()
+    db.add(Organization(id=1, name="Test Org", slug="test-org", currency="KES"))
+    sale = POSSale(
+        id=770, organization_id=1, branch_id="branch-1", shift_id=2,
+        cashier_user_id=10, client_transaction_id="txn-00000770",
+        request_hash="f" * 64, total_amount=Decimal("100.00"),
+        currency="KES", status="posted",
+    )
+    payment = POSPayment(
+        id=880, organization_id=1, sale_id=770, method="mpesa",
+        amount=Decimal("100.00"), status="unsettled",
+    )
+    db.add_all([sale, payment])
+    db.commit()
+    monkeypatch.setattr(mpesa, "require_permission", lambda *args: None)
+    monkeypatch.setattr(mpesa, "_enabled", lambda: None)
+    monkeypatch.setattr(mpesa, "can_access_branch", lambda *args: True)
+    def reject(*args, **kwargs):
+        raise HTTPException(502, "Daraja rejected the request")
+    monkeypatch.setattr(mpesa, "_post", reject)
+    with pytest.raises(HTTPException) as exc:
+        mpesa.initiate_stk_push(
+            770, 880, mpesa.STKPushIn(phone_number="254712345678"),
+            membership=SimpleNamespace(organization_id=1),
+            user=SimpleNamespace(id=10), db=db,
+        )
+    assert exc.value.status_code == 502
+    db.refresh(payment)
+    intent = db.query(MpesaPaymentIntent).filter_by(payment_id=payment.id).one()
+    assert intent.status == "failed"
+    assert payment.status == "unsettled"
+    assert db.query(SaccoFinancialTransaction).count() == 0
     db.close()
