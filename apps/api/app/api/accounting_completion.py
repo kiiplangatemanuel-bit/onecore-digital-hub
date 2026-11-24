@@ -806,7 +806,12 @@ def accounting_industry_reconciliation(
             refund.credit_note_id, Decimal("0.00")
         ) + Decimal(refund.amount)
         refund_notes[refund.credit_note_id] = credit_note
-        if credit_note.invoice_id != refund.invoice_id or credit_note.status != "posted":
+        credit_note_journal = db.query(AccountingJournal).filter_by(
+            id=credit_note.journal_id, organization_id=membership.organization_id
+        ).first() if credit_note.journal_id else None
+        if (credit_note.invoice_id != refund.invoice_id or credit_note.status != "posted"
+                or not credit_note_journal or credit_note_journal.status != "posted"
+                or credit_note.branch_id != refund_invoice.branch_id):
             refund_mismatches.append({
                 "refund_id": refund.id, "issue": "credit_note_source_missing_or_mismatched"
             })
@@ -816,6 +821,9 @@ def accounting_industry_reconciliation(
         lines = db.query(AccountingJournalLine).filter_by(
             organization_id=membership.organization_id, journal_id=refund.journal_id
         ).all()
+        payment_account = db.query(AccountingAccount).filter_by(
+            id=refund.payment_account_id, organization_id=membership.organization_id
+        ).first()
         debit = sum((Decimal(row.debit) for row in lines), Decimal("0.00"))
         credit = sum((Decimal(row.credit) for row in lines), Decimal("0.00"))
         cash_debit = sum((Decimal(row.debit) for row in lines
@@ -829,7 +837,10 @@ def accounting_industry_reconciliation(
         )
         if (not journal or journal.status != "posted" or debit <= 0 or debit != credit
                 or debit != Decimal(refund.amount) or not expected_cash
-                or journal.branch_id != refund_invoice.branch_id):
+                or not payment_account or payment_account.account_type != "asset"
+                or journal.branch_id != refund_invoice.branch_id
+                or any(line.branch_id != refund_invoice.branch_id for line in lines)
+                or journal.entry_date.date() != refund.refund_date.date()):
             refund_mismatches.append({
                 "refund_id": refund.id, "journal_id": refund.journal_id,
                 "issue": "refund_journal_or_cash_leg_mismatch",
@@ -1082,10 +1093,12 @@ def accounting_industry_reconciliation(
         statement_line_totals[statement.id] = statement_line_totals.get(
             statement.id, Decimal("0.00")
         ) + Decimal(bank_line.amount)
-        if bank_line.bank_account_id != statement.bank_account_id:
+        if (bank_line.bank_account_id != statement.bank_account_id
+                or bank_line.transaction_date < statement.start_date
+                or bank_line.transaction_date > statement.end_date):
             bank_statement_mismatches.append({
                 "statement_id": statement.id, "line_id": bank_line.id,
-                "issue": "statement_bank_account_mismatch",
+                "issue": "statement_account_or_transaction_date_mismatch",
             })
         if bank_line.matched_journal_line_id is not None:
             movement = (
@@ -1096,11 +1109,13 @@ def accounting_industry_reconciliation(
                     or journal.organization_id != membership.organization_id
                     or journal_line.organization_id != membership.organization_id
                     or journal_line.account_id != statement.bank_account_id
+                    or journal.branch_id != statement.branch_id
                     or journal.entry_date < statement.start_date
                     or journal.entry_date > statement.end_date
                     or movement != Decimal(bank_line.amount)
-                    or (statement.branch_id is not None
-                        and journal_line.branch_id != statement.branch_id)):
+                    or journal_line.branch_id != statement.branch_id
+                    or journal.entry_date.date() != bank_line.transaction_date.date()
+                    or bank_line.matched_by is None or bank_line.matched_at is None):
                 bank_statement_mismatches.append({
                     "statement_id": statement.id, "line_id": bank_line.id,
                     "journal_line_id": bank_line.matched_journal_line_id,
@@ -1114,12 +1129,12 @@ def accounting_industry_reconciliation(
                 "expected_closing_balance": str(Decimal(statement.opening_balance) + movement_total),
                 "recorded_closing_balance": str(statement.closing_balance),
             })
-        if statement.status == "reconciled" and any(
-            row[0].statement_id == statement.id and row[0].matched_journal_line_id is None
-            for row in bank_line_rows
+        statement_lines = [row[0] for row in bank_line_rows if row[0].statement_id == statement.id]
+        if statement.status == "reconciled" and (
+            not statement_lines or any(line.matched_journal_line_id is None for line in statement_lines)
         ):
             bank_statement_mismatches.append({
-                "statement_id": statement.id, "issue": "reconciled_statement_has_unmatched_lines",
+                "statement_id": statement.id, "issue": "reconciled_statement_has_unmatched_or_no_lines",
             })
 
     blockers = []
