@@ -1,0 +1,240 @@
+"""Configurable, tenant-scoped leave entitlement policy and immutable balance ledger."""
+from datetime import date, datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+from app.core.database import get_db
+from app.core.authorization import branch_scope_ids, can_access_branch
+from app.core.hr_payroll_models import HREmployee
+from app.core.hr_leave_models import HRLeavePolicy, HRLeaveLedgerEntry
+from app.core.models import AuditEvent, User
+from app.core.security import current_user
+from app.core.tenancy import active_membership
+
+router = APIRouter(prefix="/api/v1/hr/leave", tags=["HR Leave Entitlements"])
+CENT = Decimal("0.01")
+LEAVE_TYPES = {"annual", "sick", "maternity", "paternity", "compassionate", "unpaid", "other"}
+
+
+def _role(membership, roles):
+    if (membership.role or "").lower() not in roles:
+        raise HTTPException(403, "Your role is not authorized for this leave operation")
+
+
+def _scope(query, model, membership):
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        if not allowed:
+            return query.filter(model.branch_id == "__no_access__")
+        query = query.filter(model.branch_id.in_(allowed))
+    return query
+
+
+class LeavePolicyIn(BaseModel):
+    branch_id: str | None = None
+    leave_type: str = Field(pattern="^(annual|sick|maternity|paternity|compassionate|unpaid|other)$")
+    annual_entitlement_days: Decimal = Field(gt=0, le=366, max_digits=8, decimal_places=2)
+    carry_forward_limit_days: Decimal = Field(default=Decimal("0"), ge=0, le=366, max_digits=8, decimal_places=2)
+    maximum_balance_days: Decimal | None = Field(default=None, gt=0, le=1000, max_digits=8, decimal_places=2)
+    allow_negative_balance: bool = False
+    effective_from: date
+    effective_to: date | None = None
+    proration_basis: str = Field(default="calendar_days", pattern="^(calendar_days|full_months)$")
+
+    @model_validator(mode="after")
+    def valid_dates(self):
+        if self.effective_to and self.effective_to < self.effective_from:
+            raise ValueError("Policy end date must not precede its effective date")
+        return self
+
+
+class LeaveAccrualIn(BaseModel):
+    period_start: date
+    period_end: date
+    idempotency_key: str = Field(min_length=8, max_length=120)
+
+    @model_validator(mode="after")
+    def valid_period(self):
+        if self.period_end < self.period_start or (self.period_end - self.period_start).days > 366:
+            raise ValueError("Leave accrual period must be ordered and no longer than one year")
+        return self
+
+
+def _balance(db, organization_id, employee_id, leave_type):
+    return Decimal(str(db.query(func.coalesce(func.sum(HRLeaveLedgerEntry.days_delta), 0)).filter_by(
+        organization_id=organization_id, employee_id=employee_id, leave_type=leave_type
+    ).scalar() or 0)).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def _audit(db, user, org_id, action, resource_id, detail):
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=org_id, action=action,
+                      resource_type="hr_leave_ledger", resource_id=str(resource_id), detail=detail[:500]))
+
+
+@router.post("/policies")
+def create_leave_policy(payload: LeavePolicyIn, membership=Depends(active_membership),
+                        user: User=Depends(current_user), db: Session=Depends(get_db)):
+    _role(membership, {"org_admin", "hr_admin", "hr_manager"})
+    if not can_access_branch(membership, payload.branch_id):
+        raise HTTPException(404, "Branch not found")
+    if payload.branch_id and not db.query(HREmployee).filter_by(
+        organization_id=membership.organization_id, branch_id=payload.branch_id
+    ).first():
+        # A branch policy may be configured before the first employee is hired;
+        # branch existence is verified by can_access_branch and FK at persistence.
+        pass
+    row = HRLeavePolicy(
+        organization_id=membership.organization_id, branch_id=payload.branch_id,
+        leave_type=payload.leave_type, annual_entitlement_days=payload.annual_entitlement_days,
+        carry_forward_limit_days=payload.carry_forward_limit_days,
+        maximum_balance_days=payload.maximum_balance_days,
+        allow_negative_balance=payload.allow_negative_balance, effective_from=payload.effective_from,
+        effective_to=payload.effective_to, proration_basis=payload.proration_basis,
+        status="draft", created_by=user.id,
+    )
+    db.add(row)
+    db.commit()
+    return {"id": row.id, "status": row.status, "leave_type": row.leave_type}
+
+
+@router.post("/policies/{policy_id}/submit")
+def submit_leave_policy(policy_id: int, membership=Depends(active_membership),
+                        user: User=Depends(current_user), db: Session=Depends(get_db)):
+    _role(membership, {"org_admin", "hr_admin", "hr_manager"})
+    row = db.query(HRLeavePolicy).filter_by(id=policy_id, organization_id=membership.organization_id).with_for_update().first()
+    if not row or not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Leave policy not found")
+    if row.status != "draft":
+        raise HTTPException(409, "Only draft leave policies can be submitted")
+    row.status, row.submitted_by = "submitted", user.id
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=membership.organization_id,
+                      action="hr.leave_policy.submitted", resource_type="hr_leave_policy",
+                      resource_id=str(row.id), detail=row.leave_type))
+    db.commit()
+    return {"id": row.id, "status": row.status}
+
+
+@router.post("/policies/{policy_id}/approve")
+def approve_leave_policy(policy_id: int, membership=Depends(active_membership),
+                         user: User=Depends(current_user), db: Session=Depends(get_db)):
+    _role(membership, {"org_admin", "hr_admin"})
+    row = db.query(HRLeavePolicy).filter_by(id=policy_id, organization_id=membership.organization_id).with_for_update().first()
+    if not row or not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Leave policy not found")
+    if row.status != "submitted":
+        raise HTTPException(409, "Only submitted leave policies can be approved")
+    if row.submitted_by == user.id or row.created_by == user.id:
+        raise HTTPException(409, "A different authorized user must approve this leave policy")
+    overlap = db.query(HRLeavePolicy).filter(
+        HRLeavePolicy.organization_id == membership.organization_id,
+        HRLeavePolicy.leave_type == row.leave_type,
+        HRLeavePolicy.status == "approved",
+        HRLeavePolicy.id != row.id,
+        HRLeavePolicy.branch_id == row.branch_id,
+        HRLeavePolicy.effective_from <= (row.effective_to or date.max),
+        (HRLeavePolicy.effective_to.is_(None) | (HRLeavePolicy.effective_to >= row.effective_from)),
+    ).first()
+    if overlap:
+        raise HTTPException(409, "An approved policy already overlaps this effective period")
+    row.status, row.approved_by, row.approved_at = "approved", user.id, datetime.now(timezone.utc)
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=membership.organization_id,
+                      action="hr.leave_policy.approved", resource_type="hr_leave_policy",
+                      resource_id=str(row.id), detail=row.leave_type))
+    db.commit()
+    return {"id": row.id, "status": row.status, "approved_by": row.approved_by}
+
+
+@router.get("/policies")
+def list_leave_policies(membership=Depends(active_membership), db: Session=Depends(get_db)):
+    _role(membership, {"org_admin", "branch_admin", "manager", "hr_admin", "hr_manager", "payroll_manager", "payroll_approver"})
+    rows = _scope(db.query(HRLeavePolicy).filter_by(organization_id=membership.organization_id), HRLeavePolicy, membership).order_by(
+        HRLeavePolicy.effective_from.desc(), HRLeavePolicy.id.desc()).limit(500).all()
+    return [{"id": x.id, "branch_id": x.branch_id, "leave_type": x.leave_type,
+             "annual_entitlement_days": str(x.annual_entitlement_days),
+             "carry_forward_limit_days": str(x.carry_forward_limit_days),
+             "maximum_balance_days": str(x.maximum_balance_days) if x.maximum_balance_days is not None else None,
+             "allow_negative_balance": x.allow_negative_balance,
+             "effective_from": x.effective_from.isoformat(), "effective_to": x.effective_to.isoformat() if x.effective_to else None,
+             "proration_basis": x.proration_basis, "status": x.status} for x in rows]
+
+
+@router.post("/accruals")
+def post_leave_accruals(payload: LeaveAccrualIn, membership=Depends(active_membership),
+                        user: User=Depends(current_user), db: Session=Depends(get_db)):
+    _role(membership, {"org_admin", "hr_admin", "hr_manager"})
+    policies = _scope(db.query(HRLeavePolicy).filter(
+        HRLeavePolicy.organization_id == membership.organization_id,
+        HRLeavePolicy.status == "approved",
+        HRLeavePolicy.effective_from <= payload.period_end,
+        (HRLeavePolicy.effective_to.is_(None) | (HRLeavePolicy.effective_to >= payload.period_start)),
+    ), HRLeavePolicy, membership).with_for_update().all()
+    if not policies:
+        raise HTTPException(409, "No approved leave policies cover the accrual period")
+    created = []
+    for policy in policies:
+        employees = _scope(db.query(HREmployee).filter(
+            HREmployee.organization_id == membership.organization_id,
+            HREmployee.employment_status.in_({"active", "on_probation", "on_leave"}),
+            HREmployee.hire_date <= datetime.combine(payload.period_end, datetime.max.time(), tzinfo=timezone.utc),
+            HREmployee.branch_id == policy.branch_id,
+        ), HREmployee, membership).with_for_update().limit(5000).all()
+        for employee in employees:
+            start = max(payload.period_start, policy.effective_from, employee.hire_date.date())
+            end = min(payload.period_end, policy.effective_to or payload.period_end)
+            if end < start:
+                continue
+            days_in_period = Decimal((payload.period_end - payload.period_start).days + 1)
+            if policy.proration_basis == "full_months":
+                months = (end.year - start.year) * 12 + end.month - start.month + 1
+                accrual = (policy.annual_entitlement_days / Decimal("12") * Decimal(months)).quantize(CENT, rounding=ROUND_HALF_UP)
+            else:
+                accrual = (policy.annual_entitlement_days / Decimal("365") * Decimal((end - start).days + 1)).quantize(CENT, rounding=ROUND_HALF_UP)
+            if accrual <= 0:
+                continue
+            key = f"{payload.idempotency_key}:{policy.id}:{employee.id}"
+            existing = db.query(HRLeaveLedgerEntry).filter_by(
+                organization_id=membership.organization_id, idempotency_key=key
+            ).first()
+            if existing:
+                continue
+            current = _balance(db, membership.organization_id, employee.id, policy.leave_type)
+            if policy.maximum_balance_days is not None:
+                accrual = min(accrual, max(Decimal("0"), policy.maximum_balance_days - current))
+            if accrual <= 0:
+                continue
+            row = HRLeaveLedgerEntry(
+                organization_id=membership.organization_id, branch_id=employee.branch_id,
+                employee_id=employee.id, policy_id=policy.id, leave_type=policy.leave_type,
+                entry_type="accrual", days_delta=accrual, effective_date=payload.period_end,
+                source_type="accrual_period", source_id=f"{policy.id}:{employee.id}:{payload.period_start}:{payload.period_end}",
+                idempotency_key=key, created_by=user.id, reason="Approved policy accrual",
+            )
+            db.add(row)
+            created.append(row)
+    try:
+        db.flush()
+        _audit(db, user, membership.organization_id, "hr.leave_accrual.posted", payload.idempotency_key,
+               f"Created {len(created)} employee leave accrual entries")
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Concurrent leave accrual already posted; retry to read the committed result")
+    return {"created_entries": len(created), "period_start": payload.period_start.isoformat(),
+            "period_end": payload.period_end.isoformat(), "idempotency_key": payload.idempotency_key}
+
+
+@router.get("/balances")
+def leave_balances(employee_id: int | None = None, membership=Depends(active_membership), db: Session=Depends(get_db)):
+    _role(membership, {"org_admin", "branch_admin", "manager", "hr_admin", "hr_manager", "payroll_manager", "payroll_approver"})
+    query = db.query(HRLeaveLedgerEntry.employee_id, HRLeaveLedgerEntry.leave_type,
+                     func.sum(HRLeaveLedgerEntry.days_delta).label("balance")).filter(
+        HRLeaveLedgerEntry.organization_id == membership.organization_id
+    ).group_by(HRLeaveLedgerEntry.employee_id, HRLeaveLedgerEntry.leave_type)
+    query = _scope(query, HRLeaveLedgerEntry, membership)
+    if employee_id:
+        query = query.filter(HRLeaveLedgerEntry.employee_id == employee_id)
+    rows = query.limit(5000).all()
+    return [{"employee_id": x.employee_id, "leave_type": x.leave_type, "balance_days": str(x.balance or 0)} for x in rows]
