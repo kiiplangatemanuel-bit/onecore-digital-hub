@@ -229,6 +229,7 @@ class TaxItemMapping(Base):
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
     source_type: Mapped[str] = mapped_column(String(24), nullable=False)
     source_id: Mapped[int] = mapped_column(nullable=False)
+    tax_code_id: Mapped[int] = mapped_column(ForeignKey("tax_codes.id"), nullable=False)
     kra_item_code: Mapped[str] = mapped_column(String(20), nullable=False)
     item_classification_code: Mapped[str] = mapped_column(String(10), nullable=False, default="")
     item_name: Mapped[str] = mapped_column(String(200), nullable=False)
