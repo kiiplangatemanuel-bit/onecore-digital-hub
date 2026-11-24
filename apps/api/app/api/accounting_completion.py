@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.models import (
-    AccountingAccount, AccountingBankStatementLine, AccountingCreditNote, AccountingInvoice,
+    AccountingAccount, AccountingBankStatement, AccountingBankStatementLine, AccountingCreditNote, AccountingInvoice,
     AccountingInvoiceLine, AccountingInvoicePayment, AccountingJournal, AccountingJournalLine,
     AccountingProcurementLink, AccountingRefund, AccountingFiscalPeriod, AccountingInvoiceApproval,
     AuditEvent, Organization, ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine,
@@ -19,6 +19,7 @@ from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.models import ProcurementSupplier
+from app.core.finance_ops_models import AccountingFxRate, AccountingFxPosting, AccountingFxRevaluation, AccountingFxSettlement
 
 # The existing ledger helpers centralize period validation and balanced journal creation.
 from app.api.routes import (_accounting_make_journal, _accounting_assert_period_open, _procurement_branch_check, _accounting_period_close_check)
@@ -79,6 +80,57 @@ def _audit(db, user_id, organization_id, action, resource_type, resource_id, det
 def _visible_branch(membership, branch_id):
     if branch_id is not None and not can_access_branch(membership, branch_id):
         raise HTTPException(404, "Accounting record not found")
+
+
+def _fx_journal_evidence(
+    db, organization_id, journal_id, expected_total, allowed_branches,
+    expected_reference=None, expected_date=None,
+):
+    journal = db.query(AccountingJournal).filter_by(
+        id=journal_id, organization_id=organization_id
+    ).first()
+    if not journal:
+        return ["journal_missing"], None
+    if allowed_branches is not None and journal.branch_id not in allowed_branches:
+        return [], None
+    lines = db.query(AccountingJournalLine).filter_by(
+        organization_id=organization_id, journal_id=journal.id
+    ).all()
+    debit = sum((Decimal(row.debit) for row in lines), Decimal("0.00"))
+    credit = sum((Decimal(row.credit) for row in lines), Decimal("0.00"))
+    expected = Decimal(expected_total).quantize(CENT, rounding=ROUND_HALF_UP)
+    issues = []
+    if expected_reference is not None and journal.reference != expected_reference:
+        issues.append("journal_reference_mismatch")
+    if expected_date is not None and journal.entry_date.date() != expected_date:
+        issues.append("journal_date_mismatch")
+    if len(lines) < 2 or any(
+        Decimal(row.debit) < 0 or Decimal(row.credit) < 0
+        or ((Decimal(row.debit) > 0) == (Decimal(row.credit) > 0))
+        for row in lines
+    ):
+        issues.append("journal_line_structure_invalid")
+    if any(row.branch_id != journal.branch_id for row in lines):
+        issues.append("journal_line_branch_mismatch")
+    account_ids = {row.account_id for row in lines}
+    owned_accounts = db.query(AccountingAccount.id).filter(
+        AccountingAccount.organization_id == organization_id,
+        AccountingAccount.id.in_(account_ids or [-1]),
+    ).all()
+    if {row[0] for row in owned_accounts} != account_ids:
+        issues.append("journal_account_tenant_mismatch")
+    if journal.status != "posted":
+        issues.append("journal_not_posted")
+    if debit <= 0 or debit != credit or debit != expected:
+        issues.append("journal_total_or_balance_mismatch")
+    return issues, journal
+
+
+def _net_settled_amount(gross_receipts, posted_refunds):
+    """Return net cash settled after posted credit-note refunds."""
+    return (Decimal(gross_receipts or 0) - Decimal(posted_refunds or 0)).quantize(
+        CENT, rounding=ROUND_HALF_UP
+    )
 
 
 @router.get("/cash-flow")
@@ -729,30 +781,154 @@ def accounting_industry_reconciliation(
     invoices = invoice_rows[:10000]
     invoice_ids = [row.id for row in invoices]
     payment_totals = {}
-    if invoice_ids:
-        payment_totals = {
-            row[0]: Decimal(row[1] or 0)
-            for row in db.query(
-                AccountingInvoicePayment.invoice_id,
-                func.coalesce(func.sum(AccountingInvoicePayment.amount), 0),
-            ).join(
-                AccountingJournal,
-                AccountingJournal.id == AccountingInvoicePayment.journal_id,
-            ).filter(
-                AccountingInvoicePayment.organization_id == membership.organization_id,
-                AccountingInvoicePayment.invoice_id.in_(invoice_ids),
-                AccountingJournal.organization_id == membership.organization_id,
-                AccountingJournal.status == "posted",
-            ).group_by(AccountingInvoicePayment.invoice_id).all()
-        }
+    payment_mismatches = []
+    payment_rows = db.query(
+        AccountingInvoicePayment, AccountingInvoice, AccountingJournal,
+    ).join(
+        AccountingInvoice,
+        AccountingInvoice.id == AccountingInvoicePayment.invoice_id,
+    ).join(
+        AccountingJournal,
+        AccountingJournal.id == AccountingInvoicePayment.journal_id,
+    ).filter(
+        AccountingInvoicePayment.organization_id == membership.organization_id,
+        AccountingInvoice.organization_id == membership.organization_id,
+        AccountingJournal.organization_id == membership.organization_id,
+        AccountingInvoicePayment.invoice_id.in_(invoice_ids or [-1]),
+    ).order_by(AccountingInvoicePayment.id).limit(10001).all()
+    payments_truncated = len(payment_rows) > 10000
+    payment_rows = payment_rows[:10000]
+    for payment, payment_invoice, payment_journal in payment_rows:
+        if allowed is not None and payment_invoice.branch_id not in allowed:
+            continue
+        payment_totals[payment.invoice_id] = payment_totals.get(
+            payment.invoice_id, Decimal("0.00")
+        ) + Decimal(payment.amount)
+        payment_lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id, journal_id=payment.journal_id
+        ).all()
+        payment_account = db.query(AccountingAccount).filter_by(
+            id=payment.payment_account_id, organization_id=membership.organization_id
+        ).first()
+        account_debit = sum((Decimal(line.debit) for line in payment_lines
+                             if line.account_id == payment.payment_account_id), Decimal("0.00"))
+        account_credit = sum((Decimal(line.credit) for line in payment_lines
+                              if line.account_id == payment.payment_account_id), Decimal("0.00"))
+        expected_leg = (
+            account_debit == Decimal(payment.amount) and account_credit == 0
+            if payment_invoice.invoice_type == "receivable"
+            else account_credit == Decimal(payment.amount) and account_debit == 0
+        )
+        if (payment_journal.status != "posted"
+                or payment_journal.branch_id != payment_invoice.branch_id
+                or payment_journal.entry_date.date() != payment.payment_date.date()
+                or not payment_account or payment_account.account_type != "asset"
+                or not expected_leg
+                or any(line.branch_id != payment_invoice.branch_id for line in payment_lines)):
+            payment_mismatches.append({
+                "payment_id": payment.id, "invoice_id": payment.invoice_id,
+                "journal_id": payment.journal_id, "issue": "payment_journal_source_mismatch",
+            })
+    # Refunds reduce the invoice's net settled amount. Comparing amount_paid
+    # with gross receipts alone incorrectly reports every valid refund as drift.
+    refund_rows = db.query(AccountingRefund, AccountingCreditNote, AccountingInvoice).join(
+        AccountingCreditNote,
+        AccountingCreditNote.id == AccountingRefund.credit_note_id,
+    ).join(
+        AccountingInvoice,
+        AccountingInvoice.id == AccountingRefund.invoice_id,
+    ).filter(
+        AccountingRefund.organization_id == membership.organization_id,
+        AccountingCreditNote.organization_id == membership.organization_id,
+        AccountingInvoice.organization_id == membership.organization_id,
+        AccountingRefund.invoice_id.in_(invoice_ids or [-1]),
+    ).order_by(AccountingRefund.id).limit(10001).all()
+    refunds_truncated = len(refund_rows) > 10000
+    refund_rows = refund_rows[:10000]
+    refund_totals = {}
+    refund_note_totals = {}
+    refund_mismatches = []
+    refund_notes = {}
+    for refund, credit_note, refund_invoice in refund_rows:
+        if allowed is not None and refund_invoice.branch_id not in allowed:
+            # Never include a cross-branch record in a branch-scoped report.
+            continue
+        refund_totals[refund.invoice_id] = refund_totals.get(
+            refund.invoice_id, Decimal("0.00")
+        ) + Decimal(refund.amount)
+        refund_note_totals[refund.credit_note_id] = refund_note_totals.get(
+            refund.credit_note_id, Decimal("0.00")
+        ) + Decimal(refund.amount)
+        refund_notes[refund.credit_note_id] = credit_note
+        credit_note_journal = db.query(AccountingJournal).filter_by(
+            id=credit_note.journal_id, organization_id=membership.organization_id
+        ).first() if credit_note.journal_id else None
+        credit_note_lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id,
+            journal_id=credit_note.journal_id,
+        ).all() if credit_note.journal_id else []
+        credit_note_debit = sum((Decimal(line.debit) for line in credit_note_lines), Decimal("0.00"))
+        credit_note_credit = sum((Decimal(line.credit) for line in credit_note_lines), Decimal("0.00"))
+        if (credit_note.invoice_id != refund.invoice_id or credit_note.status != "posted"
+                or not credit_note_journal or credit_note_journal.status != "posted"
+                or credit_note.branch_id != refund_invoice.branch_id
+                or credit_note_journal.branch_id != refund_invoice.branch_id
+                or credit_note_debit <= 0 or credit_note_debit != credit_note_credit
+                or credit_note_debit != Decimal(credit_note.total)
+                or any(line.branch_id != refund_invoice.branch_id for line in credit_note_lines)):
+            refund_mismatches.append({
+                "refund_id": refund.id, "issue": "credit_note_source_missing_or_mismatched"
+            })
+        journal = db.query(AccountingJournal).filter_by(
+            id=refund.journal_id, organization_id=membership.organization_id
+        ).first()
+        lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id, journal_id=refund.journal_id
+        ).all()
+        payment_account = db.query(AccountingAccount).filter_by(
+            id=refund.payment_account_id, organization_id=membership.organization_id
+        ).first()
+        debit = sum((Decimal(row.debit) for row in lines), Decimal("0.00"))
+        credit = sum((Decimal(row.credit) for row in lines), Decimal("0.00"))
+        cash_debit = sum((Decimal(row.debit) for row in lines
+                          if row.account_id == refund.payment_account_id), Decimal("0.00"))
+        cash_credit = sum((Decimal(row.credit) for row in lines
+                           if row.account_id == refund.payment_account_id), Decimal("0.00"))
+        expected_cash = (
+            (cash_credit == Decimal(refund.amount) and cash_debit == 0)
+            if refund_invoice.invoice_type == "receivable"
+            else (cash_debit == Decimal(refund.amount) and cash_credit == 0)
+        )
+        if (not journal or journal.status != "posted" or debit <= 0 or debit != credit
+                or debit != Decimal(refund.amount) or not expected_cash
+                or not payment_account or payment_account.account_type != "asset"
+                or journal.branch_id != refund_invoice.branch_id
+                or any(line.branch_id != refund_invoice.branch_id for line in lines)
+                or journal.entry_date.date() != refund.refund_date.date()):
+            refund_mismatches.append({
+                "refund_id": refund.id, "journal_id": refund.journal_id,
+                "issue": "refund_journal_or_cash_leg_mismatch",
+            })
+    for note_id, total_refunded in refund_note_totals.items():
+        note = refund_notes.get(note_id)
+        if note and total_refunded > Decimal(note.total):
+            refund_mismatches.append({
+                "credit_note_id": note_id, "issue": "refunds_exceed_credit_note_total"
+            })
+
     invoice_payment_mismatches = []
     for invoice in invoices:
         recorded = Decimal(invoice.amount_paid or 0)
-        evidenced = payment_totals.get(invoice.id, Decimal("0.00"))
+        gross_receipts = payment_totals.get(invoice.id, Decimal("0.00"))
+        refunded = refund_totals.get(invoice.id, Decimal("0.00"))
+        evidenced = _net_settled_amount(gross_receipts, refunded)
         if recorded != evidenced or recorded < 0 or recorded > Decimal(invoice.total):
             invoice_payment_mismatches.append({
                 "invoice_id": invoice.id, "invoice_number": invoice.invoice_number,
-                "recorded_amount_paid": str(recorded), "posted_payment_total": str(evidenced),
+                "recorded_amount_paid": str(recorded),
+                "posted_payment_total": str(gross_receipts),
+                "posted_refund_total": str(refunded),
+                "net_settled_total": str(evidenced),
                 "invoice_total": str(invoice.total),
             })
 
@@ -784,11 +960,15 @@ def accounting_industry_reconciliation(
             ProcurementPurchaseOrder.id.in_(source_po_ids),
         ).all()
     } if source_po_ids else {}
+    procurement_link_rows = db.query(AccountingProcurementLink).filter(
+        AccountingProcurementLink.organization_id == membership.organization_id,
+        AccountingProcurementLink.procurement_invoice_id.in_(
+            [row.id for row in source_invoices] or [-1]
+        ),
+    ).order_by(AccountingProcurementLink.id).limit(10001).all()
+    procurement_links_truncated = len(procurement_link_rows) > 10000
     procurement_links = {
-        row.procurement_invoice_id: row
-        for row in db.query(AccountingProcurementLink).filter_by(
-            organization_id=membership.organization_id
-        ).all()
+        row.procurement_invoice_id: row for row in procurement_link_rows[:10000]
     }
     procurement_ap_mismatches = []
     for source in source_invoices:
@@ -798,8 +978,21 @@ def accounting_industry_reconciliation(
         ).first() if link else None
         expected = Decimal(source.subtotal) + Decimal(source.tax_total)
         expected_branch_id = source_po_branches.get(source.purchase_order_id)
+        ap_journal = db.query(AccountingJournal).filter_by(
+            id=ap.journal_id, organization_id=membership.organization_id
+        ).first() if ap and ap.journal_id else None
+        ap_lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id, journal_id=ap.journal_id
+        ).all() if ap and ap.journal_id else []
+        ap_debit = sum((Decimal(line.debit) for line in ap_lines), Decimal("0.00"))
+        ap_credit = sum((Decimal(line.credit) for line in ap_lines), Decimal("0.00"))
         if (not ap or ap.invoice_type != "payable" or ap.supplier_id != source.supplier_id
-                or ap.branch_id != expected_branch_id or Decimal(ap.total) != expected):
+                or ap.branch_id != expected_branch_id or Decimal(ap.total) != expected
+                or ap.status not in ("posted", "partially_paid", "paid")
+                or not ap_journal or ap_journal.status != "posted"
+                or ap_journal.branch_id != expected_branch_id
+                or ap_debit <= 0 or ap_debit != ap_credit or ap_debit != expected
+                or any(line.branch_id != expected_branch_id for line in ap_lines)):
             procurement_ap_mismatches.append({
                 "supplier_invoice_id": source.id, "invoice_number": source.invoice_number,
                 "expected_ap_total": str(expected), "accounting_invoice_id": ap.id if ap else None,
@@ -825,12 +1018,268 @@ def accounting_industry_reconciliation(
         ).filter(AccountingBankStatement.branch_id.in_(allowed)) if allowed else bank_query.filter(False)
     unmatched_bank_lines = bank_query.count()
 
+    # Verify every FX subledger record against its posted journal and its
+    # immutable rate/position snapshot; a balanced but unrelated journal is not enough.
+    fx_checks = {}
+    fx_mismatches = []
+    fx_truncated = []
+    fx_families = (
+        ("postings", AccountingFxPosting),
+        ("revaluations", AccountingFxRevaluation),
+        ("settlements", AccountingFxSettlement),
+    )
+    for family, model in fx_families:
+        query = db.query(model).filter_by(organization_id=membership.organization_id)
+        fx_rows_raw = query.order_by(model.id).limit(10001).all()
+        if len(fx_rows_raw) > 10000:
+            fx_truncated.append(family)
+        fx_rows = fx_rows_raw[:10000]
+        checked = 0
+        family_mismatches = []
+        for record in fx_rows:
+            journal = db.query(AccountingJournal).filter_by(
+                id=record.journal_id, organization_id=membership.organization_id
+            ).first()
+            if not journal:
+                if allowed is None:
+                    family_mismatches.append({"id": record.id, "issue": "journal_missing"})
+                continue
+            if allowed is not None and journal.branch_id not in allowed:
+                continue
+            record_date = record.valuation_date if family == "revaluations" else journal.entry_date
+            if start_date and record_date.date() < start_date:
+                continue
+            if end_date and record_date.date() > end_date:
+                continue
+            checked += 1
+            if family == "postings":
+                rate = db.query(AccountingFxRate).filter_by(
+                    id=record.rate_id, organization_id=membership.organization_id
+                ).first()
+                if not rate or rate.currency != record.currency or Decimal(rate.units_per_base) <= 0:
+                    family_mismatches.append({"id": record.id, "issue": "rate_source_missing_or_mismatched"})
+                    continue
+                expected_base = (Decimal(record.foreign_amount) / Decimal(rate.units_per_base)).quantize(
+                    CENT, rounding=ROUND_HALF_UP
+                )
+                if (expected_base != Decimal(record.base_amount)
+                        or rate.rate_date > journal.entry_date):
+                    family_mismatches.append({"id": record.id, "issue": "base_amount_or_rate_date_mismatch"})
+                expected_total = record.base_amount
+            elif family == "revaluations":
+                if (Decimal(record.closing_rate) <= 0
+                        or not str(record.closing_rate_source).strip()):
+                    family_mismatches.append({"id": record.id, "issue": "closing_rate_evidence_missing"})
+                snapshot_gain = Decimal("0.00")
+                snapshot_loss = Decimal("0.00")
+                snapshot_ids = []
+                snapshot_invalid = False
+                for position in (record.position_snapshot or []):
+                    try:
+                        account_id = int(position["account_id"])
+                        position_type = position["position_type"]
+                        foreign_balance = Decimal(str(position["foreign_balance"]))
+                        carrying = Decimal(str(position["carrying_base_amount"]))
+                        closing_base = Decimal(str(position["closing_base_amount"]))
+                        difference = Decimal(str(position["difference"]))
+                        expected_closing = (foreign_balance / Decimal(record.closing_rate)).quantize(
+                            CENT, rounding=ROUND_HALF_UP
+                        )
+                        if (position_type not in ("asset", "liability") or foreign_balance <= 0
+                                or expected_closing != closing_base
+                                or closing_base - carrying != difference):
+                            snapshot_invalid = True
+                        snapshot_ids.append(account_id)
+                        gain = ((difference > 0 and position_type == "asset")
+                                or (difference < 0 and position_type == "liability"))
+                        if difference:
+                            if gain:
+                                snapshot_gain += abs(difference)
+                            else:
+                                snapshot_loss += abs(difference)
+                    except (KeyError, TypeError, ValueError, ArithmeticError):
+                        snapshot_invalid = True
+                if (snapshot_invalid or len(snapshot_ids) != len(set(snapshot_ids))
+                        or snapshot_gain != Decimal(record.total_gain)
+                        or snapshot_loss != Decimal(record.total_loss)):
+                    family_mismatches.append({"id": record.id, "issue": "position_snapshot_gain_loss_mismatch"})
+                snapshot_accounts = db.query(AccountingAccount).filter(
+                    AccountingAccount.organization_id == membership.organization_id,
+                    AccountingAccount.id.in_(snapshot_ids or [-1]),
+                ).all()
+                snapshot_account_types = {row.id: row.account_type for row in snapshot_accounts}
+                if len(snapshot_account_types) != len(snapshot_ids) or any(
+                    snapshot_account_types.get(position["account_id"]) != (
+                        "asset" if position["position_type"] == "asset" else "liability"
+                    ) for position in (record.position_snapshot or [])
+                    if isinstance(position, dict) and "account_id" in position and "position_type" in position
+                ):
+                    family_mismatches.append({"id": record.id, "issue": "position_snapshot_account_mismatch"})
+                expected_total = Decimal(record.total_gain) + Decimal(record.total_loss)
+            else:
+                if Decimal(record.settlement_rate) <= 0:
+                    family_mismatches.append({"id": record.id, "issue": "settlement_rate_invalid"})
+                    continue
+                if record.position_type not in ("asset", "liability"):
+                    family_mismatches.append({"id": record.id, "issue": "settlement_position_type_invalid"})
+                    continue
+                calculated_settlement = (
+                    Decimal(record.foreign_amount) / Decimal(record.settlement_rate)
+                ).quantize(CENT, rounding=ROUND_HALF_UP)
+                difference = calculated_settlement - Decimal(record.carrying_base_amount)
+                gain = ((difference > 0 and record.position_type == "asset")
+                        or (difference < 0 and record.position_type == "liability"))
+                loss = ((difference < 0 and record.position_type == "asset")
+                        or (difference > 0 and record.position_type == "liability"))
+                expected_gain = abs(difference) if gain else Decimal("0.00")
+                expected_loss = abs(difference) if loss else Decimal("0.00")
+                if (calculated_settlement != Decimal(record.settlement_base_amount)
+                        or expected_gain != Decimal(record.realized_gain)
+                        or expected_loss != Decimal(record.realized_loss)):
+                    family_mismatches.append({"id": record.id, "issue": "settlement_rate_or_realized_fx_mismatch"})
+                expected_total = max(
+                    Decimal(record.settlement_base_amount),
+                    Decimal(record.carrying_base_amount),
+                )
+                if (Decimal(record.settlement_rate) <= 0
+                        or not str(record.settlement_rate_source).strip()):
+                    family_mismatches.append({"id": record.id, "issue": "settlement_rate_evidence_missing"})
+            expected_reference = (
+                record.reference if family in ("postings", "settlements")
+                else f"FX-REVAL-{record.currency}-{record.valuation_date.date().isoformat()}"
+            )
+            expected_date = (
+                record.valuation_date.date() if family == "revaluations"
+                else journal.entry_date.date()
+            )
+            journal_issues, checked_journal = _fx_journal_evidence(
+                db, membership.organization_id, record.journal_id, expected_total,
+                allowed, expected_reference, expected_date
+            )
+            if journal_issues:
+                family_mismatches.append({
+                    "id": record.id, "journal_id": record.journal_id,
+                    "issue": "journal_evidence_mismatch", "details": journal_issues,
+                })
+        fx_checks[family] = {"checked": checked, "mismatches": family_mismatches}
+        fx_mismatches.extend(
+            {"family": family, **item} for item in family_mismatches
+        )
+
+    # Validate every imported statement's arithmetic and every claimed match
+    # against the exact posted bank-account journal leg.
+    statement_query = db.query(AccountingBankStatement).filter(
+        AccountingBankStatement.organization_id == membership.organization_id
+    )
+    if start_date:
+        statement_query = statement_query.filter(
+            AccountingBankStatement.end_date >= datetime.combine(start_date, time.min, tzinfo=timezone.utc)
+        )
+    if end_date:
+        statement_query = statement_query.filter(
+            AccountingBankStatement.start_date <= datetime.combine(end_date, time.max, tzinfo=timezone.utc)
+        )
+    if allowed is not None:
+        statement_query = statement_query.filter(
+            AccountingBankStatement.branch_id.in_(allowed)
+        ) if allowed else statement_query.filter(False)
+    statement_rows = statement_query.order_by(AccountingBankStatement.id).limit(10001).all()
+    statements_truncated = len(statement_rows) > 10000
+    statements = statement_rows[:10000]
+    statement_ids = [row.id for row in statements]
+    bank_line_query = db.query(
+        AccountingBankStatementLine, AccountingBankStatement,
+        AccountingJournalLine, AccountingJournal,
+    ).join(
+        AccountingBankStatement,
+        AccountingBankStatement.id == AccountingBankStatementLine.statement_id,
+    ).outerjoin(
+        AccountingJournalLine,
+        AccountingJournalLine.id == AccountingBankStatementLine.matched_journal_line_id,
+    ).outerjoin(
+        AccountingJournal,
+        AccountingJournal.id == AccountingJournalLine.journal_id,
+    ).filter(
+        AccountingBankStatementLine.organization_id == membership.organization_id,
+        AccountingBankStatement.organization_id == membership.organization_id,
+        AccountingBankStatementLine.statement_id.in_(statement_ids or [-1]),
+    )
+    bank_line_rows = bank_line_query.order_by(
+        AccountingBankStatementLine.id
+    ).limit(10001).all()
+    bank_lines_truncated = len(bank_line_rows) > 10000
+    bank_line_rows = bank_line_rows[:10000]
+    bank_statement_mismatches = []
+    statement_line_totals = {}
+    for bank_line, statement, journal_line, journal in bank_line_rows:
+        statement_line_totals[statement.id] = statement_line_totals.get(
+            statement.id, Decimal("0.00")
+        ) + Decimal(bank_line.amount)
+        if (bank_line.bank_account_id != statement.bank_account_id
+                or bank_line.transaction_date < statement.start_date
+                or bank_line.transaction_date > statement.end_date):
+            bank_statement_mismatches.append({
+                "statement_id": statement.id, "line_id": bank_line.id,
+                "issue": "statement_account_or_transaction_date_mismatch",
+            })
+        if bank_line.matched_journal_line_id is not None:
+            movement = (
+                Decimal(journal_line.debit) - Decimal(journal_line.credit)
+                if journal_line else None
+            )
+            if (not journal_line or not journal or journal.status != "posted"
+                    or journal.organization_id != membership.organization_id
+                    or journal_line.organization_id != membership.organization_id
+                    or journal_line.account_id != statement.bank_account_id
+                    or journal_line.branch_id != journal.branch_id
+                    or (statement.branch_id is not None
+                        and (journal.branch_id != statement.branch_id
+                             or journal_line.branch_id != statement.branch_id))
+                    or journal.entry_date < statement.start_date
+                    or journal.entry_date > statement.end_date
+                    or movement != Decimal(bank_line.amount)
+                    or bank_line.matched_by is None or bank_line.matched_at is None):
+                bank_statement_mismatches.append({
+                    "statement_id": statement.id, "line_id": bank_line.id,
+                    "journal_line_id": bank_line.matched_journal_line_id,
+                    "issue": "matched_bank_line_evidence_mismatch",
+                })
+    for statement in statements:
+        bank_account = db.query(AccountingAccount).filter_by(
+            id=statement.bank_account_id, organization_id=membership.organization_id
+        ).first()
+        if (not bank_account or bank_account.account_type != "asset"
+                or statement.start_date > statement.end_date
+                or statement.status not in ("draft", "reconciled")):
+            bank_statement_mismatches.append({
+                "statement_id": statement.id, "issue": "statement_header_or_bank_account_invalid",
+            })
+        movement_total = statement_line_totals.get(statement.id, Decimal("0.00"))
+        if Decimal(statement.opening_balance) + movement_total != Decimal(statement.closing_balance):
+            bank_statement_mismatches.append({
+                "statement_id": statement.id, "issue": "statement_opening_movement_closing_mismatch",
+                "expected_closing_balance": str(Decimal(statement.opening_balance) + movement_total),
+                "recorded_closing_balance": str(statement.closing_balance),
+            })
+        statement_lines = [row[0] for row in bank_line_rows if row[0].statement_id == statement.id]
+        if statement.status == "reconciled" and (
+            not statement_lines or any(line.matched_journal_line_id is None for line in statement_lines)
+        ):
+            bank_statement_mismatches.append({
+                "statement_id": statement.id, "issue": "reconciled_statement_has_unmatched_or_no_lines",
+            })
+
     blockers = []
     truncated_scans = [
         name for name, truncated in (
             ("posted_journals", journals_truncated),
             ("posted_invoices", invoices_truncated),
             ("procurement_supplier_invoices", source_invoices_truncated),
+            ("accounting_procurement_links", procurement_links_truncated),
+            ("accounting_invoice_payments", payments_truncated),
+            ("accounting_refunds", refunds_truncated),
+            ("bank_statements", statements_truncated),
+            ("bank_statement_lines", bank_lines_truncated),
         ) if truncated
     ]
     if truncated_scans:
@@ -842,8 +1291,16 @@ def accounting_industry_reconciliation(
         })
     if unbalanced_journals:
         blockers.append({"check": "posted_journal_balance", "count": len(unbalanced_journals)})
-    if invoice_payment_mismatches:
-        blockers.append({"check": "invoice_payment_subledger", "count": len(invoice_payment_mismatches)})
+    if fx_truncated:
+        blockers.append({"check": "fx_reconciliation_scan_limit", "families": fx_truncated})
+    if fx_mismatches:
+        blockers.append({"check": "fx_source_to_gl", "count": len(fx_mismatches)})
+    if invoice_payment_mismatches or payment_mismatches:
+        blockers.append({"check": "invoice_payment_subledger", "count": len(invoice_payment_mismatches) + len(payment_mismatches)})
+    if refund_mismatches:
+        blockers.append({"check": "credit_note_refund_reconciliation", "count": len(refund_mismatches)})
+    if bank_statement_mismatches:
+        blockers.append({"check": "bank_statement_ledger_evidence", "count": len(bank_statement_mismatches)})
     if procurement_ap_mismatches:
         blockers.append({"check": "procurement_ap_integration", "count": len(procurement_ap_mismatches)})
     if unmatched_bank_lines:
@@ -863,15 +1320,26 @@ def accounting_industry_reconciliation(
                    "end_date": end_date.isoformat() if end_date else None},
         "checks": {
             "posted_journals": {"checked": len(journals), "unbalanced": unbalanced_journals},
-            "posted_invoice_payment_subledgers": {"checked": len(invoices), "mismatches": invoice_payment_mismatches},
-            "procurement_ap_integrations": {"checked": len(source_invoices), "mismatches": procurement_ap_mismatches},
-            "bank_statement_lines": {"unmatched": unmatched_bank_lines},
+            "fx_source_to_gl": fx_checks,
+            "posted_invoice_payment_subledgers": {
+                "checked": len(invoices), "mismatches": invoice_payment_mismatches,
+                "refunds_checked": len(refund_rows), "refund_mismatches": refund_mismatches,
+                "payments_checked": len(payment_rows), "payment_mismatches": payment_mismatches,
+            },
+            "procurement_ap_integrations": {
+                "checked": len(source_invoices), "links_checked": len(procurement_links),
+                "mismatches": procurement_ap_mismatches,
+            },
+            "bank_statement_lines": {
+                "unmatched": unmatched_bank_lines, "statements_checked": len(statements),
+                "lines_checked": len(bank_line_rows), "mismatches": bank_statement_mismatches,
+            },
             "industry_source_reconciliation": industry_source_adapters,
         },
         "blockers": blockers,
         "ready": not blockers,
         "limitations": [
-            "This shared control verifies the common accounting ledger, invoice/payment subledger, procurement AP links and imported bank-statement matches.",
+            "This shared control verifies the common accounting ledger, net invoice receipts after refunds, procurement AP links, statement arithmetic and matched bank-ledger evidence.",
             "Industry source reconciliation is an explicit blocking gate until every listed source family has an immutable source-to-ledger adapter and acceptance tests.",
             "A clean result is not a substitute for PostgreSQL tenant-isolation tests or provider settlement confirmation.",
         ],

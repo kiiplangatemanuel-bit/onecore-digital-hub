@@ -442,3 +442,59 @@ Migration 0123 adds invoice-payment evidence linkage. Migration 0124 adds settle
 
 
 Supplier settlement verification also enforces maker-checker separation: the settlement creator cannot verify or post their own instruction. Direct AP invoice-payment posting is disabled; supplier payables must use the procurement settlement workflow. Customer receipts continue through the receivables payment endpoint and may optionally link a matching positive bank-statement deposit.
+
+
+## Stage 17 — Finance close reconciliation controls
+
+`GET /api/v1/accounting/industry-reconciliation` now treats posted credit-note
+refunds as reductions of gross invoice receipts when reconciling the invoice's
+net settled balance. It verifies each visible refund's posted balanced journal,
+cash/bank leg, source credit note, invoice relationship and refund ceiling.
+This prevents valid refunds from appearing as unexplained invoice-payment
+subledger variances while still blocking malformed or over-refunded sources.
+
+The same control now audits imported bank statements beyond the unmatched-line
+count. It rechecks opening balance + statement movements = closing balance,
+validates every matched line against its exact posted journal line, bank account,
+statement date window, amount/sign and branch, and flags reconciled statements
+that contain unmatched lines. Refund, statement and statement-line scans are
+bounded at 10,000 records; truncated scans are explicit blockers.
+
+The endpoint remains read-only. It does not create balancing journals, alter
+invoice balances, settle provider transactions, or infer external bank
+confirmation. The nine industry-specific source families remain explicit
+blocking adapters until their own source lifecycle implementations and tests
+are accepted. PostgreSQL concurrency, Supabase RLS, bank-file UAT and
+staging evidence remain release gates.
+
+
+FX acceptance is also included in the shared reconciliation response. Foreign-currency
+postings are checked against their tenant-owned dated rate and base-currency journal
+total; revaluations are checked against their retained position snapshot, gain/loss
+totals and journal; settlements are checked against the settlement rate, carrying
+value, realized gain/loss and journal total. Each family is tenant-scoped, branch
+filtered through its journal, bounded to 10,000 records and fails closed on
+missing or inconsistent source evidence.
+
+
+### Stage 17 acceptance hardening — source evidence
+
+The shared close check now verifies payment rows against their exact posted journal,
+tenant-owned asset account, branch, payment date and expected cash leg. Refunds are
+checked against the posted credit-note journal and refund journal, including the
+cash/bank leg, branch, posting date and aggregate refund ceiling. Bank statements
+are checked for tenant-owned asset accounts, valid periods, in-period line dates,
+matched posted ledger legs, actor/timestamp evidence and opening-to-closing
+arithmetic. Reconciled statements with no lines or unmatched lines are blockers.
+
+FX checks validate rate ownership and dates, converted base amounts, revaluation
+snapshot arithmetic and source-account ownership, settlement gain/loss arithmetic,
+and exact journal reference/date/account/branch evidence. These controls are
+read-only and bounded; truncation or any source mismatch blocks readiness.
+
+Acceptance remains incomplete until CI executes successfully, real PostgreSQL
+integration tests cover two tenants and restricted branches, migration/RLS and
+concurrency checks pass, and staging UAT verifies invoice/refund, FX and bank
+statement workflows with reconciled evidence. The nine operational industry
+adapters remain intentionally blocked until their real source-to-GL adapters
+are implemented and independently accepted.
