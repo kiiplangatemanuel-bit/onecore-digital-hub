@@ -40,6 +40,7 @@ class TaxBranchRegistration(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")
     effective_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    updated_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now)
     __table_args__ = (
         UniqueConstraint("organization_id", "branch_id", name="uq_tax_branch_registration"),
