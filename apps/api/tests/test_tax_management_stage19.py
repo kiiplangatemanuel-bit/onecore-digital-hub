@@ -74,13 +74,13 @@ def test_tax_code_requires_coherent_treatment_and_exemption_reason():
 
 def test_taxpayer_pin_and_source_payload_validation():
     valid = TaxRegistrationIn(
-        kra_pin="A123456789Z", legal_name="Example Limited",
+        kra_pin="A123456789Z", legal_name="Example Limited", trade_name="Example",
         effective_from="2026-01-01T00:00:00Z",
     )
     assert valid.kra_pin == "A123456789Z"
     with pytest.raises(ValidationError):
         TaxRegistrationIn(
-            kra_pin="not-a-pin", legal_name="Example Limited",
+            kra_pin="not-a-pin", legal_name="Example Limited", trade_name="Example",
             effective_from="2026-01-01T00:00:00Z",
         )
     with pytest.raises(ValidationError):
