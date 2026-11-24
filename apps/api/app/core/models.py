@@ -1329,6 +1329,8 @@ class MpesaRefundIntent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     __table_args__ = (
+        CheckConstraint("((CASE WHEN refund_id IS NOT NULL THEN 1 ELSE 0 END) + (CASE WHEN school_fee_refund_id IS NOT NULL THEN 1 ELSE 0 END)) = 1",
+                        name="ck_mpesa_refund_intent_one_source"),
         Index("uq_mpesa_refund_receipt_nonempty", "mpesa_receipt_number", unique=True,
               postgresql_where=text("mpesa_receipt_number <> ''"),
               sqlite_where=text("mpesa_receipt_number <> ''")),
