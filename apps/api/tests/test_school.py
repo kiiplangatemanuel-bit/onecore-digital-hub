@@ -466,7 +466,8 @@ def test_school_mpesa_receipt_requires_callback_and_settlement_statement_before_
     source=(Path(__file__).resolve().parents[1]/"app"/"api"/"school_advanced.py").read_text(encoding="utf-8")
     assert 'id=data.get("provider_intent_id"),organization_id=m.organization_id' in source
     assert 'school_fee_payment_id=payment.id,status="success"' in source
-    assert 'matched_type="collection",matched_id=intent.id' in source
+    assert 'matched_type="collection",' in source
+    assert 'matched_id=intent.id,status="matched"' in source
     assert 'M-Pesa receipt must match a Safaricom settlement statement before ledger posting' in source
 
 
