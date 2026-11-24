@@ -310,7 +310,7 @@ def accounting_source_reconciliation(
         "summary": {
             "sources_checked": len(results), "status_counts": status_counts,
             "truncated_scans": [key for key, value in truncated.items() if value],
-            "ready": not any(row["status"] != "reconciled" for row in results) and not any(truncated.values()),
+            "ready": bool(results) and not any(row["status"] != "reconciled" for row in results) and not any(truncated.values()),\n            "no_sources": not bool(results),
             "totals_by_currency": {
                 key: {name: str(value) for name, value in bucket.items()}
                 for key, bucket in sorted(totals.items())
