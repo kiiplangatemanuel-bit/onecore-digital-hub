@@ -5,6 +5,7 @@ authorized OSCU/VSCU contract and credentials have been onboarded and tested.
 """
 import hashlib
 import json
+import re
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -118,6 +119,14 @@ class TaxSourceInvoiceIn(BaseModel):
     source_type: str = Field(pattern=r"^(accounting_invoice|pos_sale)$")
     source_id: int = Field(gt=0)
     customer_pin: str = Field(default="", max_length=16)
+
+    @field_validator("customer_pin")
+    @classmethod
+    def valid_customer_pin(cls, value):
+        value = value.strip().upper()
+        if value and not re.fullmatch(r"[A-Z][0-9]{9}[A-Z]", value):
+            raise ValueError("Customer KRA PIN must use the 11-character KRA PIN format")
+        return value
 
 
 class TaxNoteIn(BaseModel):
@@ -390,9 +399,10 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
             supplier = db.query(ProcurementSupplier).filter_by(
                 id=source.supplier_id, organization_id=membership.organization_id, is_active=True
             ).first()
-            if not supplier or not supplier.tax_pin:
-                raise HTTPException(409, "Supplier KRA PIN is required on the tenant supplier record before capturing input tax")
-            payload.customer_pin = supplier.tax_pin.strip().upper()
+            supplier_pin = (supplier.tax_pin or "").strip().upper() if supplier else ""
+            if not re.fullmatch(r"[A-Z][0-9]{9}[A-Z]", supplier_pin):
+                raise HTTPException(409, "A valid supplier KRA PIN is required on the tenant supplier record before capturing input tax")
+            payload.customer_pin = supplier_pin
         source_lines = db.query(AccountingInvoiceLine).filter_by(
             invoice_id=source.id, organization_id=membership.organization_id
         ).order_by(AccountingInvoiceLine.id).all()
@@ -425,7 +435,7 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
                           "subtotal": str(money(_decimal(line.line_total) - _decimal(line.tax_amount))),
                           "tax_rate": str(line.tax_rate), "tax_amount": str(line.tax_amount),
                           "total": str(line.line_total)})
-        source_subtotal, source_tax, source_total = (_decimal(source.subtotal_amount) - _decimal(source.discount_amount) - _decimal(source.loyalty_discount_amount), _decimal(source.tax_amount), _decimal(source.total_amount))
+        source_subtotal, source_tax, source_total = (_decimal(source.subtotal_amount) - _decimal(source.discount_amount), _decimal(source.tax_amount), _decimal(source.total_amount))
     if not lines:
         raise HTTPException(409, "Source invoice has no tax lines")
     if branch_id and not db.query(TaxBranchRegistration).filter_by(
