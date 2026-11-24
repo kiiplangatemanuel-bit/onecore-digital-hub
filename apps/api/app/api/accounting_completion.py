@@ -948,7 +948,8 @@ def accounting_industry_reconciliation(
                 id=record.journal_id, organization_id=membership.organization_id
             ).first()
             if not journal:
-                family_mismatches.append({"id": record.id, "issue": "journal_missing"})
+                if allowed is None:
+                    family_mismatches.append({"id": record.id, "issue": "journal_missing"})
                 continue
             if allowed is not None and journal.branch_id not in allowed:
                 continue
@@ -968,8 +969,9 @@ def accounting_industry_reconciliation(
                 expected_base = (Decimal(record.foreign_amount) / Decimal(rate.units_per_base)).quantize(
                     CENT, rounding=ROUND_HALF_UP
                 )
-                if expected_base != Decimal(record.base_amount):
-                    family_mismatches.append({"id": record.id, "issue": "base_amount_rate_mismatch"})
+                if (expected_base != Decimal(record.base_amount)
+                        or rate.rate_date > journal.entry_date):
+                    family_mismatches.append({"id": record.id, "issue": "base_amount_or_rate_date_mismatch"})
                 expected_total = record.base_amount
             elif family == "revaluations":
                 snapshot_gain = Decimal("0.00")
@@ -1001,9 +1003,13 @@ def accounting_industry_reconciliation(
                         or expected_gain != Decimal(record.realized_gain)
                         or expected_loss != Decimal(record.realized_loss)):
                     family_mismatches.append({"id": record.id, "issue": "settlement_rate_or_realized_fx_mismatch"})
-                expected_total = (
-                    Decimal(record.settlement_base_amount) + Decimal(record.realized_loss)
+                expected_total = max(
+                    Decimal(record.settlement_base_amount),
+                    Decimal(record.carrying_base_amount),
                 )
+                if (Decimal(record.settlement_rate) <= 0
+                        or not str(record.settlement_rate_source).strip()):
+                    family_mismatches.append({"id": record.id, "issue": "settlement_rate_evidence_missing"})
             journal_issues, checked_journal = _fx_journal_evidence(
                 db, membership.organization_id, record.journal_id, expected_total, allowed
             )
@@ -1128,6 +1134,10 @@ def accounting_industry_reconciliation(
         })
     if unbalanced_journals:
         blockers.append({"check": "posted_journal_balance", "count": len(unbalanced_journals)})
+    if fx_truncated:
+        blockers.append({"check": "fx_reconciliation_scan_limit", "families": fx_truncated})
+    if fx_mismatches:
+        blockers.append({"check": "fx_source_to_gl", "count": len(fx_mismatches)})
     if invoice_payment_mismatches:
         blockers.append({"check": "invoice_payment_subledger", "count": len(invoice_payment_mismatches)})
     if refund_mismatches:
@@ -1153,6 +1163,7 @@ def accounting_industry_reconciliation(
                    "end_date": end_date.isoformat() if end_date else None},
         "checks": {
             "posted_journals": {"checked": len(journals), "unbalanced": unbalanced_journals},
+            "fx_source_to_gl": fx_checks,
             "posted_invoice_payment_subledgers": {
                 "checked": len(invoices), "mismatches": invoice_payment_mismatches,
                 "refunds_checked": len(refund_rows), "refund_mismatches": refund_mismatches,
