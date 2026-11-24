@@ -481,6 +481,53 @@ def update_appointment_status(appointment_id:int,payload:dict,m=Depends(active_m
     return {"id":row.id,"status":row.status}
 
 
+@router.post("/encounters",status_code=201)
+def create_encounter_from_directory(payload:dict,m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    try:patient_id=int(payload.get("patient_id",0))
+    except (TypeError,ValueError):patient_id=0
+    if patient_id<=0:raise HTTPException(422,"patient_id is required")
+    note=payload.get("clinical_note")
+    if not isinstance(note,dict):
+        note={"chief_complaint":str(payload.get("chief_complaint",""))[:2000],
+            "clinical_notes":str(payload.get("clinical_notes",""))[:12000],
+            "diagnoses":payload.get("diagnoses",[])}
+    reason=str(payload.get("reason","")).strip()
+    if not reason:raise HTTPException(422,"Clinical encounter reason is required")
+    normalized={"encounter_type":payload.get("encounter_type","consultation"),"clinical_note":note}
+    return create_encounter(patient_id,normalized,reason,m,u,db)
+
+
+@router.get("/encounters")
+def list_encounters_directory(branch_id:str|None=None,patient_id:int|None=None,status:str|None=None,
+    reason:str="",limit:int=Query(100,ge=1,le=500),m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    _,roles=_require(db,m,u,"clinical.read",branch_id,allow_unscoped=branch_id is None)
+    if "clinical_auditor" in roles and not reason.strip():
+        raise HTTPException(422,"Audit reason required for clinical encounter directory access")
+    query=db.query(HealthcareEncounter).filter_by(organization_id=m.organization_id)
+    if patient_id is not None:query=query.filter(HealthcareEncounter.patient_id==patient_id)
+    if status is not None:
+        if status not in {"open","closed"}:raise HTTPException(422,"Unsupported encounter status")
+        query=query.filter(HealthcareEncounter.status==status)
+    if branch_id is not None:query=query.filter(HealthcareEncounter.branch_id==branch_id)
+    rows=query.order_by(HealthcareEncounter.id.desc()).limit(limit).all()
+    result=[]
+    for row in rows:
+        if not can_access_branch(m,row.branch_id):continue
+        patient=_patient(db,row.patient_id,m)
+        emergency,patient_roles=_require(db,m,u,"clinical.read",patient.branch_id,patient.id,True)
+        if "clinical_auditor" in patient_roles and not reason.strip():
+            raise HTTPException(422,"Audit reason required")
+        result.append({"id":row.id,"patient_id":row.patient_id,"type":row.encounter_type,
+            "status":row.status,"clinical_note":decrypt(row.encrypted_clinical_note),
+            "created_at":row.created_at.isoformat(),
+            "closed_at":row.closed_at.isoformat() if row.closed_at else None})
+        _audit(db,m,u,patient,"encounters.directory_read",reason,emergency)
+    if result:db.commit()
+    return result
+
+
 @router.post("/patients/{patient_id}/encounters",status_code=201)
 def create_encounter(patient_id:int,payload:dict,reason:str,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
     p=_patient(db,patient_id,m);emergency,_=_require(db,m,u,"clinical.write",p.branch_id,p.id,True)
@@ -510,7 +557,9 @@ def list_encounters(patient_id:int,reason:str="",m=Depends(active_membership),u:
 
 
 @router.post("/encounters/{encounter_id}/close")
-def close_encounter(encounter_id:int,reason:str,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+def close_encounter(encounter_id:int,reason:str="",payload:dict|None=None,
+    m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    reason=reason or str((payload or {}).get("reason",""))
     row=db.query(HealthcareEncounter).filter_by(
         id=encounter_id,organization_id=m.organization_id).first()
     if not row:raise HTTPException(404,"Encounter not found")
