@@ -415,3 +415,52 @@ def test_hospital_invoice_rejects_unverified_mpesa_reference_without_posting(mon
         app.dependency_overrides.pop(active_membership, None)
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+def test_manual_insurer_eligibility_cannot_claim_provider_verified_status(monkeypatch):
+    import app.api.healthcare_hospital as hospital
+    from types import SimpleNamespace
+
+    patient = SimpleNamespace(id=7, branch_id="branch-a")
+    monkeypatch.setattr(hospital, "_patient_access",
+        lambda *args, **kwargs: (patient, False, set()))
+    monkeypatch.setattr(hospital, "_need", lambda *args, **kwargs: None)
+    for result in ("eligible", "ineligible"):
+        with pytest.raises(HTTPException) as exc:
+            hospital.record_eligibility(7, {
+                "payer": "Unconnected payer", "member_number": "MEM-1", "result": result,
+            }, SimpleNamespace(organization_id=1), SimpleNamespace(id=2), object())
+        assert exc.value.status_code == 409
+
+
+def test_unconnected_payer_preauthorization_cannot_be_manually_approved(monkeypatch):
+    import app.api.healthcare_hospital as hospital
+    from types import SimpleNamespace
+
+    row = SimpleNamespace(id=11, patient_id=7, status="pending", branch_id="branch-a")
+    patient = SimpleNamespace(id=7, branch_id="branch-a")
+    monkeypatch.setattr(hospital, "_resource", lambda *args, **kwargs: row)
+    monkeypatch.setattr(hospital, "_patient_access",
+        lambda *args, **kwargs: (patient, False, set()))
+    monkeypatch.setattr(hospital, "_need", lambda *args, **kwargs: None)
+    with pytest.raises(HTTPException) as exc:
+        hospital.decide_preauthorization(11, {"decision": "approved"},
+            SimpleNamespace(organization_id=1), SimpleNamespace(id=2), object())
+    assert exc.value.status_code == 503
+
+
+def test_unconnected_insurer_settlement_cannot_post_cash_or_gl(monkeypatch):
+    import app.api.healthcare_hospital as hospital
+    from types import SimpleNamespace
+
+    row = SimpleNamespace(id=12, patient_id=7, status="approved", branch_id="branch-a")
+    patient = SimpleNamespace(id=7, branch_id="branch-a")
+    monkeypatch.setattr(hospital, "_resource", lambda *args, **kwargs: row)
+    monkeypatch.setattr(hospital, "_patient_access",
+        lambda *args, **kwargs: (patient, False, set()))
+    monkeypatch.setattr(hospital, "_need", lambda *args, **kwargs: None)
+    with pytest.raises(HTTPException) as exc:
+        hospital.settle_claim(12, {
+            "settled_amount": "100.00", "settlement_reference": "MANUAL-REF",
+        }, SimpleNamespace(organization_id=1), SimpleNamespace(id=2), object())
+    assert exc.value.status_code == 503
