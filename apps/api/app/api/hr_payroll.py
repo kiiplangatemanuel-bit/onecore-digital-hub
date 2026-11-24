@@ -2653,6 +2653,9 @@ def payroll_source_reconciliation(run_id: int, membership=Depends(active_members
     elif link and link.reversal_journal_id:
         journal_check = {"ready": False, "journal_id": link.journal_id, "status": "reversed"}
 
+    payroll_mapping = db.query(PayrollAccountingMapping).filter_by(
+        organization_id=membership.organization_id
+    ).first()
     payment_items = db.query(PayrollPaymentBatchItem).filter_by(
         organization_id=membership.organization_id, payroll_run_id=run.id
     ).all()
@@ -2676,7 +2679,8 @@ def payroll_source_reconciliation(run_id: int, membership=Depends(active_members
             item.branch_id == run.branch_id and item.status == "paid" and item.paid_at
             and item.payment_reference and statement and statement.reference == item.payment_reference
             and dec(statement.amount) == dec(item.amount) and statement.currency == item.currency
-            and statement.bank_account_id is not None and settlement and settlement.status == "posted"
+            and payroll_mapping and statement.bank_account_id == payroll_mapping.bank_account_id
+            and settlement and settlement.status == "posted"
             and settlement.reference == f"PAYROLL-BATCH-{item.batch_id}-RUN-{run.id}"
             and settlement.branch_id == run.branch_id
             and settlement_debits == settlement_credits == rounded(item.amount)
@@ -2700,6 +2704,7 @@ def payroll_source_reconciliation(run_id: int, membership=Depends(active_members
     filings = db.query(HRWorkforceRecord).filter(
         HRWorkforceRecord.organization_id == membership.organization_id,
         HRWorkforceRecord.record_type == "statutory_filing",
+        HRWorkforceRecord.branch_id == run.branch_id,
     ).all()
     statutory = []
     for filing in filings:
@@ -2712,8 +2717,11 @@ def payroll_source_reconciliation(run_id: int, membership=Depends(active_members
             "filing_id": filing.id, "authority": payload.get("authority"),
             "status": filing.status, "provider_status": provider_status,
             "receipt_reference_present": bool(receipt),
+            "provider_signature_verified": payload.get("provider_receipt_signature_verified") is True,
             "ready": filing.status in {"accepted", "reconciled"}
-                and provider_status in {"accepted", "paid", "reconciled"} and bool(receipt),
+                and provider_status in {"accepted", "paid", "reconciled"} and bool(receipt)
+                and payload.get("provider_receipt_signature_verified") is True
+                and bool(payload.get("provider_receipt_verified_at")),
         })
     statutory_check = {
         "ready": len(statutory) >= 3 and {x["authority"] for x in statutory} >= {"KRA", "NSSF", "SHA"}
