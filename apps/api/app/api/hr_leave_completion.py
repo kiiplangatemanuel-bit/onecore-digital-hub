@@ -165,6 +165,9 @@ def submit_leave_policy(policy_id: int, membership=Depends(active_membership),
 def approve_leave_policy(policy_id: int, membership=Depends(active_membership),
                          user: User=Depends(current_user), db: Session=Depends(get_db)):
     _role(membership, {"org_admin", "hr_admin"})
+    # Keep the global lock order organization -> policy -> employee. Payroll
+    # run creation already locks the organization before employee snapshots.
+    db.query(Organization.id).filter_by(id=membership.organization_id).with_for_update().first()
     row = db.query(HRLeavePolicy).filter_by(id=policy_id, organization_id=membership.organization_id).with_for_update().first()
     if not row or not can_access_branch(membership, row.branch_id):
         raise HTTPException(404, "Leave policy not found")
@@ -174,7 +177,6 @@ def approve_leave_policy(policy_id: int, membership=Depends(active_membership),
         raise HTTPException(409, "Only submitted leave policies can be approved")
     if row.submitted_by == user.id or row.created_by == user.id:
         raise HTTPException(409, "A different authorized user must approve this leave policy")
-    db.query(Organization.id).filter_by(id=membership.organization_id).with_for_update().first()
     overlap = db.query(HRLeavePolicy).filter(
         HRLeavePolicy.organization_id == membership.organization_id,
         HRLeavePolicy.leave_type == row.leave_type,
