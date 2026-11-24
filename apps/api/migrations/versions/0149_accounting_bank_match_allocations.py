@@ -51,7 +51,7 @@ def upgrade():
         FROM accounting_bank_statement_lines
         JOIN accounting_bank_statements s ON s.id = accounting_bank_statement_lines.statement_id
         WHERE matched_journal_line_id IS NOT NULL
-        ON CONFLICT (organization_id, statement_line_id, journal_line_id) DO NOTHING
+        ON CONFLICT (organization_id, idempotency_key) DO NOTHING
     """)
 
     # A journal line may now be split across statement lines; uniqueness moves
