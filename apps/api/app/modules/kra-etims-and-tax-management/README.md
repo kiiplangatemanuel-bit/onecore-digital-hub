@@ -12,7 +12,7 @@ All endpoints are under `/api/v1/tax`. See `apps/api/app/api/tax_management.py` 
 
 ## KRA integration boundary
 
-The exact KRA-authorized taxpayer-specific OSCU/VSCU technical contract and onboarding credentials are still required. The dispatch endpoint fails closed with HTTP 503 until that contract is implemented and internally approved. The durable outbox and normalized response-state helpers do not claim KRA connectivity. No receipt number, QR payload, provider acceptance, return filing or tax payment is fabricated.
+KRA publishes OSCU/VSCU specifications and requires taxpayer service approval and integrator certification. The selected taxpayer route, approved device initialization, communication key and sandbox credentials are still required. The dispatch endpoint fails closed with HTTP 503 until that contract is implemented and internally approved. The durable outbox and normalized response-state helpers do not claim KRA connectivity. No receipt number, QR payload, provider acceptance, return filing or tax payment is fabricated.
 
 ## Non-negotiable controls
 
