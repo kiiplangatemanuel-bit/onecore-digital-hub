@@ -781,7 +781,11 @@ def update_batch_status(batch_id:int,payload:BatchStatusIn,membership=Depends(ac
                     quantity=quantity,unit_cost=dec(row.unit_cost),cost_amount=amount,
                     journal_id=journal.id,idempotency_key=f"batch-writeoff:{row.id}"))
             row.quantity_on_hand=Decimal("0")
-        if was_available:
+        # Quarantined stock remains in the physical inventory ledger while it is
+        # excluded from sale/issue. A later write-off must therefore remove it
+        # from the ledger too; limiting this movement to previously-available
+        # batches leaves quarantined write-offs as phantom on-hand stock.
+        if payload.status in ("damaged", "expired"):
             db.add(InventoryStockMovement(organization_id=membership.organization_id,product_id=row.product_id,
                 branch_id=wh.branch_id,warehouse_id=wh.id,quantity_delta=-quantity,
                 movement_type="batch_disposition",reference=f"batch:{row.id}:{payload.status}",
@@ -1488,7 +1492,7 @@ def inventory_stock_reconciliation(membership=Depends(active_membership), db: Se
             ledger_quantity = stock_balance(db, membership.organization_id, product.id, warehouse)
             batch_quantity = db.query(func.coalesce(func.sum(InventoryBatch.quantity_on_hand), 0)).filter_by(
                 organization_id=membership.organization_id, warehouse_id=warehouse.id,
-                product_id=product.id, status="available",
+                product_id=product.id, status.in_(("available", "quarantined")),
             ).scalar() or Decimal("0")
             batch_quantity = dec(batch_quantity)
             unbatched_quantity = ledger_quantity - batch_quantity
