@@ -180,6 +180,9 @@ def test_registration_requires_paid_modules_and_verification_before_activation(m
         assert order.payment_status == "paid"
         assert user.is_active is False and organization.is_active is False
         assert db.query(SubscriptionPayment).filter_by(organization_id=organization.id, status="verified").count() == 1
+        from app.api.organization_registration import _order_out
+        payment_status = _order_out(db, order)
+        assert "company registration review" in payment_status["message"]
 
         verified = verify_email(EmailVerificationIn(token=verification_token), db)
         db.refresh(user); db.refresh(organization)
