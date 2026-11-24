@@ -5729,10 +5729,12 @@ def accounting_source_reconciliation(start_date: date | None=Query(default=None)
     if allowed is not None: pq=pq.filter(AccountingInvoice.branch_id.in_(allowed)) if allowed else pq.filter(AccountingInvoice.branch_id=="__none__")
     payment_rows=pq.order_by(AccountingInvoicePayment.id).all()
     journal_totals={}
+    journal_currencies={}
     payment_groups={}
     cash_totals={}
     for payment,inv in payment_rows:
         currency=(inv.currency or base_currency).upper()
+        journal_currencies.setdefault(payment.journal_id,set()).add(currency)
         journal_key=(payment.journal_id,currency)
         journal_totals[journal_key]=journal_totals.get(journal_key,Decimal("0.00"))+Decimal(payment.amount)
         key=(payment.journal_id,inv.control_account_id,payment.payment_account_id,inv.invoice_type,inv.branch_id,currency)
@@ -5745,7 +5747,7 @@ def accounting_source_reconciliation(start_date: date | None=Query(default=None)
     for (journal_id,control_id,cash_id,invoice_type,branch_id,currency),group in payment_groups.items():
         if visible(branch_id):
             total=group["amount"]
-            if currency!=base_currency:
+            if currency!=base_currency or len(journal_currencies.get(journal_id,set()))>1:
                 row=non_base_currency("invoice_payment",journal_id,journal_id,total,currency,group["source_ids"])
                 row["source_record_count"]=len(group["source_ids"])
                 rows.append(row)
