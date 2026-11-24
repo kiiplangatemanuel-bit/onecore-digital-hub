@@ -79,6 +79,10 @@ def build_oscu_sales_request(*, taxpayer, branch, invoice, cmc_key, register_id=
             "taxAmt": float(tax),
             "totAmt": float(total),
         })
+    if _money(sum(taxable.values())) != _money(invoice.subtotal):
+        raise ValueError("KRA tax-type taxable bases do not reconcile to the immutable invoice subtotal")
+    if _money(sum(tax_amounts.values())) != _money(invoice.tax_total):
+        raise ValueError("KRA tax-type tax amounts do not reconcile to the immutable invoice tax total")
     dt = _dt(invoice.issue_date)
     validated_at = datetime.now(NAIROBI)
     for item in items:
@@ -120,6 +124,7 @@ def build_oscu_sales_request(*, taxpayer, branch, invoice, cmc_key, register_id=
         "taxAmtC": float(_money(tax_amounts["C"])),
         "taxAmtD": float(_money(tax_amounts["D"])),
         "taxAmtE": float(_money(tax_amounts["E"])),
+        "totTaxblAmt": float(_money(sum(taxable.values()))),
         "totTaxAmt": float(_money(invoice.tax_total)),
         "totAmt": float(_money(invoice.total)),
         "prchrAcptcYn": "N",
