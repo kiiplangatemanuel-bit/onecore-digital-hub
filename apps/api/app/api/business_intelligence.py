@@ -256,17 +256,14 @@ def run_report(
                 "end_date": end_date.isoformat()}, "branch_id": branch_id, "row_count": len(rows), "rows": rows}
     fields = list(rows[0].keys()) if rows else ["no_data"]
     if export == "csv":
-    db.add(AuditEvent(actor_user_id=user.id, organization_id=membership.organization_id,
-        action="bi.report.exported", resource_type="bi_report", resource_id=report_key,
-        detail=f"format={export}; start={start_date.isoformat()}; end={end_date.isoformat()}; branch={branch_id or 'authorized_scope'}; rows={len(rows)}"))
-    db.commit()
         stream = StringIO()
         writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
         for row in rows: writer.writerow(row)
+        db.add(AuditEvent(actor_user_id=user.id, organization_id=membership.organization_id, action="bi.report.exported", resource_type="bi_report", resource_id=report_key, detail=f"format={export}; start={start_date.isoformat()}; end={end_date.isoformat()}; branch={branch_id}; rows={len(rows)}"))
+        db.commit()
         stream.seek(0)
-        return StreamingResponse(iter([stream.getvalue()]), media_type="text/csv",
-            headers={"Content-Disposition": f'attachment; filename="onecore-{report_key}-{start_date}-{end_date}.csv"'})
+        return StreamingResponse(iter([stream.getvalue()]), media_type="text/csv", headers={"Content-Disposition": f"attachment; filename=onecore-{report_key}-{start_date}-{end_date}.csv"})
     try:
         from reportlab.lib import colors
         from reportlab.lib.pagesizes import landscape, A4
@@ -277,19 +274,12 @@ def run_report(
         styles = getSampleStyleSheet()
         data = [fields] + [[str(row.get(field, "")) for field in fields] for row in rows]
         table = Table(data, repeatRows=1)
-        table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#1f2937")),
-            ("TEXTCOLOR",(0,0),(-1,0),colors.white),("GRID",(0,0),(-1,-1),0.25,colors.grey),
-            ("FONTSIZE",(0,0),(-1,-1),7),("VALIGN",(0,0),(-1,-1),"TOP")]))
-    db.add(AuditEvent(actor_user_id=user.id, organization_id=membership.organization_id,
-        action="bi.report.exported", resource_type="bi_report", resource_id=report_key,
-        detail=f"format={export}; start={start_date.isoformat()}; end={end_date.isoformat()}; branch={branch_id or 'authorized_scope'}; rows={len(rows)}"))
-    db.commit()
-        doc.build([Paragraph(f"OneCore {report_key.title()} Report", styles["Title"]),
-                   Paragraph(f"{start_date.isoformat()} to {end_date.isoformat()}", styles["Normal"]),
-                   Spacer(1, 12), table])
+        table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#1f2937")), ("TEXTCOLOR",(0,0),(-1,0),colors.white), ("GRID",(0,0),(-1,-1),0.25,colors.grey), ("FONTSIZE",(0,0),(-1,-1),7), ("VALIGN",(0,0),(-1,-1),"TOP")]))
+        doc.build([Paragraph(f"OneCore {report_key.title()} Report", styles["Title"]), Paragraph(f"{start_date.isoformat()} to {end_date.isoformat()}", styles["Normal"]), Spacer(1, 12), table])
         buffer.seek(0)
-        return StreamingResponse(buffer, media_type="application/pdf",
-            headers={"Content-Disposition": f'attachment; filename="onecore-{report_key}-{start_date}-{end_date}.pdf"'})
+        db.add(AuditEvent(actor_user_id=user.id, organization_id=membership.organization_id, action="bi.report.exported", resource_type="bi_report", resource_id=report_key, detail=f"format={export}; start={start_date.isoformat()}; end={end_date.isoformat()}; branch={branch_id}; rows={len(rows)}"))
+        db.commit()
+        return StreamingResponse(buffer, media_type="application/pdf", headers={"Content-Disposition": f"attachment; filename=onecore-{report_key}-{start_date}-{end_date}.pdf"})
     except ImportError:
         raise HTTPException(503, "PDF export dependency is unavailable")
 
