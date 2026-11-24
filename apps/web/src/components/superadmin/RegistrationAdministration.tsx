@@ -10,11 +10,11 @@ type Props = { can: (permission: string) => boolean };
 
 export function RegistrationAdministration({ can }: Props) {
   const qc = useQueryClient();
-  const [status, setStatus] = useState("pending_review");
+  const [status, setStatus] = useState("all");
   const [reason, setReason] = useState("");
   const applications = useQuery({
     queryKey: ["superadmin-company-verifications", status],
-    queryFn: () => apiRequest<Row[]>(`/admin/platform/company-verifications?status=${status}`),
+    queryFn: () => apiRequest<Row[]>(`/admin/platform/registrations?status=${status}`),
     enabled: can("organizations.manage"),
     retry: false,
   });
@@ -57,10 +57,15 @@ export function RegistrationAdministration({ can }: Props) {
         </div>
         <label className="text-sm">Application status
           <select value={status} onChange={event => setStatus(event.target.value)} className="ml-2 h-10 rounded-md border bg-background px-3">
-            <option value="pending_review">Awaiting review</option>
-            <option value="verified">Verified</option>
-            <option value="rejected">Rejected</option>
-            <option value="all">All applications</option>
+            <option value="all">All registrations</option>
+            <option value="pending_review">Company review pending</option>
+            <option value="verified">Company verified</option>
+            <option value="rejected">Company rejected</option>
+            <option value="payment_pending">Payment pending</option>
+            <option value="email_verification_pending">Email verification pending</option>
+            <option value="awaiting_company_documents">Awaiting company documents</option>
+            <option value="ready_to_activate">Ready to activate</option>
+            <option value="active">Active organisations</option>
           </select>
         </label>
       </div>
@@ -74,15 +79,15 @@ export function RegistrationAdministration({ can }: Props) {
     : !applications.data?.length ? <section className="rounded-xl border p-6 text-sm text-muted-foreground">No company applications match this status.</section>
     : <div className="space-y-3">{applications.data.map(row => {
       const gates = row.activation_gates ?? {};
-      const canDecide = row.status === "pending_review";
+      const canDecide = row.company_verification_status === "pending_review";
       return <article key={String(row.organization_id)} className="space-y-4 rounded-xl border bg-card p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h3 className="font-semibold">{String(row.organization_name)} <span className="font-normal text-muted-foreground">· {String(row.organization_slug)}</span></h3>
-            <p className="mt-1 text-sm text-muted-foreground">Registration {String(row.registration_number || "not supplied")} · {String(row.country || "—")}</p>
+            <p className="mt-1 text-sm text-muted-foreground">Registration {String(row.registration_number || "not supplied")} · {String(row.country || "—")} · Company review: {String(row.company_verification_status || "not submitted").replaceAll("_", " ")}</p>
             <p className="mt-1 text-xs text-muted-foreground">Owner: {String(row.owner_name || "Unknown")} · {String(row.owner_email || "No email")}</p>
           </div>
-          <span className="rounded-full border px-3 py-1 text-xs font-medium">{String(row.status).replaceAll("_", " ")}</span>
+          <span className="rounded-full border px-3 py-1 text-xs font-medium">{String(row.registration_status || row.company_verification_status).replaceAll("_", " ")}</span>
         </div>
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="rounded-lg border p-3 text-sm"><div className="flex items-center gap-2 font-medium"><Building2 className="size-4"/> Company review</div><p className="mt-2">{gates.company_review ? "Verified" : "Awaiting review"}</p></div>
@@ -90,7 +95,7 @@ export function RegistrationAdministration({ can }: Props) {
           <div className="rounded-lg border p-3 text-sm"><div className="flex items-center gap-2 font-medium"><CreditCard className="size-4"/> Provider payment</div><p className="mt-2">{String(row.payment_status || "missing")} · {row.payment_amount ? `${row.payment_currency} ${row.payment_amount}` : "No payment record"}</p></div>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-          <div className="text-muted-foreground">Package: {String(row.package_snapshot?.package_code || "—")} · {String(row.billing_interval || "—")} · Subscription {String(row.subscription_status || "missing")}</div>
+          <div className="text-muted-foreground">Package: {String(row.package_snapshot?.package_code || row.commercial_snapshot?.package_code || "—")} · {String(row.billing_interval || "—")} · Subscription {String(row.subscription_status || "missing")} · Order #{String(row.registration_order_id)}</div>
           <div className="flex items-center gap-2">{row.activation_ready ? <span className="flex items-center gap-1 text-sm"><ShieldCheck className="size-4"/> All activation gates passed</span> : <span className="text-xs text-muted-foreground">Activation waits for all three checks</span>}</div>
         </div>
         {row.review_reason ? <p className="text-xs text-muted-foreground">Review note: {String(row.review_reason)}</p> : null}
