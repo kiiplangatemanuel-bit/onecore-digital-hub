@@ -1042,6 +1042,49 @@ def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership
             leave_calendar_days = (leave_end - leave_start).days + 1
             if overlap_days and leave_calendar_days:
                 unpaid_days += dec(leave.days) * Decimal(overlap_days) / Decimal(leave_calendar_days)
+        paid_leave_rows = db.query(HRLeaveRequest).filter(
+            HRLeaveRequest.organization_id == membership.organization_id,
+            HRLeaveRequest.employee_id == employee.id,
+            HRLeaveRequest.status == "approved",
+            HRLeaveRequest.leave_type != "unpaid",
+            HRLeaveRequest.start_date <= end,
+            HRLeaveRequest.end_date >= start,
+        ).order_by(HRLeaveRequest.id).all()
+        paid_leave_days = ZERO
+        paid_leave_request_ids = []
+        for leave in paid_leave_rows:
+            leave_start, leave_end = leave.start_date.date(), leave.end_date.date()
+            overlap_start, overlap_end = max(payload.period_start, leave_start), min(payload.period_end, leave_end)
+            overlap_days = max(0, (overlap_end - overlap_start).days + 1)
+            leave_calendar_days = (leave_end - leave_start).days + 1
+            if not overlap_days or not leave_calendar_days:
+                continue
+            ledger_entry = db.query(HRLeaveLedgerEntry).filter_by(
+                organization_id=membership.organization_id, source_type="leave_request",
+                source_id=str(leave.id), employee_id=employee.id,
+            ).first()
+            if not ledger_entry:
+                raise HTTPException(409, f"Approved paid leave request {leave.id} has no matching entitlement-ledger debit")
+            paid_leave_days += dec(leave.days) * Decimal(overlap_days) / Decimal(leave_calendar_days)
+            paid_leave_request_ids.append(leave.id)
+        opening_leave_balances = {}
+        closing_leave_balances = {}
+        for leave_type in ("annual", "sick", "maternity", "paternity", "compassionate", "other"):
+            opening = dec(db.query(func.coalesce(func.sum(HRLeaveLedgerEntry.days_delta), 0)).filter(
+                HRLeaveLedgerEntry.organization_id == membership.organization_id,
+                HRLeaveLedgerEntry.employee_id == employee.id,
+                HRLeaveLedgerEntry.leave_type == leave_type,
+                HRLeaveLedgerEntry.effective_date < payload.period_start,
+            ).scalar() or 0)
+            closing = dec(db.query(func.coalesce(func.sum(HRLeaveLedgerEntry.days_delta), 0)).filter(
+                HRLeaveLedgerEntry.organization_id == membership.organization_id,
+                HRLeaveLedgerEntry.employee_id == employee.id,
+                HRLeaveLedgerEntry.leave_type == leave_type,
+                HRLeaveLedgerEntry.effective_date <= payload.period_end,
+            ).scalar() or 0)
+            if opening or closing:
+                opening_leave_balances[leave_type] = str(rounded(opening))
+                closing_leave_balances[leave_type] = str(rounded(closing))
         adjustments = db.query(PayrollAdjustment).filter(
             PayrollAdjustment.organization_id == membership.organization_id,
             PayrollAdjustment.employee_id == employee.id,
@@ -1063,6 +1106,11 @@ def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership
                           one_off_earnings=one_off_earnings, one_off_deductions=one_off_deductions,
                           one_off_items=adjustment_snapshot)
         item["attendance_records_count"] = len(attendance_rows)
+        item["paid_leave_days"] = str(rounded(paid_leave_days))
+        item["paid_leave_request_ids"] = paid_leave_request_ids
+        item["leave_balance_opening"] = opening_leave_balances
+        item["leave_balance_closing"] = closing_leave_balances
+        item["leave_balance_effective_date"] = payload.period_end.isoformat()
         item["rule_set_id"] = rules.id
         snapshots.append(item)
     gross=sum((dec(x["gross_pay"]) for x in snapshots),ZERO)
