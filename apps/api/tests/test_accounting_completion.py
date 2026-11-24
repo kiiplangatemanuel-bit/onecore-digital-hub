@@ -145,6 +145,8 @@ def test_industry_reconciliation_never_reports_ready_without_source_adapters(mon
             return self
         def join(self, *args, **kwargs):
             return self
+        def outerjoin(self, *args, **kwargs):
+            return self
         def order_by(self, *args, **kwargs):
             return self
         def limit(self, *args, **kwargs):
