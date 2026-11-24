@@ -281,6 +281,7 @@ def test_stage21_school_completion_routes_and_payloads_are_registered():
         "/api/v1/school/admissions/applications",
         "/api/v1/school/admissions/applications/{application_id}/evidence",
         "/api/v1/school/admissions/applications/{application_id}/evidence/{managed_file_id}/review",
+        "/api/v1/school/admissions/applications/{application_id}/evidence/review",
         "/api/v1/school/admissions/applications/{application_id}/safeguarding",
         "/api/v1/school/admissions/applications/{application_id}/decision",
         "/api/v1/school/admissions/applications/{application_id}/enrol",
@@ -309,7 +310,7 @@ def test_stage21_school_completion_routes_and_payloads_are_registered():
         AdmissionDecisionIn(decision="accept",reason="not valid")
     with pytest.raises(ValidationError):
         AdmissionEvidenceIn(category="birth_certificate",managed_file_id=0)
-    assert AdmissionEvidenceReviewIn(decision="verify",reason="Original checked").decision=="verify"
+    assert AdmissionEvidenceReviewIn(managed_file_id=1,decision="verify",reason="Original checked").decision=="verify"
     assert AdmissionSafeguardingIn(decision="clear",reason="Safeguarding checks independently completed").decision=="clear"
     with pytest.raises(ValidationError):
         FinancialAssistanceIn(learner_id=1,charge_id=1,kind="bursary",
