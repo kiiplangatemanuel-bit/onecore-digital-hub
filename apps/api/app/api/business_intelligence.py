@@ -25,7 +25,7 @@ from app.core.models import (
     ProcurementPurchaseOrder, ProcurementPurchaseOrderLine, Record, User,
 )
 from app.core.security import current_user
-from app.core.tenancy import active_membership
+from app.core.tenancy import active_membership, _has_active_module_entitlement
 
 router = APIRouter(prefix="/api/v1/bi", tags=["business intelligence"])
 
@@ -63,6 +63,8 @@ def _scope(query, model, membership, branch_id):
 
 def _authorize(membership, db, module):
     require_permission(membership, "read")
+    if not _has_active_module_entitlement(db, membership.organization_id, module):
+        raise HTTPException(403, f"The {module} solution is not entitled for this organization")
     if not has_effective_permission(db, membership, module, "read"):
         raise HTTPException(403, f"Read access to {module} reporting is not granted")
 
@@ -82,7 +84,7 @@ def report_catalog(
     return [
         {"key": key, **definition}
         for key, definition in REPORTS.items()
-        if has_effective_permission(db, membership, definition["module"], "read")
+        if _has_active_module_entitlement(db, membership.organization_id, definition["module"]) and has_effective_permission(db, membership, definition["module"], "read")
     ]
 
 
@@ -98,7 +100,7 @@ def executive_dashboard(
     """Permission-aware executive snapshot; values retain their source currency."""
     start, end = _period(start_date, end_date)
     cards = []
-    if has_effective_permission(db, membership, "finance", "read"):
+    if _has_active_module_entitlement(db, membership.organization_id, "finance") and has_effective_permission(db, membership, "finance", "read"):
         q = db.query(
             AccountingJournalLine,
             AccountingJournal,
@@ -122,7 +124,7 @@ def executive_dashboard(
         ).first()
         cards.append({"key": "posted_ledger", "module": "finance",
                       "debits": _decimal(totals[0]), "credits": _decimal(totals[1])})
-    if has_effective_permission(db, membership, "pos", "read"):
+    if _has_active_module_entitlement(db, membership.organization_id, "pos") and has_effective_permission(db, membership, "pos", "read"):
         q = db.query(POSSale).filter(
             POSSale.organization_id == membership.organization_id,
             POSSale.status == "posted", POSSale.created_at >= start, POSSale.created_at < end,
@@ -132,7 +134,7 @@ def executive_dashboard(
                                func.coalesce(func.sum(POSSale.total_amount), 0)).group_by(POSSale.currency).all()
         cards.append({"key": "sales", "module": "pos", "currencies": [
             {"currency": c, "transactions": int(n), "total": _decimal(v)} for c, n, v in rows]})
-    if has_effective_permission(db, membership, "inventory", "read"):
+    if _has_active_module_entitlement(db, membership.organization_id, "inventory") and has_effective_permission(db, membership, "inventory", "read"):
         q = db.query(InventoryStockMovement).filter(
             InventoryStockMovement.organization_id == membership.organization_id,
             InventoryStockMovement.created_at >= start, InventoryStockMovement.created_at < end,
@@ -140,13 +142,13 @@ def executive_dashboard(
         q = _scope(q, InventoryStockMovement, membership, branch_id)
         cards.append({"key": "inventory_movements", "module": "inventory",
                       "count": int(q.count())})
-    if has_effective_permission(db, membership, "hr", "read"):
+    if _has_active_module_entitlement(db, membership.organization_id, "hr") and has_effective_permission(db, membership, "hr", "read"):
         q = db.query(HREmployee).filter(HREmployee.organization_id == membership.organization_id)
         q = _scope(q, HREmployee, membership, branch_id)
         cards.append({"key": "employees", "module": "hr",
                       "active": int(q.filter(HREmployee.employment_status == "active").count()),
                       "total": int(q.count())})
-    if has_effective_permission(db, membership, "procurement", "read"):
+    if _has_active_module_entitlement(db, membership.organization_id, "procurement") and has_effective_permission(db, membership, "procurement", "read"):
         q = db.query(ProcurementPurchaseOrder).filter(
             ProcurementPurchaseOrder.organization_id == membership.organization_id,
             ProcurementPurchaseOrder.created_at >= start, ProcurementPurchaseOrder.created_at < end,
