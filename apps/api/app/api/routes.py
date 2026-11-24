@@ -1044,7 +1044,7 @@ def reverse_accounting_journal(journal_id: int, payload: AccountingJournalRevers
             raise
         set_verified_user_context(db, user.id)
         set_verified_organization_context(db, membership.organization_id)
-        set_verified_branch_scope(str(membership.branch_scope or ""))
+        set_verified_branch_scope(str(getattr(membership, "_active_branch_id", None) or membership.branch_scope or ""))
         existing = db.query(AccountingJournal).filter_by(
             organization_id=membership.organization_id, reversal_of_id=journal_id,
         ).first()
