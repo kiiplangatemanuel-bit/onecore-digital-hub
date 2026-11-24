@@ -985,8 +985,28 @@ def reverse_accounting_journal(journal_id: int, payload: AccountingJournalRevers
     existing = db.query(AccountingJournal).filter_by(
         organization_id=membership.organization_id, reversal_of_id=original.id,
     ).first()
+    expected_reversal_memo = "Reversal of " + original.journal_number + ": " + payload.reason
     if existing:
-        raise HTTPException(409, "This journal already has a posted reversal")
+        # The original journal is the natural idempotency scope for reversal:
+        # the database permits only one reversal per tenant/original journal.
+        # Exact retries return that immutable reversal; changed intent conflicts.
+        existing_date = existing.entry_date.date()
+        if (
+            existing.created_by == user.id
+            and existing_date == payload.entry_date
+            and existing.memo == expected_reversal_memo
+            and existing.status == "posted"
+        ):
+            return {
+                "original_journal_id": original.id,
+                "reversal_journal_id": existing.id,
+                "reversal_journal_number": existing.journal_number,
+                "status": existing.status,
+                "entry_date": existing_date.isoformat(),
+                "reason": payload.reason,
+                "replayed": True,
+            }
+        raise HTTPException(409, "This journal already has a reversal with different request details")
     allowed = branch_scope_ids(membership)
     if allowed is not None and (original.branch_id is None or original.branch_id not in allowed):
         raise HTTPException(404, "Journal not found")
@@ -1014,9 +1034,39 @@ def reverse_accounting_journal(journal_id: int, payload: AccountingJournalRevers
     ))
     try:
         db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(409, "Journal reversal conflicted with another request")
+        # The unique (organization_id, reversal_of_id) constraint is the
+        # concurrency guard. Resolve a simultaneous identical reversal as a
+        # replay, but never reinterpret unrelated integrity failures.
+        constraint_name = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+        if constraint_name != "uq_accounting_journal_reversal_per_original":
+            raise
+        set_verified_user_context(db, user.id)
+        set_verified_organization_context(db, membership.organization_id)
+        set_verified_branch_scope(str(membership.branch_scope or ""))
+        existing = db.query(AccountingJournal).filter_by(
+            organization_id=membership.organization_id, reversal_of_id=journal_id,
+        ).first()
+        if (
+            existing
+            and existing.created_by == user.id
+            and existing.entry_date.date() == payload.entry_date
+            and existing.memo == expected_reversal_memo
+            and existing.status == "posted"
+        ):
+            return {
+                "original_journal_id": journal_id,
+                "reversal_journal_id": existing.id,
+                "reversal_journal_number": existing.journal_number,
+                "status": existing.status,
+                "entry_date": existing.entry_date.date().isoformat(),
+                "reason": payload.reason,
+                "replayed": True,
+            }
+        if existing:
+            raise HTTPException(409, "This journal already has a reversal with different request details")
+        raise
     db.refresh(reversal)
     return {
         "original_journal_id": original.id,
@@ -1025,6 +1075,7 @@ def reverse_accounting_journal(journal_id: int, payload: AccountingJournalRevers
         "status": reversal.status,
         "entry_date": payload.entry_date.isoformat(),
         "reason": payload.reason,
+        "replayed": False,
     }
 
 
