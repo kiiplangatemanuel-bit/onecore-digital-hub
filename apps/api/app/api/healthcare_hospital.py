@@ -660,6 +660,30 @@ def put_healthcare_accounting_mapping(payload: dict, m=Depends(active_membership
     return {"configured": True, "currency": row.currency, "updated_at": row.updated_at.isoformat()}
 
 
+@router.get("/accounting/reconciliation")
+def reconcile_healthcare_sources(branch_id:str|None=None,limit:int=Query(500,ge=1,le=2000),
+    m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    _need(db,m,u,"billing.manage",branch_id)
+    query=db.query(HealthcareResource).filter(
+        HealthcareResource.organization_id==m.organization_id,
+        HealthcareResource.resource_type.in_(("invoice","pharmacy_invoice","invoice_payment","settlement")))
+    if branch_id is not None:query=query.filter(HealthcareResource.branch_id==branch_id)
+    rows=query.order_by(HealthcareResource.id.desc()).limit(limit).all()
+    results=[]
+    for source in rows:
+        if not can_access_branch(m,source.branch_id):continue
+        if source.status=="pending_verification":
+            results.append({"source_resource_id":source.id,"resource_type":source.resource_type,
+                "status":"pending_verification","reconciled":False})
+            continue
+        result=reconcile_healthcare_accounting(source.id,m,u,db)
+        results.append({"source_resource_id":source.id,"resource_type":source.resource_type,**result})
+    return {"branch_id":branch_id,"source_count":len(results),
+        "reconciled_count":sum(1 for x in results if x.get("reconciled")),
+        "exception_count":sum(1 for x in results if not x.get("reconciled")),
+        "sources":results}
+
+
 @router.get("/accounting/reconciliation/{resource_id}")
 def reconcile_healthcare_accounting(resource_id: int, m=Depends(active_membership),
     u: User=Depends(current_user), db: Session=Depends(get_db)):
