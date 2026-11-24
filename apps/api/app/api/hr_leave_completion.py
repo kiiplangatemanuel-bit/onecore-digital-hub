@@ -120,6 +120,8 @@ def create_leave_policy(payload: LeavePolicyIn, membership=Depends(active_member
     _role(membership, {"org_admin", "hr_admin", "hr_manager"})
     if not can_access_branch(membership, payload.branch_id):
         raise HTTPException(404, "Branch not found")
+    if payload.branch_id is None and branch_scope_ids(membership) is not None:
+        raise HTTPException(403, "Only an organization-wide administrator may create a shared leave policy")
     if payload.branch_id and not db.query(HREmployee).filter_by(
         organization_id=membership.organization_id, branch_id=payload.branch_id
     ).first():
@@ -147,6 +149,8 @@ def submit_leave_policy(policy_id: int, membership=Depends(active_membership),
     row = db.query(HRLeavePolicy).filter_by(id=policy_id, organization_id=membership.organization_id).with_for_update().first()
     if not row or not can_access_branch(membership, row.branch_id):
         raise HTTPException(404, "Leave policy not found")
+    if row.branch_id is None and branch_scope_ids(membership) is not None:
+        raise HTTPException(403, "Only an organization-wide administrator may submit a shared leave policy")
     if row.status != "draft":
         raise HTTPException(409, "Only draft leave policies can be submitted")
     row.status, row.submitted_by = "submitted", user.id
@@ -164,6 +168,8 @@ def approve_leave_policy(policy_id: int, membership=Depends(active_membership),
     row = db.query(HRLeavePolicy).filter_by(id=policy_id, organization_id=membership.organization_id).with_for_update().first()
     if not row or not can_access_branch(membership, row.branch_id):
         raise HTTPException(404, "Leave policy not found")
+    if row.branch_id is None and branch_scope_ids(membership) is not None:
+        raise HTTPException(403, "Only an organization-wide administrator may approve a shared leave policy")
     if row.status != "submitted":
         raise HTTPException(409, "Only submitted leave policies can be approved")
     if row.submitted_by == user.id or row.created_by == user.id:
