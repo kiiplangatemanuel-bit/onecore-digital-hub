@@ -1332,6 +1332,7 @@ def inventory_source_reconciliation(
     visible_branch_ids = {row.branch_id for row in warehouses}
     exceptions = []
     checked_adjustments = 0
+    checked_pos_cost_allocations = 0
     checked_transfers = 0
     truncated = False
 
@@ -1346,7 +1347,7 @@ def inventory_source_reconciliation(
         pos_rows = pos_rows[:10000]
     pos_groups = {}
     for allocation in pos_rows:
-        checked_adjustments += 1
+        checked_pos_cost_allocations += 1
         expected_reference = (
             f"POS-COGS:SALE:{allocation.sale_id}"
             if allocation.allocation_type == "sale"
@@ -1548,7 +1549,9 @@ def inventory_source_reconciliation(
 
     return {
         "organization_id": organization_id,
-        "checked": {"adjustment_allocations": checked_adjustments, "transfers": checked_transfers},
+        "checked": {"adjustment_allocations": checked_adjustments,
+                    "pos_cost_allocations": checked_pos_cost_allocations,
+                    "transfers": checked_transfers},
         "exception_count": len(exceptions), "exceptions": exceptions,
         "truncated": truncated,
         "ready": not exceptions and not truncated,
