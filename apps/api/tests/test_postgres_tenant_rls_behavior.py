@@ -6,7 +6,8 @@ actually sees and mutates only rows allowed by those policies.
 import os
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import delete, insert, select, text, update
