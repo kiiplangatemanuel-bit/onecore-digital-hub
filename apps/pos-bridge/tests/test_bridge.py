@@ -62,3 +62,39 @@ def test_interrupted_execution_fails_closed_without_duplicate_device_action(monk
     assert acknowledgements[0]["status"] == "failed"
     assert "outcome unknown" in acknowledgements[0]["result"]["error"]
     assert acknowledgements[0]["delivery_attempt"] == 2
+
+def test_windows_printer_uses_raw_spooler_queue(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    calls = []
+    fake = SimpleNamespace(
+        OpenPrinter=lambda queue: calls.append(("open", queue)) or "handle",
+        StartDocPrinter=lambda handle, level, doc: calls.append(("doc", doc)) or 1,
+        StartPagePrinter=lambda handle: calls.append(("start_page", handle)),
+        WritePrinter=lambda handle, data: calls.append(("write", data)),
+        EndPagePrinter=lambda handle: calls.append(("end_page", handle)),
+        EndDocPrinter=lambda handle: calls.append(("end_doc", handle)),
+        ClosePrinter=lambda handle: calls.append(("close", handle)),
+    )
+    monkeypatch.setitem(sys.modules, "win32print", fake)
+    bridge._print_windows("POS Receipt", b"receipt-bytes")
+    assert ("open", "POS Receipt") in calls
+    assert ("write", b"receipt-bytes") in calls
+    assert ("close", "handle") in calls
+
+
+def test_windows_printer_profile_requires_queue_name():
+    config = {
+        "api_base_url": "https://api.onecore.co.ke",
+        "organization_id": "1", "device_id": 7, "device_token": "token",
+        "bridge_key": "x" * 40, "default_printer": "receipt",
+        "printers": {"receipt": {"type": "windows", "queue": "POS Receipt", "transport": "usb"}},
+    }
+    bridge.validate_config(config)
+
+
+def test_windows_discovery_is_explicitly_platform_gated(monkeypatch):
+    monkeypatch.setattr(bridge.os, "name", "posix")
+    with pytest.raises(RuntimeError, match="only on Windows"):
+        bridge.discover_windows_devices()
