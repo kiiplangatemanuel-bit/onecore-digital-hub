@@ -54,7 +54,7 @@ Application → admission review/decision → learner and guardian records → e
 
 - School admissions, learner/class records, class placement history, attendance, assessments, examinations/timetables, marks, moderation, report-card approval, fee charges, fee receipts/allocations, statements and reconciliation endpoints are documented.
 - The original school foundation explicitly lacked a full admissions review workflow, fee and finance integration, M-Pesa callback/refund integration, guardian-facing workflows and PostgreSQL concurrency/security acceptance.
-- The advanced school increment adds fee charges, idempotent receipts, guarded allocations, learner statements, arrears and reconciliation totals. The documentation says these are tracked in the school ledger; automated general-ledger posting, M-Pesa callbacks/refunds and bank reconciliation are not included in that slice.
+- The advanced school API includes fee charges, idempotent receipts, independent bank/cash verification, guarded allocation, student statements, arrears, source-linked balanced journal posting and learner-level accounting reconciliation. Stage 21 hardening now rejects allocation before receipt verification and excludes pending receipts from collection totals. Provider-certified M-Pesa/card callbacks and refunds, complete bank reconciliation, PostgreSQL concurrency/security acceptance and school UAT remain outstanding.
 - Admissions application/review, document evidence, class capacity/waitlists, guardian consent, safeguarding review, complete browser workflow and school pilot UAT remain unproven.
 - Examination timetable/seating, assessments, mark entry, moderation and report-card states exist at source level; the full end-to-end exam-to-published-results workflow and permissions need acceptance evidence.
 - JSON transcript export is documented; it is not a digitally signed PDF.
@@ -65,7 +65,7 @@ Application → admission review/decision → learner and guardian records → e
 2. Admission numbers and learner identifiers are unique within the defined organization scope. Admission decision and enrolment are explicit, auditable state transitions.
 3. A learner has one valid active placement for a given effective period; promotion/transfer preserves immutable history and cannot rewrite prior attendance or results.
 4. Fee assessment is reproducible from approved fee schedules, academic year/term, class and applicable discounts/bursaries. Fee invoices and balances are not silently changed by later schedule edits.
-5. Only verified payment evidence can create a settled receipt. Duplicate payment references/callbacks are idempotent; allocations cannot exceed receipt or learner outstanding balances.
+5. Only verified payment evidence can create a settled receipt. Duplicate payment references/callbacks are idempotent; allocation is rejected until independent verification succeeds, and allocations cannot exceed receipt or learner outstanding balances. Pending receipts are excluded from collected-cash totals.
 6. Bursary, waiver, discount, refund and write-off actions require appropriate independent approval and retain supporting evidence.
 7. Attendance can be entered only for learners actively enrolled in the selected class on the attendance date; duplicates and cross-branch learner IDs are rejected.
 8. Examination sessions validate date/time conflicts, class/subject/learner eligibility and seating uniqueness. Marks are bounded by maximum scores and cannot be edited after publication except through a controlled audited correction process.
@@ -77,7 +77,7 @@ Application → admission review/decision → learner and guardian records → e
 - Application create, document evidence, approve/reject, admission number assignment and duplicate application protection.
 - Enrol learner, assign guardian, class/stream, branch; transfer/promote and verify full placement history.
 - Fee schedule assessment, invoice/charge, bursary/waiver approval, fee adjustment and learner statement.
-- Verified full/partial fee payment, duplicate receipt, split allocation, over-allocation, wrong learner, wrong tenant, refund and reversal.
+- Pending receipt cannot allocate or post; verified full/partial fee payment, duplicate receipt, split allocation, over-allocation, wrong learner, wrong tenant, refund and reversal.
 - Fee-to-AR/GL journal and bank-statement reconciliation, including unmatched and duplicate bank lines.
 - Attendance present/absent/late/excused, correction, duplicate batch row, inactive learner, wrong class and concurrent register submissions.
 - Exam timetable create/publish, overlapping sessions, seating duplicate, absent/ineligible learner, mark boundary, moderation, approval and publication lock.
@@ -111,3 +111,18 @@ The implementation branch adds:
 - Workspace actions for order invoicing, student enrolment, fee receipt verification/posting and exam workflow.
 
 **Evidence boundary:** These are source changes and contract tests. CI, disposable-PostgreSQL concurrency/RLS, browser-to-database acceptance and provider sandbox tests must still pass. M-Pesa/card callback-to-invoice/school-fee integration is not certified by this increment. No production database or live provider was used.
+
+
+## Stage 21 implementation update — 24 November 2026
+
+The Stage 21 branch hardens the school payment and academic publication controls:
+verified-first allocation; separate pending receipt reporting; report-card author/
+submitter separation from approval; and a separate publisher from the approver.
+Regression tests cover pending-receipt allocation rejection and the collection
+reporting contract. These are code-level changes only until the branch CI and
+staging acceptance evidence are green.
+
+Do not mark Education Management accepted until the complete learner lifecycle
+and finance reconciliation scenarios above pass on disposable PostgreSQL with
+two tenants and multiple branches, the browser workflows pass, and school
+registrar/teacher/bursar/guardian UAT and safeguarding review are signed off.
