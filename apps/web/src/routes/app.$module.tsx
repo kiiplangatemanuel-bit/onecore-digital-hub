@@ -39,7 +39,7 @@ function clearExampleRecordIds(value: unknown): unknown {
     return [key, clearExampleRecordIds(item)];
   }));
 }
-const resource = (id: string, label: string, endpoint: string, createPath?: string, payload?: unknown, actions: Action[] = []): Resource =>
+const resource = (id: string, label: string, endpoint: string | ((org: string) => string), createPath?: string, payload?: unknown, actions: Action[] = []): Resource =>
   ({ id, label, endpoint, createPath, payload: payload ? json(clearExampleRecordIds(payload)) : "{}", actions: actions.map(action => {
     if (!action.body) return action;
     try { return { ...action, body: json(clearExampleRecordIds(JSON.parse(action.body))) }; }
