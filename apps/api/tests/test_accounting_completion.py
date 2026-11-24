@@ -223,7 +223,14 @@ def test_finance_reconciliation_checks_refund_journals_and_bank_statement_eviden
     assert "refunds_exceed_credit_note_total" in source
     assert "matched_bank_line_evidence_mismatch" in source
     assert "statement_opening_movement_closing_mismatch" in source
-    assert "reconciled_statement_has_unmatched_lines" in source
+    assert "reconciled_statement_has_unmatched_or_no_lines" in source
+    assert "credit_note_journal" in source
+    assert "credit_note_debit != Decimal(credit_note.total)" in source
+    assert "payment_journal_source_mismatch" in source
+    assert "payment_mismatches" in source
+    assert "statement_account_or_transaction_date_mismatch" in source
+    assert "statement_header_or_bank_account_invalid" in source
+    assert "matched_by is None or bank_line.matched_at is None" in source
     assert '"credit_note_refund_reconciliation"' in source
     assert '"bank_statement_ledger_evidence"' in source
     assert "refunds_truncated" in source
@@ -241,5 +248,10 @@ def test_fx_reconciliation_checks_postings_revaluations_and_settlements():
     assert "position_snapshot_gain_loss_mismatch" in source
     assert "settlement_rate_or_realized_fx_mismatch" in source
     assert "journal_total_or_balance_mismatch" in source
+    assert "journal_reference_mismatch" in source
+    assert "journal_date_mismatch" in source
+    assert "journal_account_tenant_mismatch" in source
+    assert "position_snapshot_account_mismatch" in source
+    assert "expected_closing != closing_base" in source
     assert '"fx_source_to_gl"' in source
     assert '"fx_reconciliation_scan_limit"' in source
