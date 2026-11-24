@@ -18,7 +18,7 @@ Implemented vertical slices:
 - Savings withdrawals are pending until a different authorized manager approves; available balance is rechecked while the member row is locked.
 - Balances are derived from immutable signed ledger entries. PostgreSQL RLS, append-only triggers and restricted API grants protect financial records.
 - Loan origination, guarantor/collateral workflows, independent disbursement verification, repayment allocation and loan general-ledger reconciliation are implemented in the loan API slice.
-- Read-only member statements now report date-filtered savings/share ledger activity, opening and closing balances, and tenant/branch-scoped statement access.
+- Read-only member statements now report date-filtered savings/share ledger activity, opening and closing balances, and tenant/branch-scoped statement access; the workspace renders the statement and period balances.
 - Member/KYC workspace, savings/share ledger, loan lifecycle and statement controls are available through the OneCore workspace.
 
 See:
