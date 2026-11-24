@@ -2937,8 +2937,8 @@ async def resend_payslip_delivery_webhook(request: Request, db: Session = Depend
     ).with_for_update().first()
     if not delivery:
         raise HTTPException(404, "Payslip email delivery not found")
-    priority = {"pending": 0, "accepted": 1, "delayed": 2, "failed": 2,
-                "delivered": 3, "bounced": 4, "complained": 5}
+    priority = {"pending": 0, "accepted": 1, "delayed": 2, "delivered": 3,
+                "failed": 4, "bounced": 5, "complained": 6}
     current = delivery.provider_delivery_status or "pending"
     if priority.get(outcome, 0) >= priority.get(current, 0):
         delivery.provider_delivery_status = outcome
