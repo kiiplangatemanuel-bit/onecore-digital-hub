@@ -134,6 +134,7 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Approve submitted policy",path:"/hr/leave/policies/{id}/approve"}
     ]),
     resource("leave-accruals","Post Leave Accruals","/hr/leave/balances","/hr/leave/accruals",{period_start:"2026-11-01",period_end:"2026-11-30",idempotency_key:"replace-with-unique-leave-period-key"}),
+    resource("leave-rollovers","Year-end Leave Carry-forward","/hr/leave/balances","/hr/leave/rollovers",{year_end:"2026-12-31",idempotency_key:"replace-with-unique-year-end-rollover-key"}),
     resource("leave-balances","Leave Balance Ledger","/hr/leave/balances"),
     resource("leave-settlements","Final Leave Encashment & Offboarding Settlement","/hr/leave/offboarding-settlements","/hr/leave/offboarding-settlements",{employee_id:1,leave_type:"annual",final_payroll_run_id:1,payroll_adjustment_id:1,reason:"Approved final payroll leave encashment with bank settlement evidence"}),
     resource("attendance","Attendance","/hr/attendance","/hr/attendance",{employee_id:1,work_date:"2026-11-13",clock_in:"2026-11-13T08:00:00+03:00",clock_out:"2026-11-13T17:00:00+03:00",break_minutes:60,scheduled_minutes:480,idempotency_key:"attendance-001"},[{label:"Approve or reject attendance",path:"/hr/attendance/{id}/decision",body:json({decision:"approved",note:"Reviewed"})}]),
