@@ -333,3 +333,33 @@ The API supports tenant- and branch-scoped leave policy configuration under `/ap
 - Migration 0151 creates the policy and ledger tables with tenant RLS, FORCE RLS, restrictive branch scope and unique replay/source keys.
 
 The leave entitlement ledger is an initial runtime increment, not full Stage 18 acceptance. Existing payroll calculation still requires end-to-end evidence that approved paid-leave consumption, unpaid leave and leave balances remain consistent across payroll snapshots and offboarding. PostgreSQL migration, RLS, concurrency, payroll reconciliation, statutory provider callbacks and payslip delivery webhooks remain release gates. Do not apply migration 0151 to production before disposable PostgreSQL and staging acceptance.
+
+## Stage 18 verification hardening
+
+### Leave → payroll → offboarding
+- Paid leave approval now locks the employee and requires an effective approved leave policy. It posts the leave debit to the append-only ledger in the same transaction as approval; a requester cannot approve their own request.
+- Payroll calculation rejects an approved paid-leave request without its corresponding ledger debit and records paid leave days plus per-type opening and closing ledger balances in the immutable calculation snapshot.
+- Leave accrual balances are evaluated as of the accrual period end. Organization-wide policies are visible to authorized branch members as fallback, while branch-specific policies take precedence.
+- Offboarding now calculates balances from the leave ledger through the final working date. A non-zero balance blocks completion; a checked boolean or free-text note cannot override the actual balance.
+- Policy approval serializes on the organization row. Employee row locks and unique source/idempotency keys serialize leave accrual, approval and reversal operations.
+
+### Payroll source reconciliation
+- GET /api/v1/payroll/runs/{run_id}/source-reconciliation is a read-only check of run totals against immutable payslips, posted payroll accrual journal balance and branch lines, matched bank statement evidence, settlement journal and statutory filing receipts.
+- A manually typed filing status or payment reference is not accepted as provider evidence. Manual transitions to statutory accepted/paid/reconciled and generic payment-instruction confirmed are blocked.
+
+### Payslip delivery receipts
+- The email worker stores Resend's provider message ID and records accepted separately from inbox delivery.
+- POST /api/v1/webhooks/resend/payslips verifies the Resend/Svix signature using RESEND_WEBHOOK_SECRET, enforces a five-minute timestamp tolerance and bounded raw body, then records delivered, bounced, complained, delayed or failed outcomes against the provider message ID.
+- delivered_at is written only after a verified email.delivered webhook. Replayed or out-of-order outcomes cannot regress terminal delivery state.
+- Configure RESEND_WEBHOOK_SECRET in the existing OneCore API service and configure the Resend webhook destination to the route above. This configuration has not been applied or verified in staging.
+
+### Provider and hardware acceptance boundary
+- KRA has documented a GavaConnect / Enterprise API programme and has described the simplified PAYE API rollout as phased. Access for a specific taxpayer and the exact PAYE filing API contract must be confirmed with KRA before an adapter can submit live returns.
+- NSSF employer instructions currently document the employer self-service SF24 conversion/upload, electronic payment order and receipt workflow. No public, generally available employer API contract has been verified in this implementation.
+- SHA exposes an employer portal for employee registration, contributions and payments; no public employer API contract or webhook specification has been verified here.
+- Therefore this branch does not pretend to submit KRA/NSSF/SHA returns or mark statutory liabilities paid. Those actions remain blocked pending authorized provider credentials, approved API specifications, sandbox access and real receipt callbacks.
+- Bank payment confirmation remains based on exact imported bank-statement evidence and the generated settlement journal. Direct bank transfer initiation/confirmation requires the selected bank's corporate API contract, sandbox, credentials and callback/statement evidence.
+- Biometric/time-clock attendance has not been accepted against physical devices. Device make/model, protocol or SDK, device identity provisioning, signed event format, clock synchronization, offline replay behavior and test hardware are required. Manual attendance is not described as biometric-verified.
+
+### Test and release evidence
+The new source-contract tests cover the new route contracts, signature verification, leave snapshot linkage, offboarding blocking and manual provider-status guards. They are not substitutes for running tests. Disposable PostgreSQL migration 0151/0152, tenant/branch RLS negative tests, concurrent payroll/leave posting, authenticated browser-to-API-to-database flows and staging provider/device acceptance remain required. Do not apply either migration to production or deploy this branch until those gates pass.
