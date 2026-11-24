@@ -131,3 +131,16 @@ COGS now includes approved, capitalized landed cost on a per-accepted-unit basis
 The shared report fails closed for missing allocations/journals, multiple journals for one source, unbalanced or one-cent-different journals, wrong account movements, invalid allocation quantities, wrong branch, wrong journal date and source-line quantity mismatches. It also reports scan truncation and does not claim readiness when no source rows are present.
 
 Still outstanding before inventory acceptance: PostgreSQL RLS and concurrent checkout/return/GRN/transfer/stocktake tests; source-to-GL adapters for supplier GRNs/AP capitalization, stocktake adjustments, write-offs and transfer custody; valuation method policy consistency (the POS cost allocator currently uses FIFO); and staging reconciliation across stock ledger, batches, landed costs and the general ledger. No external tax/payment or supplier-provider confirmation is implied by these accounting controls.
+
+## Inventory GL reconciliation — Stage 15
+
+The read-only `GET /api/v1/inventory/valuation/reconciliation` control now includes
+remaining capitalized landed-cost allocations in the inventory subledger value.
+Each allocation is prorated by the source batch's remaining quantity divided by
+the accepted receipt quantity, and only approved/capitalized landed costs are
+included. Draft or unapproved landed costs remain excluded.
+
+This matches the landed-cost basis used by inventory valuation and POS COGS,
+preventing freight, duty and other capitalized receipt costs from appearing as
+unexplained inventory-asset GL variances. The reconciliation remains read-only;
+it does not create balancing journals or modify stock.

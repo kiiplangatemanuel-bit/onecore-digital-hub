@@ -226,3 +226,17 @@ def test_accounting_ui_exposes_inventory_account_mapping_fields():
     ):
         assert f'id="{field}"' in html
     assert "inventory_in_transit_account_id" in html
+
+def test_inventory_gl_reconciliation_includes_remaining_capitalized_landed_cost():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "inventory_completion.py").read_text(
+        encoding="utf-8"
+    )
+    section = source.split('def inventory_valuation_reconciliation(', 1)[1].split(
+        '@router.get("/warehouses/{warehouse_id}/stock")', 1
+    )[0]
+    assert "landed_value_rows" in section
+    assert "ProcurementLandedCost.status == \"capitalized\"" in section
+    assert "ProcurementLandedCostAllocation.accepted_quantity > 0" in section
+    assert "InventoryBatch.quantity_on_hand / ProcurementLandedCostAllocation.accepted_quantity" in section
+    assert "landed_value.get(int(pid), Decimal(\"0\"))" in section
