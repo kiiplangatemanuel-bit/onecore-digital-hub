@@ -19,6 +19,7 @@ class TaxRegistration(Base):
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), nullable=False, unique=True, index=True)
     kra_pin: Mapped[str] = mapped_column(String(16), nullable=False)
     legal_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    trade_name: Mapped[str] = mapped_column(String(20), nullable=False)
     vat_registered: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     integration_mode: Mapped[str] = mapped_column(String(8), nullable=False, default="oscu")
     vat_registration_number: Mapped[str] = mapped_column(String(40), nullable=False, default="")
