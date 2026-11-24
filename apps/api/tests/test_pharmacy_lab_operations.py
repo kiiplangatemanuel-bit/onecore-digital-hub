@@ -180,3 +180,30 @@ def test_recipient_roles_reject_inactive_or_nonmember_user():
     with pytest.raises(HTTPException) as denied:
         pharmacy_lab._organization_member_roles(DB(), 7, 999, "branch-b")
     assert denied.value.status_code == 403
+
+
+
+def test_sample_acceptance_is_scoped_to_the_current_order():
+    from types import SimpleNamespace
+    from app.api.pharmacy_lab import _order_has_accepted_sample
+
+    samples = [
+        SimpleNamespace(id=1, parent_id=100, status="accepted"),
+        SimpleNamespace(id=2, parent_id=200, status="accepted"),
+        SimpleNamespace(id=3, parent_id=100, status="rejected"),
+    ]
+    assert _order_has_accepted_sample(samples, 100, exclude_sample_id=3)
+    assert not _order_has_accepted_sample(samples, 200, exclude_sample_id=2)
+
+
+def test_specimen_custody_requires_a_valid_handoff_before_receipt():
+    from fastapi import HTTPException
+    from app.api.pharmacy_lab import _custody_next_status
+
+    assert _custody_next_status("collected", "handoff") == "in_transit"
+    assert _custody_next_status("in_transit", "received") == "received"
+    with pytest.raises(HTTPException) as denied:
+        _custody_next_status("collected", "received")
+    assert denied.value.status_code == 409
+    with pytest.raises(HTTPException):
+        _custody_next_status("in_transit", "handoff")
