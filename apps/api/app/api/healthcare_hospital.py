@@ -993,6 +993,33 @@ def decide_preauthorization(preauth_id: int, payload: dict, m=Depends(active_mem
     return _view(row)
 
 
+@router.post("/insurance/claims",status_code=201)
+def submit_claim_from_directory(payload:dict,m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    try:patient_id=int(payload.get("patient_id",0))
+    except (TypeError,ValueError):patient_id=0
+    if patient_id<=0:raise HTTPException(422,"patient_id is required")
+    return submit_claim(patient_id,payload,m,u,db)
+
+
+@router.get("/insurance/claims")
+def list_insurance_claims(branch_id:str|None=None,patient_id:int|None=None,status:str|None=None,
+    limit:int=Query(100,ge=1,le=500),m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    _need(db,m,u,"insurance.manage",branch_id)
+    query=db.query(HealthcareResource).filter_by(
+        organization_id=m.organization_id,resource_type="insurance_claim")
+    if branch_id is not None:query=query.filter(HealthcareResource.branch_id==branch_id)
+    if patient_id is not None:query=query.filter(HealthcareResource.patient_id==patient_id)
+    if status is not None:query=query.filter(HealthcareResource.status==status)
+    rows=query.order_by(HealthcareResource.id.desc()).limit(limit).all()
+    result=[]
+    for row in rows:
+        patient,_,_=_patient_access(db,m,u,row.patient_id,"patient.read",write=False)
+        result.append(_view(row))
+    return result
+
+
 @router.post("/patients/{patient_id}/insurance/claims", status_code=201)
 def submit_claim(patient_id: int, payload: dict, m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
     patient, emergency, _ = _patient_access(db, m, u, patient_id, "patient.read", write=False)
@@ -1013,6 +1040,25 @@ def submit_claim(patient_id: int, payload: dict, m=Depends(active_membership), u
         idempotency_key=payload.get("idempotency_key"))
     _audit(db,m,u,patient,"insurance.claim.submitted","",emergency);db.commit()
     return _view(row)
+
+
+@router.post("/insurance/claims/{claim_id}/decision")
+def decide_insurance_claim(claim_id:int,payload:dict,m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    claim=_resource(db,m,claim_id,"insurance_claim",lock=True)
+    patient,emergency,_=_patient_access(db,m,u,claim.patient_id,"patient.read",write=False)
+    _need(db,m,u,"insurance.manage",patient.branch_id)
+    if claim.status!="submitted":raise HTTPException(409,"Only submitted insurance claims can receive a payer decision")
+    if claim.created_by==u.id:
+        raise HTTPException(403,"The claim submitter cannot approve their own insurance claim")
+    decision=str(payload.get("decision",""))
+    if decision not in {"approved","rejected"}:raise HTTPException(422,"Decision must be approved or rejected")
+    data=_payload(claim);data.update({"decision":decision,"decision_note":_required_text(payload,"note",500),
+        "decided_by":u.id,"decided_at":NOW().isoformat()})
+    claim.encrypted_payload=encrypt(data);claim.status=decision;claim.updated_by=u.id;claim.updated_at=NOW()
+    _audit(db,m,u,patient,"insurance.claim."+decision,data["decision_note"],emergency)
+    db.commit()
+    return _view(claim)
 
 
 @router.post("/insurance/claims/{claim_id}/settle")
