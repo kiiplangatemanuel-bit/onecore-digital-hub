@@ -262,6 +262,10 @@ def test_inventory_source_reconciliation_is_registered_and_fail_closed():
     for required in (
         "InventoryAdjustmentCostAllocation.organization_id == organization_id",
         "InventoryTransferCostAllocation",
+        "InventoryCostAllocation",
+        "POS-COGS:SALE:",
+        "POS-COGS:RETURN:",
+        "pos_cost_allocations",
         "INV-WRITEOFF:",
         "INV-STOCKTAKE:",
         "INV-TRANSFER:DISPATCH:",
