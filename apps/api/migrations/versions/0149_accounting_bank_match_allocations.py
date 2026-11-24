@@ -46,7 +46,7 @@ def upgrade():
     op.execute("""
         INSERT INTO accounting_bank_match_allocations
             (organization_id, statement_id, statement_line_id, journal_line_id,
-             amount, allocated_by, allocated_at)
+             amount, idempotency_key, allocated_by, allocated_at)
         SELECT organization_id, statement_id, id, matched_journal_line_id,
                amount, 'legacy-bank-match-' || id::text || '-' || matched_journal_line_id::text,
                COALESCE(matched_by, s.created_by), COALESCE(matched_at, accounting_bank_statement_lines.created_at)
