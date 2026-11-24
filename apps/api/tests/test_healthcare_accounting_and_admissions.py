@@ -460,6 +460,9 @@ def test_stage22_workspace_directory_routes_are_registered():
         "/api/v1/healthcare/billing/invoices",
         "/api/v1/healthcare/billing/invoices/{invoice_id}/payments",
         "/api/v1/healthcare/billing/invoices/{invoice_id}/payments/verify",
+        "/api/v1/healthcare/insurance/claims",
+        "/api/v1/healthcare/insurance/claims/{claim_id}/decision",
+        "/api/v1/healthcare/insurance/claims/{claim_id}/settle",
         "/api/v1/integrations/mpesa/healthcare/invoices/{invoice_id}/stk-push",
     }
     assert expected.issubset(paths)
@@ -487,6 +490,7 @@ def test_stage22_insurance_settlement_requires_approval_and_imported_bank_credit
     assert 'bank_line.matched_journal_line_id is not None' in settlement
     assert 'bank_line.reference.strip().upper()!=settlement_reference.upper()' in settlement
     assert 'bank_line.matched_journal_line_id=cash_line.id' in settlement
+    assert 'The claim submitter cannot approve their own insurance claim' in source
 
 
 def test_stage22_healthcare_workspace_uses_real_api_request_contracts():
@@ -498,6 +502,8 @@ def test_stage22_healthcare_workspace_uses_real_api_request_contracts():
         '"/healthcare/encounters"',
         '"/healthcare/orders"',
         '"/healthcare/billing/invoices"',
+        '"/healthcare/insurance/claims"',
+        '"/healthcare/insurance/claims/{id}/decision"',
         '"/integrations/mpesa/healthcare/invoices/{id}/stk-push"',
         '"/pharmacy/prescriptions/{id}/dispense"',
         '"/lab/orders/{id}/results"',
