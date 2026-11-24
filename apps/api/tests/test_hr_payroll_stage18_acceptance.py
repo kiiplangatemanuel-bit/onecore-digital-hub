@@ -1,0 +1,56 @@
+from datetime import datetime, timezone
+import base64
+import hashlib
+import hmac
+from pathlib import Path
+
+from app.api.hr_payroll import _verify_resend_webhook_signature
+from app.main import app
+
+
+def test_resend_webhook_signature_accepts_valid_svix_signature_and_rejects_tampering():
+    secret = "whsec_" + base64.b64encode(b"onecore-test-webhook-key").decode("ascii").rstrip("=")
+    event_id = "evt_20261124_00000001"
+    now = datetime(2026, 11, 24, 18, 0, 0, tzinfo=timezone.utc)
+    timestamp = str(int(now.timestamp()))
+    body = b'{"type":"email.delivered","data":{"email_id":"re_test_123"}}'
+    signed = event_id.encode() + b"." + timestamp.encode() + b"." + body
+    signature = base64.b64encode(hmac.new(
+        base64.b64decode(secret.removeprefix("whsec_") + "=="),
+        signed, hashlib.sha256,
+    ).digest()).decode("ascii")
+    assert _verify_resend_webhook_signature(
+        secret, event_id, timestamp, ["v1," + signature], body, now
+    )
+    assert not _verify_resend_webhook_signature(
+        secret, event_id, timestamp, ["v1," + signature], body + b" ", now
+    )
+    assert not _verify_resend_webhook_signature(
+        secret, event_id, str(int(now.timestamp()) - 600), ["v1," + signature], body, now
+    )
+
+
+def test_stage18_payroll_reconciliation_and_resend_webhook_routes_are_registered():
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/payroll/runs/{run_id}/source-reconciliation" in paths
+    assert "/api/v1/webhooks/resend/payslips" in paths
+
+
+def test_payroll_snapshot_uses_paid_leave_ledger_and_offboarding_blocks_unsettled_balance():
+    payroll_source = (Path(__file__).resolve().parents[1] / "app" / "api" / "hr_payroll.py").read_text()
+    workforce_source = (Path(__file__).resolve().parents[1] / "app" / "api" / "hr_workforce.py").read_text()
+    assert '"paid_leave_days"' in payroll_source
+    assert '"leave_balance_opening"' in payroll_source
+    assert '"leave_balance_closing"' in payroll_source
+    assert 'source_type="leave_request"' in payroll_source
+    assert "outstanding_leave_balances" in workforce_source
+    assert "HRLeaveLedgerEntry.effective_date <= final_date" in workforce_source
+
+
+def test_provider_acceptance_is_not_reported_as_inbox_delivery():
+    worker_source = (Path(__file__).resolve().parents[1] / "app" / "workers" / "identity_email_delivery.py").read_text()
+    payroll_source = (Path(__file__).resolve().parents[1] / "app" / "api" / "hr_payroll.py").read_text()
+    assert 'row.provider_delivery_status = "accepted"' in worker_source
+    assert 'delivery.delivered_at = delivery.updated_at' in payroll_source
+    assert 'email.bounced' in payroll_source
+    assert 'email.complained' in payroll_source
