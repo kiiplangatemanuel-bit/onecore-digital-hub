@@ -20,11 +20,11 @@ from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.models import (
     AccountingInvoice, AccountingInvoiceLine, AccountingJournal, AccountingJournalLine,
-    AuditEvent, Branch, Organization, POSSale, POSSaleLine, ProcurementSupplier,
+    AccountingAccount, AuditEvent, Branch, InventoryProduct, Organization, POSSale, POSSaleLine, ProcurementSupplier,
 )
 from app.core.tax_models import (
     TaxRegistration, TaxBranchRegistration, TaxCode, TaxInvoiceSnapshot,
-    TaxTransmission, TaxTransmissionAttempt, TaxCreditDebitNote, TaxPeriod,
+    TaxTransmission, TaxTransmissionAttempt, TaxCreditDebitNote, TaxPeriod, TaxItemMapping,
 )
 from app.services.tax_calculation import calculate_tax_line, money
 
@@ -60,6 +60,7 @@ class TaxRegistrationIn(BaseModel):
     kra_pin: str = Field(pattern=r"^[A-Z][0-9]{9}[A-Z]$", min_length=11, max_length=11)
     legal_name: str = Field(min_length=2, max_length=200)
     vat_registered: bool = False
+    integration_mode: str = Field(default="oscu", pattern=r"^(oscu|vscu)$")
     vat_registration_number: str = Field(default="", max_length=40)
     effective_from: datetime
 
@@ -71,7 +72,7 @@ class TaxRegistrationIn(BaseModel):
 
 class TaxBranchIn(BaseModel):
     branch_id: str = Field(min_length=1, max_length=36)
-    kra_branch_code: str = Field(min_length=1, max_length=40)
+    kra_branch_code: str = Field(min_length=2, max_length=2)
     device_serial: str = Field(default="", max_length=100)
     effective_from: datetime
 
@@ -80,6 +81,7 @@ class TaxCodeIn(BaseModel):
     code: str = Field(min_length=2, max_length=40, pattern=r"^[A-Za-z0-9._-]+$")
     name: str = Field(min_length=2, max_length=120)
     kra_tax_category: str = Field(min_length=2, max_length=80)
+    kra_tax_type: str = Field(pattern=r"^[A-E]$")
     treatment: str = Field(pattern=r"^(standard_rated|zero_rated|exempt|out_of_scope)$")
     rate: Decimal = Field(ge=0, le=100, decimal_places=4)
     calculation_mode: str = Field(default="exclusive", pattern=r"^(exclusive|inclusive)$")
@@ -127,6 +129,28 @@ class TaxSourceInvoiceIn(BaseModel):
         if value and not re.fullmatch(r"[A-Z][0-9]{9}[A-Z]", value):
             raise ValueError("Customer KRA PIN must use the 11-character KRA PIN format")
         return value
+
+
+
+class TaxItemMappingIn(BaseModel):
+    source_type: str = Field(pattern=r"^(pos_product|accounting_account)$")
+    source_id: int = Field(gt=0)
+    kra_item_code: str = Field(min_length=1, max_length=20)
+    item_classification_code: str = Field(default="", max_length=10)
+    item_name: str = Field(min_length=1, max_length=200)
+    product_type: str = Field(pattern=r"^(goods|service)$")
+    packaging_unit_code: str = Field(min_length=1, max_length=5)
+    package_quantity: Decimal = Field(gt=0, decimal_places=2)
+    quantity_unit_code: str = Field(min_length=1, max_length=5)
+    country_code: str = Field(default="KE", min_length=2, max_length=5)
+    effective_from: datetime
+    effective_to: datetime | None = None
+
+    @model_validator(mode="after")
+    def valid_window(self):
+        if self.effective_to and self.effective_to <= self.effective_from:
+            raise ValueError("Item mapping effective_to must be after effective_from")
+        return self
 
 
 class TaxNoteIn(BaseModel):
@@ -374,6 +398,85 @@ def calculate_tax(payload: TaxCalculateIn, membership=Depends(active_membership)
             "currency": "KES", "statutory_status": "calculation_workpaper_not_tax_advice"}
 
 
+
+@router.post("/items/mappings", status_code=201)
+def create_tax_item_mapping(payload: TaxItemMappingIn, membership=Depends(active_membership),
+                            user=Depends(current_user), db: Session = Depends(get_db)):
+    _admin(membership)
+    if payload.source_type == "pos_product":
+        source = db.query(InventoryProduct).filter_by(
+            id=payload.source_id, organization_id=membership.organization_id, is_active=True
+        ).first()
+    else:
+        source = db.query(AccountingAccount).filter_by(
+            id=payload.source_id, organization_id=membership.organization_id,
+            is_active=True, allow_posting=True
+        ).first()
+    if not source:
+        raise HTTPException(404, "Tenant source product or posting account not found")
+    versions = db.query(TaxItemMapping).filter_by(
+        organization_id=membership.organization_id,
+        source_type=payload.source_type, source_id=payload.source_id
+    ).all()
+    for old in versions:
+        if (old.effective_to is None or old.effective_to > payload.effective_from) and (
+            payload.effective_to is None or old.effective_from < payload.effective_to
+        ):
+            raise HTTPException(409, "KRA item mapping effective periods cannot overlap")
+    row = TaxItemMapping(organization_id=membership.organization_id,
+        created_by=user.id, approved_by=None, is_active=False, **payload.model_dump())
+    db.add(row)
+    db.flush()
+    _audit(db, user, membership, "tax.item_mapping.created", "tax_item_mapping", row.id)
+    db.commit()
+    return {"id": row.id, "is_active": False, "status": "pending_approval"}
+
+
+@router.post("/items/mappings/{mapping_id}/approve")
+def approve_tax_item_mapping(mapping_id: int, membership=Depends(active_membership),
+                             user=Depends(current_user), db: Session = Depends(get_db)):
+    _admin(membership)
+    row = db.query(TaxItemMapping).filter_by(
+        id=mapping_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "KRA item mapping not found")
+    if row.created_by == user.id:
+        raise HTTPException(409, "Maker-checker control: mapping creator cannot approve their own mapping")
+    row.approved_by = user.id
+    row.is_active = True
+    _audit(db, user, membership, "tax.item_mapping.approved", "tax_item_mapping", row.id)
+    db.commit()
+    return {"id": row.id, "is_active": True}
+
+
+@router.get("/items/mappings")
+def list_tax_item_mappings(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    rows = db.query(TaxItemMapping).filter_by(
+        organization_id=membership.organization_id
+    ).order_by(TaxItemMapping.source_type, TaxItemMapping.source_id, TaxItemMapping.effective_from.desc()).all()
+    return [{"id": r.id, "source_type": r.source_type, "source_id": r.source_id,
+             "kra_item_code": r.kra_item_code, "item_name": r.item_name,
+             "product_type": r.product_type, "packaging_unit_code": r.packaging_unit_code,
+             "package_quantity": str(r.package_quantity), "quantity_unit_code": r.quantity_unit_code,
+             "is_active": r.is_active, "approved_by": r.approved_by} for r in rows]
+
+
+def _item_mapping(db, org_id, source_type, source_id, at):
+    rows = db.query(TaxItemMapping).filter(
+        TaxItemMapping.organization_id == org_id,
+        TaxItemMapping.source_type == source_type,
+        TaxItemMapping.source_id == source_id,
+        TaxItemMapping.is_active.is_(True),
+        TaxItemMapping.effective_from <= at,
+        (TaxItemMapping.effective_to.is_(None) | (TaxItemMapping.effective_to > at)),
+    ).all()
+    if len(rows) != 1:
+        raise HTTPException(409, "Every invoice line must have exactly one approved, effective KRA item mapping")
+    return rows[0]
+
+
 @router.post("/invoices/from-source", status_code=201)
 def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(active_membership),
                                 user=Depends(current_user), db: Session = Depends(get_db)):
@@ -407,10 +510,17 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
             invoice_id=source.id, organization_id=membership.organization_id
         ).order_by(AccountingInvoiceLine.id).all()
         for line in source_lines:
+            mapping = _item_mapping(db, membership.organization_id, "accounting_account", line.account_id, source.issue_date)
             lines.append({"description": line.description, "quantity": str(line.quantity),
                           "unit_price": str(line.unit_price), "subtotal": str(line.subtotal),
                           "tax_rate": str(line.tax_rate), "tax_amount": str(line.tax_amount),
-                          "total": str(line.total)})
+                          "total": str(line.total), "kra_item_code": mapping.kra_item_code,
+                          "item_classification_code": mapping.item_classification_code,
+                          "item_name": mapping.item_name, "product_type": mapping.product_type,
+                          "packaging_unit_code": mapping.packaging_unit_code,
+                          "package_quantity": str(mapping.package_quantity),
+                          "quantity_unit_code": mapping.quantity_unit_code,
+                          "country_code": mapping.country_code})
         source_subtotal, source_tax, source_total = _decimal(source.subtotal), _decimal(source.tax_total), _decimal(source.total)
     else:
         source = db.query(POSSale).filter_by(
@@ -430,11 +540,21 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
             sale_id=source.id, organization_id=membership.organization_id
         ).order_by(POSSaleLine.id).all()
         for line in source_lines:
-            lines.append({"description": f"Product {line.product_id}", "quantity": str(line.quantity),
+            mapping = _item_mapping(db, membership.organization_id, "pos_product", line.product_id, source.created_at)
+            product = db.query(InventoryProduct).filter_by(
+                id=line.product_id, organization_id=membership.organization_id
+            ).first()
+            lines.append({"description": mapping.item_name, "quantity": str(line.quantity),
                           "unit_price": str(line.unit_price),
                           "subtotal": str(money(_decimal(line.line_total) - _decimal(line.tax_amount))),
                           "tax_rate": str(line.tax_rate), "tax_amount": str(line.tax_amount),
-                          "total": str(line.line_total)})
+                          "total": str(line.line_total), "kra_item_code": mapping.kra_item_code,
+                          "item_classification_code": mapping.item_classification_code,
+                          "item_name": mapping.item_name, "product_type": mapping.product_type,
+                          "packaging_unit_code": mapping.packaging_unit_code,
+                          "package_quantity": str(mapping.package_quantity),
+                          "quantity_unit_code": mapping.quantity_unit_code,
+                          "country_code": mapping.country_code})
         source_subtotal, source_tax, source_total = (_decimal(source.subtotal_amount) - _decimal(source.discount_amount), _decimal(source.tax_amount), _decimal(source.total_amount))
     if not lines:
         raise HTTPException(409, "Source invoice has no tax lines")
@@ -453,8 +573,8 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
     for line in lines:
         code = _code_for_rate(codes, line["tax_rate"])
         line.update({"tax_code_id": code.id, "tax_code": code.code,
-                     "kra_tax_category": code.kra_tax_category, "treatment": code.treatment,
-                     "calculation_mode": code.calculation_mode})
+                     "kra_tax_category": code.kra_tax_category, "kra_tax_type": code.kra_tax_type,
+                     "treatment": code.treatment, "calculation_mode": code.calculation_mode})
     snapshot_payload = {"organization_id": membership.organization_id, "source_type": payload.source_type,
                         "source_id": payload.source_id, "source_revision": 1, "branch_id": branch_id,
                         "invoice_reference": invoice_ref, "issue_date": issue_date.isoformat(),
