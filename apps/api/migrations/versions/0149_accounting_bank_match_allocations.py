@@ -48,12 +48,13 @@ def upgrade():
         INSERT INTO accounting_bank_match_allocations
             (organization_id, statement_id, statement_line_id, journal_line_id, branch_id,
              amount, idempotency_key, allocated_by, allocated_at)
-        SELECT l.organization_id, l.statement_id, l.id, l.matched_journal_line_id, jl.branch_id,
+        SELECT l.organization_id, l.statement_id, l.id, l.matched_journal_line_id, COALESCE(jl.branch_id, j.branch_id),
                l.amount, 'legacy-bank-match-' || CAST(l.id AS TEXT) || '-' || CAST(l.matched_journal_line_id AS TEXT),
                COALESCE(l.matched_by, s.created_by), COALESCE(l.matched_at, l.created_at)
         FROM accounting_bank_statement_lines l
         JOIN accounting_bank_statements s ON s.id = l.statement_id
         JOIN accounting_journal_lines jl ON jl.id = l.matched_journal_line_id
+        JOIN accounting_journals j ON j.id = jl.journal_id
         WHERE l.matched_journal_line_id IS NOT NULL
         ON CONFLICT (organization_id, idempotency_key) DO NOTHING
     """)
