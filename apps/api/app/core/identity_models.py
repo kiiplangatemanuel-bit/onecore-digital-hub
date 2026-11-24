@@ -84,6 +84,13 @@ class IdentityEmailDelivery(Base):
             "purpose",
             "status",
         ),
+        Index(
+            "uq_identity_email_provider_message_id",
+            "provider_message_id",
+            unique=True,
+            postgresql_where=text("provider_message_id IS NOT NULL"),
+            sqlite_where=text("provider_message_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
