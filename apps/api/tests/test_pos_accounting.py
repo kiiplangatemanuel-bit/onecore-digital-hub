@@ -196,7 +196,6 @@ def test_stocktake_writeoff_and_transfer_paths_post_costed_gl_entries():
     assert 'f"INV-TRANSFER-OUT-{row.id}"' in source
     assert 'f"INV-TRANSFER-IN-{row.id}"' in source
     assert "InventoryTransferCostAllocation(" in source
-    assert "destination_batch_id=destination_batch.id" not in source  # receipt updates the persisted allocation row
     assert 'allocation.destination_batch_id=destination_batch.id' in source
     assert 'mapping.inventory_in_transit_account_id' in source
 
