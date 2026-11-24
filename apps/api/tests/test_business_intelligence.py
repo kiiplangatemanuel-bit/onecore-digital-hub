@@ -49,3 +49,11 @@ def test_bi_dashboard_reports_exports_and_reconciliation_routes_are_mounted():
     assert "/api/v1/bi/reports" in paths
     assert "/api/v1/bi/reports/{report_key}" in paths
     assert "/api/v1/bi/reconciliation/invoices" in paths
+
+
+def test_bi_enforces_source_solution_entitlements_not_only_report_permissions():
+    from pathlib import Path
+    source = (Path(__file__).parents[1] / "app" / "api" / "business_intelligence.py").read_text()
+    assert "_has_active_module_entitlement(db, membership.organization_id, module)" in source
+    for module in ("finance", "pos", "inventory", "hr", "procurement"):
+        assert f'_has_active_module_entitlement(db, membership.organization_id, "{module}")' in source
