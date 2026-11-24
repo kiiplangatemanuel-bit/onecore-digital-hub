@@ -14,7 +14,7 @@ depends_on = None
 TABLES = (
     "tax_registrations", "tax_branch_registrations", "tax_codes",
     "tax_invoice_snapshots", "tax_transmissions", "tax_transmission_attempts",
-    "tax_credit_debit_notes", "tax_periods",
+    "tax_credit_debit_notes", "tax_periods", "tax_item_mappings",
 )
 
 
@@ -72,6 +72,7 @@ def upgrade():
         sa.Column("kra_pin", sa.String(16), nullable=False),
         sa.Column("legal_name", sa.String(200), nullable=False),
         sa.Column("vat_registered", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column("integration_mode", sa.String(8), nullable=False, server_default="oscu"),
         sa.Column("vat_registration_number", sa.String(40), nullable=False, server_default=""),
         sa.Column("effective_from", sa.DateTime(timezone=True), nullable=False),
         sa.Column("status", sa.String(20), nullable=False, server_default="draft"),
@@ -81,6 +82,7 @@ def upgrade():
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.UniqueConstraint("organization_id", name="uq_tax_registration_organization"),
         sa.CheckConstraint("status IN ('draft','pending_review','approved_internal','suspended')", name="ck_tax_registration_status"),
+        sa.CheckConstraint("integration_mode IN ('oscu','vscu')", name="ck_tax_registration_integration_mode"),
     )
     op.create_index("ix_tax_registrations_organization_id", "tax_registrations", ["organization_id"])
 
@@ -109,6 +111,7 @@ def upgrade():
         sa.Column("code", sa.String(40), nullable=False),
         sa.Column("name", sa.String(120), nullable=False),
         sa.Column("kra_tax_category", sa.String(80), nullable=False),
+        sa.Column("kra_tax_type", sa.String(1), nullable=False),
         sa.Column("treatment", sa.String(24), nullable=False),
         sa.Column("rate", sa.Numeric(7, 4), nullable=False),
         sa.Column("calculation_mode", sa.String(16), nullable=False, server_default="exclusive"),
@@ -123,6 +126,7 @@ def upgrade():
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.UniqueConstraint("organization_id", "code", "effective_from", name="uq_tax_code_effective_version"),
         sa.CheckConstraint("treatment IN ('standard_rated','zero_rated','exempt','out_of_scope')", name="ck_tax_code_treatment"),
+        sa.CheckConstraint("kra_tax_type IN ('A','B','C','D','E')", name="ck_tax_code_kra_tax_type"),
         sa.CheckConstraint("calculation_mode IN ('exclusive','inclusive')", name="ck_tax_code_calculation_mode"),
         sa.CheckConstraint("rate >= 0 AND rate <= 100", name="ck_tax_code_rate_range"),
         sa.CheckConstraint("effective_to IS NULL OR effective_to > effective_from", name="ck_tax_code_effective_window"),
@@ -252,6 +256,35 @@ def upgrade():
         sa.CheckConstraint("status IN ('open','reviewed','locked')", name="ck_tax_period_status"),
     )
     op.create_index("ix_tax_periods_organization_id", "tax_periods", ["organization_id"])
+
+
+    op.create_table(
+        "tax_item_mappings",
+        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column("organization_id", sa.Integer(), sa.ForeignKey("organizations.id"), nullable=False),
+        sa.Column("source_type", sa.String(24), nullable=False),
+        sa.Column("source_id", sa.Integer(), nullable=False),
+        sa.Column("kra_item_code", sa.String(20), nullable=False),
+        sa.Column("item_classification_code", sa.String(10), nullable=False, server_default=""),
+        sa.Column("item_name", sa.String(200), nullable=False),
+        sa.Column("product_type", sa.String(12), nullable=False),
+        sa.Column("packaging_unit_code", sa.String(5), nullable=False),
+        sa.Column("package_quantity", sa.Numeric(13, 2), nullable=False, server_default="1"),
+        sa.Column("quantity_unit_code", sa.String(5), nullable=False),
+        sa.Column("country_code", sa.String(5), nullable=False, server_default="KE"),
+        sa.Column("effective_from", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("effective_to", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
+        sa.Column("approved_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=True),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.UniqueConstraint("organization_id", "source_type", "source_id", "effective_from", name="uq_tax_item_mapping_version"),
+        sa.CheckConstraint("source_type IN ('pos_product','accounting_account')", name="ck_tax_item_mapping_source_type"),
+        sa.CheckConstraint("product_type IN ('goods','service')", name="ck_tax_item_mapping_product_type"),
+        sa.CheckConstraint("package_quantity > 0", name="ck_tax_item_mapping_package_quantity"),
+        sa.CheckConstraint("effective_to IS NULL OR effective_to > effective_from", name="ck_tax_item_mapping_effective_window"),
+    )
+    op.create_index("ix_tax_item_mappings_organization_id", "tax_item_mappings", ["organization_id"])
 
     if op.get_bind().dialect.name == "postgresql":
         runtime_roles = set(op.get_bind().execute(sa.text(
