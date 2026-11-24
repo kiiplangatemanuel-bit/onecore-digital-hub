@@ -1554,3 +1554,54 @@ def test_loan_arrears_report_excludes_future_and_waived_installments():
         db.close()
         engine.dispose()
 
+def test_consolidated_member_statement_includes_savings_share_and_loan_schedule_scope():
+    from app.api.sacco_loans import get_member_consolidated_statement
+
+    engine, db = _database()
+    try:
+        org, application, requester, reviewer = _active_loan_for_repayment(db)
+        result = get_member_consolidated_statement(
+            application.member_id, membership=_membership(org.id, "sacco_auditor"), db=db,
+        )
+        assert result["member"]["id"] == application.member_id
+        assert result["savings_and_shares"]["closing_balances"] == {
+            "savings": "0.00", "shares": "0.00",
+        }
+        assert result["loan_count"] == 1
+        assert result["loans"][0]["application"]["id"] == application.id
+        assert result["loans"][0]["schedule"][0]["total_due"] == "11200.00"
+        assert result["loan_totals"]["principal_outstanding"] == "10000.00"
+        assert result["loan_totals"]["interest_outstanding"] == "1200.00"
+        assert result["loan_balance_basis"] == "current_verified_loan_subledger_not_historical_period_balance"
+
+        other_org = Organization(name="Other Statement SACCO", slug="other-statement-sacco")
+        db.add(other_org)
+        db.commit()
+        with pytest.raises(HTTPException) as denied:
+            get_member_consolidated_statement(
+                application.member_id, membership=_membership(other_org.id, "sacco_auditor"), db=db,
+            )
+        assert denied.value.status_code == 404
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_consolidated_member_statement_rejects_inverted_period():
+    from app.api.sacco_loans import get_member_consolidated_statement
+
+    engine, db = _database()
+    try:
+        org, application, requester, reviewer = _active_loan_for_repayment(db)
+        with pytest.raises(HTTPException) as invalid:
+            get_member_consolidated_statement(
+                application.member_id,
+                from_date=date.today() + timedelta(days=2),
+                to_date=date.today(),
+                membership=_membership(org.id, "sacco_auditor"), db=db,
+            )
+        assert invalid.value.status_code == 422
+    finally:
+        db.close()
+        engine.dispose()
+
