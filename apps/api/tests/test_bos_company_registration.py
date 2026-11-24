@@ -118,6 +118,7 @@ def test_bos_registration_uses_normalized_capabilities_and_versioned_category_pr
             assert order.pricing_snapshot["finance"]["amount"] == "0"
             assert order.pricing_snapshot["finance"]["reference_amount"] == "1500"
             assert snapshot["package_code"] == "starter"
+            assert snapshot["package_version"] == 2
             assert snapshot["category_prices"]["finance-accounting"]["version"] == 3
             assert snapshot["category_prices"]["finance-accounting"]["monthly_amount"] == "2500"
             assert "finance_dashboard_extra" not in order.module_keys
