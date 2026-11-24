@@ -5655,13 +5655,13 @@ def accounting_source_reconciliation(start_date: date | None=Query(default=None)
     allowed=branch_scope_ids(membership)
     def visible(branch_id):
         return can_access_branch(membership,branch_id) and not (allowed is not None and branch_id is None)
-    def evidence(kind,source_id,journal_id,amount,control_id=None,control_delta=None,cash_id=None,cash_delta=None,branch_id=None):
+    def evidence(kind,source_id,journal_id,amount,control_id=None,control_delta=None,cash_id=None,cash_delta=None,branch_id=None,journal_total=None):
         journal=db.query(AccountingJournal).filter_by(id=journal_id,organization_id=membership.organization_id).first() if journal_id else None
         lines=db.query(AccountingJournalLine).filter_by(organization_id=membership.organization_id,journal_id=journal_id).all() if journal else []
         return evaluate_source_journal(source_type=kind,source_id=source_id,expected_amount=amount,
             journal=journal,journal_lines=lines,control_account_id=control_id,
             expected_control_movement=control_delta,cash_account_id=cash_id,expected_cash_movement=cash_delta,
-            expected_branch_id=branch_id)
+            expected_branch_id=branch_id,expected_journal_total=journal_total)
     rows=[]
     iq=db.query(AccountingInvoice).filter(AccountingInvoice.organization_id==membership.organization_id,
         AccountingInvoice.status.in_(["posted","partially_paid","paid"]))
@@ -5685,14 +5685,24 @@ def accounting_source_reconciliation(start_date: date | None=Query(default=None)
     if start: pq=pq.filter(AccountingInvoicePayment.payment_date>=start)
     if end: pq=pq.filter(AccountingInvoicePayment.payment_date<=end)
     if allowed is not None: pq=pq.filter(AccountingInvoice.branch_id.in_(allowed)) if allowed else pq.filter(AccountingInvoice.branch_id=="__none__")
-    for payment,inv in pq.order_by(AccountingInvoicePayment.id).all():
+    payment_rows=pq.order_by(AccountingInvoicePayment.id).all()
+    journal_totals={}
+    control_totals={}
+    cash_totals={}
+    for payment,inv in payment_rows:
+        journal_totals[payment.journal_id]=journal_totals.get(payment.journal_id,Decimal("0.00"))+Decimal(payment.amount)
+        control_sign=Decimal("-1") if inv.invoice_type=="receivable" else Decimal("1")
+        cash_sign=Decimal("1") if inv.invoice_type=="receivable" else Decimal("-1")
+        control_key=(payment.journal_id,inv.control_account_id)
+        cash_key=(payment.journal_id,payment.payment_account_id)
+        control_totals[control_key]=control_totals.get(control_key,Decimal("0.00"))+control_sign*Decimal(payment.amount)
+        cash_totals[cash_key]=cash_totals.get(cash_key,Decimal("0.00"))+cash_sign*Decimal(payment.amount)
+    for payment,inv in payment_rows:
         if visible(inv.branch_id):
-            if inv.invoice_type == "receivable":
-                control_delta, cash_delta = -Decimal(payment.amount), Decimal(payment.amount)
-            else:
-                control_delta, cash_delta = Decimal(payment.amount), -Decimal(payment.amount)
             rows.append(evidence("invoice_payment",payment.id,payment.journal_id,payment.amount,
-                inv.control_account_id,control_delta,payment.payment_account_id,cash_delta,inv.branch_id))
+                inv.control_account_id,control_totals[(payment.journal_id,inv.control_account_id)],
+                payment.payment_account_id,cash_totals[(payment.journal_id,payment.payment_account_id)],
+                inv.branch_id,journal_totals[payment.journal_id]))
     cq=db.query(AccountingCreditNote,AccountingInvoice).join(AccountingInvoice,
         AccountingInvoice.id==AccountingCreditNote.invoice_id).filter(
         AccountingCreditNote.organization_id==membership.organization_id,AccountingCreditNote.status=="posted",
