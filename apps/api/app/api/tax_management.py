@@ -71,7 +71,7 @@ class TaxRegistrationIn(BaseModel):
     vat_registration_number: str = Field(default="", max_length=40)
     effective_from: datetime
 
-    @field_validator("kra_pin")
+    @field_validator("kra_pin", mode="before")
     @classmethod
     def normalize_pin(cls, value):
         return value.strip().upper()
@@ -597,7 +597,7 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
         organization_id=membership.organization_id, status="approved_internal"
     ).first()
     if not registration:
-        raise HTTPException(409, "A internally approved organization tax registration is required")
+        raise HTTPException(409, "An internally approved organization tax registration is required")
     now = datetime.now(timezone.utc)
     lines, branch_id, currency, issue_date, invoice_ref, direction = [], None, "KES", now, "", "output"
     if payload.source_type == "accounting_invoice":
@@ -647,7 +647,7 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
             organization_id=membership.organization_id, branch_id=branch_id, status="approved_internal"
         ).first()
         if not branch_reg:
-            raise HTTPException(409, "A internally approved KRA branch/till/device registration is required for this POS branch")
+            raise HTTPException(409, "An internally approved KRA branch/till/device registration is required for this POS branch")
         currency, issue_date, invoice_ref = source.currency, source.created_at, f"POS-{source.id}"
         source_lines = db.query(POSSaleLine).filter_by(
             sale_id=source.id, organization_id=membership.organization_id
@@ -674,7 +674,7 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
     if branch_id and not db.query(TaxBranchRegistration).filter_by(
         organization_id=membership.organization_id, branch_id=branch_id, status="approved_internal"
     ).first():
-        raise HTTPException(409, "A internally approved KRA branch/till/device registration is required for this invoice branch")
+        raise HTTPException(409, "An internally approved KRA branch/till/device registration is required for this invoice branch")
     calculated_subtotal = sum((_decimal(x["subtotal"]) for x in lines), Decimal("0.00"))
     calculated_tax = sum((_decimal(x["tax_amount"]) for x in lines), Decimal("0.00"))
     calculated_total = sum((_decimal(x["total"]) for x in lines), Decimal("0.00"))
