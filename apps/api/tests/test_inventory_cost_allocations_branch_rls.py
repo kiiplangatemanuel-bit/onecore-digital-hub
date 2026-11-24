@@ -47,7 +47,7 @@ def test_leave_branch_rls_does_not_treat_null_branch_as_visible_to_restricted_sc
         assert "app.branch_scope" in row["with_check"]
         if row["tablename"] == "hr_leave_policies":
             assert "branch_id IS NULL" in row["qual"]
-            assert "branch_id IS NULL" in row["with_check"]
+            assert "branch_id IS NULL" not in row["with_check"]
         else:
             assert "branch_id IS NOT NULL" in row["qual"]
             assert "branch_id IS NOT NULL" in row["with_check"]
