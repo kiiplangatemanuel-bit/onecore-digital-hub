@@ -60,3 +60,11 @@ def test_manual_statutory_or_bank_status_cannot_claim_provider_confirmation():
     workforce_source = (Path(__file__).resolve().parents[1] / "app" / "api" / "hr_workforce.py").read_text()
     assert "only be set by a verified KRA/NSSF/SHA provider receipt callback" in workforce_source
     assert "Payment confirmation requires provider-authenticated bank evidence" in workforce_source
+
+
+def test_resend_receipt_migration_adds_provider_id_and_status_constraints():
+    migration = (Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0152_identity_email_provider_receipts.py").read_text()
+    assert 'down_revision = "0151_hr_leave_entitlement_ledger"' in migration
+    assert '"provider_message_id"' in migration
+    assert '"provider_delivery_status"' in migration
+    assert "ck_identity_email_provider_delivery_status" in migration
