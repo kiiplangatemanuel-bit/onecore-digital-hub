@@ -2705,6 +2705,28 @@ def payroll_source_reconciliation(run_id: int, membership=Depends(active_members
     }
 
 
+def _verify_resend_webhook_signature(secret: str, event_id: str, timestamp: str,
+                                     signatures: list[str], raw_body: bytes,
+                                     now: datetime | None = None) -> bool:
+    if not secret or not event_id or not timestamp or len(raw_body) > 256_000:
+        return False
+    try:
+        timestamp_int = int(timestamp)
+    except (TypeError, ValueError):
+        return False
+    current = now or datetime.now(timezone.utc)
+    if abs(int(current.timestamp()) - timestamp_int) > 300:
+        return False
+    try:
+        encoded_secret = secret.removeprefix("whsec_")
+        signing_key = base64.b64decode(encoded_secret + "=" * (-len(encoded_secret) % 4), validate=True)
+    except Exception:
+        return False
+    signed_content = event_id.encode("utf-8") + b"." + timestamp.encode("ascii") + b"." + raw_body
+    expected = base64.b64encode(hmac.new(signing_key, signed_content, hashlib.sha256).digest()).decode("ascii")
+    return any(part.startswith("v1,") and hmac.compare_digest(part[3:], expected) for part in signatures)
+
+
 @router.post("/webhooks/resend/payslips")
 async def resend_payslip_delivery_webhook(request: Request, db: Session = Depends(get_db)):
     """Verify Resend/Svix signature before applying idempotent payslip delivery outcomes."""
@@ -2717,33 +2739,18 @@ async def resend_payslip_delivery_webhook(request: Request, db: Session = Depend
     raw_body = await request.body()
     if len(raw_body) > 256_000 or not event_id or len(event_id) > 200:
         raise HTTPException(400, "Invalid or oversized provider event")
-    try:
-        timestamp_int = int(timestamp)
-    except (TypeError, ValueError):
-        raise HTTPException(401, "Invalid provider timestamp")
-    if abs(int(datetime.now(timezone.utc).timestamp()) - timestamp_int) > 300:
-        raise HTTPException(401, "Provider webhook timestamp is outside the accepted window")
-    encoded_secret = secret.removeprefix("whsec_")
-    try:
-        signing_key = base64.b64decode(encoded_secret + "=" * (-len(encoded_secret) % 4), validate=True)
-    except Exception:
-        raise HTTPException(503, "Resend webhook secret is malformed")
-    signed_content = event_id.encode("utf-8") + b"." + timestamp.encode("ascii") + b"." + raw_body
-    expected = base64.b64encode(hmac.new(signing_key, signed_content, hashlib.sha256).digest()).decode("ascii")
-    valid = any(
-        part.startswith("v1,") and hmac.compare_digest(part[3:], expected)
-        for part in signatures
-    )
-    if not valid:
+    if not _verify_resend_webhook_signature(secret, event_id, timestamp, signatures, raw_body):
         raise HTTPException(401, "Provider webhook signature is invalid")
     try:
-        event = request.json()
-        if hasattr(event, "__await__"):
-            event = await event
+        event = await request.json()
     except Exception:
         raise HTTPException(400, "Provider event body is invalid JSON")
-    event_type = str((event or {}).get("type", ""))
-    data = (event or {}).get("data") or {}
+    if not isinstance(event, dict):
+        raise HTTPException(400, "Provider event body must be an object")
+    event_type = str(event.get("type", ""))
+    data = event.get("data") or {}
+    if not isinstance(data, dict):
+        raise HTTPException(422, "Provider event data must be an object")
     provider_id = str(data.get("email_id") or data.get("id") or "").strip()
     outcomes = {
         "email.delivered": "delivered",
