@@ -449,9 +449,6 @@ def settle_offboarding_leave_balance(payload: LeaveOffboardingSettlementIn,
     ).first()
     if not payment or not payment.settlement_journal_id or not payment.paid_at:
         raise HTTPException(409, "Final payroll must have bank-statement-confirmed settlement")
-    balance = _balance(db, membership.organization_id, employee.id, payload.leave_type, final_date)
-    if balance <= 0:
-        raise HTTPException(409, "There is no positive leave balance to encash")
     source_id = f"{employee.id}:{payload.leave_type}:{run.id}:{adjustment.id}"
     existing = db.query(HRLeaveLedgerEntry).filter_by(
         organization_id=membership.organization_id, source_type="offboarding_settlement",
@@ -459,6 +456,9 @@ def settle_offboarding_leave_balance(payload: LeaveOffboardingSettlementIn,
     ).first()
     if existing:
         return {"id": existing.id, "status": "already_settled", "days_settled": str(-existing.days_delta)}
+    balance = _balance(db, membership.organization_id, employee.id, payload.leave_type, final_date)
+    if balance <= 0:
+        raise HTTPException(409, "There is no positive leave balance to encash")
     policy_row = db.query(HRLeaveLedgerEntry.policy_id).filter_by(
         organization_id=membership.organization_id, employee_id=employee.id,
         leave_type=payload.leave_type,
