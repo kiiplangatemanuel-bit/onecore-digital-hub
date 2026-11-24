@@ -96,5 +96,6 @@ class PlatformSolutionCategoryPrice(Base):
         UniqueConstraint("category_id", "version", name="uq_solution_category_price_version"),
         CheckConstraint("monthly_amount > 0 AND annual_amount > 0", name="ck_solution_category_price_positive"),
         CheckConstraint("currency = upper(currency)", name="ck_solution_category_price_currency_upper"),
+        CheckConstraint("effective_to IS NULL OR effective_to > effective_from", name="ck_solution_category_price_effective_window"),
         Index("ix_solution_category_price_current", "category_id", "is_current"),
     )
