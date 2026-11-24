@@ -9,6 +9,7 @@ from app.core.models import (
     AccountingAccount, AccountingInvoice, AccountingJournal, AccountingJournalLine,
     Membership, Organization, User,
 )
+from app.core.hr_payroll_models import PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingLink
 from app.api.accounting_source_reconciliation import accounting_source_reconciliation
 from app.main import app
 
