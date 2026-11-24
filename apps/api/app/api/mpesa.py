@@ -1045,10 +1045,9 @@ def _stk_callback(db: Session, token: str, body: dict):
             ).with_for_update().first()
             if transaction and transaction.status == "pending_approval":
                 transaction.status = "rejected"
-                transaction.decided_by = intent.requested_by
-                transaction.decided_at = datetime.now(timezone.utc)
+                # Provider failure is an automated outcome, not a human approval.
                 transaction.decision_note = "Provider reported that the M-Pesa collection failed"
-            _audit(db, intent.organization_id, intent.requested_by,
+            _audit(db, intent.organization_id, None,
                    "sacco.savings.mpesa_failed", "sacco_financial_transaction",
                    intent.sacco_financial_transaction_id,
                    f"result_code:{intent.result_code};{intent.result_description}")
