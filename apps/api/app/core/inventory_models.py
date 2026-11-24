@@ -143,3 +143,27 @@ class InventoryReplenishmentRun(Base):
     requisition_id: Mapped[int] = mapped_column(ForeignKey("procurement_requisitions.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
     __table_args__ = (Index("uq_inventory_replenishment_org_key_branch", "organization_id", "idempotency_key", "branch_id", unique=True),)
+
+
+class InventoryCostAllocation(Base):
+    """Immutable sale/return batch-cost evidence linked to its GL journal."""
+    __tablename__ = "inventory_cost_allocations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    branch_id: Mapped[str] = mapped_column(ForeignKey("branches.id"), index=True)
+    sale_id: Mapped[int] = mapped_column(ForeignKey("pos_sales.id"), index=True)
+    sale_line_id: Mapped[int] = mapped_column(ForeignKey("pos_sale_lines.id"), index=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("inventory_batches.id"), index=True)
+    allocation_type: Mapped[str] = mapped_column(String(12), default="sale")
+    return_id: Mapped[int | None] = mapped_column(ForeignKey("pos_returns.id"), nullable=True, index=True)
+    original_allocation_id: Mapped[int | None] = mapped_column(ForeignKey("inventory_cost_allocations.id"), nullable=True, index=True)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 3))
+    unit_cost: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    cost_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    journal_id: Mapped[int] = mapped_column(ForeignKey("accounting_journals.id"), index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(140))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+    __table_args__ = (
+        Index("uq_inventory_cost_allocation_org_key", "organization_id", "idempotency_key", unique=True),
+        Index("ix_inventory_cost_allocation_sale_line", "organization_id", "sale_line_id", "allocation_type"),
+    )
