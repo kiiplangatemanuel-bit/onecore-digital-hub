@@ -316,11 +316,21 @@ class LeaveReversalIn(BaseModel):
 def consume_approved_leave(request_id: int, membership=Depends(active_membership),
                            user: User=Depends(current_user), db: Session=Depends(get_db)):
     _role(membership, {"org_admin", "hr_admin", "hr_manager"})
+    candidate = db.query(HRLeaveRequest).filter_by(
+        id=request_id, organization_id=membership.organization_id
+    ).first()
+    if not candidate or not can_access_branch(membership, candidate.branch_id):
+        raise HTTPException(404, "Leave request not found")
+    employee = db.query(HREmployee).filter_by(
+        id=candidate.employee_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not employee or employee.branch_id != candidate.branch_id:
+        raise HTTPException(409, "Leave employee and request branch no longer match")
     request = db.query(HRLeaveRequest).filter_by(
         id=request_id, organization_id=membership.organization_id
     ).with_for_update().first()
-    if not request or not can_access_branch(membership, request.branch_id):
-        raise HTTPException(404, "Leave request not found")
+    if not request or request.employee_id != employee.id or request.branch_id != employee.branch_id:
+        raise HTTPException(409, "Leave request employee or branch changed during ledger posting")
     if request.status != "approved":
         raise HTTPException(409, "Only approved leave can be posted to the entitlement ledger")
     source_id = str(request.id)
@@ -330,11 +340,6 @@ def consume_approved_leave(request_id: int, membership=Depends(active_membership
     if existing:
         return {"id": existing.id, "status": "already_posted", "balance_days": str(_balance(
             db, membership.organization_id, request.employee_id, request.leave_type))}
-    employee = db.query(HREmployee).filter_by(
-        id=request.employee_id, organization_id=membership.organization_id
-    ).with_for_update().first()
-    if not employee or employee.branch_id != request.branch_id:
-        raise HTTPException(409, "Leave employee and request branch no longer match")
     policy = db.query(HRLeavePolicy).filter(
         HRLeavePolicy.organization_id == membership.organization_id,
         HRLeavePolicy.leave_type == request.leave_type,
