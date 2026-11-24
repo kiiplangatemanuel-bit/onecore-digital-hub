@@ -136,6 +136,7 @@ def upgrade():
         sa.Column("source_type", sa.String(24), nullable=False),
         sa.Column("source_id", sa.Integer(), nullable=False),
         sa.Column("source_revision", sa.Integer(), nullable=False, server_default="1"),
+        sa.Column("tax_direction", sa.String(8), nullable=False, server_default="output"),
         sa.Column("invoice_reference", sa.String(80), nullable=False),
         sa.Column("issue_date", sa.DateTime(timezone=True), nullable=False),
         sa.Column("currency", sa.String(3), nullable=False, server_default="KES"),
