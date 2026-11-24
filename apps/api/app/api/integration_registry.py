@@ -166,7 +166,7 @@ def set_integration_assignment(
     if provider is None:
         raise HTTPException(404, "Provider not found")
     if payload.status == "assigned" and (provider.status not in {"sandbox", "certified", "active"} or not provider.is_available):
-        raise HTTPException(409, "Provider must be certified and available before assignment")
+        raise HTTPException(409, "Provider must be enabled for sandbox or certified production use before assignment")
     row = db.query(OrganizationIntegrationAssignment).filter_by(
         organization_id=organization_id, provider_id=provider.id
     ).with_for_update().first()
@@ -229,7 +229,7 @@ def configure_workspace_integration(
     _org_admin(membership)
     provider = db.query(IntegrationProvider).filter_by(
         provider_key=payload.provider_key, is_available=True
-    ).filter(IntegrationProvider.status.in_(("certified", "active"))).first()
+    ).filter(IntegrationProvider.status.in_(("sandbox", "certified", "active"))).first()
     if provider is None:
         raise HTTPException(404, "Assigned provider is unavailable")
     if provider.provider_key == "bank_statement_api":
