@@ -103,6 +103,19 @@ def resolve_tenant_entitlement(db: Session, organization_id: int, entitlement_ke
             "source": f"{override.source}_override",
         }
 
+    product_override = None
+    if product_key:
+        product_override = db.query(TenantEntitlement).filter_by(
+            organization_id=organization_id, entitlement_key=product_key
+        ).first()
+    if product_override and product_override.source in {"manual", "contract"}:
+        if not _in_window(product_override.starts_at, product_override.expires_at, now):
+            return {"enabled": False, "limit": product_override.limit_value, "source": "override_outside_window"}
+        return {
+            "enabled": bool(product_override.enabled), "limit": product_override.limit_value,
+            "source": f"{product_override.source}_product_override",
+        }
+
     category_override = None
     if category:
         category_override = db.query(TenantEntitlement).filter_by(
