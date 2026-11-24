@@ -174,7 +174,7 @@ def upgrade():
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.UniqueConstraint("organization_id", "source_type", "source_id", "source_revision", name="uq_tax_invoice_source_revision"),
         sa.CheckConstraint("source_type IN ('accounting_invoice','pos_sale')", name="ck_tax_invoice_source_type"),
-        sa.CheckConstraint("etims_status IN ('not_submitted','queued','unknown','accepted','rejected')", name="ck_tax_invoice_etims_status"),
+        sa.CheckConstraint("etims_status IN ('not_submitted','not_applicable_input','queued','unknown','accepted','rejected')", name="ck_tax_invoice_etims_status"),
         sa.CheckConstraint("subtotal >= 0 AND tax_total >= 0 AND total >= 0 AND total = subtotal + tax_total", name="ck_tax_invoice_totals"),
     )
     op.create_index("ix_tax_invoice_snapshots_organization_id", "tax_invoice_snapshots", ["organization_id"])
