@@ -708,6 +708,8 @@ def approve_stocktake(stocktake_id:int,membership=Depends(active_membership),use
     lines=db.query(InventoryStocktakeLine).filter_by(
         organization_id=membership.organization_id,stocktake_id=row.id
     ).order_by(InventoryStocktakeLine.product_id).all()
+    mapping=db.query(POSAccountingMapping).filter_by(organization_id=membership.organization_id).first()
+    pending_adjustments=[]
     for line in lines:
         product=db.query(InventoryProduct).filter_by(
             id=line.product_id,organization_id=membership.organization_id
@@ -720,13 +722,76 @@ def approve_stocktake(stocktake_id:int,membership=Depends(active_membership),use
         if dec(line.counted_quantity)<reserved_quantity:
             raise HTTPException(409,f"Counted stock for product {line.product_id} is below active reservations")
         delta=dec(line.counted_quantity)-dec(line.expected_quantity)
-        if delta:
-            db.add(InventoryStockMovement(organization_id=membership.organization_id,product_id=line.product_id,branch_id=wh.branch_id,warehouse_id=wh.id,
-                quantity_delta=delta,movement_type="stocktake_adjustment",reference=f"stocktake:{row.id}",
-                idempotency_key=f"stocktake-{row.id}-{line.product_id}",created_by=user.id))
+        if not delta:
+            continue
+        if not mapping or not mapping.inventory_asset_account_id or not mapping.inventory_adjustment_account_id:
+            raise HTTPException(409,"Configure inventory asset and inventory adjustment accounts before approving stocktake variances")
+        batches=db.query(InventoryBatch).filter(
+            InventoryBatch.organization_id==membership.organization_id,
+            InventoryBatch.warehouse_id==wh.id,InventoryBatch.product_id==line.product_id,
+            InventoryBatch.status=="available",InventoryBatch.quantity_on_hand>0,
+        ).order_by(InventoryBatch.created_at,InventoryBatch.id).with_for_update().all()
+        if delta>0:
+            quantity=sum((dec(batch.quantity_on_hand) for batch in batches),Decimal("0"))
+            if quantity<=0:
+                raise HTTPException(409,f"Cannot value stocktake gain for product {line.product_id}: no costed batch evidence exists")
+            total_value=sum((dec(batch.quantity_on_hand)*dec(batch.unit_cost) for batch in batches),Decimal("0"))
+            unit_cost=(total_value/quantity).quantize(Decimal("0.0001"),rounding=ROUND_HALF_UP)
+            amount=(delta*unit_cost).quantize(MONEY,rounding=ROUND_HALF_UP)
+            if amount<=0:
+                raise HTTPException(409,f"Stocktake gain for product {line.product_id} has no positive evidenced carrying value")
+            gain_batch=InventoryBatch(
+                organization_id=membership.organization_id,warehouse_id=wh.id,product_id=line.product_id,
+                lot_number=f"ST-{row.id}-{line.product_id}",quantity_on_hand=delta,
+                unit_cost=unit_cost,status="available")
+            db.add(gain_batch);db.flush()
+            pending_adjustments.append((line,"stocktake_gain",gain_batch,delta,unit_cost,amount,
+                mapping.inventory_asset_account_id,mapping.inventory_adjustment_account_id))
+        else:
+            remaining=abs(delta)
+            allocations=[]
+            for batch in batches:
+                take=min(remaining,dec(batch.quantity_on_hand))
+                if take<=0:continue
+                unit_cost=dec(batch.unit_cost)
+                amount=(take*unit_cost).quantize(MONEY,rounding=ROUND_HALF_UP)
+                batch.quantity_on_hand=dec(batch.quantity_on_hand)-take
+                allocations.append((batch,take,unit_cost,amount))
+                remaining-=take
+                if remaining==0:break
+            if remaining>0:
+                raise HTTPException(409,f"Insufficient costed batch quantity for stocktake loss on product {line.product_id}")
+            total_amount=sum((item[3] for item in allocations),Decimal("0.00"))
+            if total_amount<=0:
+                raise HTTPException(409,f"Stocktake loss for product {line.product_id} has no positive evidenced carrying value")
+            for batch,take,unit_cost,amount in allocations:
+                pending_adjustments.append((line,"stocktake_loss",batch,take,unit_cost,amount,
+                    mapping.inventory_adjustment_account_id,mapping.inventory_asset_account_id))
+        db.add(InventoryStockMovement(organization_id=membership.organization_id,product_id=line.product_id,
+            branch_id=wh.branch_id,warehouse_id=wh.id,quantity_delta=delta,movement_type="stocktake_adjustment",
+            reference=f"stocktake:{row.id}",idempotency_key=f"stocktake-{row.id}-{line.product_id}",created_by=user.id))
+    # Each line is journalled independently so gains and losses retain their proper direction.
+    by_line={}
+    for item in pending_adjustments:
+        by_line.setdefault(item[0].id,[]).append(item)
+    for stocktake_line_id,items in by_line.items():
+        first=items[0]
+        amount=sum((x[5] for x in items),Decimal("0.00"))
+        journal=post_inventory_adjustment_journal(
+            db,membership.organization_id,wh.branch_id,
+            f"INV-STOCKTAKE:{row.id}:LINE:{stocktake_line_id}",
+            datetime.now(timezone.utc).date(),first[6],first[7],amount,user.id,
+            f"Stocktake {row.id} valuation adjustment for product {first[0].product_id}")
+        for line,kind,batch,quantity,unit_cost,cost,_,_ in items:
+            db.add(InventoryAdjustmentCostAllocation(
+                organization_id=membership.organization_id,branch_id=wh.branch_id,
+                stocktake_id=row.id,batch_id=batch.id,product_id=line.product_id,
+                adjustment_type=kind,quantity=quantity,unit_cost=unit_cost,cost_amount=cost,
+                journal_id=journal.id,idempotency_key=f"stocktake:{row.id}:line:{line.id}:batch:{batch.id}:{kind}"))
     row.status="approved";row.approved_by=user.id;row.approved_at=datetime.now(timezone.utc)
-    audit(db,user,membership.organization_id,"inventory.stocktake.approved","inventory_stocktake",row.id);db.commit()
-    return {"id":row.id,"status":row.status}
+    audit(db,user,membership.organization_id,"inventory.stocktake.approved","inventory_stocktake",row.id)
+    db.commit()
+    return {"id":row.id,"status":row.status,"adjustment_journals":len(by_line)}
 
 
 @router.get("/stocktakes")
