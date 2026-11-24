@@ -92,6 +92,9 @@ def test_windows_printer_profile_requires_queue_name():
         "printers": {"receipt": {"type": "windows", "queue": "POS Receipt", "transport": "usb"}},
     }
     bridge.validate_config(config)
+    config["printers"]["receipt"].pop("queue")
+    with pytest.raises(ValueError, match="Windows printer requires"):
+        bridge.validate_config(config)
 
 
 def test_windows_discovery_is_explicitly_platform_gated(monkeypatch):
