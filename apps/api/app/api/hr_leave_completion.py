@@ -288,6 +288,18 @@ def post_leave_accruals(payload: LeaveAccrualIn, membership=Depends(active_membe
 
 
 
+
+class LeaveRolloverIn(BaseModel):
+    year_end: date
+    idempotency_key: str = Field(min_length=8, max_length=120)
+
+    @model_validator(mode="after")
+    def require_year_end(self):
+        if self.year_end.month != 12 or self.year_end.day != 31:
+            raise ValueError("Leave rollover must be performed at a calendar year end")
+        return self
+
+
 class LeaveOffboardingSettlementIn(BaseModel):
     employee_id: int = Field(gt=0)
     leave_type: str = Field(pattern="^(annual|sick|maternity|paternity|compassionate|other)$")
@@ -400,6 +412,77 @@ def reverse_leave_ledger_entry(entry_id: int, payload: LeaveReversalIn,
         raise HTTPException(409, "Leave ledger entry was reversed concurrently")
     return {"id": reversal.id, "reverses_entry_id": source.id, "status": "reversed"}
 
+
+
+
+@router.post("/rollovers")
+def post_leave_carry_forward_rollover(payload: LeaveRolloverIn,
+                                      membership=Depends(active_membership),
+                                      user: User=Depends(current_user), db: Session=Depends(get_db)):
+    _role(membership, {"org_admin", "hr_admin", "hr_manager"})
+    db.query(Organization.id).filter_by(id=membership.organization_id).with_for_update().first()
+    policies = _scope_policies(db.query(HRLeavePolicy).filter(
+        HRLeavePolicy.organization_id == membership.organization_id,
+        HRLeavePolicy.status == "approved",
+        HRLeavePolicy.effective_from <= payload.year_end,
+        or_(HRLeavePolicy.effective_to.is_(None), HRLeavePolicy.effective_to >= payload.year_end),
+    ), membership).with_for_update().all()
+    if not policies:
+        raise HTTPException(409, "No approved leave policies cover the year-end rollover date")
+    created, expired_days = 0, ZERO
+    for policy in policies:
+        if user.id in {policy.created_by, policy.approved_by}:
+            raise HTTPException(409, "Leave rollover must be posted by an independent HR administrator")
+        employees_query = db.query(HREmployee).filter(
+            HREmployee.organization_id == membership.organization_id,
+            HREmployee.employment_status.in_({"active", "on_probation", "on_leave", "resigned", "terminated", "retired"}),
+            HREmployee.hire_date <= datetime.combine(payload.year_end, datetime.max.time(), tzinfo=timezone.utc),
+        )
+        if policy.branch_id is not None:
+            employees_query = employees_query.filter(HREmployee.branch_id == policy.branch_id)
+        employees = _scope(employees_query, HREmployee, membership).with_for_update().limit(5001).all()
+        if len(employees) > 5000:
+            raise HTTPException(409, "Leave rollover exceeds the 5,000 employee safety limit; split by branch")
+        for employee in employees:
+            if policy.branch_id is None and employee.branch_id is not None:
+                branch_override = db.query(HRLeavePolicy.id).filter(
+                    HRLeavePolicy.organization_id == membership.organization_id,
+                    HRLeavePolicy.branch_id == employee.branch_id,
+                    HRLeavePolicy.leave_type == policy.leave_type,
+                    HRLeavePolicy.status == "approved",
+                    HRLeavePolicy.effective_from <= payload.year_end,
+                    or_(HRLeavePolicy.effective_to.is_(None), HRLeavePolicy.effective_to >= payload.year_end),
+                ).first()
+                if branch_override:
+                    continue
+            balance = _balance(db, membership.organization_id, employee.id, policy.leave_type, payload.year_end)
+            carry_limit = Decimal(str(policy.carry_forward_limit_days))
+            excess = max(Decimal("0"), balance - carry_limit)
+            if excess <= 0:
+                continue
+            source_id = f"{policy.id}:{employee.id}:{payload.year_end.isoformat()}"
+            key_material = f"{payload.idempotency_key}:{source_id}"
+            entry = HRLeaveLedgerEntry(
+                organization_id=membership.organization_id, branch_id=employee.branch_id,
+                employee_id=employee.id, policy_id=policy.id, leave_type=policy.leave_type,
+                entry_type="carry_forward", days_delta=-excess, effective_date=payload.year_end,
+                source_type="carry_forward_expiry", source_id=source_id,
+                idempotency_key="leave-rollover:" + hashlib.sha256(key_material.encode("utf-8")).hexdigest(),
+                created_by=user.id, reason=f"Year-end carry-forward cap {carry_limit} days",
+            )
+            db.add(entry)
+            created += 1
+            expired_days += excess
+    try:
+        db.flush()
+        _audit(db, user, membership.organization_id, "hr.leave_carry_forward.posted",
+               payload.year_end.isoformat(), f"Created {created} expiry entries; expired {expired_days} days")
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Leave rollover was posted concurrently; refresh balances before retrying")
+    return {"created_entries": created, "expired_days": str(expired_days),
+            "year_end": payload.year_end.isoformat(), "idempotency_key": payload.idempotency_key}
 
 
 @router.post("/offboarding-settlements")
