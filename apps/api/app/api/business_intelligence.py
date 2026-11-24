@@ -20,7 +20,7 @@ from app.core.authorization import branch_scope_ids, can_access_branch, require_
 from app.core.database import get_db
 from app.core.hr_payroll_models import HREmployee
 from app.core.models import (
-    AccountingAccount, AccountingInvoice, AccountingJournal,
+    AccountingAccount, AccountingInvoice, AccountingJournal, AuditEvent,
     AccountingJournalLine, InventoryStockMovement, POSSale,
     ProcurementPurchaseOrder, ProcurementPurchaseOrderLine, Record, User,
 )
@@ -256,6 +256,10 @@ def run_report(
                 "end_date": end_date.isoformat()}, "branch_id": branch_id, "row_count": len(rows), "rows": rows}
     fields = list(rows[0].keys()) if rows else ["no_data"]
     if export == "csv":
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=membership.organization_id,
+        action="bi.report.exported", resource_type="bi_report", resource_id=report_key,
+        detail=f"format={export}; start={start_date.isoformat()}; end={end_date.isoformat()}; branch={branch_id or 'authorized_scope'}; rows={len(rows)}"))
+    db.commit()
         stream = StringIO()
         writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
@@ -276,6 +280,10 @@ def run_report(
         table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#1f2937")),
             ("TEXTCOLOR",(0,0),(-1,0),colors.white),("GRID",(0,0),(-1,-1),0.25,colors.grey),
             ("FONTSIZE",(0,0),(-1,-1),7),("VALIGN",(0,0),(-1,-1),"TOP")]))
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=membership.organization_id,
+        action="bi.report.exported", resource_type="bi_report", resource_id=report_key,
+        detail=f"format={export}; start={start_date.isoformat()}; end={end_date.isoformat()}; branch={branch_id or 'authorized_scope'}; rows={len(rows)}"))
+    db.commit()
         doc.build([Paragraph(f"OneCore {report_key.title()} Report", styles["Title"]),
                    Paragraph(f"{start_date.isoformat()} to {end_date.isoformat()}", styles["Normal"]),
                    Spacer(1, 12), table])
