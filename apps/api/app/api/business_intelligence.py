@@ -266,7 +266,7 @@ def run_report(
 ):
     if report_key not in REPORTS:
         raise HTTPException(404, "Unknown report")
-    start, end = _period(start_date, end_date)
+    start, end = _period(start_date, end_date, _organization_timezone(db, membership.organization_id))
     rows = _report_rows(report_key, membership, db, start, end, branch_id)
     if export == "json":
         return {"report": report_key, "period": {"start_date": start_date.isoformat(),
@@ -316,7 +316,7 @@ def invoice_general_ledger_reconciliation(
     separately because the journal also contains revenue, tax and control lines.
     """
     _authorize(membership, db, "finance")
-    start, end = _period(start_date, end_date)
+    start, end = _period(start_date, end_date, _organization_timezone(db, membership.organization_id))
     q = db.query(AccountingInvoice).filter(
         AccountingInvoice.organization_id == membership.organization_id,
         AccountingInvoice.status.in_(("posted", "partially_paid", "paid")),
