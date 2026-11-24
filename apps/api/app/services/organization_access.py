@@ -40,31 +40,31 @@ def resolve_organization_access(db: Session, organization_id: int, now=None, all
         return {"allowed": False, "state": "organization_suspended", "organization": organization,
                 "subscription": None, "plan": None}
 
-    subscriptions = db.query(OrganizationSubscription).filter_by(
+    subscription = db.query(OrganizationSubscription).filter_by(
         organization_id=organization_id
-    ).order_by(OrganizationSubscription.created_at.desc(), OrganizationSubscription.id.desc()).all()
-    eligible = [row for row in subscriptions if row.status in {"active", "trialing"}]
-    if not eligible:
-        latest = subscriptions[0] if subscriptions else None
-        state = "subscription_missing" if latest is None else f"subscription_{latest.status}"
-        return {"allowed": False, "state": state, "organization": organization,
-                "subscription": latest, "plan": None}
-
-    # Prefer the newest currently valid subscription. Do not allow an expired
-    # newest contract to mask an older active contract if both legitimately overlap.
-    for subscription in eligible:
-        term = subscription_term_state(subscription, now)
-        if term != "in_term":
-            continue
+    ).order_by(OrganizationSubscription.created_at.desc(), OrganizationSubscription.id.desc()).first()
+    if subscription is None:
+        return {"allowed": False, "state": "subscription_missing", "organization": organization,
+                "subscription": None, "plan": None}
+    # The newest subscription is the tenant's authoritative contract. Never
+    # fall back to an older active subscription after a newer pending, suspended
+    # or canceled lifecycle transition.
+    if subscription.status not in {"active", "trialing"}:
+        return {"allowed": False, "state": f"subscription_{subscription.status}",
+                "organization": organization, "subscription": subscription, "plan": None}
+    term = subscription_term_state(subscription, now)
+    if term != "in_term":
+        state = "subscription_scheduled" if term == "scheduled" else "subscription_expired"
         plan = db.get(SubscriptionPlan, subscription.plan_id)
-        if not plan or not plan.is_active:
-            continue
-        return {"allowed": True, "state": "active", "organization": organization,
+        return {"allowed": False, "state": state, "organization": organization,
                 "subscription": subscription, "plan": plan}
+    plan = db.get(SubscriptionPlan, subscription.plan_id)
+    if not plan or not plan.is_active:
+        return {"allowed": False, "state": "subscription_plan_inactive",
+                "organization": organization, "subscription": subscription, "plan": plan}
+    return {"allowed": True, "state": "active", "organization": organization,
+            "subscription": subscription, "plan": plan}
 
-    newest = eligible[0]
-    term = subscription_term_state(newest, now)
-    plan = db.get(SubscriptionPlan, newest.plan_id)
     if term == "scheduled":
         state = "subscription_scheduled"
     elif term == "expired":
