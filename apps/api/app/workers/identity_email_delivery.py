@@ -165,7 +165,6 @@ def run_identity_email_worker(limit: int = BATCH_SIZE) -> int:
                     row.status = "delivered"
                     row.provider_message_id = provider_message_id
                     row.provider_delivery_status = "accepted"
-                    row.delivered_at = delivered_at
                     row.last_error = ""
                     row.updated_at = delivered_at
                     db.commit()
