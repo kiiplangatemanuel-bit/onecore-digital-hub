@@ -321,6 +321,11 @@ def upgrade():
             $;
             REVOKE ALL ON FUNCTION public.onecore_tax_snapshot_guard() FROM PUBLIC;
             GRANT EXECUTE ON FUNCTION public.onecore_tax_snapshot_guard() TO onecore_api;
+            DO $ BEGIN
+              IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='onecore_ci_runtime') THEN
+                GRANT EXECUTE ON FUNCTION public.onecore_tax_snapshot_guard() TO onecore_ci_runtime;
+              END IF;
+            END $;
             CREATE TRIGGER trg_tax_invoice_snapshot_immutable
             BEFORE UPDATE OR DELETE ON public.tax_invoice_snapshots
             FOR EACH ROW EXECUTE FUNCTION public.onecore_tax_snapshot_guard();
@@ -334,6 +339,11 @@ def upgrade():
             $;
             REVOKE ALL ON FUNCTION public.onecore_tax_attempt_guard() FROM PUBLIC;
             GRANT EXECUTE ON FUNCTION public.onecore_tax_attempt_guard() TO onecore_api;
+            DO $ BEGIN
+              IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='onecore_ci_runtime') THEN
+                GRANT EXECUTE ON FUNCTION public.onecore_tax_attempt_guard() TO onecore_ci_runtime;
+              END IF;
+            END $;
             CREATE TRIGGER trg_tax_transmission_attempt_immutable
             BEFORE UPDATE OR DELETE ON public.tax_transmission_attempts
             FOR EACH ROW EXECUTE FUNCTION public.onecore_tax_attempt_guard();
