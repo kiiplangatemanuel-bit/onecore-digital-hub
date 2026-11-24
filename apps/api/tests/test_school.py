@@ -418,3 +418,21 @@ def test_school_refunds_reduce_allocated_or_unallocated_receipt_balances():
     assert 'pdata["unallocated"]=str(unallocated-restored_unallocated)' in source
     assert 'payment_total=payment_gross-refund_total' in source
     assert 'expected_outstanding=charge_total-allocated' in source
+
+
+def test_school_mpesa_fee_receipts_require_safaricom_settlement_statement_match():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/"app"/"api"/"school_advanced.py").read_text(encoding="utf-8")
+    assert "from app.core.mpesa_settlement_models import MpesaSettlementLine" in source
+    assert 'matched_type="collection"' in source
+    assert 'provider_confirmed_mpesa_receipt_missing_settlement_statement_match' in source
+    assert '"mpesa_settlement_reconciliation"' in source
+
+
+def test_school_dashboard_and_learner_statement_report_net_refunds():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/"app"/"api"/"school_advanced.py").read_text(encoding="utf-8")
+    assert 'payment_total=payment_gross-refund_total' in source
+    assert 'fee_refunds' in source
+    assert '"adjustments":[_data(x) for x in adjustments]' in source
+    assert '"refunds":[_data(x) for x in refunds]' in source
