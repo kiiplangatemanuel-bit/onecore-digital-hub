@@ -219,7 +219,10 @@ def post_leave_accruals(payload: LeaveAccrualIn, membership=Depends(active_membe
         HRLeavePolicy.status == "approved",
         HRLeavePolicy.effective_from <= payload.period_end,
         (HRLeavePolicy.effective_to.is_(None) | (HRLeavePolicy.effective_to >= payload.period_start)),
-    ), membership).all()
+    ), membership).order_by(
+        HRLeavePolicy.branch_id, HRLeavePolicy.leave_type,
+        HRLeavePolicy.effective_from, HRLeavePolicy.id,
+    ).all()
     if not policies:
         raise HTTPException(409, "No approved leave policies cover the accrual period")
     created = []
