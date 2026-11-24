@@ -64,6 +64,41 @@ const modules: Record<string, ModuleConfig> = {
     resource("statements","Financial Statements","/accounting/financial-statements"),
     resource("cash-flow","Cash Flow","/accounting/cash-flow"),
     resource("tax-summary","Tax Ledger Workpaper","/accounting/statutory-tax-summary"),
+    resource("tax-registration","KRA Taxpayer Registration","/api/v1/tax/registration",undefined,undefined,[
+      {label:"Submit taxpayer PIN and VAT registration for independent review",method:"PUT",path:"/api/v1/tax/registration",body:json({kra_pin:"A123456789Z",legal_name:"Legal organisation name",trade_name:"Trade name",vat_registered:true,vat_registration_number:"",integration_mode:"oscu",effective_from:new Date().toISOString()})},
+      {label:"Approve taxpayer registration (different reviewer)",path:"/api/v1/tax/registration/{id}/approve"}
+    ]),
+    resource("tax-branches","KRA Branch, Till & Device Registration","/api/v1/tax/branches",undefined,undefined,[
+      {label:"Register branch/till/device for review",method:"POST",path:"/api/v1/tax/branches",body:json({branch_id:"",kra_branch_code:"",device_serial:"",effective_from:new Date().toISOString()})},
+      {label:"Approve branch/till/device registration (different reviewer)",path:"/api/v1/tax/branches/{id}/approve"},
+      {label:"Initialize approved OSCU device against configured KRA sandbox",method:"POST",path:"/api/v1/tax/branches/{id}/initialize",body:json({})},
+    ]),
+    resource("tax-codes","Tax Classifications & VAT Codes","/api/v1/tax/codes",undefined,undefined,[
+      {label:"Create inactive tax classification",method:"POST",path:"/api/v1/tax/codes",body:json({code:"VAT16",name:"Standard rated VAT",kra_tax_category:"KRA_APPROVED_CATEGORY",kra_tax_type:"A",treatment:"standard_rated",rate:"16",calculation_mode:"exclusive",effective_from:new Date().toISOString(),effective_to:null,exemption_reason:"",output_tax_account_id:null,input_tax_account_id:null})},
+      {label:"Approve tax classification (different reviewer)",path:"/api/v1/tax/codes/{id}/approve"}
+    ]),
+    resource("tax-item-mappings","KRA Product & Service Item Mappings","/api/v1/tax/items/mappings",undefined,undefined,[
+      {label:"Map POS product or GL account to KRA item code",method:"POST",path:"/api/v1/tax/items/mappings",body:json({source_type:"pos_product",source_id:1,tax_code_id:1,kra_item_code:"KRA-ITEM-CODE",item_classification_code:"",item_name:"Mapped product or service",product_type:"goods",packaging_unit_code:"NT",package_quantity:"1",quantity_unit_code:"U",country_code:"KE",effective_from:new Date().toISOString(),effective_to:null})},
+      {label:"Approve KRA item mapping (different reviewer)",path:"/api/v1/tax/items/mappings/{id}/approve"}
+    ]),
+    resource("tax-invoices","Tax Invoice Snapshots — Sales, POS & AP","/api/v1/tax/invoices",undefined,undefined,[
+      {label:"Create immutable snapshot from posted accounting invoice or POS sale",method:"POST",path:"/api/v1/tax/invoices/from-source",body:json({source_type:"accounting_invoice",source_id:1,customer_pin:"",customer_name:"",payment_type_code:""})},
+      {label:"Queue snapshot for eTIMS (idempotent)",method:"POST",path:"/api/v1/tax/invoices/{id}/enqueue",body:json({})}
+    ]),
+    resource("tax-notes","Tax Credit & Debit Notes","/api/v1/tax/credit-debit-notes",undefined,undefined,[
+      {label:"Create note against a KRA-accepted original invoice",method:"POST",path:"/api/v1/tax/credit-debit-notes",body:json({invoice_snapshot_id:1,note_type:"credit",note_number:"CN-001",reason:"Documented sales return or correction",subtotal:"100.00",tax_total:"16.00",idempotency_key:"tax-note-key-0001"})},
+      {label:"Approve tax note (different reviewer)",path:"/api/v1/tax/credit-debit-notes/{id}/approve"}
+    ]),
+    resource("tax-transmissions","eTIMS Transmission Outbox","/api/v1/tax/transmissions",undefined,undefined,[
+      {label:"Submit queued invoice through approved KRA OSCU environment",method:"POST",path:"/api/v1/tax/transmissions/{id}/dispatch",body:json({})}
+    ]),
+    resource("tax-periods","VAT Periods & Close Controls","/api/v1/tax/periods","/api/v1/tax/periods",{period_code:"2026-01",start_date:"2026-01-01",end_date:"2026-01-31"},[
+      {label:"Prepare and review VAT workpaper",path:"/api/v1/tax/periods/{id}/review"},
+      {label:"Lock reviewed VAT period",path:"/api/v1/tax/periods/{id}/lock"}
+    ]),
+    resource("vat-workpaper","VAT Workpaper & GL Reconciliation","/api/v1/tax/reports/vat?start_date=2026-01-01&end_date=2026-12-31",undefined,undefined,[
+      {label:"Reconcile VAT workpaper to mapped GL tax accounts",method:"GET",path:"/api/v1/tax/reconciliation?start_date=2026-01-01&end_date=2026-12-31"}
+    ]),
     resource("fx-rates","FX Rates","/api/v1/accounting/fx/rates","/api/v1/accounting/fx/rates",{currency:"USD",rate_date:"2026-11-13",units_per_base:"0.0076923077",source:"Treasury",reference:"FX-REF-001"}),
     resource("fx-postings","Foreign Currency Postings","/api/v1/accounting/fx/postings","/api/v1/accounting/fx/postings",{rate_id:1,entry_date:"2026-11-13",foreign_amount:"100",debit_account_id:1,credit_account_id:2,reference:"FX-001",memo:"USD transaction",idempotency_key:"fx-posting-001"}),
     resource("fx-revaluations","FX Revaluations","/api/v1/accounting/fx/revaluations","/api/v1/accounting/fx/revaluations",{currency:"USD",valuation_date:"2026-11-13",closing_rate:"0.0076923077",closing_rate_source:"Central Bank",closing_rate_reference:"CBK-REF",fx_gain_account_id:1,fx_loss_account_id:2,positions:[{account_id:3,position_type:"asset",foreign_balance:"100",carrying_base_amount:"13000"}],idempotency_key:"fx-revalue-001"}),
