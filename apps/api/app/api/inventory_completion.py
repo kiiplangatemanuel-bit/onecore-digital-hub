@@ -695,6 +695,8 @@ def post_inventory_adjustment_journal(db, organization_id, branch_id, reference,
                                      debit_account_id, credit_account_id, amount, actor_user_id, memo):
     """Post a balanced, idempotent inventory valuation adjustment in the caller transaction."""
     amount = dec(amount).quantize(MONEY, rounding=ROUND_HALF_UP)
+    if debit_account_id == credit_account_id:
+        raise HTTPException(409, "Inventory adjustment accounts must be different")
     if amount <= 0:
         raise HTTPException(409, "Inventory adjustment value must be positive")
     if debit_account_id == credit_account_id:
