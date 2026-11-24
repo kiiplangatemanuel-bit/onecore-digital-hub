@@ -1125,7 +1125,9 @@ def inventory_valuation_reconciliation(
     ).filter(
         InventoryBatch.organization_id == organization_id,
         InventoryBatch.warehouse_id.in_(warehouse_ids),
-        InventoryBatch.status == "available",
+        # Quarantine is a quality hold, not a disposal. It remains physically
+        # on hand and must reconcile to the append-only stock movement ledger.
+        InventoryBatch.status.in_(["available", "quarantined"]),
     ).group_by(InventoryBatch.product_id).all()
     batch_qty = {int(pid): dec(qty or 0) for pid, qty in batch_rows}
     value_rows = db.query(
@@ -1281,6 +1283,219 @@ def inventory_valuation_reconciliation(
         "difference": str(difference),
         "status": "reconciled" if quantity_ok and difference == 0 else "discrepancy_detected",
         "products": product_report,
+    }
+
+
+
+def _inventory_source_journal_check(db, organization_id, journal_id, expected_reference,
+                                    expected_amount, allowed_branch_ids):
+    journal = db.query(AccountingJournal).filter_by(
+        id=journal_id, organization_id=organization_id
+    ).first()
+    if not journal:
+        return ["journal_missing"]
+    issues = []
+    if journal.status != "posted":
+        issues.append("journal_not_posted")
+    if journal.reference != expected_reference:
+        issues.append("journal_reference_mismatch")
+    lines = db.query(AccountingJournalLine).filter_by(
+        organization_id=organization_id, journal_id=journal.id
+    ).all()
+    debit = sum((dec(line.debit) for line in lines), Decimal("0.00")).quantize(MONEY)
+    credit = sum((dec(line.credit) for line in lines), Decimal("0.00")).quantize(MONEY)
+    expected = dec(expected_amount).quantize(MONEY, rounding=ROUND_HALF_UP)
+    if len(lines) < 2 or debit != credit or debit != expected:
+        issues.append("journal_amount_or_balance_mismatch")
+    if any(line.branch_id not in allowed_branch_ids for line in lines):
+        issues.append("journal_branch_mismatch")
+    return issues
+
+
+@router.get("/source-reconciliation")
+def inventory_source_reconciliation(
+    membership=Depends(active_membership), db: Session=Depends(get_db)
+):
+    """Read-only source-to-ledger checks for stocktakes, write-offs and transfer custody."""
+    require_permission(membership, "read")
+    organization_id = membership.organization_id
+    allowed = branch_scope_ids(membership)
+    warehouse_query = db.query(InventoryWarehouse).filter_by(
+        organization_id=organization_id, is_active=True
+    )
+    if allowed is not None:
+        warehouse_query = warehouse_query.filter(
+            InventoryWarehouse.branch_id.in_(allowed)
+        ) if allowed else warehouse_query.filter(False)
+    warehouses = warehouse_query.all()
+    visible_warehouse_ids = {row.id for row in warehouses}
+    visible_branch_ids = {row.branch_id for row in warehouses}
+    exceptions = []
+    checked_adjustments = 0
+    checked_transfers = 0
+    truncated = False
+
+    adjustment_rows = db.query(InventoryAdjustmentCostAllocation).filter(
+        InventoryAdjustmentCostAllocation.organization_id == organization_id,
+        InventoryAdjustmentCostAllocation.branch_id.in_(visible_branch_ids or ["__none__"]),
+    ).order_by(InventoryAdjustmentCostAllocation.id).limit(10001).all()
+    if len(adjustment_rows) > 10000:
+        truncated = True
+        adjustment_rows = adjustment_rows[:10000]
+    adjustment_groups = {}
+    for allocation in adjustment_rows:
+        checked_adjustments += 1
+        expected_cost = (dec(allocation.quantity) * dec(allocation.unit_cost)).quantize(
+            MONEY, rounding=ROUND_HALF_UP
+        )
+        if dec(allocation.quantity) <= 0 or expected_cost != dec(allocation.cost_amount):
+            exceptions.append({"source": "inventory_adjustment", "id": allocation.id,
+                               "issue": "allocation_quantity_or_cost_mismatch"})
+        if allocation.adjustment_type == "writeoff":
+            expected_reference = f"INV-WRITEOFF:{allocation.batch_id}"
+            movement_key = f"batch-{allocation.batch_id}-disposition"
+            movement_delta = -dec(allocation.quantity)
+        elif allocation.adjustment_type in ("stocktake_gain", "stocktake_loss"):
+            stocktake_line = db.query(InventoryStocktakeLine).filter_by(
+                organization_id=organization_id, stocktake_id=allocation.stocktake_id,
+                product_id=allocation.product_id,
+            ).first()
+            stocktake = db.query(InventoryStocktake).filter_by(
+                id=allocation.stocktake_id, organization_id=organization_id
+            ).first()
+            if not stocktake_line or not stocktake or stocktake.status != "approved":
+                exceptions.append({"source": "stocktake", "id": allocation.id,
+                                   "issue": "approved_stocktake_source_missing"})
+                continue
+            expected_reference = (
+                f"INV-STOCKTAKE:{stocktake.id}:LINE:{stocktake_line.id}"
+            )
+            movement_key = f"stocktake-{stocktake.id}-{allocation.product_id}"
+            movement_delta = dec(stocktake_line.counted_quantity) - dec(stocktake_line.expected_quantity)
+        else:
+            exceptions.append({"source": "inventory_adjustment", "id": allocation.id,
+                               "issue": "unknown_adjustment_type"})
+            continue
+        group = adjustment_groups.setdefault(allocation.journal_id, {
+            "reference": expected_reference, "amount": Decimal("0.00"),
+            "branch_ids": set(), "allocation_ids": [],
+        })
+        if group["reference"] != expected_reference:
+            exceptions.append({"source": "inventory_adjustment", "id": allocation.id,
+                               "issue": "multiple_sources_share_journal"})
+        group["amount"] += dec(allocation.cost_amount)
+        group["branch_ids"].add(allocation.branch_id)
+        group["allocation_ids"].append(allocation.id)
+        movements = db.query(InventoryStockMovement).filter_by(
+            organization_id=organization_id, idempotency_key=movement_key
+        ).all()
+        if len(movements) != 1 or dec(movements[0].quantity_delta) != movement_delta:
+            exceptions.append({"source": "inventory_adjustment", "id": allocation.id,
+                               "issue": "stock_movement_missing_or_mismatched"})
+    for journal_id, group in adjustment_groups.items():
+        issues = _inventory_source_journal_check(
+            db, organization_id, journal_id, group["reference"], group["amount"],
+            group["branch_ids"],
+        )
+        for issue in issues:
+            exceptions.append({"source": "inventory_adjustment", "journal_id": journal_id,
+                               "issue": issue})
+
+    transfer_rows = db.query(InventoryTransfer).filter_by(
+        organization_id=organization_id
+    ).order_by(InventoryTransfer.id).limit(10001).all()
+    if len(transfer_rows) > 10000:
+        truncated = True
+        transfer_rows = transfer_rows[:10000]
+    for transfer in transfer_rows:
+        source = db.query(InventoryWarehouse).filter_by(
+            id=transfer.source_warehouse_id, organization_id=organization_id
+        ).first()
+        destination = db.query(InventoryWarehouse).filter_by(
+            id=transfer.destination_warehouse_id, organization_id=organization_id
+        ).first()
+        # A branch-scoped member sees a transfer only when both custody endpoints
+        # are in scope; do not leak the other branch's transfer metadata.
+        if not source or not destination or source.id not in visible_warehouse_ids or destination.id not in visible_warehouse_ids:
+            continue
+        checked_transfers += 1
+        allocations = db.query(InventoryTransferCostAllocation).filter_by(
+            organization_id=organization_id, transfer_id=transfer.id
+        ).order_by(InventoryTransferCostAllocation.id).all()
+        lines = db.query(InventoryTransferLine).filter_by(
+            organization_id=organization_id, transfer_id=transfer.id
+        ).order_by(InventoryTransferLine.product_id).all()
+        if transfer.status in ("in_transit", "received") and not allocations:
+            exceptions.append({"source": "inventory_transfer", "id": transfer.id,
+                               "issue": "transfer_cost_allocations_missing"})
+            continue
+        if transfer.status not in ("in_transit", "received"):
+            continue
+        dispatch_ids = {row.dispatch_journal_id for row in allocations}
+        if len(dispatch_ids) != 1 or None in dispatch_ids:
+            exceptions.append({"source": "inventory_transfer", "id": transfer.id,
+                               "issue": "dispatch_journal_missing_or_ambiguous"})
+        else:
+            dispatch_amount = sum((dec(row.cost_amount) for row in allocations), Decimal("0.00"))
+            for issue in _inventory_source_journal_check(
+                db, organization_id, next(iter(dispatch_ids)),
+                f"INV-TRANSFER:DISPATCH:{transfer.id}", dispatch_amount,
+                {source.branch_id},
+            ):
+                exceptions.append({"source": "inventory_transfer", "id": transfer.id,
+                                   "issue": issue})
+        for line in lines:
+            line_allocations = [row for row in allocations if row.transfer_line_id == line.id]
+            allocated_quantity = sum((dec(row.quantity) for row in line_allocations), Decimal("0"))
+            if allocated_quantity != dec(line.quantity):
+                exceptions.append({"source": "inventory_transfer", "id": transfer.id,
+                                   "product_id": line.product_id,
+                                   "issue": "transfer_batch_quantity_mismatch"})
+            out_movement = db.query(InventoryStockMovement).filter_by(
+                organization_id=organization_id,
+                idempotency_key=f"transfer-{transfer.id}-{line.product_id}-out",
+            ).first()
+            if not out_movement or dec(out_movement.quantity_delta) != -dec(line.quantity):
+                exceptions.append({"source": "inventory_transfer", "id": transfer.id,
+                                   "product_id": line.product_id,
+                                   "issue": "transfer_out_movement_missing_or_mismatched"})
+            if transfer.status == "received":
+                in_movement = db.query(InventoryStockMovement).filter_by(
+                    organization_id=organization_id,
+                    idempotency_key=f"transfer-{transfer.id}-{line.product_id}-in",
+                ).first()
+                if not in_movement or dec(in_movement.quantity_delta) != dec(line.quantity):
+                    exceptions.append({"source": "inventory_transfer", "id": transfer.id,
+                                       "product_id": line.product_id,
+                                       "issue": "transfer_in_movement_missing_or_mismatched"})
+        if transfer.status == "received":
+            receipt_ids = {row.receipt_journal_id for row in allocations}
+            if len(receipt_ids) != 1 or None in receipt_ids:
+                exceptions.append({"source": "inventory_transfer", "id": transfer.id,
+                                   "issue": "receipt_journal_missing_or_ambiguous"})
+            else:
+                receipt_amount = sum((dec(row.cost_amount) for row in allocations), Decimal("0.00"))
+                for issue in _inventory_source_journal_check(
+                    db, organization_id, next(iter(receipt_ids)),
+                    f"INV-TRANSFER:RECEIPT:{transfer.id}", receipt_amount,
+                    {source.branch_id, destination.branch_id},
+                ):
+                    exceptions.append({"source": "inventory_transfer", "id": transfer.id,
+                                       "issue": issue})
+            if any(row.status != "received" or row.destination_batch_id is None for row in allocations):
+                exceptions.append({"source": "inventory_transfer", "id": transfer.id,
+                                   "issue": "destination_batch_custody_incomplete"})
+        elif any(row.status != "in_transit" or row.receipt_journal_id is not None for row in allocations):
+            exceptions.append({"source": "inventory_transfer", "id": transfer.id,
+                               "issue": "in_transit_custody_state_mismatch"})
+
+    return {
+        "organization_id": organization_id,
+        "checked": {"adjustment_allocations": checked_adjustments, "transfers": checked_transfers},
+        "exception_count": len(exceptions), "exceptions": exceptions,
+        "truncated": truncated,
+        "ready": not exceptions and not truncated,
+        "status": "reconciled" if not exceptions and not truncated else "attention_required",
     }
 
 
