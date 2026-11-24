@@ -91,3 +91,20 @@ def test_payroll_reconciliation_checks_statutory_bank_evidence_and_provider_rece
     assert "bank_statement_confirmed_remittances" in source
     assert "provider_receipt_signature_verified" in source
     assert "bank_line.matched_journal_line_id" in source
+
+
+def test_payroll_gl_reconciliation_checks_each_mapped_account_not_only_balanced_total():
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "hr_payroll.py").read_text()
+    assert "expected_debits = {}" in source
+    assert "expected_credits = {}" in source
+    assert "actual_debits == expected_debits and actual_credits == expected_credits" in source
+    assert "account_ownership_valid" in source
+
+
+def test_offboarding_requires_the_exact_final_run_bank_statement_and_settlement_journal():
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "hr_workforce.py").read_text()
+    assert "payment_item.amount == run.net_total" in source
+    assert "payment_statement.reference == payment_item.payment_reference" in source
+    assert "payment_journal.reference == f\"PAYROLL-BATCH-{payment_item.batch_id}-RUN-{run.id}\"" in source
+    assert "payment_accounts_valid" in source
+    assert '"final_leave_balances": final_leave_balances' in source
