@@ -5,6 +5,7 @@ Revises: 0145_global_organization_knowledge
 """
 from alembic import op
 import sqlalchemy as sa
+import json
 
 revision = "0146_bos_commercial_catalogue"
 down_revision = "0145_global_organization_knowledge"
@@ -154,12 +155,16 @@ def upgrade():
     bind = op.get_bind()
     category_ids = {}
     for key, name, description, workflow, engines, order in CATEGORIES:
-        result = bind.execute(sa.text("""
+        category_insert = sa.text("""
             INSERT INTO platform_solution_categories
               (category_key,name,description,workflow,shared_engines,status,sort_order)
             VALUES (:key,:name,:description,:workflow,:engines,'active',:sort_order)
             RETURNING id
-        """), {"key": key, "name": name, "description": description, "workflow": workflow, "engines": engines, "sort_order": order})
+        """).bindparams(sa.bindparam("engines", type_=sa.JSON()))
+        result = bind.execute(category_insert, {
+            "key": key, "name": name, "description": description,
+            "workflow": workflow, "engines": engines, "sort_order": order,
+        })
         category_ids[key] = result.scalar_one()
 
     for category, keys in CAPABILITIES.items():
