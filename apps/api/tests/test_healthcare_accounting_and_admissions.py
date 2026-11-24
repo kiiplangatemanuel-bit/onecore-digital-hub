@@ -516,3 +516,16 @@ def test_stage22_healthcare_workspace_uses_real_api_request_contracts():
     assert 'line_index:0,result_value:' in source
     assert 'decision:"accepted"' in source
     assert 'verification_reference:' in source
+
+
+def test_stage22_appointment_requires_a_linked_closed_consultation_before_completion():
+    root=Path(__file__).resolve().parents[1]
+    migration=(root/"migrations"/"versions"/"0151_healthcare_appointment_encounter.py").read_text(encoding="utf-8")
+    model=(root/"app"/"core"/"models.py").read_text(encoding="utf-8")
+    privacy=(root/"app"/"api"/"healthcare_privacy.py").read_text(encoding="utf-8")
+    assert 'down_revision = "0150_bos_commercial_catalogue"' in migration
+    assert 'encounter_id' in migration and 'uq_healthcare_appointment_encounter_id' in migration
+    assert 'encounter_id: Mapped[int | None]' in model
+    assert 'A linked closed clinical encounter is required before completing this appointment' in privacy
+    assert 'appointment.encounter_id=row.id' in privacy
+    assert 'encounter.clinician_user_id!=row.provider_user_id' in privacy
