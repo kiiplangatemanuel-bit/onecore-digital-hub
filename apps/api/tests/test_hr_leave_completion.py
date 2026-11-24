@@ -3,7 +3,7 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 
-from app.api.hr_leave_completion import LeavePolicyIn, LeaveAccrualIn
+from app.api.hr_leave_completion import LeavePolicyIn, LeaveAccrualIn, _prorated_entitlement, _full_months_between
 from app.core.hr_leave_models import HRLeavePolicy, HRLeaveLedgerEntry
 from app.main import app
 
@@ -70,3 +70,11 @@ def test_leave_ledger_migration_enables_force_rls_and_unique_replay_guards():
     assert "onecore_branch_scope_restrictive" in source
     assert "uq_hr_leave_ledger_idempotency" in source
     assert "uq_hr_leave_ledger_source" in source
+
+
+def test_leave_proration_handles_leap_years_and_only_complete_full_months():
+    assert _prorated_entitlement(Decimal("36"), date(2024, 1, 1), date(2024, 12, 31)) == Decimal("36.00")
+    assert _prorated_entitlement(Decimal("36"), date(2023, 1, 1), date(2023, 12, 31)) == Decimal("36.00")
+    assert _full_months_between(date(2026, 1, 1), date(2026, 2, 28)) == 2
+    assert _full_months_between(date(2026, 1, 15), date(2026, 2, 28)) == 1
+    assert _full_months_between(date(2026, 1, 15), date(2026, 2, 14)) == 0
