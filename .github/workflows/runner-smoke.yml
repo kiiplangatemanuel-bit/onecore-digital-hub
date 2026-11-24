@@ -1,6 +1,7 @@
 name: OneCore Hosted Runner Smoke Test
 
-# Keep this minimal workflow available to isolate hosted-runner allocation
+# Keep this minimal workflow available to isolate hosted-runner allocation. It is also used
+# when application CI fails before emitting any runner diagnostics.
 # from application code, dependency installation, and PostgreSQL services.
 on:
   workflow_dispatch:
