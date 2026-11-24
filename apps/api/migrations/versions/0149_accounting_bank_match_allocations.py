@@ -111,9 +111,9 @@ def upgrade():
                 )
             )
         """)
-        op.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.accounting_bank_match_allocations TO onecore_api")
+        op.execute("GRANT SELECT, INSERT ON public.accounting_bank_match_allocations TO onecore_api")
         if "onecore_ci_runtime" in roles:
-            op.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.accounting_bank_match_allocations TO onecore_ci_runtime")
+            op.execute("GRANT SELECT, INSERT ON public.accounting_bank_match_allocations TO onecore_ci_runtime")
         sequence = bind.execute(sa.text(
             "SELECT pg_get_serial_sequence('public.accounting_bank_match_allocations','id')"
         )).scalar_one_or_none()
