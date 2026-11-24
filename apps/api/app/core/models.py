@@ -835,6 +835,7 @@ class AccountingBankMatchAllocation(Base):
     statement_id: Mapped[int] = mapped_column(ForeignKey("accounting_bank_statements.id"), index=True)
     statement_line_id: Mapped[int] = mapped_column(ForeignKey("accounting_bank_statement_lines.id"))
     journal_line_id: Mapped[int] = mapped_column(ForeignKey("accounting_journal_lines.id"))
+    branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id"), nullable=True, index=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
     idempotency_key: Mapped[str] = mapped_column(String(100))
     allocated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
