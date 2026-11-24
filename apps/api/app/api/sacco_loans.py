@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.authorization import branch_scope_ids, can_access_branch
 from app.core.database import get_db
 from app.core.models import AccountingAccount, AccountingFiscalPeriod, AccountingJournal, AccountingJournalLine, AuditEvent, Branch, Membership, Organization, User
-from app.core.sacco_models import SaccoMember
+from app.core.sacco_models import SaccoLedgerEntry, SaccoMember
 from app.core.sacco_loan_models import (
     SaccoLoanApplication, SaccoLoanCollateral, SaccoLoanDisbursement,
     SaccoLoanGuarantor, SaccoLoanInstallment, SaccoLoanProduct,
@@ -2201,5 +2201,106 @@ def get_loan_arrears(
         ), ".2f"),
         "items": items,
         "source": "contractual_installments_after_verified_disbursement",
+    }
+
+@router.get("/members/{member_id}/consolidated-statement")
+def get_member_consolidated_statement(
+    member_id: int,
+    from_date: date | None = Query(default=None),
+    to_date: date | None = Query(default=None),
+    membership: Membership = Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Combine member savings/share activity with current loan balances and schedules."""
+    _require_permission(membership, "read")
+    member = _member_for_membership(db, membership, member_id)
+    if from_date and to_date and from_date > to_date:
+        raise HTTPException(422, "Statement start date must not be after its end date")
+    start_at = datetime.combine(from_date, datetime.min.time(), tzinfo=timezone.utc) if from_date else None
+    end_exclusive = (
+        datetime.combine(to_date + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
+        if to_date else None
+    )
+    ledger_query = db.query(SaccoLedgerEntry).filter(
+        SaccoLedgerEntry.organization_id == membership.organization_id,
+        SaccoLedgerEntry.member_id == member.id,
+    )
+    opening = {"savings": Decimal("0.00"), "shares": Decimal("0.00")}
+    if start_at:
+        rows = ledger_query.filter(SaccoLedgerEntry.created_at < start_at).with_entities(
+            SaccoLedgerEntry.account_type,
+            func.coalesce(func.sum(SaccoLedgerEntry.signed_amount), 0),
+        ).group_by(SaccoLedgerEntry.account_type).all()
+        for account_type, amount in rows:
+            opening[account_type] = Decimal(str(amount or "0")).quantize(Decimal("0.01"))
+    period_query = ledger_query
+    if start_at:
+        period_query = period_query.filter(SaccoLedgerEntry.created_at >= start_at)
+    if end_exclusive:
+        period_query = period_query.filter(SaccoLedgerEntry.created_at < end_exclusive)
+    period_totals = period_query.with_entities(
+        SaccoLedgerEntry.account_type,
+        func.coalesce(func.sum(SaccoLedgerEntry.signed_amount), 0),
+    ).group_by(SaccoLedgerEntry.account_type).all()
+    closing = dict(opening)
+    for account_type, amount in period_totals:
+        closing[account_type] += Decimal(str(amount or "0")).quantize(Decimal("0.01"))
+    ledger_entries = period_query.order_by(
+        SaccoLedgerEntry.created_at.asc(), SaccoLedgerEntry.id.asc()
+    ).limit(5001).all()
+    truncated = len(ledger_entries) > 5000
+    ledger_entries = ledger_entries[:5000]
+
+    loan_apps = _application_query(db, membership).filter(
+        SaccoLoanApplication.member_id == member.id,
+        SaccoLoanApplication.status.in_(("active", "settled")),
+    ).order_by(SaccoLoanApplication.created_at.asc(), SaccoLoanApplication.id.asc()).all()
+    loans = []
+    totals = {
+        "principal_outstanding": Decimal("0.00"),
+        "interest_outstanding": Decimal("0.00"),
+        "scheduled_total_outstanding": Decimal("0.00"),
+        "overdue_amount": Decimal("0.00"),
+    }
+    for application in loan_apps:
+        balance = _loan_balance_values(db, membership, application)
+        for key in totals:
+            totals[key] += Decimal(balance[key])
+        schedule = db.query(SaccoLoanInstallment).filter_by(
+            organization_id=membership.organization_id,
+            application_id=application.id,
+        ).order_by(SaccoLoanInstallment.installment_number.asc()).all()
+        loans.append({
+            "application": _application_out(application),
+            "balance": balance,
+            "schedule": [_installment_out(row) for row in schedule],
+        })
+    organization = db.get(Organization, membership.organization_id)
+    if not organization:
+        raise HTTPException(404, "Organization not found")
+    return {
+        "member": {
+            "id": member.id, "member_number": member.member_number,
+            "full_name": member.full_name, "branch_id": member.branch_id,
+        },
+        "currency": organization.currency,
+        "period": {
+            "from": from_date.isoformat() if from_date else None,
+            "to": to_date.isoformat() if to_date else None,
+        },
+        "savings_and_shares": {
+            "opening_balances": {key: format(value, ".2f") for key, value in opening.items()},
+            "closing_balances": {key: format(value, ".2f") for key, value in closing.items()},
+            "entries": [{
+                "ledger_entry_id": row.id, "date": row.created_at.isoformat(),
+                "account_type": row.account_type, "signed_amount": format(row.signed_amount, ".2f"),
+                "currency": row.currency, "reference": row.reference,
+            } for row in ledger_entries],
+            "entry_count": len(ledger_entries), "truncated": truncated,
+        },
+        "loans": loans,
+        "loan_totals": {key: format(value, ".2f") for key, value in totals.items()},
+        "loan_count": len(loans),
+        "loan_balance_basis": "current_verified_loan_subledger_not_historical_period_balance",
     }
 
