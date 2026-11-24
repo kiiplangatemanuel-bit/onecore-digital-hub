@@ -190,8 +190,9 @@ def _etims_base_url():
     base_url = settings.etims_base_url.strip().rstrip("/")
     expected_host = "etims-api-sbx.kra.go.ke" if settings.etims_environment == "sandbox" else "etims-api.kra.go.ke"
     parsed = urlparse(base_url)
-    if parsed.scheme != "https" or parsed.hostname != expected_host:
-        raise HTTPException(503, f"ETIMS_BASE_URL must use the official KRA {settings.etims_environment} OSCU host")
+    if (parsed.scheme != "https" or parsed.hostname != expected_host
+            or parsed.path.rstrip("/") != "/etims-api"):
+        raise HTTPException(503, f"ETIMS_BASE_URL must use the official KRA {settings.etims_environment} OSCU /etims-api endpoint")
     if settings.etims_environment == "production" and not settings.etims_allow_production:
         raise HTTPException(503, "Production eTIMS is disabled until explicit release approval")
     return base_url
