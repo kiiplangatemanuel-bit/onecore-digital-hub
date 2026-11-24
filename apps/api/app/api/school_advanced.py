@@ -2116,7 +2116,13 @@ def school_transcript_pdf(learner_id: int,m=Depends(active_membership),db:Sessio
         f"Admission number: {learner.admission_number}","Official transcript — published results only"]
     for card in cards:
         lines += [f"{card.data.get('academic_year')} / {card.data.get('term')}"]
-        lines += [f"  {k}: {v}" for k,v in sorted((card.data.get("grades") or {}).items())]
+        grade_data=card.data.get("grades") or card.data.get("subjects") or {}
+        if isinstance(grade_data,dict):
+            lines += [f"  {k}: {v}" for k,v in sorted(grade_data.items())]
+        elif isinstance(grade_data,list):
+            for item in grade_data:
+                if isinstance(item,dict):
+                    lines.append(f"  {item.get('subject') or item.get('name') or item.get('subject_name')}: {item.get('grade') or item.get('score') or item.get('marks')}")
         if card.data.get("summary"): lines.append(f"  Summary: {card.data['summary']}")
     if not cards: lines.append("No published results are available.")
     content=_school_pdf("OneCore Academic Transcript",lines)
