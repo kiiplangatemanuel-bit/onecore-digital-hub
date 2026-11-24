@@ -991,16 +991,16 @@ def guardian_portal(m=Depends(active_membership),u:User=Depends(current_user),db
         item={"learner":{"id":learner.id,"admission_number":learner.admission_number,
                          "first_name":learner.first_name,"last_name":learner.last_name}}
         if "fees" in permissions:
-            charges=[x for x in _rows(db,m,"fee_charge") if x.data.get("learner_id")==learner.id]
+            charges=[x for x in _rows(db,m,"fee_charge") if x.data.get("learner_id")==learner.id and can_access_branch(m,x.branch_id)]
             item["fee_balance"]=str(sum((Decimal(x.data["balance"]) for x in charges),Decimal("0")))
         if "academic" in permissions:
-            item["competencies"]=[_data(x) for x in _rows(db,m,"competency") if x.data.get("learner_id")==learner.id]
-            item["report_cards"]=[_data(x) for x in _rows(db,m,"report_card") if x.data.get("learner_id")==learner.id and x.data.get("status")=="published"]
+            item["competencies"]=[_data(x) for x in _rows(db,m,"competency") if x.data.get("learner_id")==learner.id and can_access_branch(m,x.branch_id)]
+            item["report_cards"]=[_data(x) for x in _rows(db,m,"report_card") if x.data.get("learner_id")==learner.id and x.data.get("status")=="published" and can_access_branch(m,x.branch_id)]
         if "attendance" in permissions:
-            item["attendance"]=[_data(x) for x in _rows(db,m,"guardian_notification") if x.data.get("learner_id")==learner.id and x.data.get("category")=="attendance"]
+            item["attendance"]=[_data(x) for x in _rows(db,m,"guardian_notification") if x.data.get("learner_id")==learner.id and x.data.get("category")=="attendance" and can_access_branch(m,x.branch_id)]
         if "communications" in permissions:
             item["notifications"]=[_data(x) for x in _rows(db,m,"guardian_notification")
-                if x.data.get("learner_id")==learner.id and u.id in x.data.get("guardian_user_ids",[])]
+                if x.data.get("learner_id")==learner.id and u.id in x.data.get("guardian_user_ids",[]) and can_access_branch(m,x.branch_id)]
         output.append(item)
     return {"learners":output}
 
@@ -1048,8 +1048,8 @@ def staff_portal(m=Depends(active_membership),u:User=Depends(current_user),db:Se
     profiles=[x for x in _rows(db,m,"staff_profile") if x.data.get("user_id")==u.id]
     if not profiles: raise HTTPException(403,"No staff profile is linked to this account")
     return {"profiles":[_data(x) for x in profiles],
-            "pending_report_cards":sum(1 for x in _rows(db,m,"report_card") if x.data.get("status")=="submitted"),
-            "pending_moderation":sum(1 for x in _rows(db,m,"moderation_decision") if x.data.get("decision")=="return_for_revision")}
+            "pending_report_cards":sum(1 for x in _visible_rows(db,m,"report_card") if x.data.get("status")=="submitted"),
+            "pending_moderation":sum(1 for x in _visible_rows(db,m,"moderation_decision") if x.data.get("decision")=="return_for_revision")}
 
 
 @router.post("/school/report-cards",status_code=201)
@@ -1375,7 +1375,7 @@ def attach_admission_evidence(application_id: int, payload: AdmissionEvidenceIn,
         organization_id=m.organization_id,deleted_at=None,is_folder=False,scan_status="clean").first()
     if not managed_file:
         raise HTTPException(404,"Private, malware-cleared organization document not found")
-    if managed_file.content_type not in {"application/pdf","image/jpeg","image/png"} or managed_file.size_bytes>15_000_000:
+    if managed_file.content_type not in {"application/pdf","image/jpeg","image/png"} or managed_file.size_bytes>15_000_000 or managed_file.classification not in {"confidential","restricted"}:
         raise HTTPException(422,"Admission evidence must be a PDF/JPEG/PNG no larger than 15 MB")
     evidence = data.setdefault("evidence",[])
     if any(x.get("managed_file_id")==managed_file.id for x in evidence):
