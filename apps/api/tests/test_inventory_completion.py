@@ -283,6 +283,6 @@ def test_inventory_source_journal_control_requires_posted_balanced_tenant_journa
         '@router.get("/source-reconciliation")', 1
     )[0]
     assert 'AccountingJournal.status' not in section or 'journal.status != "posted"' in section
-    assert 'AccountingJournalLine.organization_id == organization_id' in section
+    assert 'organization_id=organization_id, journal_id=journal.id' in section
     assert 'debit != credit' in section
     assert 'line.branch_id not in allowed_branch_ids' in section
