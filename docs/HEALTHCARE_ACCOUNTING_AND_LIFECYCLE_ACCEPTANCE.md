@@ -51,7 +51,7 @@ This document records implementation and test evidence for the healthcare and SA
 
 The Stage 22 branch adds a provider-row lock for concurrent appointment scheduling,
 audited appointment status transitions, a unique appointment-to-encounter link
-(migration 0151), and a requirement that an appointment cannot be completed until
+(migration 0157), and a requirement that an appointment cannot be completed until
 the assigned clinician's linked encounter is closed. It also adds encounter
 directory/create routes, doctor order directory/create routes, and billing
 directory/create routes used by the workspace. Appointment and encounter reads
