@@ -990,6 +990,9 @@ def accounting_industry_reconciliation(
             ("posted_journals", journals_truncated),
             ("posted_invoices", invoices_truncated),
             ("procurement_supplier_invoices", source_invoices_truncated),
+            ("accounting_refunds", refunds_truncated),
+            ("bank_statements", statements_truncated),
+            ("bank_statement_lines", bank_lines_truncated),
         ) if truncated
     ]
     if truncated_scans:
@@ -1003,6 +1006,10 @@ def accounting_industry_reconciliation(
         blockers.append({"check": "posted_journal_balance", "count": len(unbalanced_journals)})
     if invoice_payment_mismatches:
         blockers.append({"check": "invoice_payment_subledger", "count": len(invoice_payment_mismatches)})
+    if refund_mismatches:
+        blockers.append({"check": "credit_note_refund_reconciliation", "count": len(refund_mismatches)})
+    if bank_statement_mismatches:
+        blockers.append({"check": "bank_statement_ledger_evidence", "count": len(bank_statement_mismatches)})
     if procurement_ap_mismatches:
         blockers.append({"check": "procurement_ap_integration", "count": len(procurement_ap_mismatches)})
     if unmatched_bank_lines:
@@ -1022,15 +1029,21 @@ def accounting_industry_reconciliation(
                    "end_date": end_date.isoformat() if end_date else None},
         "checks": {
             "posted_journals": {"checked": len(journals), "unbalanced": unbalanced_journals},
-            "posted_invoice_payment_subledgers": {"checked": len(invoices), "mismatches": invoice_payment_mismatches},
+            "posted_invoice_payment_subledgers": {
+                "checked": len(invoices), "mismatches": invoice_payment_mismatches,
+                "refunds_checked": len(refund_rows), "refund_mismatches": refund_mismatches,
+            },
             "procurement_ap_integrations": {"checked": len(source_invoices), "mismatches": procurement_ap_mismatches},
-            "bank_statement_lines": {"unmatched": unmatched_bank_lines},
+            "bank_statement_lines": {
+                "unmatched": unmatched_bank_lines, "statements_checked": len(statements),
+                "lines_checked": len(bank_line_rows), "mismatches": bank_statement_mismatches,
+            },
             "industry_source_reconciliation": industry_source_adapters,
         },
         "blockers": blockers,
         "ready": not blockers,
         "limitations": [
-            "This shared control verifies the common accounting ledger, invoice/payment subledger, procurement AP links and imported bank-statement matches.",
+            "This shared control verifies the common accounting ledger, net invoice receipts after refunds, procurement AP links, statement arithmetic and matched bank-ledger evidence.",
             "Industry source reconciliation is an explicit blocking gate until every listed source family has an immutable source-to-ledger adapter and acceptance tests.",
             "A clean result is not a substitute for PostgreSQL tenant-isolation tests or provider settlement confirmation.",
         ],
