@@ -191,3 +191,30 @@ def test_platform_catalog_runtime_reads_and_admin_writes_have_rls_policies():
         assert connection.execute(text(
             "SELECT has_table_privilege('onecore_api','public.tenant_entitlements','SELECT')"
         )).scalar_one() is True
+
+
+@pytest.mark.skipif(engine.dialect.name != "postgresql", reason="PostgreSQL catalog/RLS test")
+def test_school_fee_daraja_intents_reuse_token_and_branch_rls_boundaries():
+    with engine.connect() as connection:
+        rows=connection.execute(text("""
+            SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity,
+                   bool_or(p.polname='provider_callback_tenant_scope') AS token_policy,
+                   bool_or(p.polname='onecore_branch_scope_restrictive') AS branch_policy
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid=c.relnamespace
+            LEFT JOIN pg_policy p ON p.polrelid=c.oid
+            WHERE n.nspname='public' AND c.relname IN ('mpesa_payment_intents','mpesa_refund_intents')
+            GROUP BY c.relname,c.relrowsecurity,c.relforcerowsecurity
+        """)).mappings().all()
+        columns=connection.execute(text("""
+            SELECT table_name,column_name FROM information_schema.columns
+            WHERE table_schema='public' AND
+              ((table_name='mpesa_payment_intents' AND column_name='school_fee_payment_id')
+               OR (table_name='mpesa_refund_intents' AND column_name='school_fee_refund_id'))
+        """)).all()
+    assert len(rows)==2
+    assert all(x["relrowsecurity"] and x["relforcerowsecurity"] and x["token_policy"] and x["branch_policy"] for x in rows)
+    assert {(x[0],x[1]) for x in columns}=={
+        ("mpesa_payment_intents","school_fee_payment_id"),
+        ("mpesa_refund_intents","school_fee_refund_id"),
+    }
