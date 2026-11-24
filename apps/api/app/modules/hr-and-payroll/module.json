@@ -10,6 +10,7 @@
     "Verify Kenya statutory rule evidence and effective dates with authorized HR/Finance reviewers; complete parallel payroll runs and sign-off",
     "Verify payslip PDF contents, employee-only access, branch/tenant denial, no-store responses and real print output",
     "Pass payroll approval, payment-batch, external settlement, statutory remittance and balanced journal reconciliation tests",
+    "Reconcile approved payroll runs from immutable payslip snapshots to posted GL account movements; prove missing links, reversals, date/branch drift and one-cent variances fail closed",
     "Pass two-tenant/multi-branch RLS and maker-checker authorization tests on PostgreSQL",
     "Complete frontend workflow UAT, monitoring, backup/restore and operational documentation"
   ],
@@ -18,6 +19,7 @@
     "Recruitment candidate tracking, interviews, accepted offers and controlled hire conversion",
     "Required onboarding tasks and pending-onboarding employee activation",
     "Approved payroll rule sets, calculation snapshots, maker-checker payroll approval and payslips",
-    "Payroll payment batches, external settlement confirmation, statutory schedules and accounting links"
+    "Payroll payment batches, external settlement confirmation, statutory schedules and accounting links",
+    "Shared source-to-GL report includes payroll accrual reconciliation against frozen account mappings and immutable payslip snapshots"
   ]
 }
