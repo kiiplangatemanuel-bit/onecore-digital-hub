@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import socket
+import sqlite3
 import subprocess
 import threading
 import time
@@ -63,6 +64,12 @@ def validate_config(config: dict[str, Any]) -> None:
     for name, printer in config["printers"].items():
         if not isinstance(printer, dict) or printer.get("type") not in {"cups", "windows", "network", "serial", "ble"}:
             raise ValueError(f"Unsupported printer configuration: {name}")
+        if printer["type"] == "windows":
+            if not str(printer.get("queue", "")).strip():
+                raise ValueError("Windows printer requires the installed Windows spool queue name")
+            transport = str(printer.get("transport", "usb")).lower()
+            if transport not in {"usb", "bluetooth", "network", "other"}:
+                raise ValueError("Windows transport must be usb, bluetooth, network or other")
         if printer["type"] == "network":
             ip = ipaddress.ip_address(str(printer.get("host", "")))
             if not ip.is_private or ip.is_multicast or ip.is_unspecified:
@@ -133,6 +140,50 @@ async def _print_ble(printer: dict, data: bytes) -> None:
             )
             await asyncio.sleep(0.01)
 
+def discover_windows_devices() -> dict[str, Any]:
+    """List installed Windows print queues and paired serial ports without changing drivers."""
+    if os.name != "nt":
+        raise RuntimeError("Windows device discovery is available only on Windows")
+    result: dict[str, Any] = {"printers": [], "serial_ports": []}
+    try:
+        import win32print
+        flags = win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS
+        for item in win32print.EnumPrinters(flags, None, 2):
+            port = str(item.get("pPortName") or "")
+            upper = port.upper()
+            transport = ("usb" if upper.startswith("USB") else
+                         "bluetooth" if upper.startswith(("BTH", "COM")) else
+                         "network" if upper.startswith(("IP_", "WSD", "TCP")) else "other")
+            result["printers"].append({
+                "name": str(item.get("pPrinterName") or ""),
+                "port": port,
+                "transport_hint": transport,
+                "driver": str(item.get("pDriverName") or ""),
+                "status": int(item.get("Status") or 0),
+            })
+    except ImportError:
+        result["printer_discovery_error"] = "pywin32 is not installed"
+    try:
+        from serial.tools import list_ports
+        result["serial_ports"] = [
+            {"port": item.device, "description": item.description, "hardware_id": item.hwid}
+            for item in list_ports.comports()
+        ]
+    except ImportError:
+        result["serial_discovery_error"] = "pyserial is not installed"
+    return result
+
+
+async def discover_ble_devices(timeout: float = 5.0) -> list[dict[str, str]]:
+    """Discover nearby BLE advertisements; vendor GATT compatibility still needs model-specific config."""
+    try:
+        from bleak import BleakScanner
+    except ImportError as exc:
+        raise RuntimeError("Install bleak for Bluetooth LE discovery") from exc
+    devices = await BleakScanner.discover(timeout=timeout)
+    return [{"address": str(item.address), "name": str(item.name or "")} for item in devices]
+
+
 def print_to_device(config: dict[str, Any], printer_name: str, data: bytes) -> None:
     printer = config["printers"].get(printer_name)
     if not printer:
@@ -182,8 +233,38 @@ def api_request(config: dict[str, Any], method: str, path: str, body: dict | Non
         raise RuntimeError(f"OneCore device API returned HTTP {exc.code}") from exc
 
 
+def _receipt_path(config: dict[str, Any]) -> Path:
+    path = Path(str(config.get("state_db") or (DEFAULT_CONFIG.parent / "commands.sqlite3"))).expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(path, timeout=10) as connection:
+        connection.execute("CREATE TABLE IF NOT EXISTS command_receipts (command_id INTEGER PRIMARY KEY, status TEXT NOT NULL, result_json TEXT NOT NULL)")
+    return path
+
+def _receipt_get(config: dict[str, Any], command_id: int):
+    with sqlite3.connect(_receipt_path(config), timeout=10) as connection:
+        row = connection.execute("SELECT status, result_json FROM command_receipts WHERE command_id = ?", (command_id,)).fetchone()
+    return (row[0], json.loads(row[1])) if row else None
+
+def _receipt_put(config: dict[str, Any], command_id: int, status: str, result: dict[str, Any]) -> None:
+    with sqlite3.connect(_receipt_path(config), timeout=10) as connection:
+        connection.execute("INSERT INTO command_receipts(command_id,status,result_json) VALUES(?,?,?) ON CONFLICT(command_id) DO UPDATE SET status=excluded.status,result_json=excluded.result_json", (command_id, status, json.dumps(result)))
+
 def process_remote_command(config: dict[str, Any], command: dict[str, Any]) -> None:
     command_id = int(command["id"])
+    delivery_attempt = int(command.get("delivery_attempt") or 0)
+    receipt = _receipt_get(config, command_id)
+    if receipt and receipt[0] in {"completed", "failed"}:
+        api_request(config, "POST", f"/pos/devices/{int(config['device_id'])}/peripherals/commands/{command_id}/ack",
+                    {"status": receipt[0], "result": receipt[1], "delivery_attempt": delivery_attempt})
+        return
+    if receipt and receipt[0] == "executing":
+        uncertain = {"bridge": "onecore-pos-bridge", "status": "uncertain",
+                     "error": "Previous physical outcome unknown; inspect device before retry"}
+        _receipt_put(config, command_id, "failed", uncertain)
+        api_request(config, "POST", f"/pos/devices/{int(config['device_id'])}/peripherals/commands/{command_id}/ack",
+                    {"status": "failed", "result": uncertain, "delivery_attempt": delivery_attempt})
+        return
+    _receipt_put(config, command_id, "executing", {"status": "executing"})
     try:
         payload = command.get("payload") or {}
         expires_at = payload.get("expires_at")
@@ -214,9 +295,10 @@ def process_remote_command(config: dict[str, Any], command: dict[str, Any]) -> N
         LOG.exception("Peripheral command %s failed", command_id)
         result = {"bridge": "onecore-pos-bridge", "status": "failed", "error": str(exc)[:300]}
         status = "failed"
+    _receipt_put(config, command_id, status, result)
     api_request(config, "POST",
         f"/pos/devices/{int(config['device_id'])}/peripherals/commands/{command_id}/ack",
-        {"status": status, "result": result})
+        {"status": status, "result": result, "delivery_attempt": delivery_attempt})
 
 
 def poll_loop(config: dict[str, Any], stop: threading.Event) -> None:
@@ -316,8 +398,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="OneCore local POS printer and drawer bridge")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--check-config", action="store_true")
+    parser.add_argument("--discover-windows", action="store_true",
+                        help="List installed Windows printer queues and paired serial ports")
+    parser.add_argument("--discover-ble", action="store_true",
+                        help="Scan nearby Bluetooth LE advertisements")
     args = parser.parse_args()
     logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
+    if args.discover_windows:
+        print(json.dumps(discover_windows_devices(), indent=2))
+        return
+    if args.discover_ble:
+        print(json.dumps(asyncio.run(discover_ble_devices()), indent=2))
+        return
     config = json.loads(args.config.read_text(encoding="utf-8"))
     validate_config(config)
     if args.check_config:

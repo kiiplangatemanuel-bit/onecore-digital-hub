@@ -1,7 +1,7 @@
 # Integration Registry and Organization Integration Management
 
 **Increment:** Dedicated integration governance foundation  
-**Status:** Design and safety gate; implementation is not production-ready  
+**Status:** In progress; the first catalogue, assignment, sandbox-evidence and production-approval APIs/UI exist, but provider-specific connectivity and release acceptance are not complete  
 **Owner surfaces:** Superadmin platform administration and Organization Admin workspace  
 **Canonical frontend:** `src/` (mirror to `apps/web/` only through the repository's frontend sync workflow)  
 **Backend:** `apps/api/` FastAPI + SQLAlchemy + Alembic
@@ -56,7 +56,7 @@ Use normalized tables rather than overloading the generic `records` table:
 
 The migration must be additive, have explicit indexes/unique constraints/FKs, and include PostgreSQL RLS policies for organization-owned rows. Platform catalogue rows must be readable only through authorized platform API paths; organization-owned rows must be inaccessible cross-tenant even if a caller guesses an ID. The exact policy strategy must be reconciled with OneCore's current runtime DB role and tenant context mechanism before writing the migration.
 
-## API contract to implement
+## Current implementation snapshot and remaining API contract
 
 ### Superadmin
 - `GET /api/v1/admin/platform/integrations/catalog`
@@ -73,7 +73,26 @@ The migration must be additive, have explicit indexes/unique constraints/FKs, an
 - `POST /api/v1/workspace/integrations/{id}/production-request` — request approval; never directly activate production
 - `GET /api/v1/workspace/integrations/{id}/events` — tenant-scoped sanitized history
 
-These are target contracts, not claims that the routes currently exist. Existing generic programme resources must not be silently reinterpreted or destructively migrated.
+The first governance routes are now implemented in `apps/api/app/api/integration_registry.py`: catalogue GET/POST/PATCH, organization assignments GET/PUT, registry health, organization integration instance listing, reviewed sandbox evidence recording, and separate production request/approval. The Organization Admin UI can configure the generic bank provider, inspect tenant-scoped verification history and request production review; the Superadmin UI can create providers, manage lifecycle metadata, inspect instances, view health, record evidence and approve production. These are not yet provider connectivity tests. Existing generic programme resources were not destructively reinterpreted or migrated.
+
+
+## Evidence-based status for this increment
+
+- The normalized catalogue, organization assignment, organization configuration and verification-event tables already exist through the integration registry migration/model layer.
+- Sandbox-enabled providers can be assigned so organizations can configure them before production certification.
+- Superadmin can create a provider in `draft`, enable it for sandbox, record a reviewed sandbox evidence reference, certify the provider with a certification reference, and separately approve an organization's production request.
+- The production approval endpoint requires a passed sandbox evidence event, provider-level certification, provider availability and an opaque secret-manager reference. It never returns the secret value.
+- The sandbox evidence endpoint records a human-reviewed result and explicitly returns `provider_probe_performed: false`. A provider-specific adapter must still perform the actual network or file-format test before the evidence can honestly be called a connectivity acceptance.
+- A bank-agnostic `bank_statement_api` catalogue entry accepts `camt053`, `mt940` or `csv` formats and either statement-file or HTTPS-adapter configuration. This is an adapter setup contract, not a claim that any bank's live API is connected. Each bank's official documentation, sandbox access and credential onboarding are still required for a live adapter.
+- Existing `developer_webhooks` APIs already provide tenant-scoped endpoint management, delivery history, bounded retries, manual retry and audit events. The provider registry UI does not yet provide a unified webhook drill-down for all provider types.
+- Provider health summarizes catalogue and recorded verification state. It deliberately reports live connectivity as `not_asserted` when no adapter probe has run.
+
+### Remaining before production acceptance
+
+- Implement provider-specific sandbox probes and adapter contracts (including generic bank adapter implementations for the actual bank interfaces selected by each organization).
+- Connect provider webhook deliveries to a unified registry UI drill-down without widening tenant visibility.
+- Test catalogue and lifecycle authorization, secret rejection/serialization, tenant isolation, branch restrictions, evidence ordering and production approval against disposable PostgreSQL.
+- Run the root frontend and `apps/web` builds, backend test suite and POS bridge idempotency tests in CI; complete staging end-to-end and physical-device acceptance.
 
 ## Lifecycle model
 

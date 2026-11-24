@@ -134,3 +134,51 @@ def test_registry_scope_and_secret_references_do_not_accept_credentials_or_unver
         provider_key="mpesa_daraja",
         config={"shortcode": "600000"},
     ).environment == "sandbox"
+
+
+def test_bank_integration_catalog_is_bank_agnostic_and_supports_standard_statement_formats():
+    from pathlib import Path
+    migration = (Path(__file__).parents[1] / "migrations" / "versions" / "0086_integration_registry.py").read_text()
+    assert '("bank_statement_api", "Generic bank integration", "banking"' in migration
+    assert '"camt053"' in migration
+    assert '"mt940"' in migration
+    assert '"csv"' in migration
+    assert "cooperative_bank" in migration  # Legacy catalogue entry remains metadata only.
+
+
+def test_registry_exposes_evidenced_sandbox_and_production_approval_lifecycle():
+    from pathlib import Path
+    source = (Path(__file__).parents[1] / "app" / "api" / "integration_registry.py").read_text()
+    assert "sandbox-verification" in source
+    assert "production-request" in source
+    assert "production-approval" in source
+    assert '"provider_probe_performed": False' in source
+    assert "Latest sandbox verification must have passed" in source
+    assert "An approved secret-manager reference is required before production activation" in source
+
+
+def test_registry_health_does_not_claim_live_connectivity_without_provider_probe():
+    from pathlib import Path
+    source = (Path(__file__).parents[1] / "app" / "api" / "integration_registry.py").read_text()
+    assert '"live_connectivity": "not_asserted"' in source
+    assert "does not imply a live provider probe" in source
+
+
+def test_generic_bank_provider_configuration_requires_bank_and_standard_statement_format():
+    from pathlib import Path
+    source = (Path(__file__).parents[1] / "app" / "api" / "integration_registry.py").read_text()
+    assert 'provider.provider_key == "bank_statement_api"' in source
+    assert 'statement_format not in {"camt053", "mt940", "csv"}' in source
+    assert 'connection_mode not in {"statement_file", "api"}' in source
+
+
+def test_provider_catalogue_and_production_approval_routes_are_mounted():
+    from app.main import app
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/admin/platform/integrations/catalog" in paths
+    assert "/api/v1/admin/platform/integrations/health" in paths
+    assert "/api/v1/admin/platform/integrations/instances" in paths
+    assert "/api/v1/admin/platform/integrations/instances/{integration_id}/sandbox-verification" in paths
+    assert "/api/v1/admin/platform/integrations/instances/{integration_id}/production-approval" in paths
+    assert "/api/v1/workspace/integrations/{integration_id}/production-request" in paths
+    assert "/api/v1/workspace/integrations/{integration_id}/events" in paths

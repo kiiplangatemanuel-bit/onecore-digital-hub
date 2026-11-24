@@ -165,8 +165,8 @@ def set_integration_assignment(
     provider = db.query(IntegrationProvider).filter_by(provider_key=provider_key).first()
     if provider is None:
         raise HTTPException(404, "Provider not found")
-    if payload.status == "assigned" and (provider.status not in {"certified", "active"} or not provider.is_available):
-        raise HTTPException(409, "Provider must be certified and available before assignment")
+    if payload.status == "assigned" and (provider.status not in {"sandbox", "certified", "active"} or not provider.is_available):
+        raise HTTPException(409, "Provider must be enabled for sandbox or certified production use before assignment")
     row = db.query(OrganizationIntegrationAssignment).filter_by(
         organization_id=organization_id, provider_id=provider.id
     ).with_for_update().first()
@@ -206,7 +206,7 @@ def workspace_integrations(
         OrganizationIntegrationAssignment.organization_id == membership.organization_id,
         OrganizationIntegrationAssignment.status == "assigned",
         IntegrationProvider.is_available.is_(True),
-        IntegrationProvider.status.in_(("certified", "active")),
+        IntegrationProvider.status.in_(("sandbox", "certified", "active")),
     ).order_by(IntegrationProvider.category, IntegrationProvider.name).all()
     return [{
         "id": config.id if config else None,
@@ -229,9 +229,24 @@ def configure_workspace_integration(
     _org_admin(membership)
     provider = db.query(IntegrationProvider).filter_by(
         provider_key=payload.provider_key, is_available=True
-    ).filter(IntegrationProvider.status.in_(("certified", "active"))).first()
+    ).filter(IntegrationProvider.status.in_(("sandbox", "certified", "active"))).first()
     if provider is None:
         raise HTTPException(404, "Assigned provider is unavailable")
+    if provider.provider_key == "bank_statement_api":
+        bank_name = str(payload.config.get("bank_name", "")).strip()
+        statement_format = str(payload.config.get("statement_format", "")).lower()
+        connection_mode = str(payload.config.get("connection_mode", "statement_file")).lower()
+        if not bank_name or len(bank_name) > 180:
+            raise HTTPException(422, "Generic bank integration requires a bank_name")
+        if statement_format not in {"camt053", "mt940", "csv"}:
+            raise HTTPException(422, "statement_format must be camt053, mt940 or csv")
+        if connection_mode not in {"statement_file", "api"}:
+            raise HTTPException(422, "connection_mode must be statement_file or api")
+        if connection_mode == "api":
+            base_url = str(payload.config.get("base_url", ""))
+            adapter_key = str(payload.config.get("adapter_key", "")).strip()
+            if not base_url.startswith("https://") or not adapter_key:
+                raise HTTPException(422, "API mode requires an HTTPS base_url and an adapter_key; provider-specific sandbox verification is still required")
     assignment = db.query(OrganizationIntegrationAssignment).filter_by(
         organization_id=membership.organization_id, provider_id=provider.id, status="assigned"
     ).first()
@@ -289,3 +304,183 @@ def workspace_integration_events(
         "environment": event.environment, "outcome": event.outcome,
         "summary": event.summary, "created_at": event.created_at.isoformat(),
     } for event in events]
+
+class SandboxVerificationIn(BaseModel):
+    outcome: str
+    evidence_reference: str = Field(min_length=5, max_length=500)
+    summary: str = Field(default="", max_length=400)
+
+    @field_validator("outcome")
+    @classmethod
+    def valid_outcome(cls, value):
+        if value not in {"passed", "failed"}:
+            raise ValueError("Sandbox verification outcome must be passed or failed")
+        return value
+
+
+class ProductionApprovalIn(BaseModel):
+    evidence_reference: str = Field(min_length=5, max_length=500)
+    reason: str = Field(min_length=5, max_length=400)
+
+
+@router.post("/api/v1/admin/platform/integrations/instances/{integration_id}/sandbox-verification")
+def record_sandbox_verification(
+    integration_id: int, payload: SandboxVerificationIn,
+    user: User = Depends(require_platform_permission("integrations.manage")),
+    db: Session = Depends(get_db),
+):
+    """Record a reviewed sandbox result; this endpoint does not perform a provider probe."""
+    row = db.query(OrganizationIntegration).filter_by(id=integration_id).with_for_update().first()
+    if row is None:
+        raise HTTPException(404, "Integration not found")
+    if row.environment != "sandbox":
+        raise HTTPException(409, "Only sandbox configurations can receive sandbox verification evidence")
+    event = IntegrationVerificationEvent(
+        organization_id=row.organization_id, integration_id=row.id, environment="sandbox",
+        outcome=payload.outcome,
+        summary=f"evidence_reference={payload.evidence_reference}; {payload.summary}"[:500],
+        actor_user_id=user.id,
+    )
+    db.add(event)
+    row.status = "verified" if payload.outcome == "passed" else "configured"
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=row.organization_id,
+        action="platform.integration_sandbox_verification_recorded",
+        resource_type="organization_integration", resource_id=str(row.id),
+        detail=f"outcome={payload.outcome}; evidence_reference={payload.evidence_reference}"))
+    db.commit()
+    return {"integration_id": row.id, "status": row.status, "outcome": payload.outcome,
+            "verification_recorded": True, "provider_probe_performed": False}
+
+
+@router.post("/api/v1/workspace/integrations/{integration_id}/production-request", status_code=202)
+def request_integration_production(
+    integration_id: int, membership=Depends(active_membership),
+    user: User = Depends(current_user), db: Session = Depends(get_db),
+):
+    _org_admin(membership)
+    row = db.query(OrganizationIntegration).filter_by(
+        id=integration_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if row is None:
+        raise HTTPException(404, "Integration not found")
+    latest = db.query(IntegrationVerificationEvent).filter_by(
+        organization_id=membership.organization_id, integration_id=row.id, environment="sandbox"
+    ).order_by(IntegrationVerificationEvent.id.desc()).first()
+    if row.environment != "sandbox" or row.status != "verified" or not latest or latest.outcome != "passed":
+        raise HTTPException(409, "A passed, evidenced sandbox verification is required before production request")
+    row.status = "production_requested"
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=membership.organization_id,
+        action="workspace.integration_production_requested", resource_type="organization_integration",
+        resource_id=str(row.id), detail="Organization requested production activation after sandbox evidence."))
+    db.commit()
+    return {"integration_id": row.id, "status": row.status, "approval_required": True}
+
+
+@router.post("/api/v1/admin/platform/integrations/instances/{integration_id}/production-approval")
+def approve_integration_production(
+    integration_id: int, payload: ProductionApprovalIn,
+    user: User = Depends(require_platform_permission("integrations.manage")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(OrganizationIntegration).filter_by(id=integration_id).with_for_update().first()
+    if row is None:
+        raise HTTPException(404, "Integration not found")
+    provider = db.query(IntegrationProvider).filter_by(id=row.provider_id).first()
+    latest = db.query(IntegrationVerificationEvent).filter_by(
+        organization_id=row.organization_id, integration_id=row.id, environment="sandbox"
+    ).order_by(IntegrationVerificationEvent.id.desc()).first()
+    if row.status != "production_requested" or row.environment != "sandbox":
+        raise HTTPException(409, "Integration is not awaiting production approval")
+    if not provider or provider.status not in {"certified", "active"} or not provider.is_available or not provider.certification_reference:
+        raise HTTPException(409, "Provider-level production certification is required")
+    if not latest or latest.outcome != "passed":
+        raise HTTPException(409, "Latest sandbox verification must have passed")
+    if not row.secret_manager_ref:
+        raise HTTPException(409, "An approved secret-manager reference is required before production activation")
+    row.environment = "production"
+    row.status = "active"
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=row.organization_id,
+        action="platform.integration_production_approved", resource_type="organization_integration",
+        resource_id=str(row.id), detail=f"evidence_reference={payload.evidence_reference}; reason={payload.reason}"))
+    db.commit()
+    return {"integration_id": row.id, "environment": row.environment, "status": row.status,
+            "approved": True, "secret_exposed": False}
+
+class ProviderCreateIn(BaseModel):
+    provider_key: str = Field(min_length=2, max_length=100, pattern=r"^[a-z][a-z0-9_]*$")
+    name: str = Field(min_length=2, max_length=180)
+    category: str = Field(min_length=2, max_length=60)
+    description: str = Field(default="", max_length=2000)
+    capabilities: list[str] = Field(default_factory=list, max_length=30)
+
+
+@router.post("/api/v1/admin/platform/integrations/catalog", status_code=201)
+def create_integration_provider(
+    payload: ProviderCreateIn,
+    user: User = Depends(require_platform_permission("integrations.manage")),
+    db: Session = Depends(get_db),
+):
+    if db.query(IntegrationProvider.id).filter_by(provider_key=payload.provider_key).first():
+        raise HTTPException(409, "Provider key already exists")
+    if any(not item or len(item) > 80 for item in payload.capabilities):
+        raise HTTPException(422, "Capabilities must be non-empty labels of at most 80 characters")
+    row = IntegrationProvider(provider_key=payload.provider_key, name=payload.name.strip(),
+        category=payload.category.strip().lower(), description=payload.description.strip(),
+        capabilities=payload.capabilities, status="draft", is_available=False,
+        certification_reference="")
+    db.add(row)
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=None,
+        action="platform.integration_provider_created", resource_type="integration_provider",
+        resource_id=payload.provider_key, detail=f"category={payload.category}; status=draft"))
+    db.commit()
+    return {"provider_key": row.provider_key, "status": row.status, "is_available": row.is_available}
+
+
+@router.get("/api/v1/admin/platform/integrations/health")
+def integration_registry_health(
+    user: User = Depends(require_platform_permission("integrations.read")),
+    db: Session = Depends(get_db),
+):
+    providers = db.query(IntegrationProvider).order_by(IntegrationProvider.category, IntegrationProvider.name).all()
+    output = []
+    for provider in providers:
+        assignments = db.query(OrganizationIntegrationAssignment).filter_by(
+            provider_id=provider.id, status="assigned").count()
+        configs = db.query(OrganizationIntegration).filter_by(provider_id=provider.id).all()
+        latest = db.query(IntegrationVerificationEvent).filter(
+            IntegrationVerificationEvent.integration_id.in_([item.id for item in configs] or [-1])
+        ).order_by(IntegrationVerificationEvent.id.desc()).first()
+        output.append({
+            "provider_key": provider.provider_key, "catalogue_status": provider.status,
+            "available": bool(provider.is_available), "assigned_organizations": int(assignments),
+            "configured_organizations": len(configs),
+            "sandbox_evidence": latest.outcome if latest else "not_tested",
+            "last_evidence_at": latest.created_at.isoformat() if latest else None,
+            "live_connectivity": "not_asserted",
+        })
+    return {"providers": output, "note": "Registry health summarizes recorded evidence and lifecycle state; it does not imply a live provider probe."}
+
+@router.get("/api/v1/admin/platform/integrations/instances")
+def list_platform_integration_instances(
+    organization_id: int = Query(gt=0),
+    user: User = Depends(require_platform_permission("integrations.read")),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(OrganizationIntegration, IntegrationProvider).join(
+        IntegrationProvider, IntegrationProvider.id == OrganizationIntegration.provider_id
+    ).filter(OrganizationIntegration.organization_id == organization_id).order_by(
+        IntegrationProvider.category, IntegrationProvider.name).limit(500).all()
+    items = []
+    for integration, provider in rows:
+        latest = db.query(IntegrationVerificationEvent).filter_by(
+            organization_id=organization_id, integration_id=integration.id
+        ).order_by(IntegrationVerificationEvent.id.desc()).first()
+        items.append({
+            "id": integration.id, "organization_id": organization_id,
+            "provider_key": provider.provider_key, "provider_name": provider.name,
+            "environment": integration.environment, "status": integration.status,
+            "secret_manager_ref_configured": bool(integration.secret_manager_ref),
+            "last_verification_outcome": latest.outcome if latest else "not_tested",
+            "last_verification_at": latest.created_at.isoformat() if latest else None,
+        })
+    return {"items": items, "count": len(items)}
