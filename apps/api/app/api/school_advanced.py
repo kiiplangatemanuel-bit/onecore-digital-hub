@@ -1876,10 +1876,15 @@ def match_school_fee_bank_line(payload: SchoolBankMatchIn,
         raise HTTPException(409,"Bank statement amount does not match the school fee receipt")
     if line.bank_account_id != cash_account_id:
         raise HTTPException(409,"Bank statement account does not match the receipt cash account")
-    if line.reference.strip() and line.reference.strip() not in {
-        str(payment.data.get("reference","")).strip(),str(payment.data.get("provider_reference","")).strip()
-    }:
-        raise HTTPException(409,"Bank reference does not match the school receipt reference")
+    expected_refs={str(payment.data.get("reference","")).strip(),
+        str(payment.data.get("provider_reference","")).strip()}
+    expected_refs.discard("")
+    if not line.reference.strip() or line.reference.strip() not in expected_refs:
+        raise HTTPException(409,"A non-empty exact bank reference must match the school receipt or provider reference")
+    if not line.transaction_date or abs((line.transaction_date.date()-date.fromisoformat(str(payment.data["payment_date"]))).days)>7:
+        raise HTTPException(409,"Bank settlement date is outside the permitted seven-day matching window")
+    if statement.branch_id and statement.branch_id!=payment.branch_id:
+        raise HTTPException(409,"Bank statement branch does not match the school receipt")
     line.matched_journal_line_id=cash_line.id
     line.matched_by=u.id
     line.matched_at=datetime.now(timezone.utc)
@@ -1894,11 +1899,28 @@ def match_school_fee_bank_line(payload: SchoolBankMatchIn,
 def school_bank_reconciliation(m=Depends(active_membership),db:Session=Depends(get_db)):
     require_permission(m,"read")
     payments=[x for x in _visible_rows(db,m,"fee_payment") if x.data.get("status") in {"verified","posted"}]
-    unmatched=[_data(x) for x in payments if x.data.get("journal_id") and not x.data.get("bank_statement_line_id")]
+    missing_journals=[_data(x) for x in payments if not x.data.get("journal_id")]
+    unbankmatched=[_data(x) for x in payments if x.data.get("journal_id") and not x.data.get("bank_statement_line_id")]
     matched=[_data(x) for x in payments if x.data.get("bank_statement_line_id")]
-    return {"status":"reconciled" if not unmatched else "exceptions",
-        "matched_receipts":len(matched),"unmatched_posted_receipts":len(unmatched),
-        "matched":matched,"unmatched":unmatched}
+    statement_ids=[x.id for x in db.query(AccountingBankStatement).filter_by(
+        organization_id=m.organization_id).all() if can_access_branch(m,x.branch_id)]
+    lines=db.query(AccountingBankStatementLine).filter(
+        AccountingBankStatementLine.organization_id==m.organization_id,
+        AccountingBankStatementLine.statement_id.in_(statement_ids or {-1}),
+        AccountingBankStatementLine.matched_journal_line_id.is_(None)).all()
+    # Include only incoming bank credits as potential school-fee receipts.
+    unmatched_lines=[{"statement_line_id":x.id,"statement_id":x.statement_id,
+        "bank_account_id":x.bank_account_id,"transaction_date":x.transaction_date.isoformat(),
+        "reference":x.reference,"amount":str(x.amount),"description":x.description}
+        for x in lines if Decimal(str(x.amount))>0]
+    issues=len(missing_journals)+len(unbankmatched)+len(unmatched_lines)
+    return {"status":"reconciled" if issues==0 else "exceptions",
+        "verified_receipts":len(payments),"matched_receipts":len(matched),
+        "receipts_missing_journals":len(missing_journals),
+        "posted_receipts_missing_bank_matches":len(unbankmatched),
+        "unmatched_incoming_statement_lines":len(unmatched_lines),
+        "missing_journals":missing_journals,"unmatched_receipts":unbankmatched,
+        "unmatched_statement_lines":unmatched_lines,"matched":matched}
 
 
 def _school_pdf(title: str, lines: list[str]) -> bytes:
