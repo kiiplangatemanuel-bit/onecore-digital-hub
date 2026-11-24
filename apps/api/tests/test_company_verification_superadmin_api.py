@@ -106,8 +106,11 @@ def test_company_verification_approval_and_rejection_are_http_audited():
         assert registrations.status_code == 200
         registration = registrations.json()[0]
         assert registration["registration_order_id"] > 0
-        assert registration["registration_status"] == "pending_review"
+        assert registration["registration_status"] == "payment_pending"
         assert registration["company_verification_status"] == "pending_review"
+        pending_review = client.get("/api/v1/admin/platform/registrations?status=pending_review")
+        assert pending_review.status_code == 200
+        assert pending_review.json()[0]["organization_id"] == org.id
         assert registration["activation_gates"]["provider_payment"] is False
         assert registration["package_snapshot"]["package_version"] == 2
         subscription_rows = client.get("/api/v1/admin/platform/subscriptions")
