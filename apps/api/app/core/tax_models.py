@@ -27,7 +27,7 @@ class TaxRegistration(Base):
     updated_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now, onupdate=now)
-    __table_args__ = (CheckConstraint("status IN ('draft','pending_review','verified','suspended')", name="ck_tax_registration_status"),)
+    __table_args__ = (CheckConstraint("status IN ('draft','pending_review','approved_internal','suspended')", name="ck_tax_registration_status"),)
 
 
 class TaxBranchRegistration(Base):
@@ -44,7 +44,7 @@ class TaxBranchRegistration(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now)
     __table_args__ = (
         UniqueConstraint("organization_id", "branch_id", name="uq_tax_branch_registration"),
-        CheckConstraint("status IN ('draft','pending_review','verified','suspended')", name="ck_tax_branch_registration_status"),
+        CheckConstraint("status IN ('draft','pending_review','approved_internal','suspended')", name="ck_tax_branch_registration_status"),
     )
 
 
