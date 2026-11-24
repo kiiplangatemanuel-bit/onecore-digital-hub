@@ -463,6 +463,7 @@ def test_stage22_workspace_directory_routes_are_registered():
         "/api/v1/healthcare/insurance/claims",
         "/api/v1/healthcare/insurance/claims/{claim_id}/decision",
         "/api/v1/healthcare/insurance/claims/{claim_id}/settle",
+        "/api/v1/healthcare/accounting/reconciliation",
         "/api/v1/integrations/mpesa/healthcare/invoices/{invoice_id}/stk-push",
     }
     assert expected.issubset(paths)
@@ -504,6 +505,9 @@ def test_stage22_healthcare_workspace_uses_real_api_request_contracts():
         '"/healthcare/billing/invoices"',
         '"/healthcare/insurance/claims"',
         '"/healthcare/insurance/claims/{id}/decision"',
+        '"/healthcare/accounting/reconciliation"',
+        '"/pharmacy/reports/stock-reconciliation"',
+        '"/lab/reports/billing-reconciliation"',
         '"/integrations/mpesa/healthcare/invoices/{id}/stk-push"',
         '"/pharmacy/prescriptions/{id}/dispense"',
         '"/lab/orders/{id}/results"',
