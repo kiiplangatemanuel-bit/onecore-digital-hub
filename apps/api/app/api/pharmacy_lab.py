@@ -433,13 +433,13 @@ def adjust_pharmacy_batch(batch_id:int,payload:dict,m=Depends(active_membership)
     row,data=_batch(db,m,batch_id,lock=True);_need(db,m,u,"pharmacy.manage",row.branch_id)
     if row.status!="active" or _date(data["expiry_date"],"expiry_date")<date.today():
         raise HTTPException(409,"Only active unexpired batches can be adjusted")
-    roles=_need(db,m,u,"pharmacy.manage",row.branch_id)
+    _need(db,m,u,"pharmacy.manage",row.branch_id)
     verifier_id=int(payload.get("verifier_id",0));reason=_required_text(payload,"reason",500)
     if verifier_id==u.id:raise HTTPException(403,"A second verifier is required")
-    from app.api.healthcare_hospital import _roles
-    verifier=db.query(User).filter_by(id=verifier_id,is_active=True).first()
-    if not verifier or not _roles(db,m,verifier,row.branch_id).intersection(PHARMACY_ROLES):
-        raise HTTPException(403,"A second pharmacist or healthcare administrator must verify")
+    # Resolve the verifier's own active organisation membership and branch scope.
+    # Reusing the actor's membership here would let an out-of-branch verifier
+    # pass role checks when the actor has broader access.
+    _verifier(db,m,verifier_id,row.branch_id)
     delta=_decimal(payload.get("quantity_delta"),"quantity_delta",places=3)
     if delta==0:raise HTTPException(422,"Adjustment cannot be zero")
     key=_required_text(payload,"idempotency_key",100)
