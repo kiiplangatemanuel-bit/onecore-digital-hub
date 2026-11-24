@@ -597,7 +597,7 @@ def verify_settlement(payment_id:int,payload:SettlementIn,membership=Depends(act
     line.matched_at=datetime.now(timezone.utc)
     db.add(AccountingBankMatchAllocation(
         organization_id=membership.organization_id,statement_id=statement.id,
-        statement_line_id=line.id,journal_line_id=bank_line.id,
+        statement_line_id=line.id,journal_line_id=bank_line.id,branch_id=bank_line.branch_id,
         amount=Decimal(bank_line.debit)-Decimal(bank_line.credit),
         idempotency_key=f"pos-bank-settlement-payment-{payment.id}",allocated_by=user.id,
     ))
