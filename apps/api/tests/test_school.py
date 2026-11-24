@@ -407,3 +407,13 @@ def test_school_guardian_delivery_reports_provider_confirmed_delivery_state():
     assert 'delivery_status="delivered"' in source
     assert 'delivery_status="partially_delivered"' in source
     assert 'provider_status' in source
+
+
+def test_school_refunds_reduce_allocated_or_unallocated_receipt_balances():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/"app"/"api"/"school_advanced.py").read_text(encoding="utf-8")
+    assert 'restored_unallocated=min(remaining,unallocated)' in source
+    assert 'pdata["allocations"]=net_allocations' in source
+    assert 'pdata["unallocated"]=str(unallocated-restored_unallocated)' in source
+    assert 'payment_total=payment_gross-refund_total' in source
+    assert 'expected_outstanding=charge_total-allocated' in source
