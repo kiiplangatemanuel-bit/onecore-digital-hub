@@ -220,11 +220,15 @@ def _report_rows(key, membership, db, start, end, branch_id):
         q = db.query(ProcurementPurchaseOrder).filter(ProcurementPurchaseOrder.organization_id == org,
             ProcurementPurchaseOrder.created_at >= start, ProcurementPurchaseOrder.created_at < end)
         q = _scope(q, ProcurementPurchaseOrder, membership, branch_id)
-        rows = q.with_entities(ProcurementPurchaseOrder.status, ProcurementPurchaseOrder.currency,
-                               func.count(ProcurementPurchaseOrder.id)).group_by(
-            ProcurementPurchaseOrder.status, ProcurementPurchaseOrder.currency).all()
-        return [{"status": status, "currency": currency, "purchase_order_count": int(count)}
-                for status, currency, count in rows]
+        rows = q.outerjoin(ProcurementPurchaseOrderLine,
+            ProcurementPurchaseOrderLine.purchase_order_id == ProcurementPurchaseOrder.id).with_entities(
+            ProcurementPurchaseOrder.status, ProcurementPurchaseOrder.currency,
+            func.count(func.distinct(ProcurementPurchaseOrder.id)),
+            func.coalesce(func.sum(ProcurementPurchaseOrderLine.quantity_ordered * ProcurementPurchaseOrderLine.unit_cost), 0),
+        ).group_by(ProcurementPurchaseOrder.status, ProcurementPurchaseOrder.currency).all()
+        return [{"status": status, "currency": currency, "purchase_order_count": int(count),
+                 "ordered_value": _decimal(value)}
+                for status, currency, count, value in rows]
     if key == "industry":
         _authorize(membership, db, "reports")
         q = db.query(Record).filter(Record.organization_id == org,
