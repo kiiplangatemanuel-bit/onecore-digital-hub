@@ -319,7 +319,7 @@ def accounting_source_reconciliation(
         "results": results,
         "limitations": [
             "Foreign-currency source rows are not comparable until an evidenced FX conversion adapter is available.",
-            "This report covers accounting AR/AP invoices, their settlements and posted credit notes; payroll, inventory/COGS, POS, procurement receipts and the nine industry subledgers require separate adapters.",
+            "This report covers AR/AP invoices, settlements, posted credit notes and payroll accruals; inventory/COGS and the industry subledgers require dedicated source adapters.",
             "A clean report is not a substitute for PostgreSQL RLS, concurrency, bank/provider settlement and operational acceptance tests.",
         ],
     }
