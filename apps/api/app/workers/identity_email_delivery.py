@@ -25,7 +25,7 @@ STALE_SENDING_AFTER = timedelta(minutes=10)
 RESEND_API_URL = "https://api.resend.com/emails"
 
 
-def _send_email(payload: dict, delivery_id: int) -> None:
+def _send_email(payload: dict, delivery_id: int) -> str:
     """Send through Resend's HTTPS API; credentials never enter logs."""
     api_key = settings.resend_api_key.strip()
     sender = settings.email_from.strip() or "onboarding@resend.dev"
@@ -161,12 +161,12 @@ def run_identity_email_worker(limit: int = BATCH_SIZE) -> int:
                         type(exc).__name__,
                     )
                 else:
-                    delivered_at = datetime.now(timezone.utc)
+                    accepted_at = datetime.now(timezone.utc)
                     row.status = "delivered"
                     row.provider_message_id = provider_message_id
                     row.provider_delivery_status = "accepted"
                     row.last_error = ""
-                    row.updated_at = delivered_at
+                    row.updated_at = accepted_at
                     db.commit()
                 processed += 1
         return processed
