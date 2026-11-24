@@ -808,8 +808,6 @@ def _stk_callback(db: Session, token: str, body: dict):
                 return True
             transaction.reference = receipt[:120]
             transaction.status = "posted"
-            transaction.decided_by = intent.requested_by
-            transaction.decided_at = datetime.now(timezone.utc)
             transaction.decision_note = "Provider-confirmed Safaricom Daraja STK collection"
             db.add(SaccoLedgerEntry(
                 organization_id=intent.organization_id, member_id=member.id,
