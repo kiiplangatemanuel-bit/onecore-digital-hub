@@ -2099,8 +2099,9 @@ def school_report_card_pdf(report_card_id: int,m=Depends(active_membership),db:S
         f"Published by user ID: {card.data.get('published_by','')}"]
     content=_school_pdf("OneCore School Report Card",lines)
     digest=hashlib.sha256(content).hexdigest()
+    safe_admission_number="".join(ch if ch.isalnum() or ch in "-_." else "-" for ch in learner.admission_number)
     return StreamingResponse(iter([content]),media_type="application/pdf",
-        headers={"Content-Disposition":f'attachment; filename="report-card-{learner.admission_number}-{card.id}.pdf"',
+        headers={"Content-Disposition":f'attachment; filename="report-card-{safe_admission_number}-{card.id}.pdf"',
                  "X-Document-Algorithm":"SHA-256","X-Document-Digest":digest,
                  "Cache-Control":"no-store, private"})
 
@@ -2120,8 +2121,9 @@ def school_transcript_pdf(learner_id: int,m=Depends(active_membership),db:Sessio
     if not cards: lines.append("No published results are available.")
     content=_school_pdf("OneCore Academic Transcript",lines)
     digest=hashlib.sha256(content).hexdigest()
+    safe_admission_number="".join(ch if ch.isalnum() or ch in "-_." else "-" for ch in learner.admission_number)
     return StreamingResponse(iter([content]),media_type="application/pdf",
-        headers={"Content-Disposition":f'attachment; filename="transcript-{learner.admission_number}.pdf"',
+        headers={"Content-Disposition":f'attachment; filename="transcript-{safe_admission_number}.pdf"',
             "X-Transcript-Algorithm":"SHA-256","X-Transcript-Digest":digest,
             "Cache-Control":"no-store, private"})
 
