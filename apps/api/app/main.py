@@ -150,9 +150,12 @@ async def _identity_email_delivery_loop():
 
 async def _ai_agent_execution_loop():
     """Poll approved AI jobs from inside the existing OneCore API service."""
-    mode = os.getenv("ONECORE_AI_WORKER_MODE", "embedded").strip().lower()
+    mode = os.getenv("ONECORE_AI_WORKER_MODE", "external").strip().lower()
+    if mode == "external":
+        logger.info("Embedded AI job polling is disabled; dedicated worker service owns the queue")
+        return
     if mode != "embedded":
-        logger.info("Embedded AI job polling is disabled by ONECORE_AI_WORKER_MODE")
+        logger.error("Unsupported ONECORE_AI_WORKER_MODE; AI job polling remains disabled")
         return
     if not os.getenv("ONECORE_AI_WORKER_TOKEN", "").strip():
         logger.warning("OneCore AI execution worker is disabled: ONECORE_AI_WORKER_TOKEN is not configured")
