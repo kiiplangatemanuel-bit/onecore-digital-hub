@@ -61,3 +61,24 @@ def test_shared_platform_services_are_not_individual_solution_categories():
     assert "identity" not in category_keys
     assert "workflow" not in category_keys
     assert "documents" not in category_keys
+
+
+def test_solution_catalog_includes_supporting_capabilities_and_blocks_incomplete_publication():
+    engine = create_engine("sqlite://")
+    PlatformProduct.__table__.create(engine)
+    PlatformModule.__table__.create(engine)
+    try:
+        with Session(engine) as db:
+            product = PlatformProduct(product_key="onecore-workforce", name="Workforce", status="active")
+            db.add(product)
+            db.flush()
+            db.add(PlatformModule(product_id=product.id, module_key="payroll", name="Payroll", status="active"))
+            db.flush()
+            result = list_solution_categories(db)
+        workforce = next(item for item in result if item["key"] == "people-workforce")
+        assert [item["key"] for item in workforce["configured_capabilities"]] == ["payroll"]
+        assert workforce["availability"] == "configured"
+        assert workforce["publication_readiness"] == "blocked"
+        assert workforce["missing_required_capabilities"] == ["hr"]
+    finally:
+        engine.dispose()

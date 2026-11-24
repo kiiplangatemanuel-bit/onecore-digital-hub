@@ -154,6 +154,9 @@ def build_bos_packages(eligible, selected_categories=None, category_pricing=None
     """Compose the fixed Starter, selected-category Custom, and full Enterprise packages."""
     rows = list(eligible)
     by_key = {row[0].module_key: row for row in rows}
+    enterprise_discount = Decimal(str(enterprise_discount_percent))
+    if not enterprise_discount.is_finite() or enterprise_discount < 0 or enterprise_discount >= 100:
+        raise ValueError("Enterprise discount must be a finite percentage from 0 up to, but not including, 100")
     category_capabilities = category_capabilities if isinstance(category_capabilities, dict) else BOS_CATEGORIES
     category_names = category_names if isinstance(category_names, dict) else BOS_CATEGORY_NAMES
     starter_categories = tuple(starter_categories if starter_categories is not None else BOS_STARTER_CATEGORIES)
@@ -202,17 +205,26 @@ def build_bos_packages(eligible, selected_categories=None, category_pricing=None
             metadata = module.metadata_json if isinstance(module.metadata_json, dict) else {}
             pricing = metadata.get("registration_pricing") if isinstance(metadata.get("registration_pricing"), dict) else {}
             monthly, annual = _price(module, pricing, "monthly"), _price(module, pricing, "annual")
-            if monthly is None or annual is None or monthly <= 0 or annual <= 0:
-                continue
             module_category = category_for(module)
-            if module_category not in overridden_categories:
+            category_priced = module_category in overridden_categories
+            if category_priced:
+                # A category price covers every active capability in that integrated
+                # solution. Do not silently drop unpriced capabilities from the package.
+                module_monthly = module_annual = None
+            else:
+                if monthly is None or annual is None or monthly <= 0 or annual <= 0:
+                    # Fail closed: an incomplete package must not be sold at an
+                    # under-calculated price. Superadmin must finish its pricing.
+                    return None
                 monthly_total += monthly
                 annual_total += annual
+                module_monthly, module_annual = str(monthly), str(annual)
             modules.append({"module_key": module.module_key, "name": module.name,
                 "description": module.description or "", "product_key": product.product_key,
-                "product_name": product.name, "monthly_amount": str(monthly),
-                "annual_amount": str(annual), "currency": str(pricing.get("currency") or "KES"),
-                "solution_category": category_for(module)})
+                "product_name": product.name, "monthly_amount": module_monthly,
+                "annual_amount": module_annual, "currency": "KES" if category_priced else str(pricing.get("currency") or "KES"),
+                "pricing_source": "solution_category" if category_priced else "capability",
+                "solution_category": module_category})
         if not modules:
             return None
         for category in overridden_categories:
@@ -251,5 +263,5 @@ def build_bos_packages(eligible, selected_categories=None, category_pricing=None
     return [item for item in (
         pack("starter", "Starter", "A fixed entry package with integrated finance and sales essentials.", starter_category_keys),
         pack("custom", "Custom", "Select the integrated solution categories your organisation needs.", custom_categories),
-        pack("enterprise", "Enterprise", "The complete configured OneCore solution portfolio.", enterprise_category_keys, Decimal(str(enterprise_discount_percent)) / Decimal("100")),
+        pack("enterprise", "Enterprise", "The complete configured OneCore solution portfolio.", enterprise_category_keys, enterprise_discount / Decimal("100")),
     ) if item]

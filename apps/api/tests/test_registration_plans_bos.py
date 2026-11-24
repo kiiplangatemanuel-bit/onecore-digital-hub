@@ -126,3 +126,34 @@ def test_enterprise_discount_comes_from_commercial_package_configuration():
     assert enterprise["discount_percent"] == 25
     assert enterprise["monthly_amount"] == "225"
     assert enterprise["annual_amount"] == "2250"
+
+
+def test_category_price_covers_every_capability_even_without_capability_level_price():
+    module = SimpleNamespace(
+        module_key="custom_gl", name="General Ledger", description="",
+        metadata_json={}, dependencies=[],
+    )
+    product = SimpleNamespace(product_key="onecore-suite", name="OneCore")
+    packages = build_bos_packages(
+        [(module, product, None, None, [])],
+        selected_categories=["finance-accounting"],
+        category_capabilities={"finance-accounting": {"custom_gl"}},
+        category_names={"finance-accounting": "Finance & Accounting"},
+        starter_categories=(), enterprise_categories=("finance-accounting",),
+        category_pricing={"finance-accounting": {
+            "enabled": True, "monthly_amount": "300",
+            "annual_amount": "3000", "currency": "KES",
+        }},
+    )
+    custom = next(item for item in packages if item["code"] == "custom")
+    assert custom["module_keys"] == ["custom_gl"]
+    assert custom["monthly_amount"] == "300"
+    assert custom["modules"][0]["monthly_amount"] is None
+    assert custom["modules"][0]["pricing_source"] == "solution_category"
+
+
+def test_enterprise_discount_rejects_non_finite_and_out_of_range_values():
+    eligible = [_eligible("finance", "General Ledger", 100, 1000)]
+    for discount in (-1, 100, 101, "NaN", "Infinity"):
+        with pytest.raises(ValueError, match="Enterprise discount"):
+            build_bos_packages(eligible, enterprise_discount_percent=discount)

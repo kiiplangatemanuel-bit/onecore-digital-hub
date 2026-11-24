@@ -19,6 +19,7 @@ SOLUTION_CATEGORIES = (
         "description": "Manage the organisation's complete financial position and accounting lifecycle.",
         "workflow": "Invoice → receivable → payment → accounting posting → bank reconciliation → financial reporting",
         "legacy_module_keys": ("finance", "billing"),
+        "capability_module_keys": ("finance", "billing", "accounting", "invoice", "payment", "payments", "subscription", "subscriptions", "budget", "budgets", "journal", "journals", "reconciliation", "fixed-assets", "tax"),
         "shared_engines": ("organisation", "identity", "permissions", "workflow", "documents", "notifications", "audit", "reporting", "integrations"),
     },
     {
@@ -27,6 +28,7 @@ SOLUTION_CATEGORIES = (
         "description": "Manage employee records, attendance, leave, payroll and the employee lifecycle.",
         "workflow": "Employee onboarding → attendance and leave → payroll → approval → payslip → payment batch → finance journal",
         "legacy_module_keys": ("hr",),
+        "capability_module_keys": ("hr", "humanresource", "payroll", "attendance", "leave", "employees", "workforce"),
         "shared_engines": ("organisation", "identity", "permissions", "workflow", "documents", "notifications", "audit", "finance"),
     },
     {
@@ -35,6 +37,7 @@ SOLUTION_CATEGORIES = (
         "description": "Connect procurement, suppliers, receiving, warehouses, stock control and supplier liabilities.",
         "workflow": "Requisition → approval → purchase order → goods receipt → stock update → invoice matching → accounts payable",
         "legacy_module_keys": ("inventory", "procurement"),
+        "capability_module_keys": ("inventory", "procurement", "supplier", "warehouse", "stock", "purchasing"),
         "shared_engines": ("organisation", "identity", "permissions", "workflow", "documents", "notifications", "audit", "finance", "reporting"),
     },
     {
@@ -43,6 +46,7 @@ SOLUTION_CATEGORIES = (
         "description": "Connect customer relationships, orders, point of sale, collections, returns and service delivery.",
         "workflow": "Customer order → stock and price validation → sale → provider-confirmed payment → inventory and finance updates",
         "legacy_module_keys": ("crm", "pos"),
+        "capability_module_keys": ("crm", "pos", "customer", "customeradministration", "sales", "orders", "returns", "loyalty"),
         "shared_engines": ("organisation", "identity", "permissions", "workflow", "documents", "notifications", "audit", "finance", "integrations"),
     },
     {
@@ -51,6 +55,7 @@ SOLUTION_CATEGORIES = (
         "description": "Connect admissions, student records, academic delivery, fees and school operations.",
         "workflow": "Application → admission → student and class records → academic activity → fee invoice → collection → reconciliation",
         "legacy_module_keys": ("school",),
+        "capability_module_keys": ("school", "education", "student", "students", "academics"),
         "shared_engines": ("organisation", "identity", "permissions", "workflow", "documents", "notifications", "audit", "finance", "reporting"),
     },
     {
@@ -59,6 +64,7 @@ SOLUTION_CATEGORIES = (
         "description": "Connect patient administration, clinical encounters, pharmacy, laboratory and healthcare billing.",
         "workflow": "Patient registration → clinical encounter → pharmacy or laboratory service → billing → payment or claim → reconciliation",
         "legacy_module_keys": ("hospital", "pharmacy", "laboratory"),
+        "capability_module_keys": ("hospital", "healthcare", "pharmacy", "laboratory", "lab", "patient", "clinical"),
         "shared_engines": ("organisation", "identity", "permissions", "workflow", "documents", "notifications", "audit", "finance", "reporting"),
     },
     {
@@ -67,6 +73,7 @@ SOLUTION_CATEGORIES = (
         "description": "Connect hotel, restaurant, guest, tenancy, property, maintenance and settlement operations.",
         "workflow": "Booking or lease → allocation → services and charges → invoice → payment → finance and reconciliation",
         "legacy_module_keys": ("hotel", "restaurant", "property"),
+        "capability_module_keys": ("hotel", "restaurant", "property", "hospitality", "booking", "tenancy"),
         "shared_engines": ("organisation", "identity", "permissions", "workflow", "documents", "notifications", "audit", "finance", "integrations"),
     },
     {
@@ -75,6 +82,7 @@ SOLUTION_CATEGORIES = (
         "description": "Connect SACCO membership, savings, shares, credit, disbursement, repayments and accounting.",
         "workflow": "Member registration → savings and shares → credit assessment → loan approval → disbursement → repayment → ledger",
         "legacy_module_keys": ("sacco",),
+        "capability_module_keys": ("sacco", "member", "membership", "savings", "loans", "shares"),
         "shared_engines": ("organisation", "identity", "permissions", "workflow", "documents", "notifications", "audit", "finance", "reporting"),
     },
     {
@@ -82,7 +90,8 @@ SOLUTION_CATEGORIES = (
         "name": "Platform & Intelligence",
         "description": "Provide governed platform intelligence, AI, developer services, automation and cross-solution reporting.",
         "workflow": "Authorised request → policy and entitlement checks → approval where required → API-mediated execution → audit and reporting",
-        "legacy_module_keys": ("ai", "developer", "documents", "reports", "workflows", "customer-admin"),
+        "legacy_module_keys": ("ai", "developer"),
+        "capability_module_keys": ("ai", "developer", "documents", "document", "reports", "workflows", "customer-admin", "integration", "integrations", "automation", "analytics"),
         "shared_engines": ("organisation", "identity", "permissions", "workflow", "documents", "notifications", "audit", "reporting", "integrations"),
     },
 )
@@ -110,8 +119,11 @@ def list_solution_categories(db: Session):
     result = []
     for category in SOLUTION_CATEGORIES:
         configured = []
-        for key in category["legacy_module_keys"]:
+        for key in category["capability_module_keys"]:
             configured.extend(by_key.get(key, []))
+        required = set(category["legacy_module_keys"])
+        configured_core = {item["key"] for item in configured} & required
+        missing_required = sorted(required - configured_core)
         result.append({
             "key": category["key"],
             "name": category["name"],
@@ -120,6 +132,8 @@ def list_solution_categories(db: Session):
             "shared_engines": list(category["shared_engines"]),
             "configured_capabilities": configured,
             "availability": "configured" if configured else "not_configured",
+            "publication_readiness": "ready" if not missing_required else "blocked",
+            "missing_required_capabilities": missing_required,
         })
     return result
 
