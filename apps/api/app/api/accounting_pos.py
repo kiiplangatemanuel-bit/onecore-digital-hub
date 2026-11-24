@@ -628,6 +628,11 @@ def put_pos_accounting_mapping(payload: POSAccountingMappingIn,
     values = payload.model_dump()
     if bool(values.get("inventory_asset_account_id")) != bool(values.get("cogs_expense_account_id")):
         raise HTTPException(422, "Inventory asset and COGS accounts must be configured together")
+    asset_id=values.get("inventory_asset_account_id")
+    for field in ("cogs_expense_account_id","writeoff_expense_account_id",
+                  "inventory_adjustment_account_id","inventory_in_transit_account_id"):
+        if asset_id and values.get(field)==asset_id:
+            raise HTTPException(422, f"Inventory asset account must differ from {field}")
     mapping = db.query(POSAccountingMapping).filter_by(
         organization_id=membership.organization_id
     ).with_for_update().first()
