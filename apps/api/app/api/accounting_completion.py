@@ -19,6 +19,7 @@ from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.models import ProcurementSupplier
+from app.core.finance_ops_models import AccountingFxRate, AccountingFxPosting, AccountingFxRevaluation, AccountingFxSettlement
 
 # The existing ledger helpers centralize period validation and balanced journal creation.
 from app.api.routes import (_accounting_make_journal, _accounting_assert_period_open, _procurement_branch_check, _accounting_period_close_check)
@@ -79,6 +80,28 @@ def _audit(db, user_id, organization_id, action, resource_type, resource_id, det
 def _visible_branch(membership, branch_id):
     if branch_id is not None and not can_access_branch(membership, branch_id):
         raise HTTPException(404, "Accounting record not found")
+
+
+def _fx_journal_evidence(db, organization_id, journal_id, expected_total, allowed_branches):
+    journal = db.query(AccountingJournal).filter_by(
+        id=journal_id, organization_id=organization_id
+    ).first()
+    if not journal:
+        return ["journal_missing"], None
+    if allowed_branches is not None and journal.branch_id not in allowed_branches:
+        return [], None
+    lines = db.query(AccountingJournalLine).filter_by(
+        organization_id=organization_id, journal_id=journal.id
+    ).all()
+    debit = sum((Decimal(row.debit) for row in lines), Decimal("0.00"))
+    credit = sum((Decimal(row.credit) for row in lines), Decimal("0.00"))
+    expected = Decimal(expected_total).quantize(CENT, rounding=ROUND_HALF_UP)
+    issues = []
+    if journal.status != "posted":
+        issues.append("journal_not_posted")
+    if debit <= 0 or debit != credit or debit != expected:
+        issues.append("journal_total_or_balance_mismatch")
+    return issues, journal
 
 
 def _net_settled_amount(gross_receipts, posted_refunds):
@@ -901,6 +924,100 @@ def accounting_industry_reconciliation(
             AccountingBankStatement.id == AccountingBankStatementLine.statement_id,
         ).filter(AccountingBankStatement.branch_id.in_(allowed)) if allowed else bank_query.filter(False)
     unmatched_bank_lines = bank_query.count()
+
+    # Verify every FX subledger record against its posted journal and its
+    # immutable rate/position snapshot; a balanced but unrelated journal is not enough.
+    fx_checks = {}
+    fx_mismatches = []
+    fx_truncated = []
+    fx_families = (
+        ("postings", AccountingFxPosting, "created_at"),
+        ("revaluations", AccountingFxRevaluation, "valuation_date"),
+        ("settlements", AccountingFxSettlement, "created_at"),
+    )
+    for family, model, date_field in fx_families:
+        query = db.query(model).filter_by(organization_id=membership.organization_id)
+        fx_rows_raw = query.order_by(model.id).limit(10001).all()
+        if len(fx_rows_raw) > 10000:
+            fx_truncated.append(family)
+        fx_rows = fx_rows_raw[:10000]
+        checked = 0
+        family_mismatches = []
+        for record in fx_rows:
+            journal = db.query(AccountingJournal).filter_by(
+                id=record.journal_id, organization_id=membership.organization_id
+            ).first()
+            if not journal:
+                family_mismatches.append({"id": record.id, "issue": "journal_missing"})
+                continue
+            if allowed is not None and journal.branch_id not in allowed:
+                continue
+            record_date = getattr(record, date_field)
+            if start_date and record_date.date() < start_date:
+                continue
+            if end_date and record_date.date() > end_date:
+                continue
+            checked += 1
+            if family == "postings":
+                rate = db.query(AccountingFxRate).filter_by(
+                    id=record.rate_id, organization_id=membership.organization_id
+                ).first()
+                if not rate or rate.currency != record.currency or Decimal(rate.units_per_base) <= 0:
+                    family_mismatches.append({"id": record.id, "issue": "rate_source_missing_or_mismatched"})
+                    continue
+                expected_base = (Decimal(record.foreign_amount) / Decimal(rate.units_per_base)).quantize(
+                    CENT, rounding=ROUND_HALF_UP
+                )
+                if expected_base != Decimal(record.base_amount):
+                    family_mismatches.append({"id": record.id, "issue": "base_amount_rate_mismatch"})
+                expected_total = record.base_amount
+            elif family == "revaluations":
+                snapshot_gain = Decimal("0.00")
+                snapshot_loss = Decimal("0.00")
+                for position in (record.position_snapshot or []):
+                    difference = Decimal(str(position.get("difference", "0")))
+                    gain = ((difference > 0 and position.get("position_type") == "asset")
+                            or (difference < 0 and position.get("position_type") == "liability"))
+                    if gain:
+                        snapshot_gain += abs(difference)
+                    else:
+                        snapshot_loss += abs(difference)
+                if (snapshot_gain != Decimal(record.total_gain)
+                        or snapshot_loss != Decimal(record.total_loss)):
+                    family_mismatches.append({"id": record.id, "issue": "position_snapshot_gain_loss_mismatch"})
+                expected_total = Decimal(record.total_gain) + Decimal(record.total_loss)
+            else:
+                calculated_settlement = (
+                    Decimal(record.foreign_amount) / Decimal(record.settlement_rate)
+                ).quantize(CENT, rounding=ROUND_HALF_UP)
+                difference = calculated_settlement - Decimal(record.carrying_base_amount)
+                gain = ((difference > 0 and record.position_type == "asset")
+                        or (difference < 0 and record.position_type == "liability"))
+                loss = ((difference < 0 and record.position_type == "asset")
+                        or (difference > 0 and record.position_type == "liability"))
+                expected_gain = abs(difference) if gain else Decimal("0.00")
+                expected_loss = abs(difference) if loss else Decimal("0.00")
+                if (calculated_settlement != Decimal(record.settlement_base_amount)
+                        or expected_gain != Decimal(record.realized_gain)
+                        or expected_loss != Decimal(record.realized_loss)):
+                    family_mismatches.append({"id": record.id, "issue": "settlement_rate_or_realized_fx_mismatch"})
+                expected_total = (
+                    Decimal(record.settlement_base_amount) + Decimal(record.realized_loss)
+                )
+            journal_issues, checked_journal = _fx_journal_evidence(
+                db, membership.organization_id, record.journal_id, expected_total, allowed
+            )
+            if journal_issues:
+                family_mismatches.append({
+                    "id": record.id, "journal_id": record.journal_id,
+                    "issue": "journal_evidence_mismatch", "details": journal_issues,
+                })
+            if checked_journal and checked_journal.branch_id != journal.branch_id:
+                family_mismatches.append({"id": record.id, "issue": "journal_branch_mismatch"})
+        fx_checks[family] = {"checked": checked, "mismatches": family_mismatches}
+        fx_mismatches.extend(
+            {"family": family, **item} for item in family_mismatches
+        )
 
     # Validate every imported statement's arithmetic and every claimed match
     # against the exact posted bank-account journal leg.
