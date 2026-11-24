@@ -23,15 +23,16 @@ def upgrade():
         postgresql_where=sa.text("provider_message_id IS NOT NULL"),
         sqlite_where=sa.text("provider_message_id IS NOT NULL"),
     )
-    op.create_check_constraint(
-        "ck_identity_email_provider_delivery_status",
-        "identity_email_deliveries",
-        "provider_delivery_status IN ('pending','accepted','delivered','bounced','complained','delayed','failed')",
-    )
+    with op.batch_alter_table("identity_email_deliveries") as batch:
+        batch.create_check_constraint(
+            "ck_identity_email_provider_delivery_status",
+            "provider_delivery_status IN ('pending','accepted','delivered','bounced','complained','delayed','failed')",
+        )
 
 
 def downgrade():
-    op.drop_constraint("ck_identity_email_provider_delivery_status", "identity_email_deliveries", type_="check")
+    with op.batch_alter_table("identity_email_deliveries") as batch:
+        batch.drop_constraint("ck_identity_email_provider_delivery_status", type_="check")
     op.drop_index("uq_identity_email_provider_message_id", table_name="identity_email_deliveries")
     op.drop_column("identity_email_deliveries", "provider_delivery_status")
     op.drop_column("identity_email_deliveries", "provider_message_id")
