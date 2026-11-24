@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.config import settings
-from app.core.models import User, Branch, InventoryProduct, InventoryStockMovement, AuditEvent, ProcurementRequisition, ProcurementRequisitionLine
+from app.core.models import (User, Branch, InventoryProduct, InventoryStockMovement, AuditEvent, ProcurementRequisition, ProcurementRequisitionLine, AccountingAccount, AccountingJournal, AccountingJournalLine, POSAccountingMapping)
 from app.core.inventory_models import (InventoryWarehouse, InventoryTransfer, InventoryTransferLine,
     InventoryReservation, InventoryBatch, InventoryStocktake, InventoryStocktakeLine,
     InventoryReorderRule, InventoryPriceList, InventoryPrice, InventoryReplenishmentRun)
@@ -816,6 +816,123 @@ def update_product_cost_price(product_id:int,payload:CostPriceIn,membership=Depe
         f"previous:{previous};new:{product.cost_price}")
     db.commit()
     return {"id":product.id,"sku":product.sku,"cost_price":str(product.cost_price)}
+
+
+@router.get("/valuation/reconciliation")
+def inventory_valuation_reconciliation(
+    membership=Depends(active_membership), db: Session=Depends(get_db)
+):
+    """Read-only quantity -> batch valuation -> posted GL control reconciliation."""
+    require_permission(membership, "read")
+    organization_id = membership.organization_id
+    allowed = branch_scope_ids(membership)
+
+    warehouse_query = db.query(InventoryWarehouse).filter_by(
+        organization_id=organization_id, is_active=True
+    )
+    if allowed is not None:
+        warehouse_query = warehouse_query.filter(
+            InventoryWarehouse.branch_id.in_(allowed)
+        ) if allowed else warehouse_query.filter(False)
+    warehouses = warehouse_query.all()
+    warehouse_ids = [row.id for row in warehouses]
+    branch_ids = sorted({row.branch_id for row in warehouses})
+    if not warehouse_ids:
+        return {
+            "organization_id": organization_id, "currency": "KES",
+            "quantity_reconciled": True, "valuation_reconciled": None,
+            "movement_quantity": "0.000", "batch_quantity": "0.000",
+            "batch_value": "0.00", "gl_inventory_balance": None,
+            "difference": None, "status": "no_visible_warehouses",
+            "products": [],
+        }
+
+    movement_rows = db.query(
+        InventoryStockMovement.product_id,
+        func.coalesce(func.sum(InventoryStockMovement.quantity_delta), 0),
+    ).filter(
+        InventoryStockMovement.organization_id == organization_id,
+        InventoryStockMovement.warehouse_id.in_(warehouse_ids),
+    ).group_by(InventoryStockMovement.product_id).all()
+    movement_qty = {int(pid): dec(qty or 0) for pid, qty in movement_rows}
+
+    batch_rows = db.query(
+        InventoryBatch.product_id,
+        func.coalesce(func.sum(InventoryBatch.quantity_on_hand), 0),
+        func.coalesce(func.sum(InventoryBatch.quantity_on_hand * InventoryBatch.unit_cost), 0),
+    ).filter(
+        InventoryBatch.organization_id == organization_id,
+        InventoryBatch.warehouse_id.in_(warehouse_ids),
+        InventoryBatch.status == "available",
+    ).group_by(InventoryBatch.product_id).all()
+    batch_qty = {int(pid): dec(qty or 0) for pid, qty, _ in batch_rows}
+    batch_value = {int(pid): dec(value or 0) for pid, _, value in batch_rows}
+
+    products = db.query(InventoryProduct).filter_by(
+        organization_id=organization_id, is_active=True
+    ).order_by(InventoryProduct.sku).all()
+    product_report = []
+    for product in products:
+        movement = movement_qty.get(product.id, Decimal("0"))
+        quantity = batch_qty.get(product.id, Decimal("0"))
+        product_report.append({
+            "product_id": product.id, "sku": product.sku, "name": product.name,
+            "movement_quantity": str(movement.quantize(Q3)),
+            "batch_quantity": str(quantity.quantize(Q3)),
+            "quantity_difference": str((movement - quantity).quantize(Q3)),
+            "batch_value": str(batch_value.get(product.id, Decimal("0")).quantize(MONEY, rounding=ROUND_HALF_UP)),
+            "quantity_status": "reconciled" if movement == quantity else "mismatch",
+        })
+
+    mapping = db.query(POSAccountingMapping).filter_by(
+        organization_id=organization_id
+    ).first()
+    if not mapping or not mapping.inventory_asset_account_id:
+        return {
+            "organization_id": organization_id, "currency": "KES",
+            "quantity_reconciled": all(x["quantity_status"] == "reconciled" for x in product_report),
+            "valuation_reconciled": None,
+            "movement_quantity": str(sum(movement_qty.values(), Decimal("0")).quantize(Q3)),
+            "batch_quantity": str(sum(batch_qty.values(), Decimal("0")).quantize(Q3)),
+            "batch_value": str(sum(batch_value.values(), Decimal("0")).quantize(MONEY, rounding=ROUND_HALF_UP)),
+            "gl_inventory_balance": None, "difference": None,
+            "status": "inventory_asset_account_not_configured",
+            "products": product_report,
+        }
+
+    asset = db.query(AccountingAccount).filter_by(
+        id=mapping.inventory_asset_account_id, organization_id=organization_id,
+        is_active=True, allow_posting=True, account_type="asset",
+    ).first()
+    if not asset:
+        raise HTTPException(409, "Configured inventory asset account is not an active posting asset account")
+    gl_query = db.query(
+        func.coalesce(func.sum(AccountingJournalLine.debit - AccountingJournalLine.credit), 0)
+    ).join(
+        AccountingJournal, AccountingJournal.id == AccountingJournalLine.journal_id
+    ).filter(
+        AccountingJournalLine.organization_id == organization_id,
+        AccountingJournalLine.account_id == asset.id,
+        AccountingJournal.status == "posted",
+    )
+    if branch_ids:
+        gl_query = gl_query.filter(AccountingJournalLine.branch_id.in_(branch_ids))
+    gl_balance = dec(gl_query.scalar() or 0).quantize(MONEY, rounding=ROUND_HALF_UP)
+    subledger_value = sum(batch_value.values(), Decimal("0")).quantize(MONEY, rounding=ROUND_HALF_UP)
+    difference = (gl_balance - subledger_value).quantize(MONEY, rounding=ROUND_HALF_UP)
+    quantity_ok = all(x["quantity_status"] == "reconciled" for x in product_report)
+    return {
+        "organization_id": organization_id, "currency": "KES",
+        "inventory_asset_account_id": asset.id, "inventory_asset_account_code": asset.code,
+        "quantity_reconciled": quantity_ok,
+        "valuation_reconciled": difference == 0,
+        "movement_quantity": str(sum(movement_qty.values(), Decimal("0")).quantize(Q3)),
+        "batch_quantity": str(sum(batch_qty.values(), Decimal("0")).quantize(Q3)),
+        "batch_value": str(subledger_value), "gl_inventory_balance": str(gl_balance),
+        "difference": str(difference),
+        "status": "reconciled" if quantity_ok and difference == 0 else "discrepancy_detected",
+        "products": product_report,
+    }
 
 
 @router.get("/warehouses/{warehouse_id}/stock")
