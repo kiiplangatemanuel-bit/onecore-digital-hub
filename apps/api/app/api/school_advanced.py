@@ -1286,6 +1286,16 @@ class AdmissionEvidenceIn(BaseModel):
     managed_file_id: int = Field(gt=0)
 
 
+class AdmissionEvidenceReviewIn(BaseModel):
+    decision: str = Field(pattern=r"^(verify|reject)$")
+    reason: str = Field(min_length=5, max_length=500)
+
+
+class AdmissionSafeguardingIn(BaseModel):
+    decision: str = Field(pattern=r"^(clear|refer)$")
+    reason: str = Field(min_length=10, max_length=1000)
+
+
 class AdmissionDecisionIn(BaseModel):
     decision: str = Field(pattern=r"^(approve|reject|waitlist|request_information)$")
     reason: str = Field(min_length=5, max_length=1000)
@@ -1405,6 +1415,48 @@ def attach_admission_evidence(application_id: int, payload: AdmissionEvidenceIn,
     return _data(row)
 
 
+@router.post("/school/admissions/applications/{application_id}/evidence/{managed_file_id}/review")
+def review_admission_evidence(application_id: int, managed_file_id: int,
+        payload: AdmissionEvidenceReviewIn, m=Depends(active_membership),
+        u: User=Depends(current_user), db: Session=Depends(get_db)):
+    require_permission(m,"manage")
+    row=_admission_application(db,m,application_id,lock=True)
+    data=dict(row.data or {})
+    evidence=next((x for x in data.get("evidence",[]) if x.get("managed_file_id")==managed_file_id),None)
+    if not evidence:
+        raise HTTPException(404,"Admission evidence not found")
+    if evidence.get("uploaded_by")==u.id:
+        raise HTTPException(403,"The evidence uploader cannot verify their own document")
+    if evidence.get("verification_status") in {"verified","rejected"}:
+        raise HTTPException(409,"Admission evidence has already been reviewed")
+    evidence.update(verification_status="verified" if payload.decision=="verify" else "rejected",
+        reviewed_by=u.id,reviewed_at=datetime.now(timezone.utc).isoformat(),review_reason=payload.reason)
+    row.data=data
+    _audit(db,m,u,"school.admission.evidence_"+payload.decision,"admission_application",row.id,
+        f"managed_file_id={managed_file_id};{payload.reason}")
+    _commit(db)
+    return _data(row)
+
+
+@router.post("/school/admissions/applications/{application_id}/safeguarding")
+def review_admission_safeguarding(application_id: int,payload: AdmissionSafeguardingIn,
+        m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"manage")
+    row=_admission_application(db,m,application_id,lock=True)
+    data=dict(row.data or {})
+    if row.created_by==u.id:
+        raise HTTPException(403,"The application creator cannot clear its safeguarding review")
+    if data.get("safeguarding_reviewed_by")==u.id:
+        raise HTTPException(403,"Safeguarding reviewer must be independent")
+    data.update(safeguarding_status="cleared" if payload.decision=="clear" else "referred",
+        safeguarding_reviewed_by=u.id,safeguarding_reviewed_at=datetime.now(timezone.utc).isoformat(),
+        safeguarding_reason=payload.reason)
+    row.data=data
+    _audit(db,m,u,"school.admission.safeguarding_"+payload.decision,"admission_application",row.id,payload.reason)
+    _commit(db)
+    return _data(row)
+
+
 @router.post("/school/admissions/applications/{application_id}/decision")
 def decide_admission_application(application_id: int, payload: AdmissionDecisionIn,
         m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
@@ -1416,7 +1468,17 @@ def decide_admission_application(application_id: int, payload: AdmissionDecision
     if data.get("status") not in {"submitted","under_review","information_requested","waitlisted"}:
         raise HTTPException(409,"Application is not in a reviewable state")
     if payload.decision == "approve":
-        cls = _class(db,m,int(data["requested_class_id"]))
+        required_categories={"birth_certificate","consent"}
+        evidence=data.get("evidence",[])
+        verified_categories={x.get("category") for x in evidence if x.get("verification_status")=="verified"}
+        if not required_categories.issubset(verified_categories):
+            raise HTTPException(409,"Birth certificate and guardian consent evidence must be independently verified before approval")
+        if data.get("safeguarding_status")!="cleared":
+            raise HTTPException(409,"Independent safeguarding review must be cleared before admission approval")
+        cls=db.query(SchoolClass).filter_by(id=int(data["requested_class_id"]),
+            organization_id=m.organization_id).with_for_update().first()
+        if not cls or not can_access_branch(m,cls.branch_id):
+            raise HTTPException(404,"Class not found")
         capacity = int(next((x.data.get("capacity",0) for x in _rows(db,m,"class_capacity")
             if x.data.get("class_id")==cls.id and x.data.get("academic_year")==data["academic_year"]),0) or 0)
         enrolled = db.query(SchoolLearner).filter_by(organization_id=m.organization_id,class_id=cls.id,status="active").count()
@@ -1457,7 +1519,24 @@ def enrol_approved_admission_application(application_id: int,
     if data.get("learner_id"):
         learner=_learner(db,m,int(data["learner_id"]))
         return {"status":"already_enrolled","learner_id":learner.id}
-    cls=_class(db,m,int(data["requested_class_id"]))
+    cls=db.query(SchoolClass).filter_by(id=int(data["requested_class_id"]),
+        organization_id=m.organization_id).with_for_update().first()
+    if not cls or not can_access_branch(m,cls.branch_id):
+        raise HTTPException(404,"Class not found")
+    required_categories={"birth_certificate","consent"}
+    verified_categories={x.get("category") for x in data.get("evidence",[]) if x.get("verification_status")=="verified"}
+    if not required_categories.issubset(verified_categories) or data.get("safeguarding_status")!="cleared":
+        raise HTTPException(409,"Verified admission evidence and cleared safeguarding review are required")
+    capacity=int(next((x.data.get("capacity",0) for x in _rows(db,m,"class_capacity")
+        if x.data.get("class_id")==cls.id and x.data.get("academic_year")==data["academic_year"]),0) or 0)
+    enrolled=db.query(SchoolLearner).filter_by(organization_id=m.organization_id,class_id=cls.id,status="active").count()
+    if capacity and enrolled>=capacity:
+        data.update(status="waitlisted",waitlist_priority=data.get("waitlist_priority",100),
+            waitlisted_at=datetime.now(timezone.utc).isoformat(),waitlist_reason="Class capacity reached")
+        application.data=data
+        _audit(db,m,u,"school.admission.enrol_blocked_capacity","admission_application",application.id)
+        _commit(db)
+        raise HTTPException(409,"Class capacity was reached; application returned to the waitlist")
     admission_number=f"ADM-{m.organization_id}-{uuid.uuid4().hex[:10].upper()}"
     dob=datetime.combine(date.fromisoformat(data["date_of_birth"]),datetime.min.time(),tzinfo=timezone.utc)
     learner=SchoolLearner(organization_id=m.organization_id,branch_id=cls.branch_id,
@@ -1522,12 +1601,20 @@ def approve_school_financial_assistance(assistance_id: int,
     charge=_get(db,m,"fee_charge",int(data["charge_id"]),for_update=True)
     amount=Decimal(str(data["amount"])).quantize(Decimal("0.01"))
     balance=Decimal(str(charge.data.get("balance","0"))).quantize(Decimal("0.01"))
-    if amount<=0 or amount>balance:
-        raise HTTPException(409,"Fee balance changed; assistance requires resubmission")
-    charge_data=dict(charge.data); charge_data["balance"]=str(balance-amount)
+    gross=Decimal(str(charge.data.get("amount","0"))).quantize(Decimal("0.01"))
+    if amount<=0 or amount>balance or not charge.data.get("journal_id"):
+        raise HTTPException(409,"Fee balance changed or fee charge is not posted to the ledger")
+    receivable_id=int(charge.data["receivable_account_id"]);revenue_id=int(charge.data["revenue_account_id"])
+    journal=_accounting_make_journal(db,m,u,date.today(),f"SCH-FEE-ASSIST-{row.id}",
+        f"School bursary/waiver {row.id}",[
+        {"account_id":revenue_id,"description":"Bursary and fee assistance contra-revenue","debit":amount,"credit":Decimal("0.00")},
+        {"account_id":receivable_id,"description":"Reduce student fee receivable","debit":Decimal("0.00"),"credit":amount},
+        ],charge.branch_id)
+    charge_data=dict(charge.data);charge_data["balance"]=str(balance-amount)
+    charge_data["amount"]=str(gross-amount)
     charge_data["assistance_total"]=str(Decimal(str(charge_data.get("assistance_total","0")))+amount)
     charge.data=charge_data
-    data.update(status="approved",approved_by=u.id,approved_at=datetime.now(timezone.utc).isoformat())
+    data.update(status="approved",approved_by=u.id,approved_at=datetime.now(timezone.utc).isoformat(),journal_id=journal.id)
     row.data=data
     adjustment=_create(db,m,u,"fee_adjustment",{"charge_id":charge.id,"learner_id":data["learner_id"],
         "amount":str(amount),"direction":"credit","reason":data["reason"],
@@ -1567,14 +1654,28 @@ def approve_school_fee_adjustment(adjustment_id: int,
     charge=_get(db,m,"fee_charge",int(data["charge_id"]),for_update=True)
     amount=Decimal(str(data["amount"])).quantize(Decimal("0.01"))
     balance=Decimal(str(charge.data.get("balance","0"))).quantize(Decimal("0.01"))
+    gross=Decimal(str(charge.data.get("amount","0"))).quantize(Decimal("0.01"))
+    if not charge.data.get("journal_id"):
+        raise HTTPException(409,"Fee charge must be posted before adjustment approval")
+    if data["direction"]=="credit" and amount>balance:
+        raise HTTPException(409,"Credit adjustment exceeds the outstanding fee balance")
     new_balance=balance-amount if data["direction"]=="credit" else balance+amount
-    if new_balance<0:
+    new_gross=gross-amount if data["direction"]=="credit" else gross+amount
+    if new_balance<0 or new_gross<0:
         raise HTTPException(409,"Adjustment would create a negative student balance")
-    charge_data=dict(charge.data); charge_data["balance"]=str(new_balance)
-    if data["direction"]=="debit":
-        charge_data["amount"]=str(Decimal(str(charge_data.get("amount","0")))+amount)
+    receivable_id=int(charge.data["receivable_account_id"]);revenue_id=int(charge.data["revenue_account_id"])
+    lines=([
+        {"account_id":revenue_id,"description":"School fee credit adjustment","debit":amount,"credit":Decimal("0.00")},
+        {"account_id":receivable_id,"description":"Reduce student fee receivable","debit":Decimal("0.00"),"credit":amount},
+    ] if data["direction"]=="credit" else [
+        {"account_id":receivable_id,"description":"Increase student fee receivable","debit":amount,"credit":Decimal("0.00")},
+        {"account_id":revenue_id,"description":"Additional school fee income","debit":Decimal("0.00"),"credit":amount},
+    ])
+    journal=_accounting_make_journal(db,m,u,date.today(),f"SCH-FEE-ADJ-{row.id}",
+        f"School fee adjustment {row.id}",lines,charge.branch_id)
+    charge_data=dict(charge.data);charge_data["balance"]=str(new_balance);charge_data["amount"]=str(new_gross)
     charge.data=charge_data
-    data.update(status="applied",approved_by=u.id,approved_at=datetime.now(timezone.utc).isoformat())
+    data.update(status="applied",approved_by=u.id,approved_at=datetime.now(timezone.utc).isoformat(),journal_id=journal.id)
     row.data=data
     _audit(db,m,u,"school.fee.adjustment_applied","fee_adjustment",row.id)
     _commit(db)
