@@ -47,6 +47,10 @@ def test_postgres_journal_requires_independent_approval_and_posts_balanced_once(
             email=f"finance-checker-{suffix}@example.test",
             full_name="Finance checker", password_hash="test-only",
         )
+        reverser = User(
+            email=f"finance-reverser-{suffix}@example.test",
+            full_name="Finance reversal checker", password_hash="test-only",
+        )
         foreign_owner = User(
             email=f"finance-foreign-{suffix}@example.test",
             full_name="Foreign tenant owner", password_hash="test-only",
@@ -56,7 +60,7 @@ def test_postgres_journal_requires_independent_approval_and_posts_balanced_once(
             full_name="Finance acceptance cleanup", password_hash="test-only",
             platform_role="root_superadmin", is_active=True,
         )
-        db.add_all([maker, checker, foreign_owner, cleanup_root])
+        db.add_all([maker, checker, reverser, foreign_owner, cleanup_root])
         db.flush()
         org = Organization(
             name=f"Finance acceptance {suffix}", slug=f"finance-accept-{suffix}",
@@ -76,6 +80,10 @@ def test_postgres_journal_requires_independent_approval_and_posts_balanced_once(
             user_id=checker.id, organization_id=org.id, role="org_admin",
             is_active=True, branch_scope="*",
         )
+        reverser_membership = Membership(
+            user_id=reverser.id, organization_id=org.id, role="org_admin",
+            is_active=True, branch_scope="*",
+        )
         cash = AccountingAccount(
             organization_id=org.id, code=f"CASH-{suffix}", name="Cash",
             account_type="asset", created_by=maker.id, is_active=True,
@@ -88,11 +96,11 @@ def test_postgres_journal_requires_independent_approval_and_posts_balanced_once(
             organization_id=foreign_org.id, code=f"FCASH-{suffix}", name="Foreign cash",
             account_type="asset", created_by=foreign_owner.id, is_active=True,
         )
-        db.add_all([maker_membership, checker_membership, cash, revenue, foreign_cash])
+        db.add_all([maker_membership, checker_membership, reverser_membership, cash, revenue, foreign_cash])
         db.commit()
         state.update(
             org_id=org.id, foreign_org_id=foreign_org.id,
-            maker_id=maker.id, checker_id=checker.id,
+            maker_id=maker.id, checker_id=checker.id, reverser_id=reverser.id,
             cash_id=cash.id, revenue_id=revenue.id, foreign_cash_id=foreign_cash.id,
             cleanup_root_id=cleanup_root.id,
         )
@@ -221,6 +229,36 @@ def test_postgres_journal_requires_independent_approval_and_posts_balanced_once(
         assert Decimal(totals[0]) == Decimal("250.00")
         assert Decimal(totals[1]) == Decimal("250.00")
 
+        # Reversal is naturally idempotent by original journal: exact retries
+        # return the same compensating journal; altered intent conflicts.
+        reversal_payload = accounting_routes.AccountingJournalReverseIn(
+            reason="Correct source document", entry_date=date(2026, 11, 24),
+        )
+        reversal = accounting_routes.reverse_accounting_journal(
+            journal.id, reversal_payload, reverser_membership, reverser, db,
+        )
+        assert reversal["status"] == "posted"
+        assert reversal["replayed"] is False
+        reversal_replay = accounting_routes.reverse_accounting_journal(
+            journal.id, reversal_payload, reverser_membership, reverser, db,
+        )
+        assert reversal_replay["reversal_journal_id"] == reversal["reversal_journal_id"]
+        assert reversal_replay["replayed"] is True
+        with pytest.raises(HTTPException) as changed_reversal:
+            accounting_routes.reverse_accounting_journal(
+                journal.id,
+                reversal_payload.model_copy(update={"reason": "Different reason"}),
+                reverser_membership, reverser, db,
+            )
+        assert changed_reversal.value.status_code == 409
+        assert db.query(AccountingJournal).filter_by(
+            organization_id=org.id, reversal_of_id=journal.id,
+        ).count() == 1
+        assert db.query(AuditEvent).filter_by(
+            organization_id=org.id, action="accounting.journal.reversed",
+            resource_id=str(journal.id),
+        ).count() == 1
+
         with pytest.raises(HTTPException) as cross_tenant:
             accounting_routes.post_accounting_journal(
                 AccountingJournalIn(
@@ -234,7 +272,7 @@ def test_postgres_journal_requires_independent_approval_and_posts_balanced_once(
                 maker_membership, maker, db,
             )
         assert cross_tenant.value.status_code == 404
-        assert db.query(AccountingJournal).filter_by(organization_id=org.id).count() == 2  # original + concurrent idempotency winner
+        assert db.query(AccountingJournal).filter_by(organization_id=org.id).count() == 3  # original + concurrent winner + reversal
         assert db.query(AuditEvent).filter(
             AuditEvent.organization_id == org.id,
             AuditEvent.action.in_({"accounting.journal.submitted", "accounting.journal.posted"}),
@@ -253,7 +291,7 @@ def test_postgres_journal_requires_independent_approval_and_posts_balanced_once(
                 db.query(AccountingAccount).filter(AccountingAccount.organization_id.in_([state["org_id"], state["foreign_org_id"]])).delete(synchronize_session=False)
                 db.query(Membership).filter(Membership.organization_id.in_([state["org_id"], state["foreign_org_id"]])).delete(synchronize_session=False)
                 db.query(Organization).filter(Organization.id.in_([state["org_id"], state["foreign_org_id"]])).delete(synchronize_session=False)
-                db.query(User).filter(User.id.in_([state["maker_id"], state["checker_id"]])).delete(synchronize_session=False)
+                db.query(User).filter(User.id.in_([state["maker_id"], state["checker_id"], state["reverser_id"]])).delete(synchronize_session=False)
                 db.query(User).filter(User.email.like(f"finance-foreign-{suffix}@example.test")).delete(synchronize_session=False)
                 db.query(User).filter(User.id == state["cleanup_root_id"]).delete(synchronize_session=False)
                 db.commit()
