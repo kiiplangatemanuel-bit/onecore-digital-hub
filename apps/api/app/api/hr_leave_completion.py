@@ -3,7 +3,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
@@ -179,14 +179,22 @@ def post_leave_accruals(payload: LeaveAccrualIn, membership=Depends(active_membe
             HREmployee.organization_id == membership.organization_id,
             HREmployee.employment_status.in_({"active", "on_probation", "on_leave"}),
             HREmployee.hire_date <= datetime.combine(payload.period_end, datetime.max.time(), tzinfo=timezone.utc),
-            HREmployee.branch_id == policy.branch_id,
+            or_(policy.branch_id.is_(None), HREmployee.branch_id == policy.branch_id),
         ), HREmployee, membership).with_for_update().limit(5000).all()
         for employee in employees:
+            if policy.branch_id is None and db.query(HRLeavePolicy).filter(
+                HRLeavePolicy.organization_id == membership.organization_id,
+                HRLeavePolicy.branch_id == employee.branch_id,
+                HRLeavePolicy.leave_type == policy.leave_type,
+                HRLeavePolicy.status == "approved",
+                HRLeavePolicy.effective_from <= payload.period_end,
+                (HRLeavePolicy.effective_to.is_(None) | (HRLeavePolicy.effective_to >= payload.period_start)),
+            ).first():
+                continue
             start = max(payload.period_start, policy.effective_from, employee.hire_date.date())
             end = min(payload.period_end, policy.effective_to or payload.period_end)
             if end < start:
                 continue
-            days_in_period = Decimal((payload.period_end - payload.period_start).days + 1)
             if policy.proration_basis == "full_months":
                 months = (end.year - start.year) * 12 + end.month - start.month + 1
                 accrual = (policy.annual_entitlement_days / Decimal("12") * Decimal(months)).quantize(CENT, rounding=ROUND_HALF_UP)
