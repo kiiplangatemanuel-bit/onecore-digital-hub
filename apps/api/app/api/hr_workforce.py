@@ -14,7 +14,7 @@ from app.core.database import get_db
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.security import current_user
 from app.core.tenancy import active_membership
-from app.core.models import AuditEvent, User, Organization, Membership, Record, AccountingJournal, AccountingJournalLine
+from app.core.models import AuditEvent, User, Organization, Membership, Record, AccountingAccount, AccountingJournal, AccountingJournalLine
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip, PayrollPaymentBatchItem, PayrollBankStatementLine, PayrollAccountingMapping
 from app.api.hr_payroll import LeaveIn, EmployeeIn, _validate_employee_manager, _validate_employee_department
 from app.core.hr_workforce_models import HRWorkforceRecord, HRInterview, HRInterviewPanelist, HRInterviewEvaluation, HRInterviewEvaluationScore, HROnboardingTask, HROffer
@@ -1881,15 +1881,28 @@ def complete_offboarding(record_id: int, payload: OffboardingCompletionIn,
         payment_branch_valid = bool(payment_lines) and all(
             x.branch_id == payment_journal.branch_id == run.branch_id for x in payment_lines
         )
-        payment_accounts_valid = bool(payment_mapping and payment_journal and any(
-            x.account_id == payment_mapping.net_payable_account_id
-            and Decimal(str(x.debit or 0)) == Decimal(str(payment_item.amount))
-            for x in payment_lines
-        ) and any(
-            x.account_id == payment_mapping.bank_account_id
-            and Decimal(str(x.credit or 0)) == Decimal(str(payment_item.amount))
-            for x in payment_lines
-        ))
+        payment_account_ids = {
+            payment_mapping.net_payable_account_id, payment_mapping.bank_account_id
+        } if payment_mapping else set()
+        payment_account_rows = db.query(AccountingAccount).filter(
+            AccountingAccount.organization_id == membership.organization_id,
+            AccountingAccount.id.in_(payment_account_ids or {-1}),
+        ).all()
+        payment_accounts_by_id = {x.id: x for x in payment_account_rows}
+        payment_accounts_valid = bool(payment_mapping and payment_journal
+            and payment_accounts_by_id.get(payment_mapping.net_payable_account_id)
+            and payment_accounts_by_id[payment_mapping.net_payable_account_id].account_type == "liability"
+            and payment_accounts_by_id.get(payment_mapping.bank_account_id)
+            and payment_accounts_by_id[payment_mapping.bank_account_id].account_type == "asset"
+            and any(
+                x.account_id == payment_mapping.net_payable_account_id
+                and Decimal(str(x.debit or 0)) == Decimal(str(payment_item.amount))
+                for x in payment_lines
+            ) and any(
+                x.account_id == payment_mapping.bank_account_id
+                and Decimal(str(x.credit or 0)) == Decimal(str(payment_item.amount))
+                for x in payment_lines
+            ))
         if not (
             run.status == "paid" and payment_item and payment_item.paid_at
             and payment_item.amount == run.net_total and payment_item.currency == run.currency
