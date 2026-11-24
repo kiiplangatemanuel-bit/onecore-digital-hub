@@ -775,22 +775,54 @@ def accounting_industry_reconciliation(
     invoices = invoice_rows[:10000]
     invoice_ids = [row.id for row in invoices]
     payment_totals = {}
-    if invoice_ids:
-        payment_totals = {
-            row[0]: Decimal(row[1] or 0)
-            for row in db.query(
-                AccountingInvoicePayment.invoice_id,
-                func.coalesce(func.sum(AccountingInvoicePayment.amount), 0),
-            ).join(
-                AccountingJournal,
-                AccountingJournal.id == AccountingInvoicePayment.journal_id,
-            ).filter(
-                AccountingInvoicePayment.organization_id == membership.organization_id,
-                AccountingInvoicePayment.invoice_id.in_(invoice_ids),
-                AccountingJournal.organization_id == membership.organization_id,
-                AccountingJournal.status == "posted",
-            ).group_by(AccountingInvoicePayment.invoice_id).all()
-        }
+    payment_mismatches = []
+    payment_rows = db.query(
+        AccountingInvoicePayment, AccountingInvoice, AccountingJournal,
+    ).join(
+        AccountingInvoice,
+        AccountingInvoice.id == AccountingInvoicePayment.invoice_id,
+    ).join(
+        AccountingJournal,
+        AccountingJournal.id == AccountingInvoicePayment.journal_id,
+    ).filter(
+        AccountingInvoicePayment.organization_id == membership.organization_id,
+        AccountingInvoice.organization_id == membership.organization_id,
+        AccountingJournal.organization_id == membership.organization_id,
+        AccountingInvoicePayment.invoice_id.in_(invoice_ids or [-1]),
+    ).order_by(AccountingInvoicePayment.id).limit(10001).all()
+    payments_truncated = len(payment_rows) > 10000
+    payment_rows = payment_rows[:10000]
+    for payment, payment_invoice, payment_journal in payment_rows:
+        if allowed is not None and payment_invoice.branch_id not in allowed:
+            continue
+        payment_totals[payment.invoice_id] = payment_totals.get(
+            payment.invoice_id, Decimal("0.00")
+        ) + Decimal(payment.amount)
+        payment_lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id, journal_id=payment.journal_id
+        ).all()
+        payment_account = db.query(AccountingAccount).filter_by(
+            id=payment.payment_account_id, organization_id=membership.organization_id
+        ).first()
+        account_debit = sum((Decimal(line.debit) for line in payment_lines
+                             if line.account_id == payment.payment_account_id), Decimal("0.00"))
+        account_credit = sum((Decimal(line.credit) for line in payment_lines
+                              if line.account_id == payment.payment_account_id), Decimal("0.00"))
+        expected_leg = (
+            account_debit == Decimal(payment.amount) and account_credit == 0
+            if payment_invoice.invoice_type == "receivable"
+            else account_credit == Decimal(payment.amount) and account_debit == 0
+        )
+        if (payment_journal.status != "posted"
+                or payment_journal.branch_id != payment_invoice.branch_id
+                or payment_journal.entry_date.date() != payment.payment_date.date()
+                or not payment_account or payment_account.account_type != "asset"
+                or not expected_leg
+                or any(line.branch_id != payment_invoice.branch_id for line in payment_lines)):
+            payment_mismatches.append({
+                "payment_id": payment.id, "invoice_id": payment.invoice_id,
+                "journal_id": payment.journal_id, "issue": "payment_journal_source_mismatch",
+            })
     # Refunds reduce the invoice's net settled amount. Comparing amount_paid
     # with gross receipts alone incorrectly reports every valid refund as drift.
     refund_rows = db.query(AccountingRefund, AccountingCreditNote, AccountingInvoice).join(
@@ -1200,6 +1232,7 @@ def accounting_industry_reconciliation(
             ("posted_journals", journals_truncated),
             ("posted_invoices", invoices_truncated),
             ("procurement_supplier_invoices", source_invoices_truncated),
+            ("accounting_invoice_payments", payments_truncated),
             ("accounting_refunds", refunds_truncated),
             ("bank_statements", statements_truncated),
             ("bank_statement_lines", bank_lines_truncated),
@@ -1218,8 +1251,8 @@ def accounting_industry_reconciliation(
         blockers.append({"check": "fx_reconciliation_scan_limit", "families": fx_truncated})
     if fx_mismatches:
         blockers.append({"check": "fx_source_to_gl", "count": len(fx_mismatches)})
-    if invoice_payment_mismatches:
-        blockers.append({"check": "invoice_payment_subledger", "count": len(invoice_payment_mismatches)})
+    if invoice_payment_mismatches or payment_mismatches:
+        blockers.append({"check": "invoice_payment_subledger", "count": len(invoice_payment_mismatches) + len(payment_mismatches)})
     if refund_mismatches:
         blockers.append({"check": "credit_note_refund_reconciliation", "count": len(refund_mismatches)})
     if bank_statement_mismatches:
@@ -1247,6 +1280,7 @@ def accounting_industry_reconciliation(
             "posted_invoice_payment_subledgers": {
                 "checked": len(invoices), "mismatches": invoice_payment_mismatches,
                 "refunds_checked": len(refund_rows), "refund_mismatches": refund_mismatches,
+                "payments_checked": len(payment_rows), "payment_mismatches": payment_mismatches,
             },
             "procurement_ap_integrations": {"checked": len(source_invoices), "mismatches": procurement_ap_mismatches},
             "bank_statement_lines": {
