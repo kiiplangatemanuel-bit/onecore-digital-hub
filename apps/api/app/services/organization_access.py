@@ -64,14 +64,3 @@ def resolve_organization_access(db: Session, organization_id: int, now=None, all
                 "organization": organization, "subscription": subscription, "plan": plan}
     return {"allowed": True, "state": "active", "organization": organization,
             "subscription": subscription, "plan": plan}
-
-    if term == "scheduled":
-        state = "subscription_scheduled"
-    elif term == "expired":
-        state = "subscription_expired"
-    elif not plan or not plan.is_active:
-        state = "subscription_plan_inactive"
-    else:
-        state = "subscription_unavailable"
-    return {"allowed": False, "state": state, "organization": organization,
-            "subscription": newest, "plan": plan}
