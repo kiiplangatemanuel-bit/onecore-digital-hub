@@ -40,3 +40,12 @@ def test_invoice_gl_reconciliation_reports_control_account_parity():
     assert "invoice.control_account_id" in source
     assert "source_matches_gl_control" in source
     assert "source_gl_mismatch_count" in source
+
+
+def test_bi_dashboard_reports_exports_and_reconciliation_routes_are_mounted():
+    from app.main import app
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/bi/dashboard" in paths
+    assert "/api/v1/bi/reports" in paths
+    assert "/api/v1/bi/reports/{report_key}" in paths
+    assert "/api/v1/bi/reconciliation/invoices" in paths
