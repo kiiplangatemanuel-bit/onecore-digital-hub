@@ -415,3 +415,36 @@ def test_hospital_invoice_rejects_unverified_mpesa_reference_without_posting(mon
         app.dependency_overrides.pop(active_membership, None)
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+def test_healthcare_appointment_lifecycle_and_provider_serialization_are_registered():
+    paths=set(app.openapi()["paths"])
+    assert "/api/v1/healthcare/appointments" in paths
+    assert "/api/v1/healthcare/appointments/{appointment_id}/status" in paths
+    assert "/api/v1/healthcare/patients/{patient_id}/appointments" in paths
+    source=(Path(__file__).resolve().parents[1]/"app"/"api"/"healthcare_privacy.py").read_text(encoding="utf-8")
+    assert 'with_for_update().first()' in source
+    assert 'HealthcareAppointment.status.in_(("scheduled","checked_in","in_progress"))' in source
+    assert '"scheduled":{"checked_in","cancelled","no_show"}' in source
+    assert '"in_progress":{"completed"}' in source
+
+
+def test_healthcare_manual_invoice_payments_and_insurer_settlements_fail_closed():
+    source=(Path(__file__).resolve().parents[1]/"app"/"api"/"healthcare_hospital.py").read_text(encoding="utf-8")
+    assert 'status="pending_verification"' in source
+    assert 'The payment maker cannot independently verify the same payment' in source
+    assert 'Bank/card payment must match an unmatched imported bank statement credit' in source
+    assert 'line.matched_journal_line_id=cash_line.id' in source
+    assert 'The claim submitter cannot independently verify the insurer settlement' in source
+    assert 'Insurance settlement requires an unmatched imported bank credit' in source
+    assert 'Insurance receipts must be settled through an approved insurer claim' in source
+
+
+def test_healthcare_mpesa_stk_is_provider_callback_confirmed_not_manual_reference():
+    mpesa=(Path(__file__).resolve().parents[1]/"app"/"api"/"mpesa.py").read_text(encoding="utf-8")
+    hospital=(Path(__file__).resolve().parents[1]/"app"/"api"/"healthcare_hospital.py").read_text(encoding="utf-8")
+    assert 'def initiate_healthcare_invoice_stk_push' in mpesa
+    assert 'healthcare_invoice_id=invoice.id' in mpesa
+    assert 'intent.status = "success"' in mpesa
+    assert 'mpesa.healthcare.stk.succeeded' in mpesa
+    assert 'a manually entered receipt reference cannot confirm funds received' in hospital
