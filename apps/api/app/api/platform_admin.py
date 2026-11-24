@@ -2644,6 +2644,29 @@ def _entitlement(row):
             "starts_at": row.starts_at.isoformat() if row.starts_at else None,
             "expires_at": row.expires_at.isoformat() if row.expires_at else None}
 
+def _module_publication_blocker(module: PlatformModule, active_module_keys: set[str]) -> str | None:
+    """Return a customer-publication blocker for a module, if any."""
+    metadata = module.metadata_json if isinstance(module.metadata_json, dict) else {}
+    pricing = metadata.get("registration_pricing")
+    if not isinstance(pricing, dict) or pricing.get("enabled") is not True:
+        return "Customer registration pricing is not enabled"
+    try:
+        monthly = Decimal(str(pricing.get("monthly_amount", "")))
+        annual = Decimal(str(pricing.get("annual_amount", "")))
+        if (str(pricing.get("currency", "KES")).upper() != "KES"
+                or not monthly.is_finite() or not annual.is_finite()
+                or monthly <= 0 or annual <= 0
+                or monthly != monthly.quantize(Decimal("1"))
+                or annual != annual.quantize(Decimal("1"))):
+            return "Positive whole-number monthly and annual KES prices are required"
+    except Exception:
+        return "Valid monthly and annual KES prices are required"
+    dependencies = {str(value) for value in (module.dependencies or [])}
+    missing = sorted(dependencies - active_module_keys)
+    if missing:
+        return "Dependencies must be published first: " + ", ".join(missing)
+    return None
+
 
 def _catalogue_publication_plan(db: Session):
     """Compute a dependency-safe publication plan without mutating catalogue rows."""
@@ -2831,6 +2854,15 @@ def publish_product_direct(
     metadata = dict(row.metadata_json or {})
     if row.status == "active" and metadata.get("public_listing") is True:
         raise HTTPException(409, "Product is already published")
+    active_module_keys = {item.module_key for item in db.query(PlatformModule).filter_by(status="active").all()}
+    child_modules = db.query(PlatformModule).filter_by(product_id=row.id).all()
+    ready_children = [
+        item for item in child_modules
+        if item.status in {"active", "draft", "development", "beta"}
+        and _module_publication_blocker(item, active_module_keys) is None
+    ]
+    if not ready_children:
+        raise HTTPException(409, "This product has no module ready for customer publication. Configure valid KES pricing and publish module dependencies first.")
     now = datetime.now(timezone.utc)
     metadata["public_listing"] = True
     metadata["publication_approval"] = {
@@ -3061,15 +3093,10 @@ def publish_module_direct(
     if not product or product.status != "active":
         raise HTTPException(409, "Publish the parent product before publishing this module")
     metadata = dict(row.metadata_json or {})
-    pricing = metadata.get("registration_pricing", {})
-    if pricing.get("enabled") and (
-        not str(pricing.get("monthly_amount", "")).isdigit()
-        or int(pricing["monthly_amount"]) <= 0
-        or not str(pricing.get("annual_amount", "")).isdigit()
-        or int(pricing["annual_amount"]) <= 0
-        or pricing.get("currency", "KES") != "KES"
-    ):
-        raise HTTPException(422, "Valid monthly and annual KES prices are required before publication")
+    active_module_keys = {item.module_key for item in db.query(PlatformModule).filter_by(status="active").all()}
+    blocker = _module_publication_blocker(row, active_module_keys)
+    if blocker:
+        raise HTTPException(422, blocker)
     now = datetime.now(timezone.utc)
     row.status = "active"
     metadata["publication_approval"] = {
@@ -3102,11 +3129,10 @@ def request_module_publication(module_id: int, payload: PublicationRequestIn,
     product = db.query(PlatformProduct).filter_by(id=row.product_id).first()
     if not product or product.status != "active":
         raise HTTPException(409, "Publish the parent product before publishing this module")
-    pricing = metadata.get("registration_pricing", {})
-    if pricing.get("enabled") and (not str(pricing.get("monthly_amount","")).isdigit()
-            or int(pricing["monthly_amount"]) <= 0 or not str(pricing.get("annual_amount","")).isdigit()
-            or int(pricing["annual_amount"]) <= 0 or pricing.get("currency","KES") != "KES"):
-        raise HTTPException(422, "Valid monthly and annual KES prices are required before publication")
+    active_module_keys = {item.module_key for item in db.query(PlatformModule).filter_by(status="active").all()}
+    blocker = _module_publication_blocker(row, active_module_keys)
+    if blocker:
+        raise HTTPException(422, blocker)
     metadata["publication_approval"] = {"status": "pending", "requested_by": user.id,
         "requested_at": datetime.now(timezone.utc).isoformat(), "reason": payload.reason.strip()}
     row.metadata_json = metadata
