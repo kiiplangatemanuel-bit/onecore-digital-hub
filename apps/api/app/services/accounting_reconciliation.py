@@ -150,6 +150,12 @@ def evaluate_inventory_cost_journal(
     }
     if source_type not in {"sale", "return"}:
         exceptions.append("unsupported_inventory_cost_source_type")
+    if (
+        inventory_asset_account_id is None
+        or cogs_expense_account_id is None
+        or inventory_asset_account_id == cogs_expense_account_id
+    ):
+        exceptions.append("inventory_asset_and_cogs_accounts_invalid")
     if not allocations:
         exceptions.append("inventory_cost_allocations_missing")
     allocated_qty = sum((Decimal(str(x.quantity)) for x in allocations), Decimal("0.000")).quantize(quantity_unit)
