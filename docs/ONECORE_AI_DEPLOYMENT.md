@@ -5,7 +5,7 @@ OneCore AI is a shared integration capability of the existing OneCore Digital Hu
 ## Runtime topology
 
 - API: the existing Render web service `onecore-digital-hub`. It owns identity, organization membership, branch scope, permissions, subscription entitlements, provider credentials, approval state, database transactions and audit records.
-- Worker: `onecore-ai-agent-worker`, an internal Render background worker in the same Render project. It polls the API's authenticated HTTPS `POST /api/v1/ai-platform/internal/agent-worker/tick` endpoint using `x-onecore-ai-worker-token`. The worker rejects non-HTTPS API URLs and has no database or provider credentials.
+- Target worker: `onecore-ai-agent-worker`, an internal Render background worker in the same Render project. It polls the API's authenticated HTTPS `POST /api/v1/ai-platform/internal/agent-worker/tick` endpoint using `x-onecore-ai-worker-token`. The worker rejects non-HTTPS API URLs and has no database or provider credentials. **Current deployment note:** the existing Render project does not yet contain this worker service; the API therefore defaults to the embedded HTTP poller (`ONECORE_AI_WORKER_MODE=embedded`) until a dedicated worker is provisioned. Do not switch the API to `external` before the worker is live.
 - Database: only the API receives its production database connection. The AI worker must not receive `DATABASE_URL`, `ALEMBIC_DATABASE_URL`, database usernames/passwords, or Supabase credentials.
 - Provider: only the API receives AI provider credentials. The worker does not call the model provider directly; it asks the API to process an approved job.
 
@@ -16,6 +16,8 @@ Configure on the existing `onecore-digital-hub` Render service:
 | Variable | Purpose |
 | --- | --- |
 | `ONECORE_AI_WORKER_TOKEN` | Generated high-entropy service token; never commit or expose it to browsers |
+| `ONECORE_AI_WORKER_MODE` | `embedded` until the dedicated worker is deployed; then switch to `external` |
+| `ONECORE_AI_AGENT_EXECUTION_ENABLED` | Keep `false` until all release gates pass |
 | `ONECORE_AI_AGENT_EXECUTION_ENABLED` | Keep `false` until all release gates pass |
 | `INTEGRATION_AI_ENABLED` | Enable the primary provider only after credentials are configured |
 | `AI_BASE_URL` | OpenAI-compatible API base URL |

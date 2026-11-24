@@ -49,7 +49,7 @@ def test_ai_agent_execution_client_calls_authenticated_api_without_database(monk
     assert calls["client_options"]["follow_redirects"] is False
 
 
-def test_embedded_ai_worker_is_opt_in_and_expired_leases_are_recovered():
+def test_embedded_ai_worker_is_default_until_external_worker_is_deployed_and_expired_leases_are_recovered():
     from pathlib import Path
     main_source = (Path(__file__).parents[1] / "app" / "main.py").read_text(encoding="utf-8")
     assert 'os.getenv("ONECORE_AI_WORKER_MODE", "embedded")' in main_source
