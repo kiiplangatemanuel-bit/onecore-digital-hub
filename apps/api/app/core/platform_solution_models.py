@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from sqlalchemy import (
     Boolean, CheckConstraint, DateTime, ForeignKey, Integer, JSON, Numeric,
-    String, Text, UniqueConstraint, Index,
+    String, Text, UniqueConstraint, Index, text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -98,4 +98,7 @@ class PlatformSolutionCategoryPrice(Base):
         CheckConstraint("currency = upper(currency)", name="ck_solution_category_price_currency_upper"),
         CheckConstraint("effective_to IS NULL OR effective_to > effective_from", name="ck_solution_category_price_effective_window"),
         Index("ix_solution_category_price_current", "category_id", "is_current"),
+        Index("uq_solution_category_price_current", "category_id", unique=True,
+              postgresql_where=text("is_current = true"),
+              sqlite_where=text("is_current = 1")),
     )
