@@ -5725,14 +5725,18 @@ def accounting_source_reconciliation(start_date: date | None=Query(default=None)
     by_type={}
     for row in rows: by_type[row["source_type"]]=by_type.get(row["source_type"],0)+1
     exceptions=[row for row in rows if row["status"]!="reconciled"]
-    return {"scope":{"organization_id":membership.organization_id,
-        "branch_scope":sorted(allowed) if allowed is not None else "*",
-        "start_date":start_date.isoformat() if start_date else None,"end_date":end_date.isoformat() if end_date else None},
-        "adapter_status":{"receivable_invoice":"implemented","payable_invoice":"implemented",
+    adapters={"receivable_invoice":"implemented","payable_invoice":"implemented",
         "invoice_payment":"implemented","credit_note":"implemented","journal_reversal":"implemented",
         "payroll":"not_implemented","inventory_and_cogs":"not_implemented","pos_sales_and_refunds":"not_implemented",
         "procurement_receipts_and_supplier_settlements":"not_implemented","industry_subledgers":"not_implemented",
-        "fx_revaluation_and_settlement":"not_implemented"},
+        "fx_revaluation_and_settlement":"not_implemented"}
+    unimplemented=sum(1 for status in adapters.values() if status!="implemented")
+    readiness="has_variances" if exceptions else "partial" if unimplemented else "reconciled"
+    return {"scope":{"organization_id":membership.organization_id,
+        "branch_scope":sorted(allowed) if allowed is not None else "*",
+        "start_date":start_date.isoformat() if start_date else None,"end_date":end_date.isoformat() if end_date else None},
+        "adapter_status":adapters,"implemented_adapter_count":len(adapters)-unimplemented,
+        "unimplemented_adapter_count":unimplemented,
         "source_count":len(rows),"reconciled_count":len(rows)-len(exceptions),
         "exception_count":len(exceptions),"counts_by_source":by_type,"sources":rows,"exceptions":exceptions,
-        "readiness":"reconciled" if not exceptions else "has_variances"}
+        "readiness":readiness}
