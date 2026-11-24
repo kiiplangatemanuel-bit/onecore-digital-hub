@@ -53,9 +53,28 @@ def _order_out(db: Session, row: OrganizationRegistrationOrder):
     organization = db.get(Organization, row.organization_id)
     user = db.get(User, row.user_id)
     if row.payment_status == "paid" and organization and organization.is_active and user and user.is_active:
-        message = "Payment and email verification are complete. Your OneCore business account is active; you can sign in."
+        message = "Payment, email verification and company registration review are complete. Your OneCore business account is active; you can sign in."
     elif row.payment_status == "paid":
-        message = "Payment confirmed. Verify your email to activate your business account."
+        verification = (db.query(EmailVerification)
+            .filter_by(user_id=row.user_id)
+            .order_by(EmailVerification.id.desc()).first())
+        email_verified = bool(verification and verification.consumed_at is not None)
+        company_review = db.query(Record).filter_by(
+            organization_id=row.organization_id, module_key="customer-admin",
+            record_type="company_verification", branch_id=None,
+        ).order_by(Record.id.desc()).first()
+        company_status = (company_review.data or {}).get("status") if company_review else "pending_review"
+        missing = []
+        if not email_verified:
+            missing.append("email verification")
+        if company_status == "pending_review":
+            missing.append("company registration review")
+        if company_status == "rejected":
+            message = "Payment confirmed, but company registration review was not approved. Contact OneCore support."
+        elif missing:
+            message = "Payment confirmed. Complete " + " and ".join(missing) + " before your workspace can be activated."
+        else:
+            message = "Payment confirmed. OneCore is completing the final account activation checks."
     else:
         message = row.result_description
     registered_phone = ""
