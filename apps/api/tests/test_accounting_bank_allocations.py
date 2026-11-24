@@ -204,3 +204,12 @@ def test_bank_allocation_api_is_tenant_scoped_idempotent_and_reconciles_statemen
             assert statement.status == "reconciled"
     finally:
         engine.dispose()
+
+
+def test_allocation_model_and_routes_are_registered():
+    from app.main import app
+
+    assert AccountingBankMatchAllocation.__tablename__ == "accounting_bank_match_allocations"
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/accounting/bank-statements/{statement_id}/allocations" in paths
+    assert "/api/v1/accounting/source-reconciliation" in paths
