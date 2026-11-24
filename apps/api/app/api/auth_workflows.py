@@ -22,6 +22,7 @@ from app.core.security import hash_password, set_verified_user_context
 from app.services.identity_email import queue_password_reset_email, queue_verification_email, queue_organization_registration_email
 from app.services.registration_plans import _price, build_registration_plans, build_bos_packages
 from app.api.public_catalog import _commercial_catalogue
+from app.services.organization_provisioning import provision_organization
 
 router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
 logger = logging.getLogger(__name__)
@@ -596,6 +597,11 @@ def verify_email(payload: EmailVerificationIn, db: Session = Depends(get_db)):
     )
     company_verified = bool(not registration_order or (company_review and (company_review.data or {}).get("status") == "verified"))
     if organization and registration_order and payment_complete and company_verified:
+        try:
+            provision_organization(db, organization.id, user.id)
+        except ValueError as exc:
+            db.rollback()
+            raise HTTPException(503, "Organization setup is not ready. Contact OneCore support before signing in.") from exc
         organization.is_active = True
     user.is_active = bool(not organization or (organization.is_active and payment_complete and company_verified))
     verification.consumed_at = datetime.now(timezone.utc)
