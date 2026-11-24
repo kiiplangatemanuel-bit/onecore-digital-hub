@@ -333,7 +333,8 @@ def test_school_mpesa_stk_route_is_provider_callback_bound():
     source=(Path(__file__).resolve().parents[1]/"app"/"api"/"mpesa.py").read_text(encoding="utf-8")
     assert '/school/fees/payments/{payment_id}/stk-push' in source
     assert 'verification_method="daraja_stk_callback"' in source
-    assert '_school_fee_stk_callback(db, token, body)' in source
+    assert "school_fee_payment_id=payment.id" in source
+    assert "intent.school_fee_payment_id is not None" in source
 
 
 def test_school_refund_b2c_provider_callback_and_ledger_post_routes_are_registered():
@@ -341,5 +342,6 @@ def test_school_refund_b2c_provider_callback_and_ledger_post_routes_are_register
     assert "/api/v1/integrations/mpesa/school/fees/refunds/{refund_id}/b2c" in paths
     assert "/api/v1/school/fees/refunds/{refund_id}/post" in paths
     source=(__import__("pathlib").Path(__file__).resolve().parents[1]/"app"/"api"/"mpesa.py").read_text(encoding="utf-8")
-    assert "_school_fee_b2c_callback(db, token, body, timeout=timeout)" in source
+    assert "school_fee_refund_id=refund.id" in source
+    assert "intent.school_fee_refund_id is not None" in source
     assert "provider_confirmed_pending_ledger" in source
