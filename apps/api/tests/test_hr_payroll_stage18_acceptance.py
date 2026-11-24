@@ -108,3 +108,15 @@ def test_offboarding_requires_the_exact_final_run_bank_statement_and_settlement_
     assert "payment_journal.reference == f\"PAYROLL-BATCH-{payment_item.batch_id}-RUN-{run.id}\"" in source
     assert "payment_accounts_valid" in source
     assert '"final_leave_balances": final_leave_balances' in source
+
+
+def test_payroll_snapshot_serializes_employee_leave_and_attendance_sources():
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "hr_payroll.py").read_text()
+    assert "employees=q.order_by(HREmployee.employee_number).with_for_update().all()" in source
+    assert "HRAttendanceRecord.id).with_for_update().all()" in source
+    assert "HRLeaveRequest.id).with_for_update().all()" in source
+
+
+def test_offboarding_binds_final_payment_to_configured_bank_account():
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "hr_workforce.py").read_text()
+    assert "payment_statement.bank_account_id == payment_mapping.bank_account_id" in source
