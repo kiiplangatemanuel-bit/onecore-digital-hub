@@ -15,11 +15,12 @@ from app.core.models import (
     AccountingAccount, AccountingJournal, AccountingJournalLine,
     AccountingFiscalPeriod, AuditEvent, Organization, POSAccountingMapping, POSAccountingLink,
     POSSale, POSSaleLine, POSPayment, POSReturn, POSReturnLine, POSRefund,
-    AccountingJournalLine,
+    AccountingJournalLine, POSSaleLine, POSReturnLine,
 )
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids
+from app.core.inventory_models import InventoryBatch, InventoryWarehouse, InventoryCostAllocation
 
 router = APIRouter(prefix="/api/v1/accounting", tags=["POS accounting"])
 CENT = Decimal("0.01")
@@ -39,6 +40,8 @@ class POSAccountingMappingIn(BaseModel):
     sales_discount_account_id: int = Field(gt=0)
     output_tax_account_id: int | None = Field(default=None, gt=0)
     sales_returns_account_id: int = Field(gt=0)
+    inventory_asset_account_id: int | None = Field(default=None, gt=0)
+    cogs_expense_account_id: int | None = Field(default=None, gt=0)
 
 
 def _mapping_dict(mapping):
@@ -47,7 +50,8 @@ def _mapping_dict(mapping):
     return {key: getattr(mapping, key) for key in (
         "cash_account_id", "card_clearing_account_id", "bank_clearing_account_id",
         "credit_receivable_account_id", "sales_revenue_account_id",
-        "sales_discount_account_id", "output_tax_account_id", "sales_returns_account_id"
+        "sales_discount_account_id", "output_tax_account_id", "sales_returns_account_id",
+        "inventory_asset_account_id", "cogs_expense_account_id"
     )}
 
 
@@ -69,6 +73,8 @@ def _mapping_error(db, org_id, values):
         "sales_discount_account_id": {"revenue", "expense"},
         "output_tax_account_id": {"liability"},
         "sales_returns_account_id": {"revenue", "expense"},
+        "inventory_asset_account_id": {"asset"},
+        "cogs_expense_account_id": {"expense"},
     }
     for field, account_id in values.items():
         if account_id is None:
@@ -292,6 +298,179 @@ def post_pos_bank_settlement_journal(db: Session, organization_id: int, branch_i
     return journal, bank_line
 
 
+
+def _post_inventory_cost_journal(db, organization_id, branch_id, source_type,
+                                 source_id, actor_user_id, mapping):
+    """Persist batch allocations and post COGS/return reversal in caller transaction.
+
+    Batch quantities, allocation rows and journal rows commit atomically with POS.
+    """
+    asset_id = mapping.inventory_asset_account_id
+    cogs_id = mapping.cogs_expense_account_id
+    if not asset_id or not cogs_id:
+        return None
+    if asset_id == cogs_id:
+        raise HTTPException(409, "Inventory asset and COGS accounts must be different")
+    accounts = db.query(AccountingAccount).filter(
+        AccountingAccount.organization_id == organization_id,
+        AccountingAccount.id.in_([asset_id, cogs_id]),
+        AccountingAccount.is_active.is_(True),
+        AccountingAccount.allow_posting.is_(True),
+    ).all()
+    if len(accounts) != 2 or {x.id: x.account_type for x in accounts} != {
+        asset_id: "asset", cogs_id: "expense"
+    }:
+        raise HTTPException(409, "Inventory cost accounts must be active posting asset and expense accounts")
+    prefix = "POS-COGS" if source_type == "sale" else "POS-COGS-RETURN"
+    reference = f"POS-COGS:{source_type.upper()}:{source_id}"
+    number = f"{prefix}-{source_id}"
+    existing = db.query(AccountingJournal).filter_by(
+        organization_id=organization_id, journal_number=number
+    ).with_for_update().first()
+    if existing:
+        if existing.status != "posted" or existing.reference != reference or existing.branch_id != branch_id:
+            raise HTTPException(409, "Existing inventory cost journal conflicts with source")
+        return existing
+
+    source = db.query(POSSale if source_type == "sale" else POSReturn).filter_by(
+        id=source_id, organization_id=organization_id
+    ).with_for_update().first()
+    if not source:
+        raise HTTPException(404, "Inventory cost source not found")
+    if source_type == "sale":
+        sale_lines = db.query(POSSaleLine).filter_by(
+            organization_id=organization_id, sale_id=source_id
+        ).order_by(POSSaleLine.id).all()
+        allocations = []
+        for sale_line in sale_lines:
+            remaining = Decimal(str(sale_line.quantity))
+            warehouses = db.query(InventoryWarehouse).filter_by(
+                organization_id=organization_id, branch_id=branch_id, is_active=True
+            ).order_by(InventoryWarehouse.id).all()
+            if not warehouses:
+                raise HTTPException(409, "No active warehouse exists for batch cost allocation")
+            batches = db.query(InventoryBatch).filter(
+                InventoryBatch.organization_id == organization_id,
+                InventoryBatch.product_id == sale_line.product_id,
+                InventoryBatch.warehouse_id.in_([w.id for w in warehouses]),
+                InventoryBatch.status == "available",
+                InventoryBatch.quantity_on_hand > 0,
+            ).order_by(InventoryBatch.created_at, InventoryBatch.id).with_for_update().all()
+            for batch in batches:
+                available = Decimal(str(batch.quantity_on_hand))
+                take = min(remaining, available)
+                if take <= 0:
+                    continue
+                unit_cost = Decimal(str(batch.unit_cost))
+                cost = (take * unit_cost).quantize(CENT, rounding=ROUND_HALF_UP)
+                batch.quantity_on_hand = available - take
+                allocations.append((sale_line, batch, take, unit_cost, cost))
+                remaining -= take
+                if remaining == 0:
+                    break
+            if remaining > 0:
+                raise HTTPException(409, f"Insufficient costed batch stock for sale line {sale_line.id}; unallocated {remaining}")
+        total = _money(sum((row[4] for row in allocations), Decimal("0")))
+        if total <= 0:
+            raise HTTPException(409, "Inventory cost allocations must have positive total value")
+        journal_lines = [(cogs_id, total, ZERO, "Cost of goods sold"),
+                         (asset_id, ZERO, total, "Inventory relief")]
+    else:
+        return_lines = db.query(POSReturnLine).filter_by(
+            organization_id=organization_id, return_id=source_id
+        ).order_by(POSReturnLine.id).all()
+        allocations = []
+        for return_line in return_lines:
+            originals = db.query(InventoryCostAllocation).filter_by(
+                organization_id=organization_id, sale_line_id=return_line.sale_line_id,
+                allocation_type="sale"
+            ).order_by(InventoryCostAllocation.id).with_for_update().all()
+            already = {}
+            prior_rows = db.query(InventoryCostAllocation).filter_by(
+                organization_id=organization_id, allocation_type="return"
+            ).filter(InventoryCostAllocation.original_allocation_id.in_([x.id for x in originals] or [-1])).all()
+            for row in prior_rows:
+                already[row.original_allocation_id] = already.get(row.original_allocation_id, Decimal("0")) + Decimal(str(row.quantity))
+            remaining = Decimal(str(return_line.quantity))
+            for original in originals:
+                capacity = Decimal(str(original.quantity)) - already.get(original.id, Decimal("0"))
+                take = min(remaining, capacity)
+                if take <= 0:
+                    continue
+                batch = db.query(InventoryBatch).filter_by(
+                    id=original.batch_id, organization_id=organization_id
+                ).with_for_update().first()
+                if not batch:
+                    raise HTTPException(409, "Original inventory batch no longer exists")
+                unit_cost = Decimal(str(original.unit_cost))
+                cost = (take * unit_cost).quantize(CENT, rounding=ROUND_HALF_UP)
+                batch.quantity_on_hand = Decimal(str(batch.quantity_on_hand)) + take
+                allocations.append((return_line, original, batch, take, unit_cost, cost))
+                remaining -= take
+                if remaining == 0:
+                    break
+            if remaining > 0:
+                raise HTTPException(409, f"Return line {return_line.id} exceeds its original unreturned cost allocation")
+        total = _money(sum((row[5] for row in allocations), Decimal("0")))
+        if total <= 0:
+            raise HTTPException(409, "Return cost reversal must have positive value")
+        journal_lines = [(asset_id, total, ZERO, "Restore returned inventory at original cost"),
+                         (cogs_id, ZERO, total, "Reverse original cost of goods sold")]
+
+    entry_date = source.created_at.date()
+    entry_datetime = datetime.combine(entry_date, datetime.min.time(), tzinfo=timezone.utc)
+    closed = db.query(AccountingFiscalPeriod).filter(
+        AccountingFiscalPeriod.organization_id == organization_id,
+        AccountingFiscalPeriod.status == "closed",
+        AccountingFiscalPeriod.start_date <= entry_datetime,
+        AccountingFiscalPeriod.end_date >= entry_datetime,
+    ).first()
+    if closed:
+        raise HTTPException(409, f"Inventory cost date falls in closed fiscal period {closed.code}")
+    journal = AccountingJournal(
+        organization_id=organization_id, branch_id=branch_id,
+        journal_number=number, reference=reference,
+        memo=f"Automatic inventory cost {source_type} #{source_id}",
+        status="posted", entry_date=entry_datetime,
+        created_by=actor_user_id, posted_by=actor_user_id,
+        posted_at=datetime.now(timezone.utc),
+    )
+    db.add(journal)
+    db.flush()
+    for account_id, debit_amount, credit_amount, description in journal_lines:
+        db.add(AccountingJournalLine(
+            organization_id=organization_id, journal_id=journal.id,
+            account_id=account_id, branch_id=branch_id,
+            description=description, debit=debit_amount, credit=credit_amount,
+        ))
+    if source_type == "sale":
+        for index, (sale_line, batch, quantity, unit_cost, cost) in enumerate(allocations):
+            db.add(InventoryCostAllocation(
+                organization_id=organization_id, branch_id=branch_id,
+                sale_id=source_id, sale_line_id=sale_line.id, batch_id=batch.id,
+                allocation_type="sale", quantity=quantity, unit_cost=unit_cost,
+                cost_amount=cost, journal_id=journal.id,
+                idempotency_key=f"pos-sale:{source_id}:line:{sale_line.id}:batch:{batch.id}:{index}",
+            ))
+    else:
+        for index, (return_line, original, batch, quantity, unit_cost, cost) in enumerate(allocations):
+            db.add(InventoryCostAllocation(
+                organization_id=organization_id, branch_id=branch_id,
+                sale_id=source.sale_id, sale_line_id=return_line.sale_line_id,
+                batch_id=batch.id, allocation_type="return", return_id=source_id,
+                original_allocation_id=original.id, quantity=quantity,
+                unit_cost=unit_cost, cost_amount=cost, journal_id=journal.id,
+                idempotency_key=f"pos-return:{source_id}:line:{return_line.id}:original:{original.id}:{index}",
+            ))
+    db.add(AuditEvent(
+        organization_id=organization_id, actor_user_id=actor_user_id,
+        action=f"pos.inventory_cost.{source_type}.posted",
+        resource_type="accounting_journal", resource_id=str(journal.id),
+        detail=f"source_id={source_id};allocations={len(allocations)};cost={total}",
+    ))
+    db.flush()
+    return journal
+
 def post_pos_source(db: Session, organization_id: int, branch_id: str,
                     source_type: str, source_id: int, actor_user_id: int):
     """Create exactly one posted journal for a POS sale or return; caller owns transaction."""
@@ -372,6 +551,9 @@ def post_pos_source(db: Session, organization_id: int, branch_id: str,
             account_id=account_id, branch_id=branch_id,
             description=description, debit=debit_amount, credit=credit_amount,
         ))
+    if mapping.inventory_asset_account_id and mapping.cogs_expense_account_id:
+        _post_inventory_cost_journal(db, organization_id, branch_id, source_type,
+                                     source_id, actor_user_id, mapping)
     link.journal_id = journal.id
     link.status = "posted"
     link.failure_reason = ""
