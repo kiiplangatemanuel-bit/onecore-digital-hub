@@ -537,6 +537,24 @@ def list_transmissions(membership=Depends(active_membership), db: Session = Depe
              "last_error": r.last_error, "created_at": r.created_at.isoformat()} for r in rows]
 
 
+
+@router.get("/transmissions/{transmission_id}/attempts")
+def list_transmission_attempts(transmission_id: int, membership=Depends(active_membership),
+                               db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    transmission = db.query(TaxTransmission).filter_by(
+        id=transmission_id, organization_id=membership.organization_id
+    ).first()
+    if not transmission:
+        raise HTTPException(404, "Transmission not found")
+    rows = db.query(TaxTransmissionAttempt).filter_by(
+        organization_id=membership.organization_id, transmission_id=transmission.id
+    ).order_by(TaxTransmissionAttempt.attempt_number).all()
+    return [{"attempt_number": r.attempt_number, "outcome": r.outcome,
+             "request_hash": r.request_hash, "response_digest": r.response_digest,
+             "provider_reference": r.provider_reference, "detail": r.detail,
+             "created_at": r.created_at.isoformat()} for r in rows]
+
 @router.post("/transmissions/{transmission_id}/dispatch")
 def dispatch_etims_transmission(transmission_id: int, membership=Depends(active_membership),
                                 user=Depends(current_user), db: Session = Depends(get_db)):
