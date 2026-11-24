@@ -11,7 +11,8 @@
     "Four-eyes savings withdrawal approval with balance recheck before posting",
     "Derived balances from append-only ledger entries",
     "PostgreSQL forced RLS and CI runtime-role isolation tests for member and financial records",
-    "Tenant- and branch-scoped member financial statements from the append-only savings/share ledger, including period opening and closing balances"
+    "Tenant- and branch-scoped member financial statements from the append-only savings/share ledger, including period opening and closing balances",
+    "Member statement workspace with date filters, period balances and append-only ledger activity"
   ],
   "required_before_production": [
     "Savings product configuration, minimum balances, limits, fees, interest and withdrawal notice policies",
