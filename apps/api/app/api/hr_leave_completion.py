@@ -33,6 +33,15 @@ def _scope(query, model, membership):
     return query
 
 
+def _scope_policies(query, membership):
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        if not allowed:
+            return query.filter(HRLeavePolicy.branch_id == "__no_access__")
+        query = query.filter(or_(HRLeavePolicy.branch_id.is_(None), HRLeavePolicy.branch_id.in_(allowed)))
+    return query
+
+
 class LeavePolicyIn(BaseModel):
     branch_id: str | None = None
     leave_type: str = Field(pattern="^(annual|sick|maternity|paternity|compassionate|unpaid|other)$")
@@ -76,10 +85,13 @@ def _prorated_entitlement(annual_days: Decimal, start: date, end: date) -> Decim
     return total.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
-def _balance(db, organization_id, employee_id, leave_type):
-    return Decimal(str(db.query(func.coalesce(func.sum(HRLeaveLedgerEntry.days_delta), 0)).filter_by(
+def _balance(db, organization_id, employee_id, leave_type, as_of=None):
+    query = db.query(func.coalesce(func.sum(HRLeaveLedgerEntry.days_delta), 0)).filter_by(
         organization_id=organization_id, employee_id=employee_id, leave_type=leave_type
-    ).scalar() or 0)).quantize(CENT, rounding=ROUND_HALF_UP)
+    )
+    if as_of is not None:
+        query = query.filter(HRLeaveLedgerEntry.effective_date <= as_of)
+    return Decimal(str(query.scalar() or 0)).quantize(CENT, rounding=ROUND_HALF_UP)
 
 
 def _audit(db, user, org_id, action, resource_id, detail):
@@ -163,7 +175,7 @@ def approve_leave_policy(policy_id: int, membership=Depends(active_membership),
 @router.get("/policies")
 def list_leave_policies(membership=Depends(active_membership), db: Session=Depends(get_db)):
     _role(membership, {"org_admin", "branch_admin", "manager", "hr_admin", "hr_manager", "payroll_manager", "payroll_approver"})
-    rows = _scope(db.query(HRLeavePolicy).filter_by(organization_id=membership.organization_id), HRLeavePolicy, membership).order_by(
+    rows = _scope_policies(db.query(HRLeavePolicy).filter_by(organization_id=membership.organization_id), membership).order_by(
         HRLeavePolicy.effective_from.desc(), HRLeavePolicy.id.desc()).limit(500).all()
     return [{"id": x.id, "branch_id": x.branch_id, "leave_type": x.leave_type,
              "annual_entitlement_days": str(x.annual_entitlement_days),
@@ -178,12 +190,12 @@ def list_leave_policies(membership=Depends(active_membership), db: Session=Depen
 def post_leave_accruals(payload: LeaveAccrualIn, membership=Depends(active_membership),
                         user: User=Depends(current_user), db: Session=Depends(get_db)):
     _role(membership, {"org_admin", "hr_admin", "hr_manager"})
-    policies = _scope(db.query(HRLeavePolicy).filter(
+    policies = _scope_policies(db.query(HRLeavePolicy).filter(
         HRLeavePolicy.organization_id == membership.organization_id,
         HRLeavePolicy.status == "approved",
         HRLeavePolicy.effective_from <= payload.period_end,
         (HRLeavePolicy.effective_to.is_(None) | (HRLeavePolicy.effective_to >= payload.period_start)),
-    ), HRLeavePolicy, membership).with_for_update().all()
+    ), membership).with_for_update().all()
     if not policies:
         raise HTTPException(409, "No approved leave policies cover the accrual period")
     created = []
@@ -221,7 +233,7 @@ def post_leave_accruals(payload: LeaveAccrualIn, membership=Depends(active_membe
             ).first()
             if existing:
                 continue
-            current = _balance(db, membership.organization_id, employee.id, policy.leave_type)
+            current = _balance(db, membership.organization_id, employee.id, policy.leave_type, payload.period_end)
             if policy.maximum_balance_days is not None:
                 accrual = min(accrual, max(Decimal("0"), policy.maximum_balance_days - current))
             if accrual <= 0:
