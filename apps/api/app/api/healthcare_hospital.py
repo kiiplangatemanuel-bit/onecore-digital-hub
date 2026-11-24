@@ -810,11 +810,12 @@ def record_eligibility(patient_id: int, payload: dict, m=Depends(active_membersh
     patient, emergency, _ = _patient_access(db, m, u, patient_id, "patient.read", write=False)
     _need(db, m, u, "insurance.manage", patient.branch_id)
     result = payload.get("result")
-    if result not in {"eligible", "ineligible", "pending", "unknown"}: raise HTTPException(422, "Invalid eligibility result")
+    if result not in {"pending", "unknown"}:
+        raise HTTPException(409, "Eligibility cannot be marked eligible or ineligible from a manually supplied request. A configured insurer adapter must persist the authenticated payer response.")
     row = _create(db, m, u, "insurance_policy", {"payer": _required_text(payload, "payer"),
         "member_number": _required_text(payload, "member_number", 100), "result": result,
         "checked_at": NOW().isoformat(), "coverage_notes": str(payload.get("coverage_notes", ""))[:2000],
-        "verification_source": str(payload.get("verification_source", "manual"))[:80]},
+        "verification_source": "unverified_manual_intake"},
         patient.branch_id, patient.id, status=result, idempotency_key=payload.get("idempotency_key"))
     _audit(db, m, u, patient, "insurance.eligibility.recorded", "", emergency); db.commit()
     return _view(row)
@@ -839,6 +840,7 @@ def decide_preauthorization(preauth_id: int, payload: dict, m=Depends(active_mem
     patient, emergency, _ = _patient_access(db, m, u, row.patient_id, "clinical.read", write=False)
     _need(db, m, u, "insurance.manage", patient.branch_id)
     if row.status != "pending": raise HTTPException(409, "Preauthorization is no longer pending")
+    raise HTTPException(503, "Payer preauthorization is not connected. Manual decisions cannot be represented as insurer approval; configure and verify a payer adapter before enabling this transition.")
     decision = payload.get("decision")
     if decision not in {"approved", "partially_approved", "denied", "more_information"}: raise HTTPException(422, "Invalid payer decision")
     approved = (_money(payload.get("approved_amount")) if decision == "partially_approved" else
@@ -878,6 +880,7 @@ def settle_claim(claim_id: int, payload: dict, m=Depends(active_membership), u: 
     claim = _resource(db, m, claim_id, "insurance_claim", lock=True)
     patient, emergency, _ = _patient_access(db, m, u, claim.patient_id, "patient.read", write=False)
     _need(db, m, u, "insurance.manage", patient.branch_id)
+    raise HTTPException(503, "Insurer settlement is not connected. Manual references cannot settle claims or post cash-clearing journals; configure a payer-confirmed settlement adapter and bank reconciliation before enabling this transition.")
     amount = _money(payload.get("settled_amount"))
     data = _payload(claim); already = Decimal(data.get("settled_amount", "0"))
     if amount + already > (claim.amount or Decimal("0")): raise HTTPException(422, "Settlement exceeds claim value")
