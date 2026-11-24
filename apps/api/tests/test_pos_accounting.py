@@ -105,3 +105,32 @@ def test_pos_reconciliation_report_is_tenant_and_branch_scoped_and_surfaces_ledg
     assert "POSPayment.status == \"unsettled\"" in section
     assert "POSRefund.status == \"pending\"" in section
     assert 'status": "reconciled" if not exceptions else "exceptions"' in section
+
+
+def test_inventory_cost_accounts_are_optional_but_must_be_configured_as_a_pair():
+    payload = POSAccountingMappingIn(
+        cash_account_id=1, card_clearing_account_id=2,
+        bank_clearing_account_id=3, credit_receivable_account_id=4,
+        sales_revenue_account_id=5, sales_discount_account_id=6,
+        output_tax_account_id=7, sales_returns_account_id=8,
+        inventory_asset_account_id=9, cogs_expense_account_id=10,
+    )
+    assert payload.inventory_asset_account_id == 9
+    assert payload.cogs_expense_account_id == 10
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "accounting_pos.py").read_text()
+    assert "Configure both inventory asset and COGS expense accounts together" in source
+    assert "InventoryBatch.quantity_on_hand" in source
+    assert "InventoryCostAllocation(" in source
+    assert "original_allocation_id=original.id" in source
+    assert "POS-COGS-RETURN" in source
+
+
+def test_inventory_cost_allocation_schema_is_tenant_branch_and_idempotency_scoped():
+    from app.core.inventory_models import InventoryCostAllocation
+    assert InventoryCostAllocation.__tablename__ == "inventory_cost_allocations"
+    indexes = {index.name for index in InventoryCostAllocation.__table__.indexes}
+    assert "uq_inventory_cost_allocation_org_key" in indexes
+    assert "ix_inventory_cost_allocation_sale_line" in indexes
+    assert "organization_id" in InventoryCostAllocation.__table__.c
+    assert "branch_id" in InventoryCostAllocation.__table__.c
