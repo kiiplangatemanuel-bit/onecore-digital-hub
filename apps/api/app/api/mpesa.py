@@ -292,13 +292,11 @@ def initiate_stk_push(sale_id: int, payment_id: int, payload: STKPushIn,
         if intent.status not in {"success", "failed", "exception"}:
             intent.status = "unknown" if exc.status_code == 503 else "failed"
             intent.result_description = str(exc.detail)[:500]
+        # A definitive provider rejection closes the pending source transaction;
+        # uncertain transport/server outcomes remain pending for reconciliation.
         if intent.status == "failed":
-            failed_transaction = db.query(SaccoFinancialTransaction).filter_by(
-                id=transaction.id, organization_id=membership.organization_id,
-            ).with_for_update().first()
-            if failed_transaction and failed_transaction.status == "pending_approval":
-                failed_transaction.status = "rejected"
-                failed_transaction.decision_note = "M-Pesa provider definitively rejected the collection initiation"
+            transaction.status = "rejected"
+            transaction.decision_note = "Daraja definitively rejected the savings collection initiation"
         db.commit()
         raise
     if response.get("ResponseCode") != "0" or not response.get("CheckoutRequestID"):
