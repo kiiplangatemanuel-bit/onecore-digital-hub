@@ -13,7 +13,7 @@ from app.core.config import settings
 from app.core.models import (User, Branch, InventoryProduct, InventoryStockMovement, AuditEvent, ProcurementRequisition, ProcurementRequisitionLine, AccountingAccount, AccountingJournal, AccountingJournalLine, POSAccountingMapping)
 from app.core.inventory_models import (InventoryWarehouse, InventoryTransfer, InventoryTransferLine,
     InventoryReservation, InventoryBatch, InventoryStocktake, InventoryStocktakeLine,
-    InventoryReorderRule, InventoryPriceList, InventoryPrice, InventoryReplenishmentRun)
+    InventoryReorderRule, InventoryPriceList, InventoryPrice, InventoryReplenishmentRun,\n    InventoryAdjustmentCostAllocation, InventoryTransferCostAllocation)
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
@@ -569,6 +569,57 @@ def quarantine_batch(batch_id:int,reason:str=Query(min_length=3,max_length=300),
     return {"id":row.id,"status":row.status}
 
 
+def post_inventory_adjustment_journal(db, organization_id, branch_id, reference, entry_date,
+                                     debit_account_id, credit_account_id, amount, actor_user_id, memo):
+    """Post a balanced, idempotent inventory valuation adjustment in the caller transaction."""
+    amount = dec(amount).quantize(MONEY, rounding=ROUND_HALF_UP)
+    if amount <= 0:
+        raise HTTPException(409, "Inventory adjustment value must be positive")
+    if debit_account_id == credit_account_id:
+        raise HTTPException(409, "Inventory adjustment accounts must be different")
+    existing = db.query(AccountingJournal).filter_by(
+        organization_id=organization_id, reference=reference
+    ).with_for_update().first()
+    if existing:
+        if existing.status != "posted" or existing.branch_id != branch_id:
+            raise HTTPException(409, "Existing inventory adjustment journal conflicts with source")
+        return existing
+    accounts = db.query(AccountingAccount).filter(
+        AccountingAccount.organization_id == organization_id,
+        AccountingAccount.id.in_([debit_account_id, credit_account_id]),
+        AccountingAccount.is_active.is_(True), AccountingAccount.allow_posting.is_(True),
+    ).all()
+    if len(accounts) != 2:
+        raise HTTPException(409, "Inventory adjustment accounts must be active posting accounts in this organization")
+    moment = datetime.combine(entry_date, datetime.min.time(), tzinfo=timezone.utc)
+    closed = db.query(AccountingFiscalPeriod).filter(
+        AccountingFiscalPeriod.organization_id == organization_id,
+        AccountingFiscalPeriod.status == "closed",
+        AccountingFiscalPeriod.start_date <= moment,
+        AccountingFiscalPeriod.end_date >= moment,
+    ).first()
+    if closed:
+        raise HTTPException(409, f"Inventory adjustment date falls in closed fiscal period {closed.code}")
+    journal = AccountingJournal(
+        organization_id=organization_id, branch_id=branch_id,
+        journal_number=f"INV-{reference[-24:].replace(':', '-')}",
+        reference=reference, memo=memo, status="posted", entry_date=moment,
+        created_by=actor_user_id, posted_by=actor_user_id, posted_at=datetime.now(timezone.utc),
+    )
+    db.add(journal)
+    db.flush()
+    db.add_all([
+        AccountingJournalLine(organization_id=organization_id, journal_id=journal.id,
+            account_id=debit_account_id, branch_id=branch_id, description=memo,
+            debit=amount, credit=Decimal("0.00")),
+        AccountingJournalLine(organization_id=organization_id, journal_id=journal.id,
+            account_id=credit_account_id, branch_id=branch_id, description=memo,
+            debit=Decimal("0.00"), credit=amount),
+    ])
+    db.flush()
+    return journal
+
+
 @router.patch("/batches/{batch_id}/status")
 def update_batch_status(batch_id:int,payload:BatchStatusIn,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"manage")
@@ -587,8 +638,26 @@ def update_batch_status(batch_id:int,payload:BatchStatusIn,membership=Depends(ac
         if exp>=datetime.combine(datetime.now(timezone.utc).date(),datetime.min.time(),tzinfo=timezone.utc): raise HTTPException(422,"Batch has not reached the day after its expiry date")
     if row.status=="available" and payload.status in ("damaged","expired","quarantined") and dec(row.quantity_on_hand)>0:
         wh=get_warehouse(db,membership.organization_id,row.warehouse_id,membership)
+        quantity=dec(row.quantity_on_hand)
+        if payload.status in ("damaged","expired"):
+            mapping=db.query(POSAccountingMapping).filter_by(organization_id=membership.organization_id).first()
+            if not mapping or not mapping.inventory_asset_account_id or not mapping.writeoff_expense_account_id:
+                raise HTTPException(409,"Configure inventory asset and write-off expense accounts before writing off stock")
+            amount=(quantity*dec(row.unit_cost)).quantize(MONEY,rounding=ROUND_HALF_UP)
+            if amount>0:
+                journal=post_inventory_adjustment_journal(
+                    db,membership.organization_id,wh.branch_id,f"INV-WRITEOFF:{row.id}",
+                    datetime.now(timezone.utc).date(),mapping.writeoff_expense_account_id,
+                    mapping.inventory_asset_account_id,amount,user.id,
+                    f"Inventory write-off batch {row.id}: {payload.reason}")
+                db.add(InventoryAdjustmentCostAllocation(
+                    organization_id=membership.organization_id,branch_id=wh.branch_id,
+                    batch_id=row.id,product_id=row.product_id,adjustment_type="writeoff",
+                    quantity=quantity,unit_cost=dec(row.unit_cost),cost_amount=amount,
+                    journal_id=journal.id,idempotency_key=f"batch-writeoff:{row.id}"))
+            row.quantity_on_hand=Decimal("0")
         db.add(InventoryStockMovement(organization_id=membership.organization_id,product_id=row.product_id,
-            branch_id=wh.branch_id,warehouse_id=wh.id,quantity_delta=-dec(row.quantity_on_hand),
+            branch_id=wh.branch_id,warehouse_id=wh.id,quantity_delta=-quantity,
             movement_type="batch_disposition",reference=f"batch:{row.id}:{payload.status}",
             idempotency_key=f"batch-{row.id}-disposition",created_by=user.id))
     row.status=payload.status
