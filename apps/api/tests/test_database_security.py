@@ -64,7 +64,7 @@ def _tables():
         "procurement_settlements", "crm_campaign_deliveries",
         "developer_webhook_endpoints", "developer_webhook_deliveries",
         "records", "branches", "inventory_products", "inventory_stock_movements",
-        "accounting_accounts", "accounting_journals", "accounting_journal_lines",
+        "accounting_accounts", "accounting_journals", "accounting_journal_lines", "accounting_bank_match_allocations",
         "crm_contacts", "crm_leads", "procurement_suppliers",
         "procurement_purchase_orders", "pos_shifts", "pos_sales",
         "school_classes", "school_learners", "accounting_invoices", "sacco_members",
@@ -172,6 +172,7 @@ def test_production_database_boundary_rejects_missing_critical_rls_table():
     "sacco_loan_applications", "sacco_loan_guarantors", "sacco_loan_collateral",
     "sacco_loan_installments", "sacco_loan_repayments",
     "sacco_loan_repayment_allocations", "sacco_loan_repayment_journal_lines",
+    "accounting_bank_match_allocations",
 ])
 def test_production_readiness_rejects_each_missing_critical_tenant_rls_table(table_name):
     from app.main import _verify_rls_database_boundary
