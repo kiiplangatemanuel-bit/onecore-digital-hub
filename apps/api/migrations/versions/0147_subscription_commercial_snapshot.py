@@ -26,16 +26,9 @@ def upgrade():
     # This migration deliberately does not infer package versions from today's
     # catalogue: legacy contracts are marked as legacy snapshots.
     op.execute(
-        sa.text(
-            "UPDATE organization_subscriptions "
-            "SET commercial_snapshot = :snapshot "
-            "WHERE commercial_snapshot = :empty"
-        ).bindparams(
-            sa.bindparam("snapshot", type_=sa.JSON()),
-            sa.bindparam("empty", type_=sa.JSON()),
-        ),
-        {"snapshot": {"schema_version": 1, "legacy": True},
-         "empty": {}},
+        "UPDATE organization_subscriptions "
+        "SET commercial_snapshot = '{\"schema_version\":1,\"legacy\":true}' "
+        "WHERE commercial_snapshot = '{}'"
     )
 
 
