@@ -1487,3 +1487,121 @@ def test_sacco_portfolio_accounting_reconciliation_reports_empty_tenant_scope():
     finally:
         db.close()
         engine.dispose()
+
+def test_loan_arrears_report_ages_contractual_outstanding_and_is_tenant_scoped():
+    from app.api.sacco_loans import get_loan_arrears
+
+    engine, db = _database()
+    try:
+        org, application, requester, reviewer = _active_loan_for_repayment(db)
+        today = datetime.now(ZoneInfo("Africa/Nairobi")).date()
+        installment = db.query(SaccoLoanInstallment).filter_by(
+            organization_id=org.id, application_id=application.id,
+            installment_number=1,
+        ).one()
+        installment.due_date = today - timedelta(days=45)
+        installment.status = "overdue"
+        db.commit()
+
+        report = get_loan_arrears(
+            as_of=today, membership=_membership(org.id, "sacco_auditor"), db=db,
+        )
+        assert report["loan_count"] == 1
+        assert report["totals"]["31_60_days"] == "11200.00"
+        assert report["total_overdue"] == "11200.00"
+        assert report["items"][0]["application_id"] == application.id
+        assert report["items"][0]["member_number"]
+        assert report["source"] == "contractual_installments_after_verified_disbursement"
+
+        other_org = Organization(name="Other Arrears SACCO", slug="other-arrears-sacco")
+        db.add(other_org)
+        db.commit()
+        isolated = get_loan_arrears(
+            as_of=today, membership=_membership(other_org.id, "sacco_auditor"), db=db,
+        )
+        assert isolated["loan_count"] == 0
+        assert isolated["total_overdue"] == "0.00"
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_loan_arrears_report_excludes_future_and_waived_installments():
+    from app.api.sacco_loans import get_loan_arrears
+
+    engine, db = _database()
+    try:
+        org, application, requester, reviewer = _active_loan_for_repayment(db)
+        today = datetime.now(ZoneInfo("Africa/Nairobi")).date()
+        first = db.query(SaccoLoanInstallment).filter_by(
+            organization_id=org.id, application_id=application.id,
+        ).one()
+        first.status = "waived"
+        first.due_date = today - timedelta(days=10)
+        db.add(SaccoLoanInstallment(
+            organization_id=org.id, application_id=application.id,
+            installment_number=2, due_date=today + timedelta(days=15),
+            principal_due=Decimal("500.00"), interest_due=Decimal("50.00"),
+            total_due=Decimal("550.00"), currency="KES", status="projected",
+        ))
+        db.commit()
+        report = get_loan_arrears(
+            as_of=today, membership=_membership(org.id, "sacco_auditor"), db=db,
+        )
+        assert report["loan_count"] == 0
+        assert report["total_due_including_today"] == "0.00"
+    finally:
+        db.close()
+        engine.dispose()
+
+def test_consolidated_member_statement_includes_savings_share_and_loan_schedule_scope():
+    from app.api.sacco_loans import get_member_consolidated_statement
+
+    engine, db = _database()
+    try:
+        org, application, requester, reviewer = _active_loan_for_repayment(db)
+        result = get_member_consolidated_statement(
+            application.member_id, membership=_membership(org.id, "sacco_auditor"), db=db,
+        )
+        assert result["member"]["id"] == application.member_id
+        assert result["savings_and_shares"]["closing_balances"] == {
+            "savings": "0.00", "shares": "0.00",
+        }
+        assert result["loan_count"] == 1
+        assert result["loans"][0]["application"]["id"] == application.id
+        assert result["loans"][0]["schedule"][0]["total_due"] == "11200.00"
+        assert result["loan_totals"]["principal_outstanding"] == "10000.00"
+        assert result["loan_totals"]["interest_outstanding"] == "1200.00"
+        assert result["loan_balance_basis"] == "current_verified_loan_subledger_not_historical_period_balance"
+
+        other_org = Organization(name="Other Statement SACCO", slug="other-statement-sacco")
+        db.add(other_org)
+        db.commit()
+        with pytest.raises(HTTPException) as denied:
+            get_member_consolidated_statement(
+                application.member_id, membership=_membership(other_org.id, "sacco_auditor"), db=db,
+            )
+        assert denied.value.status_code == 404
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_consolidated_member_statement_rejects_inverted_period():
+    from app.api.sacco_loans import get_member_consolidated_statement
+
+    engine, db = _database()
+    try:
+        org, application, requester, reviewer = _active_loan_for_repayment(db)
+        with pytest.raises(HTTPException) as invalid:
+            get_member_consolidated_statement(
+                application.member_id,
+                from_date=date.today() + timedelta(days=2),
+                to_date=date.today(),
+                membership=_membership(org.id, "sacco_auditor"), db=db,
+            )
+        assert invalid.value.status_code == 422
+    finally:
+        db.close()
+        engine.dispose()
+

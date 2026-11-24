@@ -58,7 +58,7 @@
 </section>
 <section class="panel" aria-labelledby="financial-title">
 <h2 id="financial-title">Member savings and share ledger</h2>
-<p class="muted">Savings deposits and share contributions are recorded in separate member subledgers. Savings withdrawals remain pending until a different authorized manager approves them. This workspace records internal transactions; it does not verify M-Pesa or bank payments.</p>
+<p class="muted">Savings deposits and share contributions are recorded in separate member subledgers. Savings withdrawals remain pending until a different authorized manager approves them. Daraja savings collections post only after a validated provider callback; bank settlement matching remains a separate control.</p>
 <form id="financial">
 <label>Member ID<input name="member_id" type="number" min="1" required></label>
 <label>Account<select name="account_type"><option value="savings">Savings</option><option value="shares">Shares</option></select></label>
@@ -67,9 +67,25 @@
 <label>Internal receipt / reference<input name="reference" maxlength="120"></label>
 <div><button type="submit">Record transaction</button></div>
 </form>
+<form id="saccoSavingsMpesa">
+<label>M-Pesa phone number<input name="phone_number" type="tel" placeholder="0712345678 or 254712345678" required></label>
+<label>Collection amount (KES)<input name="amount" type="number" min="1" step="1" required></label>
+<div><button type="submit">Request M-Pesa savings collection</button></div>
+</form>
+<p id="saccoSavingsMpesaStatus" class="muted" aria-live="polite">A request remains pending until Safaricom confirms the payment.</p>
 <div class="actions"><button id="refreshFinancial" type="button">Refresh balances and transactions</button></div>
 <p id="balances" class="muted" aria-live="polite">Select a member to view balances.</p>
 <div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th>Account</th><th>Amount</th><th>Status</th><th>Reference</th><th>Action</th></tr></thead><tbody id="financialTransactions"><tr><td colspan="7">No member selected.</td></tr></tbody></table></div>
+<h3>Member statement</h3>
+<form id="memberStatement">
+<label>From date<input name="from_date" type="date"></label>
+<label>To date<input name="to_date" type="date"></label>
+<div><button type="submit">Generate statement</button></div>
+</form>
+<div id="memberStatementSummary" class="muted" aria-live="polite">Generate a statement for the selected member.</div>
+<div class="table-wrap"><table><thead><tr><th>Date</th><th>Description</th><th>Account</th><th>Debit</th><th>Credit</th><th>Reference</th></tr></thead><tbody id="memberStatementEntries"><tr><td colspan="6">No statement generated.</td></tr></tbody></table></div>
+<div class="actions"><button id="generateConsolidatedStatement" type="button">Generate consolidated member statement</button></div>
+<pre id="consolidatedMemberStatement" aria-live="polite">Consolidated statement includes savings, shares and current loan balances.</pre>
 <form id="withdrawalDecision">
 <label>Pending withdrawal ID<input name="transaction_id" type="number" min="1" required></label>
 <label>Decision<select name="decision"><option value="approve">Approve</option><option value="reject">Reject</option></select></label>
@@ -197,6 +213,10 @@
 <h3>Loan balance and repayment schedule</h3>
 <pre id="loanBalance" aria-live="polite">Select an application to view its scheduled balance.</pre>
 <pre id="loanSchedule" aria-live="polite">Select an application to view its repayment schedule.</pre>
+<h3>Portfolio arrears ageing</h3>
+<p class="muted">Read-only ageing of unpaid contractual installments for active, verified-disbursement loans. Due-today amounts are separated from overdue ageing; waived and future installments are excluded.</p>
+<div class="actions"><button id="refreshLoanArrears" type="button">Refresh arrears report</button></div>
+<pre id="loanArrears" aria-live="polite">Sign in and refresh to load arrears ageing.</pre>
 </section>
 
 <p id="status" role="status" aria-live="polite"></p>
@@ -318,9 +338,59 @@ $('financial').addEventListener('submit',async event=>{
   await refreshFinancial(memberId);
  }catch(error){status(error.message);}
 });
+$('saccoSavingsMpesa').addEventListener('submit',async event=>{
+ event.preventDefault();if(!token)return status('Sign in first.');
+ const memberId=selectedFinancialMemberId||Number($('financial').elements.member_id.value);
+ if(!Number.isInteger(memberId)||memberId<1)return status('Select a valid member before requesting M-Pesa collection.');
+ const form=new FormData(event.currentTarget);
+ try{
+  const result=await api('/integrations/mpesa/sacco/members/'+memberId+'/savings/stk-push',{
+   method:'POST',body:JSON.stringify({phone_number:String(form.get('phone_number')),amount:String(form.get('amount'))})
+  });
+  $('saccoSavingsMpesaStatus').textContent='Provider request '+result.status+' (intent '+result.intent_id+'). This is not proof of payment; refresh after the provider callback.';
+  status('M-Pesa collection request submitted. Await provider confirmation.');
+  await refreshFinancial(memberId);
+ }catch(error){$('saccoSavingsMpesaStatus').textContent='Collection request was not completed.';status(error.message);}
+});
 $('refreshFinancial').addEventListener('click',async()=>{
  const id=selectedFinancialMemberId||Number($('financial').elements.member_id.value);
  try{await refreshFinancial(id);status('Member balances and transaction history refreshed.');}catch(error){status(error.message);}
+});
+$('memberStatement').addEventListener('submit',async event=>{
+ event.preventDefault();if(!token)return status('Sign in first.');
+ const id=selectedFinancialMemberId||Number($('financial').elements.member_id.value);
+ if(!Number.isInteger(id)||id<1)return status('Select a valid member before generating a statement.');
+ try{
+  const form=new FormData(event.currentTarget),params=new URLSearchParams();
+  if(form.get('from_date'))params.set('from_date',String(form.get('from_date')));
+  if(form.get('to_date'))params.set('to_date',String(form.get('to_date')));
+  const query=params.toString(),result=await api('/sacco/members/'+id+'/statement'+(query?'?'+query:''));
+  $('memberStatementSummary').textContent=result.member.member_number+' · '+result.currency+
+   ' · Opening savings '+result.opening_balances.savings+' · Closing savings '+result.closing_balances.savings+
+   ' · Opening shares '+result.opening_balances.shares+' · Closing shares '+result.closing_balances.shares+
+   ' · '+result.entry_count+' entries'+(result.truncated?' · Display capped at 5,000 rows':'');
+  const body=$('memberStatementEntries');body.replaceChildren();
+  if(!result.entries.length){const tr=body.insertRow();const td=tr.insertCell();td.colSpan=6;td.textContent='No ledger activity in this period.';}
+  result.entries.forEach(item=>{
+   const tr=body.insertRow();cell(tr,new Date(item.date).toLocaleString());cell(tr,item.description||item.transaction_type);
+   cell(tr,item.account_type);cell(tr,item.currency+' '+item.debit);cell(tr,item.currency+' '+item.credit);cell(tr,item.reference);
+  });
+  status('Statement generated from the immutable member ledger.');
+ }catch(error){$('memberStatementSummary').textContent='Statement unavailable.';status(error.message);}
+});
+$('generateConsolidatedStatement').addEventListener('click',async()=>{
+ if(!token)return status('Sign in first.');
+ const id=selectedFinancialMemberId||Number($('financial').elements.member_id.value);
+ if(!Number.isInteger(id)||id<1)return status('Select a valid member before generating a consolidated statement.');
+ try{
+  const form=new FormData($('memberStatement')),params=new URLSearchParams();
+  if(form.get('from_date'))params.set('from_date',String(form.get('from_date')));
+  if(form.get('to_date'))params.set('to_date',String(form.get('to_date')));
+  const query=params.toString();
+  const result=await api('/sacco/members/'+id+'/consolidated-statement'+(query?'?'+query:''));
+  $('consolidatedMemberStatement').textContent=JSON.stringify(result,null,2);
+  status('Consolidated member statement generated. Loan balances are current, not historical period balances.');
+ }catch(error){$('consolidatedMemberStatement').textContent='Consolidated statement unavailable.';status(error.message);}
 });
 $('withdrawalDecision').addEventListener('submit',async event=>{
  event.preventDefault();if(!token)return status('Sign in first.');
@@ -577,6 +647,14 @@ $('loanRepayment').elements.idempotency_key.value=crypto.randomUUID();
 $('refreshLoans').addEventListener('click',async()=>{
  if(!token)return status('Sign in first.');
  try{await refreshLoans();status('Loan products and applications refreshed.');}catch(error){status(error.message);}
+});
+$('refreshLoanArrears').addEventListener('click',async()=>{
+ if(!token)return status('Sign in first.');
+ try{
+  const report=await api('/sacco/loan-arrears');
+  $('loanArrears').textContent=JSON.stringify(report,null,2);
+  status('Loan arrears ageing refreshed as of '+report.as_of_date+'.');
+ }catch(error){$('loanArrears').textContent='Arrears report unavailable.';status(error.message);}
 });
 
 })();
