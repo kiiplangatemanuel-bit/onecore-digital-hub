@@ -8,6 +8,8 @@ from decimal import Decimal
 
 from app.core.models import AccountingAccount, AccountingJournal, AccountingJournalLine
 
+_UNSET_BRANCH = object()
+
 
 def reconcile_posted_journal(
     db,
