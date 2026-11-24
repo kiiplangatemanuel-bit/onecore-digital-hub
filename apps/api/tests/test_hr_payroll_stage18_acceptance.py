@@ -236,5 +236,7 @@ def test_leave_mutation_lock_order_is_employee_before_request_and_policy():
     assert decision.index("employee = db.query(HREmployee)") < decision.index("row = db.query(HRLeaveRequest)")
     consume = leave[leave.index('def consume_approved_leave('):leave.index('@router.post("/ledger/{entry_id}/reverse")')]
     assert consume.index("employee = db.query(HREmployee)") < consume.index("request = db.query(HRLeaveRequest)")
+    policy_approval = leave[leave.index("def approve_leave_policy("):leave.index("@router.get(\"/policies\")")]
+    assert policy_approval.index("Organization.id") < policy_approval.index("HRLeavePolicy")
     accrual = leave[leave.index('def post_leave_accruals('):leave.index('class LeaveRolloverIn')]
     assert ").with_for_update().all()" not in accrual.split("if not policies:")[0]
