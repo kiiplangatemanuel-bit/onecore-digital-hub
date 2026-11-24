@@ -1008,7 +1008,7 @@ def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership
     if payload.branch_id is not None:q=q.filter(HREmployee.branch_id==payload.branch_id)
     if not payload.all_eligible:
         q=q.filter(HREmployee.id.in_(payload.employee_ids))
-    employees=q.order_by(HREmployee.employee_number).all()
+    employees=q.order_by(HREmployee.employee_number).with_for_update().all()
     if not employees:
         raise HTTPException(409, "No eligible employees were found for this payroll period, branch and currency")
     if len(employees) > 2000:
@@ -1025,7 +1025,7 @@ def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership
             HRAttendanceRecord.status == "approved",
             HRAttendanceRecord.work_date >= start,
             HRAttendanceRecord.work_date <= end,
-        ).all()
+        ).order_by(HRAttendanceRecord.id).with_for_update().all()
         overtime_minutes = sum(x.overtime_minutes for x in attendance_rows)
         unpaid_rows = db.query(HRLeaveRequest).filter(
             HRLeaveRequest.organization_id == membership.organization_id,
@@ -1034,7 +1034,7 @@ def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership
             HRLeaveRequest.leave_type == "unpaid",
             HRLeaveRequest.start_date <= end,
             HRLeaveRequest.end_date >= start,
-        ).all()
+        ).order_by(HRLeaveRequest.id).with_for_update().all()
         unpaid_days = ZERO
         for leave in unpaid_rows:
             leave_start = leave.start_date.date()
@@ -1052,7 +1052,7 @@ def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership
             HRLeaveRequest.leave_type != "unpaid",
             HRLeaveRequest.start_date <= end,
             HRLeaveRequest.end_date >= start,
-        ).order_by(HRLeaveRequest.id).all()
+        ).order_by(HRLeaveRequest.id).with_for_update().all()
         paid_leave_days = ZERO
         paid_leave_request_ids = []
         for leave in paid_leave_rows:
