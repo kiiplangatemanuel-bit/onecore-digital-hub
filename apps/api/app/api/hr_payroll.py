@@ -2675,16 +2675,26 @@ def payroll_source_reconciliation(run_id: int, membership=Depends(active_members
         settlement_branch_valid = bool(settlement_lines) and all(
             x.branch_id == run.branch_id for x in settlement_lines
         )
+        bank_credit_valid = bool(payroll_mapping) and any(
+            x.account_id == payroll_mapping.bank_account_id and dec(x.credit) == dec(item.amount)
+            for x in settlement_lines
+        )
+        payable_debit_valid = bool(payroll_mapping) and any(
+            x.account_id == payroll_mapping.net_payable_account_id and dec(x.debit) == dec(item.amount)
+            for x in settlement_lines
+        )
         verified = bool(
             item.branch_id == run.branch_id and item.status == "paid" and item.paid_at
-            and item.payment_reference and statement and statement.reference == item.payment_reference
+            and item.payment_reference and statement and statement.status == "matched"
+            and statement.batch_item_id == item.id and statement.matched_by and statement.matched_at
+            and statement.reference == item.payment_reference
             and dec(statement.amount) == dec(item.amount) and statement.currency == item.currency
             and payroll_mapping and statement.bank_account_id == payroll_mapping.bank_account_id
             and settlement and settlement.status == "posted"
             and settlement.reference == f"PAYROLL-BATCH-{item.batch_id}-RUN-{run.id}"
             and settlement.branch_id == run.branch_id
             and settlement_debits == settlement_credits == rounded(item.amount)
-            and settlement_branch_valid
+            and settlement_branch_valid and bank_credit_valid and payable_debit_valid
         )
         payment_evidence.append({
             "batch_item_id": item.id, "status": item.status, "amount": str(item.amount),
@@ -2693,6 +2703,7 @@ def payroll_source_reconciliation(run_id: int, membership=Depends(active_members
             "settlement_journal_id": settlement.id if settlement else None,
             "settlement_debits": str(settlement_debits), "settlement_credits": str(settlement_credits),
             "settlement_branch_lines_valid": settlement_branch_valid,
+            "bank_credit_valid": bank_credit_valid, "payable_debit_valid": payable_debit_valid,
             "ready": verified,
         })
     payment_check = {
