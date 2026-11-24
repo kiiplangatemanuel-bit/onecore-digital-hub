@@ -20,6 +20,7 @@ from app.core.schemas import ApplicantRegistrationIn, EmailVerificationIn, Organ
 from app.core.security import hash_password, set_verified_user_context
 from app.services.identity_email import queue_password_reset_email, queue_verification_email, queue_organization_registration_email
 from app.services.registration_plans import _price, build_registration_plans, build_bos_packages
+from app.api.public_catalog import _commercial_catalogue
 
 router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
 logger = logging.getLogger(__name__)
@@ -252,18 +253,16 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
             deps = module.dependencies if isinstance(module.dependencies, list) else []
             eligible.append((module, product, monthly, annual, [str(value) for value in deps]))
         if payload.plan_code in {"starter", "custom", "enterprise"}:
-            pricing_config = db.query(PlatformGlobalConfig).filter_by(
-                config_key="solution_category_pricing", is_current=True
-            ).first()
-            settings_config = db.query(PlatformGlobalConfig).filter_by(
-                config_key="solution_category_settings", is_current=True
-            ).first()
-            category_pricing = pricing_config.value if pricing_config and isinstance(pricing_config.value, dict) else {}
-            category_settings = settings_config.value if settings_config and isinstance(settings_config.value, dict) else {}
+            (catalogue_categories, capability_map, _capability_names, category_pricing,
+             category_settings, starter_categories, enterprise_categories, package_discounts) = _commercial_catalogue(db)
+            category_names = {row.category_key: row.name for row in catalogue_categories}
             try:
                 package_options = build_bos_packages(
                     eligible, selected_categories=payload.solution_categories,
                     category_pricing=category_pricing, category_settings=category_settings,
+                    category_capabilities=capability_map, category_names=category_names,
+                    starter_categories=starter_categories, enterprise_categories=enterprise_categories,
+                    enterprise_discount_percent=package_discounts.get("enterprise", 10),
                 )
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
