@@ -55,7 +55,7 @@ def upgrade():
 def downgrade():
     if op.get_bind().dialect.name != "postgresql":
         return
-    op.execute(
-        "; ".join(f"DROP POLICY IF EXISTS onecore_branch_scope_restrictive ON public.{table}" for table in ("
-        "inventory_cost_allocations", "inventory_adjustment_cost_allocations"))
-    )
+    for table in ("inventory_cost_allocations", "inventory_adjustment_cost_allocations"):
+        op.execute(
+            f"DROP POLICY IF EXISTS onecore_branch_scope_restrictive ON public.{table}"
+        )
