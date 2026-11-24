@@ -20,6 +20,7 @@ from app.core.models import (
     User, Organization, AccountingAccount, AccountingJournal, AccountingJournalLine,
     HealthcarePatient, HealthcareResource, HealthcareEvent, HealthcareAccessAudit,
     HealthcareBreakGlassSession, HealthcareAccountingMapping, HealthcareAccountingPosting, AuditEvent,
+    AccountingBankStatement, AccountingBankStatementLine,
 )
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -751,7 +752,9 @@ def record_invoice_payment(invoice_id: int, payload: dict, m=Depends(active_memb
     if method not in {"cash","card","bank","mpesa","insurance"}:
         raise HTTPException(422,"Unsupported payment method")
     if method == "mpesa":
-        raise HTTPException(409, "M-Pesa invoice payments require a provider-confirmed settlement workflow; a manually entered receipt reference cannot confirm funds received")
+        raise HTTPException(409, "M-Pesa invoice payments require the provider-confirmed Daraja STK workflow; a manually entered receipt reference cannot confirm funds received")
+    if method == "insurance":
+        raise HTTPException(409,"Insurance receipts must be settled through an approved insurer claim, not a manually recorded invoice payment")
     if payload.get("idempotency_key"):
         retry=db.query(HealthcareResource).filter_by(organization_id=m.organization_id,
             resource_type="invoice_payment",idempotency_key=payload["idempotency_key"]).first()
@@ -770,20 +773,73 @@ def record_invoice_payment(invoice_id: int, payload: dict, m=Depends(active_memb
         raise HTTPException(422,"Payment exceeds the outstanding invoice balance")
     reference = _required_text(payload,"reference",100)
     payment = _create(db,m,u,"invoice_payment",{"invoice_id":invoice.id,"reference":reference,
-        "method":method,"paid_at":NOW().isoformat(),"recorded_by":u.id},patient.branch_id,patient.id,
-        parent_id=invoice.id,status="posted",external_key=reference,amount=amount,currency=invoice.currency,
+        "method":method,"recorded_at":NOW().isoformat(),"recorded_by":u.id,
+        "verification_status":"pending","verification_evidence":None},patient.branch_id,patient.id,
+        parent_id=invoice.id,status="pending_verification",external_key=reference,amount=amount,currency=invoice.currency,
         idempotency_key=payload.get("idempotency_key"))
-    paid += amount; balance -= amount
-    data.update({"paid_amount":str(paid),"balance":str(balance)})
-    invoice.encrypted_payload=encrypt(data);invoice.status="paid" if balance==0 else "partially_paid"
-    invoice.updated_by=u.id;invoice.updated_at=NOW()
-    from app.services.healthcare_accounting import post_healthcare_general_ledger
-    post_healthcare_general_ledger(db, m, u, payment, "payment", amount=amount)
-    _audit(db,m,u,patient,"billing.invoice.payment", "",emergency)
-    _event(db,m,u,patient.id,patient.branch_id,"invoice.payment.recorded",
+    _audit(db,m,u,patient,"billing.invoice.payment_submitted","",emergency)
+    _event(db,m,u,patient.id,patient.branch_id,"invoice.payment.pending_verification",
         {"invoice_id":invoice.id,"payment_id":payment.id,"amount":str(amount)},invoice.id,payload.get("idempotency_key"))
     db.commit()
-    return {"invoice":_view(invoice),"payment":_view(payment)}
+    return {"invoice":_view(invoice),"payment":_view(payment),"message":"Payment is pending independent verification; the invoice balance and general ledger are unchanged."}
+
+
+@router.post("/invoices/{invoice_id}/payments/{payment_id}/verify")
+def verify_invoice_payment(invoice_id:int,payment_id:int,payload:dict,m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    invoice=_resource(db,m,invoice_id,"invoice",lock=True)
+    payment=_resource(db,m,payment_id,"invoice_payment",lock=True)
+    if payment.parent_id!=invoice.id or payment.patient_id!=invoice.patient_id:
+        raise HTTPException(404,"Invoice payment not found")
+    patient,emergency,_=_patient_access(db,m,u,invoice.patient_id,"patient.read",write=False)
+    _need(db,m,u,"billing.manage",patient.branch_id)
+    pdata=_payload(payment)
+    if payment.status!="pending_verification" or pdata.get("verification_status")!="pending":
+        raise HTTPException(409,"Payment is not awaiting verification")
+    if int(pdata.get("recorded_by",0))==u.id:
+        raise HTTPException(403,"The payment maker cannot independently verify the same payment")
+    invoice_data=_payload(invoice)
+    outstanding=Decimal(str(invoice_data.get("balance",invoice.amount or "0"))).quantize(Decimal("0.01"))
+    amount=Decimal(str(payment.amount or "0")).quantize(Decimal("0.01"))
+    if amount<=0 or amount>outstanding:
+        raise HTTPException(409,"Payment amount no longer fits the outstanding invoice balance")
+    method=pdata.get("method")
+    evidence={}
+    if method=="cash":
+        evidence={"type":"cash_count","reference":_required_text(payload,"verification_reference",120)}
+    elif method in {"bank","card"}:
+        try:line_id=int(payload.get("bank_statement_line_id",0))
+        except (TypeError,ValueError):line_id=0
+        line=db.query(AccountingBankStatementLine).filter_by(
+            id=line_id,organization_id=m.organization_id).with_for_update().first() if line_id else None
+        statement=db.query(AccountingBankStatement).filter_by(
+            id=line.statement_id if line else -1,organization_id=m.organization_id).first()
+        expected_reference=str(pdata.get("reference","")).strip()
+        if (not line or not statement or statement.status=="reconciled"
+            or not can_access_branch(m,statement.branch_id)
+            or line.matched_journal_line_id is not None
+            or Decimal(str(line.amount)).quantize(Decimal("0.01"))!=amount
+            or (expected_reference and line.reference.strip()!=expected_reference)):
+            raise HTTPException(409,"Bank/card payment must match an unmatched imported bank statement credit with the exact amount and reference")
+        evidence={"type":"bank_statement_line","statement_id":statement.id,"line_id":line.id}
+    else:
+        raise HTTPException(409,"Unsupported invoice payment verification method")
+    pdata.update({"verification_status":"verified","verified_by":u.id,
+        "verified_at":NOW().isoformat(),"verification_evidence":evidence})
+    payment.encrypted_payload=encrypt(pdata);payment.status="posted"
+    invoice_data["paid_amount"]=str(Decimal(str(invoice_data.get("paid_amount","0.00")))+amount)
+    new_balance=outstanding-amount
+    invoice_data["balance"]=str(new_balance)
+    invoice.encrypted_payload=encrypt(invoice_data)
+    invoice.status="paid" if new_balance==0 else "partially_paid"
+    invoice.updated_by=u.id;invoice.updated_at=NOW()
+    from app.services.healthcare_accounting import post_healthcare_general_ledger
+    post_healthcare_general_ledger(db,m,u,payment,"payment",amount=amount)
+    _audit(db,m,u,patient,"billing.invoice.payment.verified",str(evidence),emergency)
+    _event(db,m,u,patient.id,patient.branch_id,"invoice.payment.verified",
+        {"invoice_id":invoice.id,"payment_id":payment.id,"amount":str(amount)},invoice.id)
+    db.commit()
+    return {"invoice":_view(invoice),"payment":_view(payment),"status":"posted"}
 
 
 
