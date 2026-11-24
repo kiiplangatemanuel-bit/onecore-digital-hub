@@ -457,12 +457,15 @@ def settle_offboarding_leave_balance(payload: LeaveOffboardingSettlementIn,
     ).first()
     if existing:
         return {"id": existing.id, "status": "already_settled", "days_settled": str(-existing.days_delta)}
+    policy_row = db.query(HRLeaveLedgerEntry.policy_id).filter_by(
+        organization_id=membership.organization_id, employee_id=employee.id,
+        leave_type=payload.leave_type,
+    ).order_by(HRLeaveLedgerEntry.effective_date.desc(), HRLeaveLedgerEntry.id.desc()).first()
+    if not policy_row:
+        raise HTTPException(409, "Leave balance has no policy-ledger provenance")
     settlement = HRLeaveLedgerEntry(
         organization_id=membership.organization_id, branch_id=employee.branch_id,
-        employee_id=employee.id, policy_id=db.query(HRLeaveLedgerEntry.policy_id).filter_by(
-            organization_id=membership.organization_id, employee_id=employee.id,
-            leave_type=payload.leave_type,
-        ).order_by(HRLeaveLedgerEntry.effective_date.desc(), HRLeaveLedgerEntry.id.desc()).first()[0],
+        employee_id=employee.id, policy_id=policy_row[0],
         leave_type=payload.leave_type, entry_type="adjustment", days_delta=-balance,
         effective_date=final_date, source_type="offboarding_settlement", source_id=source_id,
         idempotency_key="offboarding-leave:" + hashlib.sha256(source_id.encode("utf-8")).hexdigest(),
