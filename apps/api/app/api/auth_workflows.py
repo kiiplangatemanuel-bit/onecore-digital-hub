@@ -399,9 +399,31 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
                 entitlements={"modules": sorted(requested_keys), "solution_categories": sorted(selected_categories)}, is_active=True)
             db.add(plan)
             db.flush()
+        commercial_snapshot = (pricing_snapshot or {}).get("_commercial_snapshot", {})
         subscription = OrganizationSubscription(organization_id=organization.id, plan_id=plan.id,
             status="pending_payment", amount=total, currency="KES",
-            billing_interval=payload.billing_interval, auto_renew=False, created_by=user.id)
+            billing_interval=payload.billing_interval, commercial_snapshot={
+                "schema_version": 1,
+                "package_code": commercial_snapshot.get("package_code") or payload.plan_code or "custom",
+                "package_version": commercial_snapshot.get("package_version"),
+                "solution_categories": list(commercial_snapshot.get("solution_categories") or selected_categories),
+                "category_prices": dict(commercial_snapshot.get("category_prices") or {}),
+                "discount_percent": commercial_snapshot.get("discount_percent", int(plan_discount * 100)),
+                "quoted_total": str(total),
+                "currency": "KES",
+                "billing_interval": payload.billing_interval,
+                "capability_keys": sorted(requested_keys),
+                "capability_pricing": {
+                    key: {
+                        "amount": value.get("amount"),
+                        "reference_amount": value.get("reference_amount"),
+                        "pricing_basis": value.get("pricing_basis"),
+                        "solution_category": value.get("solution_category"),
+                    }
+                    for key, value in pricing_snapshot.items()
+                    if key != "_commercial_snapshot" and isinstance(value, dict)
+                },
+            }, auto_renew=False, created_by=user.id)
         db.add(subscription)
         db.flush()
         order = OrganizationRegistrationOrder(organization_id=organization.id, user_id=user.id,
