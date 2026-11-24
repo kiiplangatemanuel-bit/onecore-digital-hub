@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.database import get_db
-from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, HRAttendanceRecord, PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingMapping, PayrollAccountingLink, PayrollPaymentBatch, PayrollPaymentBatchItem, PayrollBankStatementLine, PayrollAdjustment
+from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, HRAttendanceRecord, PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingMapping, PayrollAccountingLink, PayrollPaymentBatch, PayrollPaymentBatchItem, PayrollBankStatementLine, PayrollAdjustment, HRLeavePolicy, HRLeaveLedgerEntry
 from app.core.identity_models import IdentityEmailDelivery
 from app.services.identity_email import queue_payroll_payslip_email, payroll_payslip_event_key
 from app.core.models import AuditEvent, Branch, Organization, User, Membership, Record, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingFiscalPeriod
@@ -808,7 +808,7 @@ def list_leave_requests(status: str | None=None, membership=Depends(active_membe
 def decide_leave(request_id: int, payload: LeaveDecisionIn, membership=Depends(active_membership),
                  user: User=Depends(current_user), db: Session=Depends(get_db)):
     require_hr_write(membership)
-    row = db.query(HRLeaveRequest).filter_by(id=request_id, organization_id=membership.organization_id).first()
+    row = db.query(HRLeaveRequest).filter_by(id=request_id, organization_id=membership.organization_id).with_for_update().first()
     if not row or not can_access_branch(membership, row.branch_id): raise HTTPException(404, "Leave request not found")
     if row.status != "pending": raise HTTPException(409, "Leave request has already been decided")
     if payload.decision=="approved" and db.query(HRLeaveRequest).filter(HRLeaveRequest.organization_id==membership.organization_id,
@@ -816,9 +816,45 @@ def decide_leave(request_id: int, payload: LeaveDecisionIn, membership=Depends(a
         HRLeaveRequest.start_date<=row.end_date,HRLeaveRequest.end_date>=row.start_date).first():
         raise HTTPException(409,"Another approved leave request overlaps this period")
     if row.requested_by == user.id: raise HTTPException(409, "A requester cannot approve their own leave request")
+    employee = db.query(HREmployee).filter_by(
+        id=row.employee_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not employee or employee.branch_id != row.branch_id:
+        raise HTTPException(409, "Leave employee branch no longer matches the request")
+    if payload.decision == "approved" and row.leave_type != "unpaid":
+        policy = db.query(HRLeavePolicy).filter(
+            HRLeavePolicy.organization_id == membership.organization_id,
+            HRLeavePolicy.leave_type == row.leave_type,
+            HRLeavePolicy.status == "approved",
+            HRLeavePolicy.effective_from <= row.start_date.date(),
+            or_(HRLeavePolicy.effective_to.is_(None), HRLeavePolicy.effective_to >= row.end_date.date()),
+            or_(HRLeavePolicy.branch_id == employee.branch_id, HRLeavePolicy.branch_id.is_(None)),
+        ).order_by(HRLeavePolicy.branch_id.is_(None).asc(), HRLeavePolicy.effective_from.desc()).with_for_update().first()
+        if not policy:
+            raise HTTPException(409, "An approved effective leave policy is required before paid leave can be approved")
+        balance = dec(db.query(func.coalesce(func.sum(HRLeaveLedgerEntry.days_delta), 0)).filter(
+            HRLeaveLedgerEntry.organization_id == membership.organization_id,
+            HRLeaveLedgerEntry.employee_id == employee.id,
+            HRLeaveLedgerEntry.leave_type == row.leave_type,
+            HRLeaveLedgerEntry.effective_date <= row.start_date.date(),
+        ).scalar() or 0)
+        if not policy.allow_negative_balance and balance < dec(row.days):
+            raise HTTPException(409, "Insufficient accrued leave balance for this approval")
+        db.add(HRLeaveLedgerEntry(
+            organization_id=membership.organization_id, branch_id=employee.branch_id,
+            employee_id=employee.id, policy_id=policy.id, leave_type=row.leave_type,
+            entry_type="leave_debit", days_delta=-dec(row.days),
+            effective_date=row.start_date.date(), source_type="leave_request",
+            source_id=str(row.id), idempotency_key=f"leave-request:{row.id}",
+            created_by=user.id, reason="Approved paid leave consumption",
+        ))
     row.status=payload.decision; row.decision_note=payload.note; row.decided_by=user.id; row.decided_at=datetime.now(timezone.utc)
     audit(db,user,membership.organization_id,"hr.leave."+payload.decision,"hr_leave_request",row.id,payload.note)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Leave approval or entitlement consumption was posted concurrently")
     return {"id":row.id,"status":row.status,"decided_by":row.decided_by}
 
 
