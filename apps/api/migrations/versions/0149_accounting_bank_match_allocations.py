@@ -20,6 +20,7 @@ def upgrade():
         sa.Column("statement_id", sa.Integer(), sa.ForeignKey("accounting_bank_statements.id"), nullable=False),
         sa.Column("statement_line_id", sa.Integer(), sa.ForeignKey("accounting_bank_statement_lines.id"), nullable=False),
         sa.Column("journal_line_id", sa.Integer(), sa.ForeignKey("accounting_journal_lines.id"), nullable=False),
+        sa.Column("branch_id", sa.String(), sa.ForeignKey("branches.id"), nullable=True),
         sa.Column("amount", sa.Numeric(18, 2), nullable=False),
         sa.Column("idempotency_key", sa.String(100), nullable=False),
         sa.Column("allocated_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
@@ -32,6 +33,8 @@ def upgrade():
                     "accounting_bank_match_allocations", ["organization_id"])
     op.create_index("ix_accounting_bank_match_allocations_statement_id",
                     "accounting_bank_match_allocations", ["statement_id"])
+    op.create_index("ix_accounting_bank_match_allocations_branch_id",
+                    "accounting_bank_match_allocations", ["branch_id"])
     op.create_index("ix_accounting_bank_match_allocations_statement",
                     "accounting_bank_match_allocations",
                     ["organization_id", "statement_id", "statement_line_id"])
@@ -43,14 +46,15 @@ def upgrade():
     # the application to the allocation ledger.
     op.execute("""
         INSERT INTO accounting_bank_match_allocations
-            (organization_id, statement_id, statement_line_id, journal_line_id,
+            (organization_id, statement_id, statement_line_id, journal_line_id, branch_id,
              amount, idempotency_key, allocated_by, allocated_at)
-        SELECT organization_id, statement_id, id, matched_journal_line_id,
-               amount, 'legacy-bank-match-' || CAST(id AS TEXT) || '-' || CAST(matched_journal_line_id AS TEXT),
-               COALESCE(matched_by, s.created_by), COALESCE(matched_at, accounting_bank_statement_lines.created_at)
-        FROM accounting_bank_statement_lines
-        JOIN accounting_bank_statements s ON s.id = accounting_bank_statement_lines.statement_id
-        WHERE matched_journal_line_id IS NOT NULL
+        SELECT l.organization_id, l.statement_id, l.id, l.matched_journal_line_id, jl.branch_id,
+               l.amount, 'legacy-bank-match-' || CAST(l.id AS TEXT) || '-' || CAST(l.matched_journal_line_id AS TEXT),
+               COALESCE(l.matched_by, s.created_by), COALESCE(l.matched_at, l.created_at)
+        FROM accounting_bank_statement_lines l
+        JOIN accounting_bank_statements s ON s.id = l.statement_id
+        JOIN accounting_journal_lines jl ON jl.id = l.matched_journal_line_id
+        WHERE l.matched_journal_line_id IS NOT NULL
         ON CONFLICT (organization_id, idempotency_key) DO NOTHING
     """)
 
@@ -78,36 +82,26 @@ def upgrade():
             FOR ALL TO {policy_roles}
             USING (
                 organization_id = NULLIF(current_setting('app.organization_id', true), '')::bigint
-                AND EXISTS (
-                    SELECT 1 FROM public.accounting_bank_statements s
-                    WHERE s.id = statement_id
-                      AND s.organization_id = accounting_bank_match_allocations.organization_id
-                      AND (
-                        (s.branch_id IS NULL AND NULLIF(current_setting('app.branch_scope', true), '') = '*')
-                        OR (s.branch_id IS NOT NULL AND (
-                            NULLIF(current_setting('app.branch_scope', true), '') = '*'
-                            OR s.branch_id::text = ANY(string_to_array(
-                                NULLIF(current_setting('app.branch_scope', true), ''), ','
-                            ))
+                AND (
+                    (branch_id IS NULL AND NULLIF(current_setting('app.branch_scope', true), '') = '*')
+                    OR (branch_id IS NOT NULL AND (
+                        NULLIF(current_setting('app.branch_scope', true), '') = '*'
+                        OR branch_id::text = ANY(string_to_array(
+                            NULLIF(current_setting('app.branch_scope', true), ''), ','
                         ))
-                      )
+                    ))
                 )
             )
             WITH CHECK (
                 organization_id = NULLIF(current_setting('app.organization_id', true), '')::bigint
-                AND EXISTS (
-                    SELECT 1 FROM public.accounting_bank_statements s
-                    WHERE s.id = statement_id
-                      AND s.organization_id = accounting_bank_match_allocations.organization_id
-                      AND (
-                        (s.branch_id IS NULL AND NULLIF(current_setting('app.branch_scope', true), '') = '*')
-                        OR (s.branch_id IS NOT NULL AND (
-                            NULLIF(current_setting('app.branch_scope', true), '') = '*'
-                            OR s.branch_id::text = ANY(string_to_array(
-                                NULLIF(current_setting('app.branch_scope', true), ''), ','
-                            ))
+                AND (
+                    (branch_id IS NULL AND NULLIF(current_setting('app.branch_scope', true), '') = '*')
+                    OR (branch_id IS NOT NULL AND (
+                        NULLIF(current_setting('app.branch_scope', true), '') = '*'
+                        OR branch_id::text = ANY(string_to_array(
+                            NULLIF(current_setting('app.branch_scope', true), ''), ','
                         ))
-                      )
+                    ))
                 )
             )
         """)
@@ -137,6 +131,8 @@ def downgrade():
     op.drop_index("ix_accounting_bank_match_allocations_journal",
                   table_name="accounting_bank_match_allocations")
     op.drop_index("ix_accounting_bank_match_allocations_statement",
+                  table_name="accounting_bank_match_allocations")
+    op.drop_index("ix_accounting_bank_match_allocations_branch_id",
                   table_name="accounting_bank_match_allocations")
     op.drop_index("ix_accounting_bank_match_allocations_statement_id",
                   table_name="accounting_bank_match_allocations")
