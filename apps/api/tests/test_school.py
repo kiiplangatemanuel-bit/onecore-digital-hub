@@ -458,3 +458,30 @@ def test_school_guardian_access_is_limited_to_linked_learner_permissions():
     assert "guardian_permission=\"academic\"" in source
     assert "guardian_permission=\"fees\"" in source
     assert 'Use the linked learner guardian portal for school information' in source
+
+
+
+def test_school_mpesa_receipt_requires_callback_and_settlement_statement_before_posting():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/"app"/"api"/"school_advanced.py").read_text(encoding="utf-8")
+    assert 'id=data.get("provider_intent_id"),organization_id=m.organization_id' in source
+    assert 'school_fee_payment_id=payment.id,status="success"' in source
+    assert 'matched_type="collection",matched_id=intent.id' in source
+    assert 'M-Pesa receipt must match a Safaricom settlement statement before ledger posting' in source
+
+
+def test_school_bank_reconciliation_requires_finalized_statement_not_only_line_match():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/"app"/"api"/"school_advanced.py").read_text(encoding="utf-8")
+    assert 'or not statement or statement.status!="reconciled"' in source
+    assert '"unreconciled_statements":statement_unreconciled' in source
+    assert '"statements":statement_summaries' in source
+
+
+def test_school_finance_frontend_exposes_statement_and_provider_reconciliation_steps():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[2]/"web"/"src"/"routes"/"app.$module.tsx").read_text(encoding="utf-8")
+    assert '"/integrations/mpesa/school/fees/payments/{id}/stk-push"' in source
+    assert '"/school/reconciliation/bank/match"' in source
+    assert '"/school/fees/refunds/{id}/post"' in source
+    assert '"/school/notifications/{id}/deliveries"' in source
