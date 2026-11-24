@@ -50,7 +50,7 @@ class PlatformSolutionCapability(Base):
 class PlatformCommercialPackage(Base):
     __tablename__ = "platform_commercial_packages"
     id: Mapped[int] = mapped_column(primary_key=True)
-    package_code: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    package_code: Mapped[str] = mapped_column(String(40), index=True)
     name: Mapped[str] = mapped_column(String(120))
     description: Mapped[str] = mapped_column(Text, default="")
     discount_percent: Mapped[int] = mapped_column(Integer, default=0)
@@ -59,6 +59,7 @@ class PlatformCommercialPackage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
     __table_args__ = (
+        UniqueConstraint("package_code", "version", name="uq_commercial_package_code_version"),
         CheckConstraint("discount_percent BETWEEN 0 AND 100", name="ck_commercial_package_discount"),
         CheckConstraint("status IN ('draft','active','disabled','retired')", name="ck_commercial_package_status"),
         CheckConstraint("version > 0", name="ck_commercial_package_version"),
