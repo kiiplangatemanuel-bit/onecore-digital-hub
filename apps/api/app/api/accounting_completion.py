@@ -857,9 +857,19 @@ def accounting_industry_reconciliation(
         credit_note_journal = db.query(AccountingJournal).filter_by(
             id=credit_note.journal_id, organization_id=membership.organization_id
         ).first() if credit_note.journal_id else None
+        credit_note_lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id,
+            journal_id=credit_note.journal_id,
+        ).all() if credit_note.journal_id else []
+        credit_note_debit = sum((Decimal(line.debit) for line in credit_note_lines), Decimal("0.00"))
+        credit_note_credit = sum((Decimal(line.credit) for line in credit_note_lines), Decimal("0.00"))
         if (credit_note.invoice_id != refund.invoice_id or credit_note.status != "posted"
                 or not credit_note_journal or credit_note_journal.status != "posted"
-                or credit_note.branch_id != refund_invoice.branch_id):
+                or credit_note.branch_id != refund_invoice.branch_id
+                or credit_note_journal.branch_id != refund_invoice.branch_id
+                or credit_note_debit <= 0 or credit_note_debit != credit_note_credit
+                or credit_note_debit != Decimal(credit_note.total)
+                or any(line.branch_id != refund_invoice.branch_id for line in credit_note_lines)):
             refund_mismatches.append({
                 "refund_id": refund.id, "issue": "credit_note_source_missing_or_mismatched"
             })
@@ -1203,7 +1213,6 @@ def accounting_industry_reconciliation(
                     or journal.entry_date > statement.end_date
                     or movement != Decimal(bank_line.amount)
                     or journal_line.branch_id != statement.branch_id
-                    or journal.entry_date.date() != bank_line.transaction_date.date()
                     or bank_line.matched_by is None or bank_line.matched_at is None):
                 bank_statement_mismatches.append({
                     "statement_id": statement.id, "line_id": bank_line.id,
@@ -1211,6 +1220,15 @@ def accounting_industry_reconciliation(
                     "issue": "matched_bank_line_evidence_mismatch",
                 })
     for statement in statements:
+        bank_account = db.query(AccountingAccount).filter_by(
+            id=statement.bank_account_id, organization_id=membership.organization_id
+        ).first()
+        if (not bank_account or bank_account.account_type != "asset"
+                or statement.start_date > statement.end_date
+                or statement.status not in ("draft", "reconciled")):
+            bank_statement_mismatches.append({
+                "statement_id": statement.id, "issue": "statement_header_or_bank_account_invalid",
+            })
         movement_total = statement_line_totals.get(statement.id, Decimal("0.00"))
         if Decimal(statement.opening_balance) + movement_total != Decimal(statement.closing_balance):
             bank_statement_mismatches.append({
