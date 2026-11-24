@@ -516,6 +516,8 @@ def test_stage22_healthcare_workspace_uses_real_api_request_contracts():
     assert 'line_index:0,result_value:' in source
     assert 'decision:"accepted"' in source
     assert 'verification_reference:' in source
+    assert 'medical_record_number:"MRN-2026-001"' in source
+    assert 'appointment_id:null' in source
 
 
 def test_stage22_appointment_requires_a_linked_closed_consultation_before_completion():
