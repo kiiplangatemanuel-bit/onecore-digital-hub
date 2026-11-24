@@ -12,6 +12,7 @@ import { toast } from "sonner";
 type SetupState = {
   completed: boolean;
   provisioned_default_branch_id?: string | null;
+  fiscal_period?: { id: number; code: string; start_date: string; end_date: string } | null;
   settings: { financial_year_start_month?: number; financial_year_start_day?: number };
   organization: { currency: string; timezone: string; mfa_required: boolean };
   branches: Array<{id:string;code:string;name:string;address:string}>;
@@ -69,6 +70,7 @@ function OrganizationSetup() {
     <div className="mb-5 flex flex-wrap gap-3"><Link to="/app" className="text-sm font-semibold text-primary underline">← Workspace</Link><span className="text-sm text-muted-foreground">Organization ID: {orgId}</span></div>
     {setup.isPending?<p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">Loading your organization setup…</p>:setup.isError?<div role="alert" className="rounded-xl border border-destructive/40 p-4 text-sm text-destructive">{describeApiError(setup.error)} <Button size="sm" variant="outline" onClick={()=>void setup.refetch()}>Retry</Button></div>:<>
       {setup.data?.completed&&<div className="mb-5 flex items-center gap-3 rounded-xl border border-success/40 bg-success/5 p-4"><CheckCircle2 className="size-5 text-success"/><div><p className="font-semibold">Initial setup completed</p><p className="text-sm text-muted-foreground">You can update these settings and save again at any time.</p></div></div>}
+      {setup.data?.fiscal_period&&<div className="mb-5 rounded-xl border p-4 text-sm"><p className="font-semibold">Active accounting financial year · {setup.data.fiscal_period.code}</p><p className="mt-1 text-muted-foreground">{setup.data.fiscal_period.start_date} to {setup.data.fiscal_period.end_date}</p></div>}
       <form onSubmit={onSubmit} className="grid gap-5 lg:grid-cols-2">
         <section className="space-y-4 rounded-2xl border bg-card p-5"><h2 className="flex items-center gap-2 font-semibold"><Building2 className="size-5 text-primary"/> 1. Main branch</h2><p className="text-sm text-muted-foreground">Use the branch created during organisation provisioning, or select another active branch. A new branch is created only when no existing branch is selected.</p>
           {setup.data?.branches.length ? <label className="block text-sm">Default operating branch<select value={form.branch_id??""} onChange={e=>{const selected=setup.data?.branches.find(item=>item.id===e.target.value);setForm({...form,branch_id:selected?.id??null,branch_code:selected?.code??form.branch_code,branch_name:selected?.name??form.branch_name,branch_address:selected?.address??form.branch_address});}} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{setup.data.branches.map(item=><option key={item.id} value={item.id}>{item.name} · {item.code}</option>)}</select></label> : null}
