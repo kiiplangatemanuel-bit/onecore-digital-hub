@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import Base
 from app.core.identity_models import IdentityEmailDelivery
-from app.core.models import AuditEvent, EmailVerification, Membership, Organization, User
+from app.core.models import AuditEvent, EmailVerification, Membership, Organization, Record, User
 from app.core.platform_catalog_models import PlatformProduct, PlatformModule
 from app.core.platform_solution_models import (
     PlatformSolutionCategory, PlatformSolutionCapability, PlatformSolutionCategoryPrice,
@@ -32,7 +32,7 @@ def test_bos_registration_uses_normalized_capabilities_and_versioned_category_pr
     engine = create_engine("sqlite:///:memory:")
     tables = [
         User.__table__, Organization.__table__, Membership.__table__,
-        EmailVerification.__table__, IdentityEmailDelivery.__table__, AuditEvent.__table__,
+        EmailVerification.__table__, IdentityEmailDelivery.__table__, AuditEvent.__table__, Record.__table__,
         PlatformProduct.__table__, PlatformModule.__table__,
         PlatformSolutionCategory.__table__, PlatformSolutionCapability.__table__,
         PlatformSolutionCategoryPrice.__table__, PlatformCommercialPackage.__table__,
@@ -115,6 +115,8 @@ def test_bos_registration_uses_normalized_capabilities_and_versioned_category_pr
             assert result["amount"] == "2500"
             assert order.amount == Decimal("2500")
             assert order.module_keys == ["finance"]
+            assert order.pricing_snapshot["finance"]["amount"] == "0"
+            assert order.pricing_snapshot["finance"]["reference_amount"] == "1500"
             assert snapshot["package_code"] == "starter"
             assert snapshot["category_prices"]["finance-accounting"]["version"] == 3
             assert snapshot["category_prices"]["finance-accounting"]["monthly_amount"] == "2500"
