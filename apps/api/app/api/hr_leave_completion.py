@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.authorization import branch_scope_ids, can_access_branch
-from app.core.hr_payroll_models import HREmployee
+from app.core.hr_payroll_models import HREmployee, HRLeaveRequest
 from app.core.hr_leave_models import HRLeavePolicy, HRLeaveLedgerEntry
 from app.core.models import AuditEvent, User
 from app.core.security import current_user
@@ -232,6 +232,107 @@ def post_leave_accruals(payload: LeaveAccrualIn, membership=Depends(active_membe
         raise HTTPException(409, "Concurrent leave accrual already posted; retry to read the committed result")
     return {"created_entries": len(created), "period_start": payload.period_start.isoformat(),
             "period_end": payload.period_end.isoformat(), "idempotency_key": payload.idempotency_key}
+
+
+
+class LeaveReversalIn(BaseModel):
+    reason: str = Field(min_length=8, max_length=500)
+
+
+@router.post("/requests/{request_id}/consume")
+def consume_approved_leave(request_id: int, membership=Depends(active_membership),
+                           user: User=Depends(current_user), db: Session=Depends(get_db)):
+    _role(membership, {"org_admin", "hr_admin", "hr_manager"})
+    request = db.query(HRLeaveRequest).filter_by(
+        id=request_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not request or not can_access_branch(membership, request.branch_id):
+        raise HTTPException(404, "Leave request not found")
+    if request.status != "approved":
+        raise HTTPException(409, "Only approved leave can be posted to the entitlement ledger")
+    source_id = str(request.id)
+    existing = db.query(HRLeaveLedgerEntry).filter_by(
+        organization_id=membership.organization_id, source_type="leave_request", source_id=source_id
+    ).first()
+    if existing:
+        return {"id": existing.id, "status": "already_posted", "balance_days": str(_balance(
+            db, membership.organization_id, request.employee_id, request.leave_type))}
+    employee = db.query(HREmployee).filter_by(
+        id=request.employee_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not employee or employee.branch_id != request.branch_id:
+        raise HTTPException(409, "Leave employee and request branch no longer match")
+    policy = db.query(HRLeavePolicy).filter(
+        HRLeavePolicy.organization_id == membership.organization_id,
+        HRLeavePolicy.leave_type == request.leave_type,
+        HRLeavePolicy.status == "approved",
+        HRLeavePolicy.effective_from <= request.start_date.date(),
+        (HRLeavePolicy.effective_to.is_(None) | (HRLeavePolicy.effective_to >= request.end_date.date())),
+        or_(HRLeavePolicy.branch_id == employee.branch_id, HRLeavePolicy.branch_id.is_(None)),
+    ).order_by(HRLeavePolicy.branch_id.is_(None).asc(), HRLeavePolicy.effective_from.desc()).with_for_update().first()
+    if not policy:
+        raise HTTPException(409, "No approved leave policy covers this request")
+    balance = _balance(db, membership.organization_id, employee.id, request.leave_type)
+    days = Decimal(str(request.days)).quantize(CENT, rounding=ROUND_HALF_UP)
+    if not policy.allow_negative_balance and balance < days:
+        raise HTTPException(409, "Insufficient accrued leave balance")
+    row = HRLeaveLedgerEntry(
+        organization_id=membership.organization_id, branch_id=employee.branch_id,
+        employee_id=employee.id, policy_id=policy.id, leave_type=request.leave_type,
+        entry_type="leave_debit", days_delta=-days, effective_date=request.start_date.date(),
+        source_type="leave_request", source_id=source_id,
+        idempotency_key=f"leave-request:{request.id}", created_by=user.id,
+        reason="Approved leave consumption",
+    )
+    db.add(row)
+    try:
+        db.flush()
+        _audit(db, user, membership.organization_id, "hr.leave_request.consumed", request.id,
+               f"Consumed {days} {request.leave_type} leave days")
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Leave consumption was posted concurrently; refresh the balance")
+    return {"id": row.id, "status": "posted", "days_debited": str(days),
+            "balance_days": str(_balance(db, membership.organization_id, employee.id, request.leave_type))}
+
+
+@router.post("/ledger/{entry_id}/reverse")
+def reverse_leave_ledger_entry(entry_id: int, payload: LeaveReversalIn,
+                               membership=Depends(active_membership), user: User=Depends(current_user),
+                               db: Session=Depends(get_db)):
+    _role(membership, {"org_admin", "hr_admin"})
+    source = db.query(HRLeaveLedgerEntry).filter_by(
+        id=entry_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not source or not can_access_branch(membership, source.branch_id):
+        raise HTTPException(404, "Leave ledger entry not found")
+    if source.created_by == user.id:
+        raise HTTPException(409, "A different authorized user must approve the ledger reversal")
+    if source.entry_type == "reversal":
+        raise HTTPException(409, "A reversal entry cannot itself be reversed")
+    prior = db.query(HRLeaveLedgerEntry).filter_by(
+        organization_id=membership.organization_id, reverses_entry_id=source.id
+    ).first()
+    if prior:
+        raise HTTPException(409, "This leave ledger entry has already been reversed")
+    reversal = HRLeaveLedgerEntry(
+        organization_id=source.organization_id, branch_id=source.branch_id,
+        employee_id=source.employee_id, policy_id=source.policy_id, leave_type=source.leave_type,
+        entry_type="reversal", days_delta=-Decimal(str(source.days_delta)),
+        effective_date=date.today(), source_type="reversal", source_id=str(source.id),
+        idempotency_key=f"leave-reversal:{source.id}", reverses_entry_id=source.id,
+        reason=payload.reason, created_by=user.id,
+    )
+    db.add(reversal)
+    try:
+        db.flush()
+        _audit(db, user, membership.organization_id, "hr.leave_ledger.reversed", source.id, payload.reason)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Leave ledger entry was reversed concurrently")
+    return {"id": reversal.id, "reverses_entry_id": source.id, "status": "reversed"}
 
 
 @router.get("/balances")
