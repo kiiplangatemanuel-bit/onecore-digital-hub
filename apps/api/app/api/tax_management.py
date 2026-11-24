@@ -6,6 +6,7 @@ authorized OSCU/VSCU contract and credentials have been onboarded and tested.
 import hashlib
 import json
 import re
+from urllib.parse import urlparse
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 import httpx
@@ -29,7 +30,9 @@ from app.core.tax_models import (
     TaxTransmission, TaxTransmissionAttempt, TaxCreditDebitNote, TaxPeriod, TaxItemMapping,
 )
 from app.services.tax_calculation import calculate_tax_line, money
-from app.services.etims_crypto import encrypt_cmc_key
+from app.services.etims_crypto import decrypt_cmc_key, encrypt_cmc_key
+from app.services.etims_oscu import build_oscu_sales_request
+from app.services.etims_outbox import mark_unknown_outcome, normalize_oscu_sales_response, record_provider_result
 
 router = APIRouter(prefix="/api/v1/tax", tags=["KRA eTIMS and Tax Management"])
 CENT = Decimal("0.01")
@@ -124,6 +127,8 @@ class TaxSourceInvoiceIn(BaseModel):
     source_type: str = Field(pattern=r"^(accounting_invoice|pos_sale)$")
     source_id: int = Field(gt=0)
     customer_pin: str = Field(default="", max_length=16)
+    customer_name: str = Field(default="", max_length=60)
+    payment_type_code: str = Field(default="", pattern=r"^(|0[1-7])$")
 
     @field_validator("customer_pin")
     @classmethod
@@ -176,6 +181,18 @@ class TaxPeriodIn(BaseModel):
         if self.end_date < self.start_date:
             raise ValueError("Tax period end date must not precede start date")
         return self
+
+
+
+def _etims_base_url():
+    base_url = settings.etims_base_url.strip().rstrip("/")
+    expected_host = "etims-api-sbx.kra.go.ke" if settings.etims_environment == "sandbox" else "etims-api.kra.go.ke"
+    parsed = urlparse(base_url)
+    if parsed.scheme != "https" or parsed.hostname != expected_host:
+        raise HTTPException(503, f"ETIMS_BASE_URL must use the official KRA {settings.etims_environment} OSCU host")
+    if settings.etims_environment == "production" and not settings.etims_allow_production:
+        raise HTTPException(503, "Production eTIMS is disabled until explicit release approval")
+    return base_url
 
 
 def _tax_codes(db, org_id, at):
@@ -339,9 +356,7 @@ def initialize_oscu_device(registration_id: int, membership=Depends(active_membe
         raise HTTPException(503, "ETIMS_ENVIRONMENT must be sandbox or production")
     if settings.etims_environment == "production" and not settings.etims_allow_production:
         raise HTTPException(503, "Production eTIMS initialization is disabled until explicit release approval")
-    base_url = settings.etims_base_url.strip().rstrip("/")
-    if not base_url.startswith("https://"):
-        raise HTTPException(503, "ETIMS_BASE_URL must be an approved HTTPS KRA OSCU endpoint")
+    base_url = _etims_base_url()
     try:
         # Validate the encryption key before making a provider request.
         encrypt_cmc_key("preflight-key-validation")
@@ -595,6 +610,7 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
             if not re.fullmatch(r"[A-Z][0-9]{9}[A-Z]", supplier_pin):
                 raise HTTPException(409, "A valid supplier KRA PIN is required on the tenant supplier record before capturing input tax")
             payload.customer_pin = supplier_pin
+            payload.customer_name = supplier.name[:60]
         source_lines = db.query(AccountingInvoiceLine).filter_by(
             invoice_id=source.id, organization_id=membership.organization_id
         ).order_by(AccountingInvoiceLine.id).all()
@@ -667,7 +683,9 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
     snapshot_payload = {"organization_id": membership.organization_id, "source_type": payload.source_type,
                         "source_id": payload.source_id, "source_revision": 1, "branch_id": branch_id,
                         "invoice_reference": invoice_ref, "issue_date": issue_date.isoformat(),
-                        "currency": currency, "customer_pin": payload.customer_pin, "lines": lines,
+                        "currency": currency, "customer_pin": payload.customer_pin,
+                        "customer_name": payload.customer_name, "payment_type_code": payload.payment_type_code,
+                        "lines": lines,
                         "subtotal": str(money(source_subtotal)), "tax_total": str(money(source_tax)),
                         "total": str(money(source_total)), "tax_direction": direction}
     snapshot_hash = _hash(snapshot_payload)
@@ -682,7 +700,8 @@ def create_tax_invoice_snapshot(payload: TaxSourceInvoiceIn, membership=Depends(
     row = TaxInvoiceSnapshot(organization_id=membership.organization_id, branch_id=branch_id,
         source_type=payload.source_type, source_id=payload.source_id, source_revision=1,
         tax_direction=direction, invoice_reference=invoice_ref, issue_date=issue_date,
-        currency=currency, customer_pin=payload.customer_pin, lines=lines,
+        currency=currency, customer_pin=payload.customer_pin,
+        customer_name=payload.customer_name, payment_type_code=payload.payment_type_code, lines=lines,
         subtotal=money(source_subtotal), tax_total=money(source_tax), total=money(source_total),
         snapshot_hash=snapshot_hash, created_by=user.id)
     db.add(row)
@@ -792,19 +811,107 @@ def list_transmission_attempts(transmission_id: int, membership=Depends(active_m
              "provider_reference": r.provider_reference, "detail": r.detail,
              "created_at": r.created_at.isoformat()} for r in rows]
 
-@router.post("/transmissions/{transmission_id}/dispatch")
+@router.post("/transmissions/{transmission_id}/dispatch", status_code=202)
 def dispatch_etims_transmission(transmission_id: int, membership=Depends(active_membership),
                                 user=Depends(current_user), db: Session = Depends(get_db)):
-    """Fail closed: do not make undocumented network calls to KRA."""
+    """Dispatch one immutable sales snapshot through the approved KRA OSCU v2.0 endpoint."""
     _admin(membership)
     row = db.query(TaxTransmission).filter_by(
         id=transmission_id, organization_id=membership.organization_id
     ).with_for_update().first()
     if not row:
         raise HTTPException(404, "Transmission not found")
-    if row.status in {"accepted", "rejected", "unknown"}:
-        raise HTTPException(409, "Transmission requires provider reconciliation; blind retry is prohibited")
-    raise HTTPException(503, "KRA dispatch is disabled until the authorized taxpayer-specific OSCU/VSCU contract, credentials and sandbox acceptance are configured")
+    if row.status != "queued":
+        raise HTTPException(409, "Only queued transmissions can be dispatched; unknown outcomes must be reconciled before retry")
+    if row.attempts:
+        raise HTTPException(409, "A previous dispatch exists; only provider-confirmed non-receipt can authorize another attempt")
+    if not settings.integration_etims_enabled:
+        raise HTTPException(503, "ETIMS integration is disabled in this environment")
+    base_url = _etims_base_url()
+    taxpayer = db.query(TaxRegistration).filter_by(
+        organization_id=membership.organization_id, status="approved_internal",
+        integration_mode="oscu"
+    ).first()
+    if not taxpayer:
+        raise HTTPException(409, "An internally approved OSCU taxpayer registration is required")
+    invoice = db.query(TaxInvoiceSnapshot).filter_by(
+        id=row.invoice_snapshot_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not invoice or invoice.tax_direction != "output":
+        raise HTTPException(409, "Only a sales/output invoice snapshot can be sent to KRA")
+    if not invoice.branch_id:
+        raise HTTPException(409, "A KRA-registered branch is required before eTIMS submission")
+    _branch(membership, invoice.branch_id)
+    branch = db.query(TaxBranchRegistration).filter_by(
+        organization_id=membership.organization_id, branch_id=invoice.branch_id,
+        status="approved_internal"
+    ).with_for_update().first()
+    if not branch or not branch.device_initialized_at or not branch.cmc_key_ciphertext or not branch.kra_scu_id:
+        raise HTTPException(409, "The KRA-approved OSCU device must be initialized before invoice transmission")
+    try:
+        cmc_key = decrypt_cmc_key(branch.cmc_key_ciphertext)
+        payload = build_oscu_sales_request(
+            taxpayer=taxpayer, branch=branch, invoice=invoice, cmc_key=cmc_key,
+            register_id=f"OC-{user.id}",
+        )
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from None
+    safe_payload = {key: value for key, value in payload.items() if key != "cmcKey"}
+    request_hash = _hash(safe_payload)
+    row.status = "dispatching"
+    row.attempts += 1
+    row.request_hash = request_hash
+    row.last_error = ""
+    db.add(TaxTransmissionAttempt(
+        organization_id=membership.organization_id, transmission_id=row.id,
+        attempt_number=row.attempts, outcome="prepared", request_hash=request_hash,
+        detail=f"OSCU {settings.etims_environment} dispatch prepared",
+    ))
+    _audit(db, user, membership, "tax.etims.dispatch_started", "tax_transmission", row.id,
+           f"environment={settings.etims_environment}; request_hash={request_hash}")
+    db.commit()
+    try:
+        response = httpx.post(
+            f"{base_url}/saveTrnsSalesOsdc",
+            json=payload,
+            timeout=httpx.Timeout(25.0, connect=5.0),
+            follow_redirects=False,
+        )
+        response.raise_for_status()
+        provider_response = response.json()
+    except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError, ValueError):
+        mark_unknown_outcome(
+            db, row.id,
+            "OSCU dispatch may have reached KRA but no definitive response was received; provider reconciliation is required",
+        )
+        db.commit()
+        return {"id": row.id, "status": "unknown",
+                "message": "KRA outcome is unknown. Automatic retry is blocked until provider reconciliation."}
+    try:
+        normalized = normalize_oscu_sales_response(provider_response, branch.kra_scu_id)
+    except ValueError:
+        mark_unknown_outcome(db, row.id, "KRA returned an incomplete OSCU response; provider reconciliation is required")
+        db.commit()
+        return {"id": row.id, "status": "unknown",
+                "message": "KRA response could not be safely interpreted; automatic retry is blocked."}
+    if normalized["status"] != "accepted":
+        mark_unknown_outcome(
+            db, row.id, normalized.get("rejection_reason", "KRA returned a non-success result"),
+            normalized.get("correlation_id", ""),
+        )
+        db.commit()
+        return {"id": row.id, "status": "unknown",
+                "message": "KRA returned a non-success result. Reconcile with KRA before any retry.",
+                "provider_correlation_id": normalized.get("correlation_id", "")}
+    record_provider_result(db, row.id, normalized)
+    _audit(db, user, membership, "tax.etims.accepted", "tax_transmission", row.id,
+           f"receipt={normalized['current_receipt_number']}; scu={branch.kra_scu_id}")
+    db.commit()
+    return {"id": row.id, "status": "accepted",
+            "current_receipt_number": normalized["current_receipt_number"],
+            "total_receipt_number": normalized["total_receipt_number"],
+            "scu_id": branch.kra_scu_id,
+            "qr_payload": "not_returned_by_OSCU_response"}
 
 
 @router.post("/credit-debit-notes", status_code=201)
