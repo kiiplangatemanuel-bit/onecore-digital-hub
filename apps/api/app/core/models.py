@@ -836,11 +836,14 @@ class AccountingBankMatchAllocation(Base):
     statement_line_id: Mapped[int] = mapped_column(ForeignKey("accounting_bank_statement_lines.id"), index=True)
     journal_line_id: Mapped[int] = mapped_column(ForeignKey("accounting_journal_lines.id"), index=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    idempotency_key: Mapped[str] = mapped_column(String(100))
     allocated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     allocated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (
         UniqueConstraint("organization_id", "statement_line_id", "journal_line_id",
                          name="uq_accounting_bank_allocation_pair"),
+        UniqueConstraint("organization_id", "idempotency_key",
+                         name="uq_accounting_bank_allocation_idempotency"),
         CheckConstraint("amount <> 0", name="ck_accounting_bank_allocation_nonzero"),
         Index("ix_accounting_bank_allocation_statement", "organization_id", "statement_id", "statement_line_id"),
         Index("ix_accounting_bank_allocation_journal", "organization_id", "journal_line_id"),
