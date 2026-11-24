@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.schemas import AccountingInvoicePaymentIn
 from app.core.models import (
-    AccountingAccount, AccountingBankStatementLine, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment,
+    AccountingAccount, AccountingBankStatementLine, AccountingBankMatchAllocation, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment,
     AccountingJournal, AccountingJournalLine, AuditEvent, CRMContact, Organization, Record, User,
 )
 from app.core.security import current_user
@@ -914,12 +914,19 @@ def reconcile_service_work_invoice(
             bank_line = db.query(AccountingBankStatementLine).filter_by(
                 id=payment.bank_statement_line_id, organization_id=membership.organization_id,
             ).first()
-            matched_line = db.query(AccountingJournalLine).filter_by(
-                id=bank_line.matched_journal_line_id, organization_id=membership.organization_id,
-                journal_id=payment.journal_id, account_id=payment.payment_account_id,
-            ).first() if bank_line and bank_line.matched_journal_line_id else None
+            allocations = db.query(AccountingBankMatchAllocation).filter_by(
+                organization_id=membership.organization_id, statement_line_id=bank_line.id,
+            ).all() if bank_line else []
+            allocation_total = sum((Decimal(row.amount) for row in allocations), Decimal("0.00"))
+            matched_line = db.query(AccountingJournalLine).filter(
+                AccountingJournalLine.organization_id == membership.organization_id,
+                AccountingJournalLine.journal_id == payment.journal_id,
+                AccountingJournalLine.account_id == payment.payment_account_id,
+                AccountingJournalLine.id.in_([row.journal_line_id for row in allocations] or [-1]),
+            ).first() if bank_line else None
             bank_evidence_ok = bool(
-                bank_line and matched_line and bank_line.matched_by and bank_line.matched_at
+                bank_line and matched_line and allocation_total == Decimal(str(bank_line.amount))
+                and any(row.journal_line_id == matched_line.id for row in allocations)
                 and bank_line.reference.strip().upper() == payment.reference.strip().upper()
                 and bank_line.transaction_date.date() == payment.payment_date.date()
                 and Decimal(str(bank_line.amount)) == Decimal(str(payment.amount))
