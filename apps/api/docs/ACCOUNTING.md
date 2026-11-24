@@ -475,3 +475,26 @@ totals and journal; settlements are checked against the settlement rate, carryin
 value, realized gain/loss and journal total. Each family is tenant-scoped, branch
 filtered through its journal, bounded to 10,000 records and fails closed on
 missing or inconsistent source evidence.
+
+
+### Stage 17 acceptance hardening — source evidence
+
+The shared close check now verifies payment rows against their exact posted journal,
+tenant-owned asset account, branch, payment date and expected cash leg. Refunds are
+checked against the posted credit-note journal and refund journal, including the
+cash/bank leg, branch, posting date and aggregate refund ceiling. Bank statements
+are checked for tenant-owned asset accounts, valid periods, in-period line dates,
+matched posted ledger legs, actor/timestamp evidence and opening-to-closing
+arithmetic. Reconciled statements with no lines or unmatched lines are blockers.
+
+FX checks validate rate ownership and dates, converted base amounts, revaluation
+snapshot arithmetic and source-account ownership, settlement gain/loss arithmetic,
+and exact journal reference/date/account/branch evidence. These controls are
+read-only and bounded; truncation or any source mismatch blocks readiness.
+
+Acceptance remains incomplete until CI executes successfully, real PostgreSQL
+integration tests cover two tenants and restricted branches, migration/RLS and
+concurrency checks pass, and staging UAT verifies invoice/refund, FX and bank
+statement workflows with reconciled evidence. The nine operational industry
+adapters remain intentionally blocked until their real source-to-GL adapters
+are implemented and independently accepted.
