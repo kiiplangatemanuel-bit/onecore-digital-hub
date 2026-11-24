@@ -10,6 +10,7 @@ import csv
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from io import StringIO, BytesIO
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -22,7 +23,7 @@ from app.core.hr_payroll_models import HREmployee
 from app.core.models import (
     AccountingAccount, AccountingInvoice, AccountingJournal, AuditEvent,
     AccountingJournalLine, InventoryStockMovement, POSSale,
-    ProcurementPurchaseOrder, ProcurementPurchaseOrderLine, Record, User,
+    ProcurementPurchaseOrder, ProcurementPurchaseOrderLine, Record, User, Organization,
 )
 from app.core.security import current_user
 from app.core.tenancy import active_membership, _has_active_module_entitlement
@@ -39,15 +40,23 @@ REPORTS = {
 }
 
 
-def _period(start_date: date, end_date: date):
+def _period(start_date: date, end_date: date, timezone_name: str = "UTC"):
     if start_date > end_date:
         raise HTTPException(422, "start_date must not be after end_date")
     if (end_date - start_date).days > 3660:
         raise HTTPException(422, "Report date range cannot exceed ten years")
-    return (
-        datetime.combine(start_date, time.min, timezone.utc),
-        datetime.combine(end_date + timedelta(days=1), time.min, timezone.utc),
-    )
+    try:
+        local_zone = ZoneInfo(timezone_name or "UTC")
+    except Exception as exc:
+        raise HTTPException(422, "Organization timezone is invalid") from exc
+    start_local = datetime.combine(start_date, time.min, local_zone)
+    end_local = datetime.combine(end_date + timedelta(days=1), time.min, local_zone)
+    return start_local.astimezone(timezone.utc), end_local.astimezone(timezone.utc)
+
+
+def _organization_timezone(db, organization_id: int) -> str:
+    organization = db.get(Organization, organization_id)
+    return organization.timezone if organization and organization.timezone else "UTC"
 
 
 def _scope(query, model, membership, branch_id):
@@ -98,7 +107,7 @@ def executive_dashboard(
     db: Session = Depends(get_db),
 ):
     """Permission-aware executive snapshot; values retain their source currency."""
-    start, end = _period(start_date, end_date)
+    start, end = _period(start_date, end_date, _organization_timezone(db, membership.organization_id))
     cards = []
     if _has_active_module_entitlement(db, membership.organization_id, "finance") and has_effective_permission(db, membership, "finance", "read"):
         q = db.query(
