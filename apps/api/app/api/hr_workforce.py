@@ -541,7 +541,7 @@ def transition_workforce_record(collection: str,record_id: int,payload: Transiti
     if kind == "statutory_filing" and payload.status in {"ready_to_submit","submitted","accepted","rejected","paid","reconciled"}:
         if role not in {"org_admin","payroll_payment","accountant","payroll_manager"}:
             raise HTTPException(403,"A payroll/compliance operator must record statutory submission and settlement")
-    if kind == "statutory_filing" and payload.status in {"accepted", "paid", "reconciled"}:
+    if kind == "statutory_filing" and payload.status in {"accepted", "rejected", "paid", "reconciled"}:
         raise HTTPException(
             409,
             "Statutory acceptance and payment states can only be set by a verified KRA/NSSF/SHA provider receipt callback; manual status changes are disabled.",
