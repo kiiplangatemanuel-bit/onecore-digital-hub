@@ -4590,6 +4590,12 @@ def match_accounting_bank_statement_line(statement_id:int,payload:AccountingBank
     movement=Decimal(journal_line.debit)-Decimal(journal_line.credit)
     if movement!=Decimal(line.amount):
         raise HTTPException(422,"Statement amount does not equal the bank ledger movement")
+    statement_allocated=Decimal(str(db.query(func.coalesce(func.sum(AccountingBankMatchAllocation.amount),0)).filter_by(
+        organization_id=membership.organization_id,statement_line_id=line.id).scalar() or 0))
+    journal_allocated=Decimal(str(db.query(func.coalesce(func.sum(AccountingBankMatchAllocation.amount),0)).filter_by(
+        organization_id=membership.organization_id,journal_line_id=journal_line.id).scalar() or 0))
+    if statement_allocated or journal_allocated:
+        raise HTTPException(409,"This bank evidence already has allocations; use the allocation endpoint for remaining amounts")
     already=db.query(AccountingBankStatementLine).filter_by(
         organization_id=membership.organization_id,matched_journal_line_id=journal_line.id).first()
     if already: raise HTTPException(409,"Bank ledger line is already matched to another statement line")
