@@ -522,6 +522,34 @@ def complete_nursing_task(task_id: int, payload: dict, m=Depends(active_membersh
     return _view(row)
 
 
+@router.post("/orders",status_code=201)
+def create_doctor_order_from_directory(payload:dict,m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    try:patient_id=int(payload.get("patient_id",0))
+    except (TypeError,ValueError):patient_id=0
+    if patient_id<=0:raise HTTPException(422,"patient_id is required")
+    normalized={**payload,"description":payload.get("description") or payload.get("instructions") or payload.get("order_type","Clinical order")}
+    return create_doctor_order(patient_id,normalized,m,u,db)
+
+
+@router.get("/orders")
+def list_doctor_orders(branch_id:str|None=None,patient_id:int|None=None,status:str|None=None,
+    limit:int=Query(100,ge=1,le=500),m=Depends(active_membership),
+    u:User=Depends(current_user),db:Session=Depends(get_db)):
+    _need(db,m,u,"orders.manage",branch_id)
+    query=db.query(HealthcareResource).filter_by(
+        organization_id=m.organization_id,resource_type="doctor_order")
+    if branch_id is not None:query=query.filter(HealthcareResource.branch_id==branch_id)
+    if patient_id is not None:query=query.filter(HealthcareResource.patient_id==patient_id)
+    if status is not None:query=query.filter(HealthcareResource.status==status)
+    rows=query.order_by(HealthcareResource.id.desc()).limit(limit).all()
+    result=[]
+    for row in rows:
+        patient,_,_=_patient_access(db,m,u,row.patient_id,"clinical.read",write=False)
+        result.append(_view(row))
+    return result
+
+
 @router.post("/patients/{patient_id}/doctor-orders", status_code=201)
 def create_doctor_order(patient_id: int, payload: dict, m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
     patient, emergency, roles = _patient_access(db, m, u, patient_id, "clinical.write", write=True)
