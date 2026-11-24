@@ -26,6 +26,7 @@ from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
 from app.api.routes import _accounting_get_accounts, _accounting_make_journal
+from app.core.platform_commerce_models import ManagedFile
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 
@@ -1237,11 +1238,7 @@ class AdmissionApplicationIn(BaseModel):
 
 class AdmissionEvidenceIn(BaseModel):
     category: str = Field(pattern=r"^(birth_certificate|previous_school|guardian_id|medical|consent|other)$")
-    storage_key: str = Field(min_length=8, max_length=500)
-    filename: str = Field(min_length=1, max_length=180)
-    mime_type: str = Field(pattern=r"^(application/pdf|image/jpeg|image/png)$")
-    size_bytes: int = Field(gt=0, le=15_000_000)
-    sha256: str = Field(pattern=r"^[a-fA-F0-9]{64}$")
+    managed_file_id: int = Field(gt=0)
 
 
 class AdmissionDecisionIn(BaseModel):
@@ -1330,14 +1327,20 @@ def attach_admission_evidence(application_id: int, payload: AdmissionEvidenceIn,
     data = dict(row.data or {})
     if data.get("status") not in {"submitted","under_review","information_requested"}:
         raise HTTPException(409,"Evidence cannot be changed after an admission decision")
-    key = payload.storage_key.strip()
-    if key.startswith(("/", "http:", "https:")) or ".." in key.split("/") or "\\" in key:
-        raise HTTPException(422,"Evidence must reference a private storage object key, not a public URL or path traversal")
+    managed_file=db.query(ManagedFile).filter_by(id=payload.managed_file_id,
+        organization_id=m.organization_id,deleted_at=None,is_folder=False,scan_status="clean").first()
+    if not managed_file:
+        raise HTTPException(404,"Private, malware-cleared organization document not found")
+    if managed_file.content_type not in {"application/pdf","image/jpeg","image/png"} or managed_file.size_bytes>15_000_000:
+        raise HTTPException(422,"Admission evidence must be a PDF/JPEG/PNG no larger than 15 MB")
     evidence = data.setdefault("evidence",[])
-    if any(x.get("storage_key")==key for x in evidence):
-        raise HTTPException(409,"This evidence object is already attached")
-    evidence.append({**payload.model_dump(mode="json"),"uploaded_by":u.id,
-        "uploaded_at":datetime.now(timezone.utc).isoformat(),"verification_status":"unverified"})
+    if any(x.get("managed_file_id")==managed_file.id for x in evidence):
+        raise HTTPException(409,"This evidence document is already attached")
+    evidence.append({"category":payload.category,"managed_file_id":managed_file.id,
+        "filename":managed_file.name,"mime_type":managed_file.content_type,
+        "size_bytes":managed_file.size_bytes,"sha256":managed_file.sha256,
+        "uploaded_by":u.id,"uploaded_at":datetime.now(timezone.utc).isoformat(),
+        "verification_status":"unverified"})
     data["status"]="under_review"
     row.data=data
     _audit(db,m,u,"school.admission.evidence_attached","admission_application",row.id,payload.category)
@@ -1383,6 +1386,39 @@ def decide_admission_application(application_id: int, payload: AdmissionDecision
     _audit(db,m,u,"school.admission."+decision,"admission_application",row.id,payload.reason)
     _commit(db)
     return _data(row)
+
+
+
+@router.post("/school/admissions/applications/{application_id}/enrol",status_code=201)
+def enrol_approved_admission_application(application_id: int,
+        m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"manage")
+    application=_admission_application(db,m,application_id,lock=True)
+    data=dict(application.data or {})
+    if data.get("status")!="approved":
+        raise HTTPException(409,"Only an approved admission application can be enrolled")
+    if data.get("learner_id"):
+        learner=_learner(db,m,int(data["learner_id"]))
+        return {"status":"already_enrolled","learner_id":learner.id}
+    cls=_class(db,m,int(data["requested_class_id"]))
+    admission_number=f"ADM-{m.organization_id}-{uuid.uuid4().hex[:10].upper()}"
+    dob=datetime.combine(date.fromisoformat(data["date_of_birth"]),datetime.min.time(),tzinfo=timezone.utc)
+    learner=SchoolLearner(organization_id=m.organization_id,branch_id=cls.branch_id,
+        class_id=cls.id,admission_number=admission_number,first_name=data["first_name"],
+        last_name=data["last_name"],date_of_birth=dob,guardian_name=data["guardian_name"],
+        guardian_phone=data["guardian_phone"],status="active",created_by=u.id)
+    db.add(learner);db.flush()
+    history=SchoolEnrollmentHistory(organization_id=m.organization_id,learner_id=learner.id,
+        class_id=cls.id,effective_from=date.today(),change_type="admission",
+        reason=f"Approved application {data['application_reference']}",created_by=u.id)
+    db.add(history)
+    data.update(status="enrolled",learner_id=learner.id,enrolled_by=u.id,
+        enrolled_at=datetime.now(timezone.utc).isoformat(),admission_number=admission_number)
+    application.data=data
+    _audit(db,m,u,"school.admission.enrolled","admission_application",application.id,
+        f"learner_id={learner.id};admission_number={admission_number}")
+    _commit(db)
+    return {"status":"enrolled","learner_id":learner.id,"admission_number":admission_number}
 
 
 @router.get("/school/admissions/waitlist")
