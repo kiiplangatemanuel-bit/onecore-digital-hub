@@ -92,7 +92,7 @@ export function RegistrationAdministration({ can }: Props) {
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="rounded-lg border p-3 text-sm"><div className="flex items-center gap-2 font-medium"><Building2 className="size-4"/> Company review</div><p className="mt-2">{gates.company_review ? "Verified" : "Awaiting review"}</p></div>
           <div className="rounded-lg border p-3 text-sm"><div className="flex items-center gap-2 font-medium"><MailCheck className="size-4"/> Email verification</div><p className="mt-2">{gates.email_verification ? "Verified" : "Not verified"}</p></div>
-          <div className="rounded-lg border p-3 text-sm"><div className="flex items-center gap-2 font-medium"><CreditCard className="size-4"/> Provider payment</div><p className="mt-2">{String(row.payment_status || "missing")} · {row.payment_amount ? `${row.payment_currency} ${row.payment_amount}` : "No payment record"}</p></div>
+          <div className="rounded-lg border p-3 text-sm"><div className="flex items-center gap-2 font-medium"><CreditCard className="size-4"/> Provider payment</div><p className="mt-2">{String(row.payment_status || "missing")} · {row.payment_amount ? `${row.payment_currency} ${row.payment_amount}` : "No payment record"}{row.payment_receipt ? ` · Receipt ${row.payment_receipt}` : ""}</p></div>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
           <div className="text-muted-foreground">Package: {String(row.package_snapshot?.package_code || row.commercial_snapshot?.package_code || "—")} · {String(row.billing_interval || "—")} · Subscription {String(row.subscription_status || "missing")} · Order #{String(row.registration_order_id)}</div>
