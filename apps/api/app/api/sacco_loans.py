@@ -2125,3 +2125,81 @@ def reconcile_loan_portfolio_accounting(
         "totals": totals,
         "loans": rows,
     }
+
+@router.get("/loan-arrears")
+def get_loan_arrears(
+    as_of: date | None = Query(default=None),
+    membership: Membership = Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Read-only ageing report from contractual installments and verified allocations."""
+    _require_permission(membership, "read")
+    as_of = as_of or date.today()
+    applications = _application_query(db, membership).filter(
+        SaccoLoanApplication.status == "active"
+    ).order_by(SaccoLoanApplication.id.asc()).all()
+    buckets = {
+        "due_today": Decimal("0.00"),
+        "1_30_days": Decimal("0.00"),
+        "31_60_days": Decimal("0.00"),
+        "61_90_days": Decimal("0.00"),
+        "over_90_days": Decimal("0.00"),
+    }
+    items = []
+    for application in applications:
+        installments = db.query(SaccoLoanInstallment).filter_by(
+            organization_id=membership.organization_id,
+            application_id=application.id,
+        ).order_by(SaccoLoanInstallment.due_date, SaccoLoanInstallment.installment_number).all()
+        loan_buckets = {key: Decimal("0.00") for key in buckets}
+        for installment in installments:
+            if installment.status == "waived":
+                continue
+            outstanding = (
+                Decimal(str(installment.total_due))
+                - Decimal(str(installment.principal_paid))
+                - Decimal(str(installment.interest_paid))
+            ).quantize(Decimal("0.01"))
+            if outstanding <= 0 or installment.due_date > as_of:
+                continue
+            if installment.due_date == as_of:
+                bucket = "due_today"
+            else:
+                age = (as_of - installment.due_date).days
+                bucket = (
+                    "1_30_days" if age <= 30 else
+                    "31_60_days" if age <= 60 else
+                    "61_90_days" if age <= 90 else "over_90_days"
+                )
+            loan_buckets[bucket] += outstanding
+            buckets[bucket] += outstanding
+        total_overdue = sum(
+            (loan_buckets[key] for key in ("1_30_days", "31_60_days", "61_90_days", "over_90_days")),
+            Decimal("0.00"),
+        )
+        if any(value > 0 for value in loan_buckets.values()):
+            member = _member_for_membership(db, membership, application.member_id)
+            items.append({
+                "application_id": application.id,
+                "member_id": member.id,
+                "member_number": member.member_number,
+                "member_name": member.full_name,
+                "currency": _product_for_application(db, membership, application).currency,
+                "buckets": {key: format(value, ".2f") for key, value in loan_buckets.items()},
+                "amount_due_including_today": format(sum(loan_buckets.values(), Decimal("0.00")), ".2f"),
+                "overdue_amount": format(total_overdue, ".2f"),
+            })
+    return {
+        "as_of_date": as_of.isoformat(),
+        "currency": db.get(Organization, membership.organization_id).currency,
+        "loan_count": len(items),
+        "totals": {key: format(value, ".2f") for key, value in buckets.items()},
+        "total_due_including_today": format(sum(buckets.values(), Decimal("0.00")), ".2f"),
+        "total_overdue": format(sum(
+            (buckets[key] for key in ("1_30_days", "31_60_days", "61_90_days", "over_90_days")),
+            Decimal("0.00"),
+        ), ".2f"),
+        "items": items,
+        "source": "contractual_installments_after_verified_disbursement",
+    }
+
