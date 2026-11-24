@@ -339,6 +339,20 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
                 assert settled_run.status == "paid"
                 assert settled_run.paid_at is not None
 
+            # The browser/API reconciliation must independently tie the
+            # immutable payslip snapshot, mapped GL accrual and matched bank
+            # statement/settlement journal back to the same payroll run.
+            actor["user"], actor["role"], actor["branch_scope"] = users[3], "payroll_accounting", "*"
+            source_reconciliation = client.get(
+                f"/api/v1/payroll/runs/{run_id}/source-reconciliation"
+            )
+            assert source_reconciliation.status_code == 200, source_reconciliation.text
+            source_checks = source_reconciliation.json()["checks"]
+            assert source_checks["payslips"]["ready"] is True
+            assert source_checks["payroll_accrual_journal"]["ready"] is True
+            assert source_checks["bank_confirmed_payments"]["ready"] is True
+            assert source_checks["statutory_provider_receipts"]["ready"] is False
+
             actor["user"], actor["role"], actor["branch_scope"] = users[0], "payroll_manager", branch_id
             december = client.post("/api/v1/payroll/runs", json={
                 "branch_id": branch_id, "period_start": "2026-12-01",

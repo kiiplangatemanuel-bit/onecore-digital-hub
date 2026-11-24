@@ -28,6 +28,7 @@ from app.core import platform_operations_models  # noqa: F401 - register mainten
 from app.core import platform_catalog_models  # noqa: F401 - register products, global config and tenant entitlements
 from app.core import platform_solution_models  # noqa: F401 - register BOS solution and commercial catalogue tables
 from app.core import developer_access_models  # noqa: F401 - register developer access approvals
+from app.core import tax_models  # noqa: F401 - register Stage 19 tax and eTIMS tables
 from app.core.security import hash_password, set_verified_user_context
 from app.api.routes import router
 from app.api.inventory_completion import router as inventory_completion_router
@@ -38,6 +39,7 @@ from app.api.platform_programme import router as platform_programme_router
 from app.api.accounting_statements import router as accounting_statements_router
 from app.api.accounting_completion import router as accounting_completion_router
 from app.api.accounting_pos import router as accounting_pos_router
+from app.api.tax_management import router as tax_management_router
 from app.api.mpesa import router as mpesa_router
 from app.api.mpesa_settlements import router as mpesa_settlements_router
 from app.api.mpesa_accounting import router as mpesa_accounting_router
@@ -59,6 +61,7 @@ from app.api.ai_usage_admin_routes import router as ai_usage_admin_router
 from app.api.white_label_admin import router as white_label_admin_router
 from app.api.hr_payroll import router as hr_payroll_router
 from app.api.hr_workforce import router as hr_workforce_router
+from app.api.hr_leave_completion import router as hr_leave_completion_router
 from app.api.support import router as support_router
 from app.api.auth_workflows import router as auth_workflows_router
 from app.api.organization_registration import router as organization_registration_router
@@ -93,6 +96,7 @@ from app.api.workspace_permissions import router as workspace_permissions_router
 from app.api.workspace_dashboard import router as workspace_dashboard_router
 from app.core import hr_payroll_models  # noqa: F401 - register HR/payroll tables
 from app.core import hr_workforce_models  # noqa: F401 - register HR workforce lifecycle tables
+from app.core import hr_leave_models  # noqa: F401 - register HR leave entitlement ledger tables
 from app.core import models_status_alerts  # noqa: F401 - register Status alert outbox model
 from app.core import mpesa_settlement_models  # noqa: F401 - register M-Pesa settlement models
 from app.core import mpesa_accounting_models  # noqa: F401 - register M-Pesa accounting models
@@ -340,6 +344,7 @@ app.include_router(platform_programme_router)
 app.include_router(accounting_statements_router)
 app.include_router(accounting_completion_router)
 app.include_router(accounting_pos_router)
+app.include_router(tax_management_router)
 app.include_router(mpesa_router)
 app.include_router(mpesa_settlements_router)
 app.include_router(mpesa_accounting_router)
@@ -361,6 +366,7 @@ app.include_router(ai_usage_admin_router)
 app.include_router(white_label_admin_router)
 app.include_router(hr_payroll_router)
 app.include_router(hr_workforce_router)
+app.include_router(hr_leave_completion_router)
 app.include_router(finance_payroll_ops_router)
 app.include_router(sacco_router)
 app.include_router(sacco_loans_router)

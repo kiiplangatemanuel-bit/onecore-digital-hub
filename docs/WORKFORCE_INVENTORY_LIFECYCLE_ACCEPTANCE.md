@@ -85,3 +85,15 @@ Attach a machine-readable JSON result and test-run metadata containing:
 - test command, runner, timestamp, pass/fail and sanitized failure output.
 
 Promotion is blocked by any failed test, skipped test, empty CI job, missing PostgreSQL run, unresolved migration head, tenant/branch leak, unbalanced journal, duplicate financial/stock posting or unverified statutory/provider claim.
+
+
+## Stage 18 implementation update — leave entitlement ledger
+
+The Stage 18 branch adds configurable, effective-dated leave policies and an append-only balance ledger. HR configures entitlement, carry-forward, maximum balance, negative-balance policy and proration; policies require independent approval. Accrual posting is idempotent and branch-aware, approved leave can be consumed against the configured balance, and reversals append compensating entries. Migration 0151 adds tenant RLS, FORCE RLS, branch-scope policy and uniqueness constraints.
+
+This is a partial runtime fix only. The full payroll source-to-GL reconciliation, provider-confirmed statutory filing/payment callbacks, payslip delivery webhook/bounce verification, automated offboarding balance gate, and PostgreSQL/RLS/concurrency/browser acceptance still need implementation and evidence.
+## Stage 18 follow-up controls
+
+Paid leave approval now consumes the configured leave entitlement ledger; payroll snapshots include approved paid-leave evidence and opening/closing balances; offboarding blocks on non-zero ledger balances. Payroll source reconciliation now checks payslips, the posted accounting journal, bank-statement settlement evidence and statutory receipts. Resend delivery events are signature-verified and distinguish provider acceptance from actual delivery, bounce and complaint.
+
+Provider/hardware acceptance remains explicitly blocked until KRA GavaConnect PAYE access and contract, NSSF employer integration contract, SHA employer integration contract, selected bank API sandbox/credentials and biometric device specifications/test hardware are supplied and verified. Manual statuses cannot impersonate provider receipts.

@@ -147,6 +147,7 @@ MODULE_PATH_PREFIXES = (
     ("/api/v1/invitations", "customer-admin"),
     ("/api/v1/branding", "customer-admin"),
     ("/api/v1/integrations", "developer"),
+    ("/api/v1/tax", "finance"),
     ("/api/v1/accounting/invoices", "billing"),
     ("/api/v1/accounting/aging", "billing"),
     ("/api/v1/subscriptions", "billing"),

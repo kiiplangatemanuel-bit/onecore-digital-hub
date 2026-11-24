@@ -7,23 +7,26 @@ self-approve when no second member exists.
 """
 from calendar import monthrange
 import base64
+import hashlib
+import hmac
 import uuid
 from datetime import date, datetime, time, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import and_, or_, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
+from app.core.config import settings
 from app.core.database import get_db
-from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, HRAttendanceRecord, PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingMapping, PayrollAccountingLink, PayrollPaymentBatch, PayrollPaymentBatchItem, PayrollBankStatementLine, PayrollAdjustment
+from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, HRAttendanceRecord, PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingMapping, PayrollAccountingLink, PayrollPaymentBatch, PayrollPaymentBatchItem, PayrollBankStatementLine, PayrollAdjustment, HRLeavePolicy, HRLeaveLedgerEntry
 from app.core.identity_models import IdentityEmailDelivery
 from app.services.identity_email import queue_payroll_payslip_email, payroll_payslip_event_key
-from app.core.models import AuditEvent, Branch, Organization, User, Membership, Record, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingFiscalPeriod
+from app.core.models import AuditEvent, Branch, Organization, User, Membership, Record, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingFiscalPeriod, AccountingBankStatement, AccountingBankStatementLine
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.services.accounting import validate_journal_lines
@@ -808,17 +811,63 @@ def list_leave_requests(status: str | None=None, membership=Depends(active_membe
 def decide_leave(request_id: int, payload: LeaveDecisionIn, membership=Depends(active_membership),
                  user: User=Depends(current_user), db: Session=Depends(get_db)):
     require_hr_write(membership)
-    row = db.query(HRLeaveRequest).filter_by(id=request_id, organization_id=membership.organization_id).first()
-    if not row or not can_access_branch(membership, row.branch_id): raise HTTPException(404, "Leave request not found")
+    candidate = db.query(HRLeaveRequest).filter_by(
+        id=request_id, organization_id=membership.organization_id
+    ).first()
+    if not candidate or not can_access_branch(membership, candidate.branch_id):
+        raise HTTPException(404, "Leave request not found")
+    # Payroll snapshot, leave accrual and leave approval all lock employee
+    # before dependent rows to keep one global lock order and avoid deadlocks.
+    employee = db.query(HREmployee).filter_by(
+        id=candidate.employee_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not employee or employee.branch_id != candidate.branch_id:
+        raise HTTPException(409, "Leave employee branch no longer matches the request")
+    row = db.query(HRLeaveRequest).filter_by(
+        id=request_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not row or row.employee_id != employee.id or row.branch_id != employee.branch_id:
+        raise HTTPException(409, "Leave request employee or branch changed during approval")
     if row.status != "pending": raise HTTPException(409, "Leave request has already been decided")
     if payload.decision=="approved" and db.query(HRLeaveRequest).filter(HRLeaveRequest.organization_id==membership.organization_id,
         HRLeaveRequest.employee_id==row.employee_id,HRLeaveRequest.id!=row.id,HRLeaveRequest.status=="approved",
         HRLeaveRequest.start_date<=row.end_date,HRLeaveRequest.end_date>=row.start_date).first():
         raise HTTPException(409,"Another approved leave request overlaps this period")
     if row.requested_by == user.id: raise HTTPException(409, "A requester cannot approve their own leave request")
+    if payload.decision == "approved" and row.leave_type != "unpaid":
+        policy = db.query(HRLeavePolicy).filter(
+            HRLeavePolicy.organization_id == membership.organization_id,
+            HRLeavePolicy.leave_type == row.leave_type,
+            HRLeavePolicy.status == "approved",
+            HRLeavePolicy.effective_from <= row.start_date.date(),
+            or_(HRLeavePolicy.effective_to.is_(None), HRLeavePolicy.effective_to >= row.end_date.date()),
+            or_(HRLeavePolicy.branch_id == employee.branch_id, HRLeavePolicy.branch_id.is_(None)),
+        ).order_by(HRLeavePolicy.branch_id.is_(None).asc(), HRLeavePolicy.effective_from.desc()).with_for_update().first()
+        if not policy:
+            raise HTTPException(409, "An approved effective leave policy is required before paid leave can be approved")
+        balance = dec(db.query(func.coalesce(func.sum(HRLeaveLedgerEntry.days_delta), 0)).filter(
+            HRLeaveLedgerEntry.organization_id == membership.organization_id,
+            HRLeaveLedgerEntry.employee_id == employee.id,
+            HRLeaveLedgerEntry.leave_type == row.leave_type,
+            HRLeaveLedgerEntry.effective_date <= row.start_date.date(),
+        ).scalar() or 0)
+        if not policy.allow_negative_balance and balance < dec(row.days):
+            raise HTTPException(409, "Insufficient accrued leave balance for this approval")
+        db.add(HRLeaveLedgerEntry(
+            organization_id=membership.organization_id, branch_id=employee.branch_id,
+            employee_id=employee.id, policy_id=policy.id, leave_type=row.leave_type,
+            entry_type="leave_debit", days_delta=-dec(row.days),
+            effective_date=row.start_date.date(), source_type="leave_request",
+            source_id=str(row.id), idempotency_key=f"leave-request:{row.id}",
+            created_by=user.id, reason="Approved paid leave consumption",
+        ))
     row.status=payload.decision; row.decision_note=payload.note; row.decided_by=user.id; row.decided_at=datetime.now(timezone.utc)
     audit(db,user,membership.organization_id,"hr.leave."+payload.decision,"hr_leave_request",row.id,payload.note)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Leave approval or entitlement consumption was posted concurrently")
     return {"id":row.id,"status":row.status,"decided_by":row.decided_by}
 
 
@@ -969,7 +1018,7 @@ def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership
     if payload.branch_id is not None:q=q.filter(HREmployee.branch_id==payload.branch_id)
     if not payload.all_eligible:
         q=q.filter(HREmployee.id.in_(payload.employee_ids))
-    employees=q.order_by(HREmployee.employee_number).all()
+    employees=q.order_by(HREmployee.employee_number).with_for_update().all()
     if not employees:
         raise HTTPException(409, "No eligible employees were found for this payroll period, branch and currency")
     if len(employees) > 2000:
@@ -986,7 +1035,7 @@ def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership
             HRAttendanceRecord.status == "approved",
             HRAttendanceRecord.work_date >= start,
             HRAttendanceRecord.work_date <= end,
-        ).all()
+        ).order_by(HRAttendanceRecord.id).with_for_update().all()
         overtime_minutes = sum(x.overtime_minutes for x in attendance_rows)
         unpaid_rows = db.query(HRLeaveRequest).filter(
             HRLeaveRequest.organization_id == membership.organization_id,
@@ -995,7 +1044,7 @@ def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership
             HRLeaveRequest.leave_type == "unpaid",
             HRLeaveRequest.start_date <= end,
             HRLeaveRequest.end_date >= start,
-        ).all()
+        ).order_by(HRLeaveRequest.id).with_for_update().all()
         unpaid_days = ZERO
         for leave in unpaid_rows:
             leave_start = leave.start_date.date()
@@ -1006,6 +1055,49 @@ def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership
             leave_calendar_days = (leave_end - leave_start).days + 1
             if overlap_days and leave_calendar_days:
                 unpaid_days += dec(leave.days) * Decimal(overlap_days) / Decimal(leave_calendar_days)
+        paid_leave_rows = db.query(HRLeaveRequest).filter(
+            HRLeaveRequest.organization_id == membership.organization_id,
+            HRLeaveRequest.employee_id == employee.id,
+            HRLeaveRequest.status == "approved",
+            HRLeaveRequest.leave_type != "unpaid",
+            HRLeaveRequest.start_date <= end,
+            HRLeaveRequest.end_date >= start,
+        ).order_by(HRLeaveRequest.id).with_for_update().all()
+        paid_leave_days = ZERO
+        paid_leave_request_ids = []
+        for leave in paid_leave_rows:
+            leave_start, leave_end = leave.start_date.date(), leave.end_date.date()
+            overlap_start, overlap_end = max(payload.period_start, leave_start), min(payload.period_end, leave_end)
+            overlap_days = max(0, (overlap_end - overlap_start).days + 1)
+            leave_calendar_days = (leave_end - leave_start).days + 1
+            if not overlap_days or not leave_calendar_days:
+                continue
+            ledger_entry = db.query(HRLeaveLedgerEntry).filter_by(
+                organization_id=membership.organization_id, source_type="leave_request",
+                source_id=str(leave.id), employee_id=employee.id,
+            ).first()
+            if not ledger_entry:
+                raise HTTPException(409, f"Approved paid leave request {leave.id} has no matching entitlement-ledger debit")
+            paid_leave_days += dec(leave.days) * Decimal(overlap_days) / Decimal(leave_calendar_days)
+            paid_leave_request_ids.append(leave.id)
+        opening_leave_balances = {}
+        closing_leave_balances = {}
+        for leave_type in ("annual", "sick", "maternity", "paternity", "compassionate", "other"):
+            opening = dec(db.query(func.coalesce(func.sum(HRLeaveLedgerEntry.days_delta), 0)).filter(
+                HRLeaveLedgerEntry.organization_id == membership.organization_id,
+                HRLeaveLedgerEntry.employee_id == employee.id,
+                HRLeaveLedgerEntry.leave_type == leave_type,
+                HRLeaveLedgerEntry.effective_date < payload.period_start,
+            ).scalar() or 0)
+            closing = dec(db.query(func.coalesce(func.sum(HRLeaveLedgerEntry.days_delta), 0)).filter(
+                HRLeaveLedgerEntry.organization_id == membership.organization_id,
+                HRLeaveLedgerEntry.employee_id == employee.id,
+                HRLeaveLedgerEntry.leave_type == leave_type,
+                HRLeaveLedgerEntry.effective_date <= payload.period_end,
+            ).scalar() or 0)
+            if opening or closing:
+                opening_leave_balances[leave_type] = str(rounded(opening))
+                closing_leave_balances[leave_type] = str(rounded(closing))
         adjustments = db.query(PayrollAdjustment).filter(
             PayrollAdjustment.organization_id == membership.organization_id,
             PayrollAdjustment.employee_id == employee.id,
@@ -1027,6 +1119,11 @@ def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership
                           one_off_earnings=one_off_earnings, one_off_deductions=one_off_deductions,
                           one_off_items=adjustment_snapshot)
         item["attendance_records_count"] = len(attendance_rows)
+        item["paid_leave_days"] = str(rounded(paid_leave_days))
+        item["paid_leave_request_ids"] = paid_leave_request_ids
+        item["leave_balance_opening"] = opening_leave_balances
+        item["leave_balance_closing"] = closing_leave_balances
+        item["leave_balance_effective_date"] = payload.period_end.isoformat()
         item["rule_set_id"] = rules.id
         snapshots.append(item)
     gross=sum((dec(x["gross_pay"]) for x in snapshots),ZERO)
@@ -1449,7 +1546,7 @@ def payroll_payslip_email_status(
     for payslip_id, slip in slips.items():
         row = latest.get(payslip_id)
         if row:
-            delivery_status = "accepted_by_provider" if row.status == "delivered" else row.status
+            delivery_status = row.provider_delivery_status or ("accepted" if row.status == "delivered" else row.status)
             result.append({"payslip_id": payslip_id, "employee_name": slip.employee_name,
                            "employee_number": slip.employee_number, "status": delivery_status,
                            "attempts": row.attempts, "last_error": row.last_error,
@@ -2488,3 +2585,378 @@ def resolve_payroll_bank_statement_line(line_id: int, payload: PayrollStatementR
     return {"id": line.id, "status": line.status, "batch_item_id": line.batch_item_id,
             "matched_by": line.matched_by, "matched_at": line.matched_at.isoformat(),
             "match_note": line.match_note}
+
+
+@router.get("/payroll/runs/{run_id}/source-reconciliation")
+def payroll_source_reconciliation(run_id: int, membership=Depends(active_membership),
+                                  db: Session=Depends(get_db)):
+    """Read-only reconciliation across immutable payroll, payslips, GL, bank and statutory evidence."""
+    require_permission(membership, "read")
+    require_hr_read(membership)
+    run = db.query(PayrollRun).filter_by(
+        id=run_id, organization_id=membership.organization_id
+    ).first()
+    if not run or not can_access_branch(membership, run.branch_id):
+        raise HTTPException(404, "Payroll run not found")
+
+    slips = _payslips_for_authorized_branch_scope(db, membership, run).all()
+    slip_gross = rounded(sum((dec(x.gross_pay) for x in slips), ZERO))
+    slip_deductions = rounded(sum((dec(x.total_deductions) for x in slips), ZERO))
+    slip_net = rounded(sum((dec(x.net_pay) for x in slips), ZERO))
+    snapshot_items = (run.calculation_snapshot or {}).get("items") or []
+    snapshot_by_employee = {item.get("employee_id"): item for item in snapshot_items if isinstance(item, dict)}
+    payslip_snapshot_consistent = len(snapshot_items) == run.employee_count and len(snapshot_by_employee) == run.employee_count and all(
+        (slip.snapshot or {}).get("employee_id") == slip.employee_id
+        and slip.employee_id in snapshot_by_employee
+        and dec((slip.snapshot or {}).get("gross_pay")) == dec(slip.gross_pay)
+        and dec((slip.snapshot or {}).get("total_deductions")) == dec(slip.total_deductions)
+        and dec((slip.snapshot or {}).get("net_pay")) == dec(slip.net_pay)
+        and dec(snapshot_by_employee[slip.employee_id].get("gross_pay")) == dec(slip.gross_pay)
+        and dec(snapshot_by_employee[slip.employee_id].get("total_deductions")) == dec(slip.total_deductions)
+        and dec(snapshot_by_employee[slip.employee_id].get("net_pay")) == dec(slip.net_pay)
+        for slip in slips
+    )
+    payslip_check = {
+        "ready": run.status in {"approved", "posted", "paid"}
+            and len(slips) == run.employee_count and len(slips) > 0
+            and payslip_snapshot_consistent
+            and slip_gross == rounded(run.gross_total)
+            and slip_deductions == rounded(run.deductions_total)
+            and slip_net == rounded(run.net_total),
+        "expected_employee_count": run.employee_count, "actual_payslip_count": len(slips),
+        "run_gross": str(run.gross_total), "payslip_gross": str(slip_gross),
+        "run_deductions": str(run.deductions_total), "payslip_deductions": str(slip_deductions),
+        "run_net": str(run.net_total), "payslip_net": str(slip_net),
+        "immutable_snapshot_consistent": payslip_snapshot_consistent,
+    }
+
+    link = db.query(PayrollAccountingLink).filter_by(
+        organization_id=membership.organization_id, payroll_run_id=run.id
+    ).first()
+    journal_check = {"ready": False, "journal_id": None, "status": "missing"}
+    if link and not link.reversal_journal_id:
+        journal = db.query(AccountingJournal).filter_by(
+            id=link.journal_id, organization_id=membership.organization_id
+        ).first()
+        if journal:
+            lines = db.query(AccountingJournalLine).filter_by(
+                organization_id=membership.organization_id, journal_id=journal.id
+            ).all()
+            debits = rounded(sum((dec(x.debit) for x in lines), ZERO))
+            credits = rounded(sum((dec(x.credit) for x in lines), ZERO))
+            employer_contributions = rounded(sum(
+                (dec(x.nssf_employer) + dec(x.housing_levy_employer) for x in slips), ZERO
+            ))
+            expected_journal_total = rounded(slip_gross + employer_contributions)
+            branch_valid = all(x.branch_id == journal.branch_id for x in lines)
+            mapping_snapshot = link.mapping_snapshot or {}
+            expected_debits = {}
+            expected_credits = {}
+            def add_expected(target, account_id, amount):
+                if account_id is not None and dec(amount) != ZERO:
+                    target[account_id] = rounded(target.get(account_id, ZERO) + dec(amount))
+            add_expected(expected_debits, mapping_snapshot.get("salary_expense_account_id"), slip_gross)
+            add_expected(expected_debits, mapping_snapshot.get("employer_contribution_expense_account_id"), employer_contributions)
+            add_expected(expected_credits, mapping_snapshot.get("net_payable_account_id"), slip_net)
+            add_expected(expected_credits, mapping_snapshot.get("paye_payable_account_id"),
+                         sum((dec(x.paye) for x in slips), ZERO))
+            add_expected(expected_credits, mapping_snapshot.get("nssf_payable_account_id"),
+                         sum((dec(x.nssf_employee) + dec(x.nssf_employer) for x in slips), ZERO))
+            add_expected(expected_credits, mapping_snapshot.get("shif_payable_account_id"),
+                         sum((dec(x.shif_employee) for x in slips), ZERO))
+            add_expected(expected_credits, mapping_snapshot.get("housing_levy_payable_account_id"),
+                         sum((dec(x.housing_levy_employee) + dec(x.housing_levy_employer) for x in slips), ZERO))
+            add_expected(expected_credits, mapping_snapshot.get("pension_payable_account_id"),
+                         sum((dec(x.pension_employee) for x in slips), ZERO))
+            other_deductions = sum((dec((x.snapshot or {}).get("one_off_deductions", 0)) for x in slips), ZERO)
+            add_expected(expected_credits, mapping_snapshot.get("other_deductions_payable_account_id"), other_deductions)
+            actual_debits, actual_credits = {}, {}
+            for line in lines:
+                actual_debits[line.account_id] = rounded(actual_debits.get(line.account_id, ZERO) + dec(line.debit))
+                actual_credits[line.account_id] = rounded(actual_credits.get(line.account_id, ZERO) + dec(line.credit))
+            account_lines_valid = actual_debits == expected_debits and actual_credits == expected_credits
+            account_ids = set(actual_debits) | set(actual_credits)
+            account_rows = db.query(AccountingAccount).filter(
+                AccountingAccount.organization_id == membership.organization_id,
+                AccountingAccount.id.in_(account_ids or {-1}),
+            ).all()
+            account_ownership_valid = {x.id for x in account_rows} == account_ids
+            journal_check = {
+                "ready": journal.status == "posted" and journal.reference == f"PAYROLL-RUN-{run.id}"
+                    and journal.branch_id == run.branch_id and len(lines) >= 2
+                    and debits == credits == expected_journal_total and branch_valid
+                    and account_lines_valid and account_ownership_valid,
+                "journal_id": journal.id, "status": journal.status,
+                "debits": str(debits), "credits": str(credits),
+                "expected_total": str(expected_journal_total),
+                "line_count": len(lines), "branch_lines_valid": branch_valid,
+                "account_lines_valid": account_lines_valid,
+                "account_ownership_valid": account_ownership_valid,
+            }
+        else:
+            journal_check = {"ready": False, "journal_id": link.journal_id, "status": "missing_journal"}
+    elif link and link.reversal_journal_id:
+        journal_check = {"ready": False, "journal_id": link.journal_id, "status": "reversed"}
+
+    payroll_mapping = db.query(PayrollAccountingMapping).filter_by(
+        organization_id=membership.organization_id
+    ).first()
+    payment_items = db.query(PayrollPaymentBatchItem).filter_by(
+        organization_id=membership.organization_id, payroll_run_id=run.id
+    ).all()
+    payment_evidence = []
+    for item in payment_items:
+        statement = db.query(PayrollBankStatementLine).filter_by(
+            organization_id=membership.organization_id, batch_item_id=item.id, status="matched"
+        ).first()
+        settlement = db.query(AccountingJournal).filter_by(
+            id=item.settlement_journal_id, organization_id=membership.organization_id
+        ).first() if item.settlement_journal_id else None
+        settlement_lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id, journal_id=settlement.id
+        ).all() if settlement else []
+        settlement_debits = rounded(sum((dec(x.debit) for x in settlement_lines), ZERO))
+        settlement_credits = rounded(sum((dec(x.credit) for x in settlement_lines), ZERO))
+        settlement_branch_valid = bool(settlement_lines) and all(
+            x.branch_id == run.branch_id for x in settlement_lines
+        )
+        bank_credit_valid = bool(payroll_mapping) and any(
+            x.account_id == payroll_mapping.bank_account_id and dec(x.credit) == dec(item.amount)
+            for x in settlement_lines
+        )
+        payable_debit_valid = bool(payroll_mapping) and any(
+            x.account_id == payroll_mapping.net_payable_account_id and dec(x.debit) == dec(item.amount)
+            for x in settlement_lines
+        )
+        verified = bool(
+            item.branch_id == run.branch_id and item.status == "paid" and item.paid_at
+            and item.payment_reference and statement and statement.status == "matched"
+            and statement.batch_item_id == item.id and statement.matched_by and statement.matched_at
+            and statement.reference == item.payment_reference
+            and dec(statement.amount) == dec(item.amount) and statement.currency == item.currency
+            and payroll_mapping and statement.bank_account_id == payroll_mapping.bank_account_id
+            and settlement and settlement.status == "posted"
+            and settlement.reference == f"PAYROLL-BATCH-{item.batch_id}-RUN-{run.id}"
+            and settlement.branch_id == run.branch_id
+            and settlement_debits == settlement_credits == rounded(item.amount)
+            and settlement_branch_valid and bank_credit_valid and payable_debit_valid
+        )
+        payment_evidence.append({
+            "batch_item_id": item.id, "status": item.status, "amount": str(item.amount),
+            "currency": item.currency, "payment_reference": item.payment_reference,
+            "statement_line_id": statement.id if statement else None,
+            "settlement_journal_id": settlement.id if settlement else None,
+            "settlement_debits": str(settlement_debits), "settlement_credits": str(settlement_credits),
+            "settlement_branch_lines_valid": settlement_branch_valid,
+            "bank_credit_valid": bank_credit_valid, "payable_debit_valid": payable_debit_valid,
+            "ready": verified,
+        })
+    payment_check = {
+        "ready": bool(payment_evidence) and all(x["ready"] for x in payment_evidence),
+        "items": payment_evidence,
+    }
+
+    from app.core.hr_workforce_models import HRWorkforceRecord
+    from app.core.finance_ops_models import PayrollStatutoryBatch
+    filings = db.query(HRWorkforceRecord).filter(
+        HRWorkforceRecord.organization_id == membership.organization_id,
+        HRWorkforceRecord.record_type == "statutory_filing",
+        HRWorkforceRecord.branch_id == run.branch_id,
+    ).limit(5001).all()
+    filings_truncated = len(filings) > 5000
+    statutory = []
+    for filing in filings:
+        payload = filing.payload or {}
+        if str(payload.get("payroll_run_id")) != str(run.id):
+            continue
+        provider_status = str(payload.get("provider_submission_status", "not_submitted"))
+        receipt = str(payload.get("provider_receipt_reference", "")).strip()
+        statutory.append({
+            "filing_id": filing.id, "authority": payload.get("authority"),
+            "status": filing.status, "provider_status": provider_status,
+            "receipt_reference_present": bool(receipt),
+            "provider_signature_verified": payload.get("provider_receipt_signature_verified") is True,
+            "ready": filing.status in {"accepted", "reconciled"}
+                and provider_status in {"accepted", "paid", "reconciled"} and bool(receipt)
+                and payload.get("provider_receipt_signature_verified") is True
+                and bool(payload.get("provider_receipt_verified_at")),
+        })
+    batch_rows = db.query(PayrollStatutoryBatch).filter_by(
+        organization_id=membership.organization_id
+    ).order_by(PayrollStatutoryBatch.id.desc()).limit(5001).all()
+    batches_truncated = len(batch_rows) > 5000
+    remittance_batches = []
+    for batch in batch_rows:
+        if run.id not in (batch.source_run_ids or []):
+            continue
+        totals = batch.totals or {}
+        batch_run_ids = list(batch.source_run_ids or [])
+        batch_runs = db.query(PayrollRun).filter(
+            PayrollRun.organization_id == membership.organization_id,
+            PayrollRun.id.in_(batch_run_ids),
+        ).all() if batch_run_ids else []
+        batch_slips = db.query(PayrollPayslip).filter(
+            PayrollPayslip.organization_id == membership.organization_id,
+            PayrollPayslip.payroll_run_id.in_(batch_run_ids),
+        ).all() if batch_run_ids else []
+        source_totals = {
+            "PAYE": rounded(sum((dec(x.paye) for x in batch_slips), ZERO)),
+            "NSSF_EMPLOYEE": rounded(sum((dec(x.nssf_employee) for x in batch_slips), ZERO)),
+            "NSSF_EMPLOYER": rounded(sum((dec(x.nssf_employer) for x in batch_slips), ZERO)),
+            "SHIF": rounded(sum((dec(x.shif_employee) for x in batch_slips), ZERO)),
+            "HOUSING_LEVY_EMPLOYEE": rounded(sum((dec(x.housing_levy_employee) for x in batch_slips), ZERO)),
+            "HOUSING_LEVY_EMPLOYER": rounded(sum((dec(x.housing_levy_employer) for x in batch_slips), ZERO)),
+            "PENSION": rounded(sum((dec(x.pension_employee) for x in batch_slips), ZERO)),
+        }
+        source_totals_valid = bool(
+            batch_run_ids and len(batch_run_ids) == len(set(batch_run_ids))
+            and len(batch_runs) == len(batch_run_ids)
+            and len(batch_slips) == sum(x.employee_count for x in batch_runs)
+            and all(x.status in {"approved", "paid"} and x.currency == batch.currency for x in batch_runs)
+            and {x.branch_id for x in batch_runs} == {run.branch_id}
+            and all(rounded(totals.get(key, 0)) == amount for key, amount in source_totals.items())
+        )
+        remittance_total = rounded(
+            dec(totals.get("PAYE", 0))
+            + dec(totals.get("NSSF_EMPLOYEE", 0)) + dec(totals.get("NSSF_EMPLOYER", 0))
+            + dec(totals.get("SHIF", 0))
+            + dec(totals.get("HOUSING_LEVY_EMPLOYEE", 0)) + dec(totals.get("HOUSING_LEVY_EMPLOYER", 0))
+            + dec(totals.get("PENSION", 0))
+        )
+        bank_line = db.query(AccountingBankStatementLine).filter_by(
+            id=batch.bank_statement_line_id, organization_id=membership.organization_id
+        ).first() if batch.bank_statement_line_id else None
+        bank_statement = db.query(AccountingBankStatement).filter_by(
+            id=bank_line.statement_id, organization_id=membership.organization_id
+        ).first() if bank_line else None
+        journal = db.query(AccountingJournal).filter_by(
+            id=batch.payment_journal_id, organization_id=membership.organization_id
+        ).first() if batch.payment_journal_id else None
+        journal_lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id, journal_id=journal.id
+        ).all() if journal else []
+        debit_total = rounded(sum((dec(x.debit) for x in journal_lines), ZERO))
+        credit_total = rounded(sum((dec(x.credit) for x in journal_lines), ZERO))
+        bank_journal_line = next((x for x in journal_lines if bank_line and x.id == bank_line.matched_journal_line_id), None)
+        branch_valid = bool(journal and journal.branch_id == run.branch_id
+            and all(x.branch_id == run.branch_id for x in journal_lines))
+        verified = bool(
+            batch.status == "remitted" and batch.paid_at and batch.payment_reference
+            and bank_line and bank_statement and bank_line.matched_journal_line_id
+            and bank_line.matched_by and bank_line.matched_at
+            and bank_line.reference.strip().upper() == batch.payment_reference.strip().upper()
+            and rounded(-dec(bank_line.amount)) == remittance_total
+            and bank_statement.bank_account_id == bank_line.bank_account_id
+            and journal and journal.status == "posted"
+            and journal.reference == batch.payment_reference
+            and debit_total == credit_total == remittance_total
+            and source_totals_valid
+            and bank_journal_line and bank_journal_line.account_id == bank_line.bank_account_id
+            and rounded(bank_journal_line.credit) == remittance_total
+            and branch_valid
+        )
+        remittance_batches.append({
+            "batch_id": batch.id, "status": batch.status,
+            "payment_reference": batch.payment_reference,
+            "bank_statement_line_id": bank_line.id if bank_line else None,
+            "payment_journal_id": journal.id if journal else None,
+            "amount": str(remittance_total), "source_totals_valid": source_totals_valid, "ready": verified,
+        })
+    statutory_check = {
+        "ready": not filings_truncated and not batches_truncated
+            and len(statutory) >= 3 and {"KRA", "NSSF", "SHA"} <= {x["authority"] for x in statutory}
+            and all(x["ready"] for x in statutory)
+            and bool(remittance_batches) and all(x["ready"] for x in remittance_batches),
+        "filings": statutory, "bank_statement_confirmed_remittances": remittance_batches,
+        "filing_scan_truncated": filings_truncated, "remittance_batch_scan_truncated": batches_truncated,
+        "note": "A filing package or manually typed reference is not a provider acknowledgement or payment receipt.",
+    }
+
+    checks = {
+        "payslips": payslip_check, "payroll_accrual_journal": journal_check,
+        "bank_confirmed_payments": payment_check, "statutory_provider_receipts": statutory_check,
+    }
+    ready = all(item["ready"] for item in checks.values())
+    return {
+        "payroll_run_id": run.id, "organization_id": membership.organization_id,
+        "branch_id": run.branch_id, "currency": run.currency, "ready": ready,
+        "checks": checks,
+        "reconciliation_note": "Read-only evidence check; no journal, payment, filing or source record is modified.",
+    }
+
+
+def _verify_resend_webhook_signature(secret: str, event_id: str, timestamp: str,
+                                     signatures: list[str], raw_body: bytes,
+                                     now: datetime | None = None) -> bool:
+    if not secret or not event_id or not timestamp or len(raw_body) > 256_000:
+        return False
+    try:
+        timestamp_int = int(timestamp)
+    except (TypeError, ValueError):
+        return False
+    current = now or datetime.now(timezone.utc)
+    if abs(int(current.timestamp()) - timestamp_int) > 300:
+        return False
+    try:
+        encoded_secret = secret.removeprefix("whsec_")
+        signing_key = base64.b64decode(encoded_secret + "=" * (-len(encoded_secret) % 4), validate=True)
+    except Exception:
+        return False
+    signed_content = event_id.encode("utf-8") + b"." + timestamp.encode("ascii") + b"." + raw_body
+    expected = base64.b64encode(hmac.new(signing_key, signed_content, hashlib.sha256).digest()).decode("ascii")
+    return any(part.startswith("v1,") and hmac.compare_digest(part[3:], expected) for part in signatures)
+
+
+@router.post("/webhooks/resend/payslips")
+async def resend_payslip_delivery_webhook(request: Request, db: Session = Depends(get_db)):
+    """Verify Resend/Svix signature before applying idempotent payslip delivery outcomes."""
+    secret = settings.resend_webhook_secret.strip()
+    if not secret:
+        raise HTTPException(503, "Resend webhook verification is not configured")
+    event_id = request.headers.get("svix-id", "").strip()
+    timestamp = request.headers.get("svix-timestamp", "").strip()
+    signatures = request.headers.get("svix-signature", "").split()
+    raw_body = await request.body()
+    if len(raw_body) > 256_000 or not event_id or len(event_id) > 200:
+        raise HTTPException(400, "Invalid or oversized provider event")
+    if not _verify_resend_webhook_signature(secret, event_id, timestamp, signatures, raw_body):
+        raise HTTPException(401, "Provider webhook signature is invalid")
+    try:
+        event = await request.json()
+    except Exception:
+        raise HTTPException(400, "Provider event body is invalid JSON")
+    if not isinstance(event, dict):
+        raise HTTPException(400, "Provider event body must be an object")
+    event_type = str(event.get("type", ""))
+    data = event.get("data") or {}
+    if not isinstance(data, dict):
+        raise HTTPException(422, "Provider event data must be an object")
+    provider_id = str(data.get("email_id") or data.get("id") or "").strip()
+    outcomes = {
+        "email.delivered": "delivered",
+        "email.bounced": "bounced",
+        "email.complained": "complained",
+        "email.delivery_delayed": "delayed",
+        "email.failed": "failed",
+    }
+    outcome = outcomes.get(event_type)
+    if not outcome or not provider_id:
+        raise HTTPException(422, "Unsupported Resend event or missing provider email ID")
+    delivery = db.query(IdentityEmailDelivery).filter_by(
+        provider_message_id=provider_id, purpose="payroll_payslip"
+    ).with_for_update().first()
+    if not delivery:
+        raise HTTPException(404, "Payslip email delivery not found")
+    priority = {"pending": 0, "accepted": 1, "delayed": 2, "delivered": 3,
+                "failed": 4, "bounced": 5, "complained": 6}
+    current = delivery.provider_delivery_status or "pending"
+    if priority.get(outcome, 0) >= priority.get(current, 0):
+        delivery.provider_delivery_status = outcome
+        delivery.updated_at = datetime.now(timezone.utc)
+        if outcome == "delivered":
+            delivery.delivered_at = delivery.updated_at
+        if outcome in {"bounced", "complained", "failed"}:
+            delivery.last_error = outcome
+        db.commit()
+    return {"accepted": True, "delivery_id": delivery.id,
+            "provider_delivery_status": delivery.provider_delivery_status}

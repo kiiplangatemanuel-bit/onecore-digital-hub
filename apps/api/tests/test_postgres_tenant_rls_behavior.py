@@ -429,7 +429,8 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
                 'payroll_statutory_batches',
                 'procurement_landed_costs', 'procurement_landed_cost_allocations',
                 'inventory_products', 'inventory_stock_movements',
-                'accounting_accounts', 'accounting_journal_lines'
+                'accounting_accounts', 'accounting_journal_lines',
+                'hr_leave_policies', 'hr_leave_ledger_entries'
               )
             GROUP BY c.relname, c.relrowsecurity, c.relforcerowsecurity
         """)).mappings().all()
@@ -440,6 +441,7 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
             "procurement_landed_costs", "procurement_landed_cost_allocations",
             "inventory_products", "inventory_stock_movements",
             "accounting_accounts", "accounting_journal_lines",
+            "hr_leave_policies", "hr_leave_ledger_entries",
         }
         assert set(rls_by_table) == required_rls_tables
         assert all(
@@ -971,6 +973,7 @@ def test_postgres_api_enforces_two_tenant_and_multi_branch_isolation(monkeypatch
             connection.execute(delete(Branch).where(Branch.id.in_([branch_a1, branch_a2, branch_b1])))
             connection.execute(delete(Organization).where(Organization.id.in_([org_a, org_b])))
             connection.execute(delete(User).where(User.id.in_([user_a, user_b])))
+
 
 
 def test_school_fee_idempotency_key_is_serialized_across_postgres_sessions():

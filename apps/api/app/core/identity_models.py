@@ -71,6 +71,10 @@ class IdentityEmailDelivery(Base):
             "status IN ('pending', 'sending', 'delivered', 'failed', 'cancelled')",
             name="ck_identity_email_status",
         ),
+        CheckConstraint(
+            "provider_delivery_status IN ('pending','accepted','delivered','bounced','complained','delayed','failed')",
+            name="ck_identity_email_provider_delivery_status",
+        ),
         CheckConstraint("attempts >= 0", name="ck_identity_email_attempts"),
         Index(
             "ix_identity_email_delivery_due",
@@ -83,6 +87,13 @@ class IdentityEmailDelivery(Base):
             "user_id",
             "purpose",
             "status",
+        ),
+        Index(
+            "uq_identity_email_provider_message_id",
+            "provider_message_id",
+            unique=True,
+            postgresql_where=text("provider_message_id IS NOT NULL"),
+            sqlite_where=text("provider_message_id IS NOT NULL"),
         ),
     )
 
@@ -101,6 +112,8 @@ class IdentityEmailDelivery(Base):
     next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    provider_message_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    provider_delivery_status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending", server_default="pending")
     last_error: Mapped[str] = mapped_column(String(120), nullable=False, default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now, onupdate=_now)

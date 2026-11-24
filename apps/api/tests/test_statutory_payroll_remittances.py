@@ -7,7 +7,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base, get_db
-from app.core.models import Organization, User, AccountingAccount, AccountingJournal, AccountingJournalLine
+from app.core.models import Organization, User, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingBankStatement, AccountingBankStatementLine
 from app.core.hr_payroll_models import PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingLink, HREmployee
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -41,7 +41,24 @@ def test_statutory_batch_approval_remittance_and_ledger_settlement():
     db.add(payslip)
     account_specs=[("1000","Bank","asset"),("2100","PAYE payable","liability"),("2110","NSSF payable","liability"),("2120","SHIF payable","liability"),("2130","Housing Levy payable","liability"),("2140","Pension payable","liability")]
     accounts=[AccountingAccount(organization_id=org.id,code=code,name=name,account_type=kind,created_by=preparer.id) for code,name,kind in account_specs]
-    db.add_all(accounts);db.commit()
+    db.add_all(accounts);db.flush()
+    statement=AccountingBankStatement(
+        organization_id=org.id,bank_account_id=accounts[0].id,branch_id=None,
+        statement_reference="STATEMENT-STAT-001",
+        start_date=datetime(2026,11,1,tzinfo=timezone.utc),
+        end_date=datetime(2026,11,30,tzinfo=timezone.utc),
+        opening_balance=Decimal("10000.00"),closing_balance=Decimal("6500.00"),
+        status="draft",created_by=preparer.id,
+    )
+    db.add(statement);db.flush()
+    bank_line=AccountingBankStatementLine(
+        organization_id=org.id,statement_id=statement.id,bank_account_id=accounts[0].id,
+        line_number=1,transaction_date=datetime(2026,11,9,tzinfo=timezone.utc),
+        description="Statutory remittance",reference="BANK-STAT-001",
+        amount=Decimal("-3500.00"),created_at=datetime.now(timezone.utc),
+    )
+    db.add(bank_line);db.commit()
+    bank_statement_line_id=bank_line.id
     org_id=org.id;other_org_id=other_org.id;run_id=run.id;user_map={"preparer":preparer,"approver":approver,"payer":payer};account_ids=[x.id for x in accounts];actor={"user":preparer,"role":"payroll_manager"}
     db.close()
     def override_db():
@@ -107,7 +124,7 @@ def test_statutory_batch_approval_remittance_and_ledger_settlement():
             actor.update(user=user_map["payer"],role="payroll_payment")
             payment=client.post(f"/api/v1/payroll/statutory-batches/{batch_id}/record-payment",json={
                 "payment_reference":"BANK-STAT-001","payment_date":"2026-11-09","paid_amount":"3500.00",
-                "bank_account_id":account_ids[0],"paye_payable_account_id":account_ids[1],
+                "bank_account_id":account_ids[0],"bank_statement_line_id":bank_statement_line_id,"paye_payable_account_id":account_ids[1],
                 "nssf_payable_account_id":account_ids[2],"shif_payable_account_id":account_ids[3],
                 "housing_levy_payable_account_id":account_ids[4],"pension_payable_account_id":account_ids[5]})
             assert payment.status_code==200,payment.text
@@ -120,6 +137,9 @@ def test_statutory_batch_approval_remittance_and_ledger_settlement():
                 debits=sum((Decimal(x.debit) for x in lines),Decimal("0"))
                 credits=sum((Decimal(x.credit) for x in lines),Decimal("0"))
                 assert debits==credits==Decimal("3500.00")
+                matched_line=check.query(AccountingBankStatementLine).filter_by(id=bank_statement_line_id).one()
+                assert matched_line.matched_journal_line_id is not None
+                assert matched_line.matched_by == user_map["payer"].id
             finally:
                 check.close()
     finally:
