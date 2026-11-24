@@ -25,7 +25,8 @@ def test_leave_policy_accrual_approval_consumption_and_balance_api_end_to_end():
     org = Organization(name="Leave Workflow Test", slug="leave-workflow-test", currency="KES")
     maker = User(email="leave-maker@example.test", full_name="Leave Maker", password_hash="x")
     approver = User(email="leave-approver@example.test", full_name="Leave Approver", password_hash="x")
-    db.add_all([org, maker, approver]); db.flush()
+    rollover_user = User(email="leave-rollover@example.test", full_name="Leave Rollover", password_hash="x")
+    db.add_all([org, maker, approver, rollover_user]); db.flush()
     employee = HREmployee(
         organization_id=org.id, branch_id=None, employee_number="LV-001",
         first_name="Test", last_name="Employee", hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
@@ -116,6 +117,33 @@ def test_leave_policy_accrual_approval_consumption_and_balance_api_end_to_end():
             consumed = client.post(f"/api/v1/hr/leave/requests/{request_id}/consume")
             assert consumed.status_code == 200
             assert consumed.json()["status"] == "already_posted"
+
+            adjustment_db = Session()
+            try:
+                adjustment_db.add(HRLeaveLedgerEntry(
+                    organization_id=org_id, branch_id=None, employee_id=employee_id,
+                    policy_id=policy_id, leave_type="annual", entry_type="adjustment",
+                    days_delta=Decimal("10.00"), effective_date=datetime(2026, 12, 31, tzinfo=timezone.utc).date(),
+                    source_type="test_rollover_adjustment", source_id="test-rollover-extra",
+                    idempotency_key="test-rollover-extra-key", created_by=maker.id,
+                    reason="Test additional accrued balance",
+                ))
+                adjustment_db.commit()
+            finally:
+                adjustment_db.close()
+            actor.update(user=rollover_user, role="org_admin")
+            rollover = client.post("/api/v1/hr/leave/rollovers", json={
+                "year_end": "2026-12-31", "idempotency_key": "leave-rollover-2026",
+            })
+            assert rollover.status_code == 200, rollover.text
+            assert rollover.json()["created_entries"] == 1
+            assert Decimal(rollover.json()["expired_days"]) == Decimal("4.97")
+            after_rollover = client.get("/api/v1/hr/leave/balances", params={"employee_id": employee_id})
+            assert Decimal(after_rollover.json()[0]["balance_days"]) == Decimal("6.00")
+            rollover_replay = client.post("/api/v1/hr/leave/rollovers", json={
+                "year_end": "2026-12-31", "idempotency_key": "leave-rollover-2026",
+            })
+            assert rollover_replay.status_code == 200 and rollover_replay.json()["created_entries"] == 0
     finally:
         app.router.lifespan_context = original_lifespan
         app.dependency_overrides.pop(get_db, None)
