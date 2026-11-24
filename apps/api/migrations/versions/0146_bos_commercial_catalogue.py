@@ -137,6 +137,7 @@ def upgrade():
         sa.UniqueConstraint("category_id", "version", name="uq_solution_category_price_version"),
         sa.CheckConstraint("monthly_amount > 0 AND annual_amount > 0", name="ck_solution_category_price_positive"),
         sa.CheckConstraint("currency = upper(currency)", name="ck_solution_category_price_currency_upper"),
+        sa.CheckConstraint("effective_to IS NULL OR effective_to > effective_from", name="ck_solution_category_price_effective_window"),
     )
     op.create_index("ix_platform_solution_category_prices_category_id", "platform_solution_category_prices", ["category_id"])
     op.create_index("ix_solution_category_price_current", "platform_solution_category_prices", ["category_id", "is_current"])
@@ -148,11 +149,7 @@ def upgrade():
         postgresql_where=sa.text("is_current = true"),
         sqlite_where=sa.text("is_current = 1"),
     )
-    op.create_check_constraint(
-        "ck_solution_category_price_effective_window",
-        "platform_solution_category_prices",
-        "effective_to IS NULL OR effective_to > effective_from",
-    )
+    
 
     bind = op.get_bind()
     category_ids = {}
