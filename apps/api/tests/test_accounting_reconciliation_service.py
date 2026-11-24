@@ -165,3 +165,18 @@ def test_source_payment_journal_can_cover_multiple_payment_sources():
     assert result["journal_amount_expected"] == "100.00"
     assert result["journal_amount_variance"] == "0.00"
     assert result["status"] == "reconciled"
+
+
+def test_bank_allocation_rejects_corrupt_opposite_signed_existing_totals():
+    with pytest.raises(ValueError, match="statement_line_overallocated"):
+        validate_bank_allocation(
+            amount=Decimal("5.00"), statement_amount=Decimal("100.00"),
+            statement_allocated=Decimal("120.00"), journal_movement=Decimal("100.00"),
+            journal_allocated=Decimal("0.00"),
+        )
+    with pytest.raises(ValueError, match="journal_line_overallocated"):
+        validate_bank_allocation(
+            amount=Decimal("5.00"), statement_amount=Decimal("100.00"),
+            statement_allocated=Decimal("0.00"), journal_movement=Decimal("100.00"),
+            journal_allocated=Decimal("120.00"),
+        )
