@@ -14,12 +14,14 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import AuditEvent, Branch, EmailVerification, Membership, Organization, OrganizationInvitation, PasswordResetToken, PortalAuthorizationCode, PortalWorkflowRecord, User, Record
 from app.core.identity_models import IdentityEmailDelivery, UserSession
-from app.core.platform_catalog_models import PlatformModule, PlatformProduct, PlatformGlobalConfig
+from app.core.platform_catalog_models import PlatformModule, PlatformProduct
+from app.core.platform_solution_models import PlatformCommercialPackage
 from app.core.platform_commerce_models import OrganizationRegistrationOrder, OrganizationSubscription, SubscriptionPlan
 from app.core.schemas import ApplicantRegistrationIn, EmailVerificationIn, OrganizationRegistrationIn, PasswordResetRequestIn, PasswordResetConfirmIn
 from app.core.security import hash_password, set_verified_user_context
 from app.services.identity_email import queue_password_reset_email, queue_verification_email, queue_organization_registration_email
 from app.services.registration_plans import _price, build_registration_plans, build_bos_packages
+from app.api.public_catalog import _commercial_catalogue
 
 router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
 logger = logging.getLogger(__name__)
@@ -252,18 +254,16 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
             deps = module.dependencies if isinstance(module.dependencies, list) else []
             eligible.append((module, product, monthly, annual, [str(value) for value in deps]))
         if payload.plan_code in {"starter", "custom", "enterprise"}:
-            pricing_config = db.query(PlatformGlobalConfig).filter_by(
-                config_key="solution_category_pricing", is_current=True
-            ).first()
-            settings_config = db.query(PlatformGlobalConfig).filter_by(
-                config_key="solution_category_settings", is_current=True
-            ).first()
-            category_pricing = pricing_config.value if pricing_config and isinstance(pricing_config.value, dict) else {}
-            category_settings = settings_config.value if settings_config and isinstance(settings_config.value, dict) else {}
+            (catalogue_categories, capability_map, _capability_names, category_pricing,
+             category_settings, starter_categories, enterprise_categories, package_discounts) = _commercial_catalogue(db)
+            category_names = {row.category_key: row.name for row in catalogue_categories}
             try:
                 package_options = build_bos_packages(
                     eligible, selected_categories=payload.solution_categories,
                     category_pricing=category_pricing, category_settings=category_settings,
+                    category_capabilities=capability_map, category_names=category_names,
+                    starter_categories=starter_categories, enterprise_categories=enterprise_categories,
+                    enterprise_discount_percent=package_discounts.get("enterprise", 10),
                 )
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
@@ -314,12 +314,50 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
         if amount != amount.quantize(Decimal("1")):
             raise HTTPException(422, f"Pricing for {module.name} must be a whole KES amount for M-Pesa.")
         total += amount
-        pricing_snapshot[key] = {"module_name": module.name, "product_key": product.product_key,
-            "product_name": product.name, "amount": str(amount), "currency": currency}
+        module_category = next(
+            (category for category, keys in capability_map.items() if key in keys),
+            None,
+        ) if selected_plan and payload.plan_code in {"starter", "custom", "enterprise"} else None
+        category_priced = bool(
+            module_category and module_category in selected_categories
+            and isinstance(category_pricing.get(module_category), dict)
+            and category_pricing[module_category].get("enabled") is True
+        ) if selected_plan and payload.plan_code in {"starter", "custom", "enterprise"} else False
+        pricing_snapshot[key] = {
+            "module_name": module.name, "product_key": product.product_key,
+            "product_name": product.name,
+            "amount": "0" if category_priced else str(amount),
+            "reference_amount": str(amount),
+            "pricing_basis": "included_in_solution_category" if category_priced else "capability",
+            "solution_category": module_category,
+            "currency": currency,
+        }
     if selected_plan and payload.plan_code in {"starter", "custom", "enterprise"}:
         total = Decimal(str(selected_plan["annual_amount" if payload.billing_interval == "annual" else "monthly_amount"]))
     else:
         total = (total * (Decimal("1") - plan_discount)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    if selected_plan and payload.plan_code in {"starter", "custom", "enterprise"}:
+        package_version = db.query(PlatformCommercialPackage).filter_by(
+            package_code=payload.plan_code, status="active"
+        ).order_by(PlatformCommercialPackage.version.desc()).first()
+        pricing_snapshot["_commercial_snapshot"] = {
+            "package_code": payload.plan_code,
+            "package_version": package_version.version if package_version else None,
+            "solution_categories": sorted(selected_categories),
+            "category_prices": {
+                key: {
+                    "version": value.get("version"),
+                    "monthly_amount": str(value.get("monthly_amount")),
+                    "annual_amount": str(value.get("annual_amount")),
+                    "currency": str(value.get("currency") or "KES"),
+                }
+                for key, value in category_pricing.items()
+                if key in selected_categories or key in selected_plan.get("solution_categories", [])
+            },
+            "discount_percent": int(selected_plan.get("discount_percent", 0)),
+            "quoted_total": str(total),
+            "currency": "KES",
+        }
     if total <= 0 or total != total.quantize(Decimal("1")):
         raise HTTPException(422, "The selected module total is invalid for M-Pesa.")
     now = datetime.now(timezone.utc)
