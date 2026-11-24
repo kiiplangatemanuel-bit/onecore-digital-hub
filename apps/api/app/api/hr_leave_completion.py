@@ -10,9 +10,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.authorization import branch_scope_ids, can_access_branch
-from app.core.hr_payroll_models import HREmployee, HRLeaveRequest
+from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip, PayrollAdjustment, PayrollPaymentBatchItem
 from app.core.hr_leave_models import HRLeavePolicy, HRLeaveLedgerEntry
 from app.core.models import AuditEvent, User, Organization
+from app.core.hr_workforce_models import HRWorkforceRecord
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 
@@ -278,6 +279,15 @@ def post_leave_accruals(payload: LeaveAccrualIn, membership=Depends(active_membe
 
 
 
+
+class LeaveOffboardingSettlementIn(BaseModel):
+    employee_id: int = Field(gt=0)
+    leave_type: str = Field(pattern="^(annual|sick|maternity|paternity|compassionate|other)$")
+    final_payroll_run_id: int = Field(gt=0)
+    payroll_adjustment_id: int = Field(gt=0)
+    reason: str = Field(min_length=8, max_length=500)
+
+
 class LeaveReversalIn(BaseModel):
     reason: str = Field(min_length=8, max_length=500)
 
@@ -381,6 +391,94 @@ def reverse_leave_ledger_entry(entry_id: int, payload: LeaveReversalIn,
         db.rollback()
         raise HTTPException(409, "Leave ledger entry was reversed concurrently")
     return {"id": reversal.id, "reverses_entry_id": source.id, "status": "reversed"}
+
+
+
+@router.post("/offboarding-settlements")
+def settle_offboarding_leave_balance(payload: LeaveOffboardingSettlementIn,
+                                     membership=Depends(active_membership),
+                                     user: User=Depends(current_user), db: Session=Depends(get_db)):
+    _role(membership, {"org_admin", "hr_admin", "payroll_manager"})
+    employee = db.query(HREmployee).filter_by(
+        id=payload.employee_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not employee or not can_access_branch(membership, employee.branch_id):
+        raise HTTPException(404, "Employee not found")
+    offboarding = db.query(HRWorkforceRecord).filter(
+        HRWorkforceRecord.organization_id == membership.organization_id,
+        HRWorkforceRecord.employee_id == employee.id,
+        HRWorkforceRecord.record_type == "offboarding",
+        HRWorkforceRecord.status == "approved",
+    ).order_by(HRWorkforceRecord.id.desc()).with_for_update().first()
+    if not offboarding:
+        raise HTTPException(409, "An approved offboarding request is required")
+    final_date = date.fromisoformat((offboarding.payload or {})["final_working_date"])
+    run = db.query(PayrollRun).filter_by(
+        id=payload.final_payroll_run_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not run or run.status != "paid" or run.period_start.date() > final_date or run.period_end.date() < final_date:
+        raise HTTPException(409, "A paid final payroll run covering the final working date is required")
+    if run.branch_id != employee.branch_id:
+        raise HTTPException(409, "Final payroll run must match the employee branch")
+    if user.id in {offboarding.created_by, offboarding.updated_by, run.created_by, run.submitted_by, run.approved_by, run.paid_by}:
+        raise HTTPException(409, "Leave settlement requires an independent authorized reviewer")
+    slip = db.query(PayrollPayslip).filter_by(
+        organization_id=membership.organization_id, payroll_run_id=run.id, employee_id=employee.id
+    ).first()
+    if not slip:
+        raise HTTPException(409, "Final payroll run has no payslip for this employee")
+    adjustment = db.query(PayrollAdjustment).filter_by(
+        id=payload.payroll_adjustment_id, organization_id=membership.organization_id,
+        employee_id=employee.id, payroll_run_id=run.id, status="applied",
+        adjustment_type="earning",
+    ).first()
+    expected_label = f"Leave encashment: {payload.leave_type}"
+    if not adjustment or (adjustment.description or "").strip().casefold() != expected_label.casefold():
+        raise HTTPException(409, "An approved and applied final-pay earning explicitly labelled for this leave type is required")
+    snapshot_adjustments = (slip.snapshot or {}).get("one_off_adjustments") or []
+    if not any(
+        int(item.get("id", 0)) == adjustment.id and item.get("type") == "earning"
+        and Decimal(str(item.get("amount", "0"))) == Decimal(str(adjustment.amount))
+        for item in snapshot_adjustments if isinstance(item, dict)
+    ):
+        raise HTTPException(409, "The leave encashment adjustment is not present in the immutable payslip snapshot")
+    payment = db.query(PayrollPaymentBatchItem).filter_by(
+        organization_id=membership.organization_id, payroll_run_id=run.id, status="paid"
+    ).first()
+    if not payment or not payment.settlement_journal_id or not payment.paid_at:
+        raise HTTPException(409, "Final payroll must have bank-statement-confirmed settlement")
+    balance = _balance(db, membership.organization_id, employee.id, payload.leave_type, final_date)
+    if balance <= 0:
+        raise HTTPException(409, "There is no positive leave balance to encash")
+    source_id = f"{employee.id}:{payload.leave_type}:{run.id}:{adjustment.id}"
+    existing = db.query(HRLeaveLedgerEntry).filter_by(
+        organization_id=membership.organization_id, source_type="offboarding_settlement",
+        source_id=source_id,
+    ).first()
+    if existing:
+        return {"id": existing.id, "status": "already_settled", "days_settled": str(-existing.days_delta)}
+    settlement = HRLeaveLedgerEntry(
+        organization_id=membership.organization_id, branch_id=employee.branch_id,
+        employee_id=employee.id, policy_id=db.query(HRLeaveLedgerEntry.policy_id).filter_by(
+            organization_id=membership.organization_id, employee_id=employee.id,
+            leave_type=payload.leave_type,
+        ).order_by(HRLeaveLedgerEntry.effective_date.desc(), HRLeaveLedgerEntry.id.desc()).first()[0],
+        leave_type=payload.leave_type, entry_type="adjustment", days_delta=-balance,
+        effective_date=final_date, source_type="offboarding_settlement", source_id=source_id,
+        idempotency_key="offboarding-leave:" + hashlib.sha256(source_id.encode("utf-8")).hexdigest(),
+        created_by=user.id, reason=payload.reason,
+    )
+    db.add(settlement)
+    try:
+        db.flush()
+        _audit(db, user, membership.organization_id, "hr.leave.offboarding_settled", settlement.id,
+               f"employee={employee.id};leave_type={payload.leave_type};days={balance};payroll_run={run.id}")
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Offboarding leave settlement was posted concurrently")
+    return {"id": settlement.id, "status": "settled", "days_settled": str(balance),
+            "final_payroll_run_id": run.id, "payroll_adjustment_id": adjustment.id}
 
 
 @router.get("/balances")
