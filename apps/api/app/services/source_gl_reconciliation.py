@@ -35,8 +35,8 @@ class SourceEvidence:
     def __post_init__(self):
         if not self.source_type or not str(self.source_id) or not self.source_reference:
             raise ValueError("Source type, ID and reference are required")
-        if len(self.currency) != 3 or not self.currency.isalpha():
-            raise ValueError("Source currency must be a three-letter code")
+        if len(self.currency) != 3 or not self.currency.isalpha() or self.currency != self.currency.upper():
+            raise ValueError("Source currency must be a three-letter uppercase code")
         object.__setattr__(self, "amount", _amount(self.amount))
 
 
@@ -101,15 +101,10 @@ def reconcile_source_evidence(
         if expected_accounts is not None and ledger.account_ids != frozenset(expected_accounts):
             differences.append("account_mapping_mismatch")
     return ReconciliationResult(
-        source_type=source.source_type,
-        source_id=source.source_id,
-        source_reference=source.source_reference,
-        journal_id=journal_id,
-        source_amount=source.amount,
-        ledger_debit=debit,
-        ledger_credit=credit,
-        currency=source.currency,
-        status="matched" if not differences else "mismatch",
+        source_type=source.source_type, source_id=source.source_id,
+        source_reference=source.source_reference, journal_id=journal_id,
+        source_amount=source.amount, ledger_debit=debit, ledger_credit=credit,
+        currency=source.currency, status="matched" if not differences else "mismatch",
         differences=tuple(differences),
     )
 
@@ -122,43 +117,43 @@ def build_reconciliation_report(
     period_end: str,
     adapter_status: Mapping[str, str] | None = None,
 ) -> dict:
-    """Build one deterministic report without hiding missing/unimplemented adapters."""
+    """Build a deterministic report; monetary totals are never mixed across currencies."""
     rows = sorted(results, key=lambda row: (row.source_type, str(row.source_id)))
     statuses = dict(adapter_status or {})
     counts = {"matched": 0, "mismatch": 0}
+    totals = {}
     for row in rows:
         counts[row.status] = counts.get(row.status, 0) + 1
-    for name, status in statuses.items():
+        bucket = totals.setdefault(row.currency, {
+            "source_total": ZERO, "ledger_debit": ZERO, "ledger_credit": ZERO,
+        })
+        bucket["source_total"] += row.source_amount
+        bucket["ledger_debit"] += row.ledger_debit
+        bucket["ledger_credit"] += row.ledger_credit
+    for status in statuses.values():
         if status != "implemented":
             counts["unimplemented_adapters"] = counts.get("unimplemented_adapters", 0) + 1
-    source_total = sum((row.source_amount for row in rows), ZERO)
-    ledger_debit = sum((row.ledger_debit for row in rows), ZERO)
-    ledger_credit = sum((row.ledger_credit for row in rows), ZERO)
     return {
         "organization_id": organization_id,
         "period": {"start": period_start, "end": period_end},
         "summary": {
             **counts,
             "sources_checked": len(rows),
-            "source_total": str(source_total),
-            "ledger_debit": str(ledger_debit),
-            "ledger_credit": str(ledger_credit),
+            "totals_by_currency": {
+                currency: {key: str(value) for key, value in values.items()}
+                for currency, values in sorted(totals.items())
+            },
             "matched": counts.get("mismatch", 0) == 0
                 and counts.get("unimplemented_adapters", 0) == 0,
         },
         "adapters": {key: statuses[key] for key in sorted(statuses)},
         "results": [
             {
-                "source_type": row.source_type,
-                "source_id": str(row.source_id),
-                "source_reference": row.source_reference,
-                "journal_id": row.journal_id,
-                "source_amount": str(row.source_amount),
-                "ledger_debit": str(row.ledger_debit),
-                "ledger_credit": str(row.ledger_credit),
-                "currency": row.currency,
-                "status": row.status,
-                "differences": list(row.differences),
+                "source_type": row.source_type, "source_id": str(row.source_id),
+                "source_reference": row.source_reference, "journal_id": row.journal_id,
+                "source_amount": str(row.source_amount), "ledger_debit": str(row.ledger_debit),
+                "ledger_credit": str(row.ledger_credit), "currency": row.currency,
+                "status": row.status, "differences": list(row.differences),
             }
             for row in rows
         ],
