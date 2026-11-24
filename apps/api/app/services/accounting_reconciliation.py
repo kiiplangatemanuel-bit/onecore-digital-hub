@@ -99,6 +99,12 @@ def evaluate_source_journal(
         row["status"] = "variance"
         row["exceptions"].append("journal_branch_mismatch")
         return row
+    if expected_branch_id is not None and any(
+        line.branch_id not in (None, expected_branch_id) for line in journal_lines
+    ):
+        row["status"] = "variance"
+        row["exceptions"].append("journal_line_branch_mismatch")
+        return row
 
     debits = sum((Decimal(line.debit or 0) for line in journal_lines), Decimal("0.00")).quantize(cent)
     credits = sum((Decimal(line.credit or 0) for line in journal_lines), Decimal("0.00")).quantize(cent)
