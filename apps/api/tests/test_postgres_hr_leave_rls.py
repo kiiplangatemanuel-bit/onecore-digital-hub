@@ -172,6 +172,15 @@ def test_leave_policy_inheritance_and_ledger_branch_rls_are_enforced(monkeypatch
             assert visible_ledger == {ledger_a1}
             with pytest.raises(DBAPIError):
                 with connection.begin_nested():
+                    connection.execute(insert(HRLeavePolicy).values(
+                        organization_id=org_a, branch_id=None, leave_type="sick",
+                        annual_entitlement_days=Decimal("10"), carry_forward_limit_days=Decimal("0"),
+                        maximum_balance_days=None, allow_negative_balance=False,
+                        effective_from=date(2026, 1, 1), effective_to=None,
+                        proration_basis="calendar_days", status="draft", created_by=user_a,
+                    ))
+            with pytest.raises(DBAPIError):
+                with connection.begin_nested():
                     connection.execute(insert(HRLeaveLedgerEntry).values(
                         organization_id=org_a, branch_id=branch_a2, employee_id=employee_a2,
                         policy_id=other_branch_policy, leave_type="annual", entry_type="accrual",
