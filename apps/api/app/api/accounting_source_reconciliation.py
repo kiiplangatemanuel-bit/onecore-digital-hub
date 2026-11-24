@@ -570,10 +570,22 @@ def accounting_source_reconciliation(
             ).first()
             if not po_line:
                 exceptions.append("supplier_invoice_line_purchase_order_link_missing")
-            elif quantity > Decimal(str(po_line.quantity_received)):
-                exceptions.append("supplier_invoice_quantity_exceeds_received_quantity")
-            elif unit_cost != Decimal(str(po_line.unit_cost)):
-                exceptions.append("supplier_invoice_unit_cost_differs_from_purchase_order")
+            else:
+                cumulative_billed = db.query(
+                    func.coalesce(func.sum(ProcurementSupplierInvoiceLine.quantity), 0)
+                ).join(
+                    ProcurementSupplierInvoice,
+                    ProcurementSupplierInvoice.id == ProcurementSupplierInvoiceLine.invoice_id,
+                ).filter(
+                    ProcurementSupplierInvoiceLine.organization_id == organization_id,
+                    ProcurementSupplierInvoiceLine.purchase_order_line_id == po_line.id,
+                    ProcurementSupplierInvoice.organization_id == organization_id,
+                    ProcurementSupplierInvoice.id != supplier_invoice.id,
+                ).scalar() or Decimal("0.000")
+                if quantity + Decimal(str(cumulative_billed)) > Decimal(str(po_line.quantity_received)):
+                    exceptions.append("supplier_invoice_cumulative_quantity_exceeds_received_quantity")
+                if unit_cost != Decimal(str(po_line.unit_cost)):
+                    exceptions.append("supplier_invoice_unit_cost_differs_from_purchase_order")
         source_total = (Decimal(str(supplier_invoice.subtotal)) + Decimal(str(supplier_invoice.tax_total))).quantize(Decimal("0.01"))
         if line_total != Decimal(str(supplier_invoice.subtotal)).quantize(Decimal("0.01")):
             exceptions.append("supplier_invoice_line_total_differs_from_subtotal")
@@ -598,6 +610,8 @@ def accounting_source_reconciliation(
                 exceptions.append("procurement_AP_branch_differs_from_purchase_order")
             if ap_invoice.status not in {"posted", "partially_paid", "paid", "draft", "pending_approval"}:
                 exceptions.append("procurement_AP_invoice_has_unexpected_status")
+            if ap_invoice.status not in {"posted", "partially_paid", "paid"}:
+                exceptions.append("procurement_AP_invoice_not_posted")
         if supplier_invoice.status in {"matched", "integrated", "posted"} and not invoice_lines:
             exceptions.append("matched_supplier_invoice_has_no_lines")
         results.append({
