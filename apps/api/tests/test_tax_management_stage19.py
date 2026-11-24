@@ -9,6 +9,7 @@ from app.core.tax_models import (
     TaxTransmission, TaxTransmissionAttempt, TaxCreditDebitNote, TaxPeriod,
 )
 from app.services.tax_calculation import calculate_tax_line
+from app.services.etims_outbox import normalize_oscu_sales_response
 from app.api.tax_management import TaxCodeIn, TaxRegistrationIn, TaxSourceInvoiceIn
 from app.main import app
 
@@ -123,3 +124,24 @@ def test_etims_cmc_key_is_encrypted_at_rest(monkeypatch):
     ciphertext = encrypt_cmc_key("test-cmc-key-value")
     assert ciphertext != "test-cmc-key-value"
     assert decrypt_cmc_key(ciphertext) == "test-cmc-key-value"
+
+def test_oscu_response_normalization_uses_actual_kra_receipt_evidence():
+    response = {
+        "resultCd": "000", "resultMsg": "accepted", "resultDt": "20261124123000",
+        "data": {
+            "curRcptNo": "17", "totRcptNo": "17",
+            "intrlData": "A" * 26, "rcptSign": "B" * 16,
+            "sdcDateTime": "20261124123000",
+        },
+    }
+    normalized = normalize_oscu_sales_response(response, "SCU0000000000001")
+    assert normalized["status"] == "accepted"
+    assert normalized["current_receipt_number"] == "17"
+    assert normalized["receipt_signature"] == "B" * 16
+    assert normalized["scu_id"] == "SCU0000000000001"
+    failed = normalize_oscu_sales_response(
+        {"resultCd": "999", "resultMsg": "Provider response requires reconciliation", "resultDt": "20261124123000"},
+        "SCU0000000000001",
+    )
+    assert failed["status"] == "unknown"
+    assert "999" in failed["rejection_reason"]
