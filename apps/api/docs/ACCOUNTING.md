@@ -466,3 +466,12 @@ confirmation. The nine industry-specific source families remain explicit
 blocking adapters until their own source lifecycle implementations and tests
 are accepted. PostgreSQL concurrency, Supabase RLS, bank-file UAT and
 staging evidence remain release gates.
+
+
+FX acceptance is also included in the shared reconciliation response. Foreign-currency
+postings are checked against their tenant-owned dated rate and base-currency journal
+total; revaluations are checked against their retained position snapshot, gain/loss
+totals and journal; settlements are checked against the settlement rate, carrying
+value, realized gain/loss and journal total. Each family is tenant-scoped, branch
+filtered through its journal, bounded to 10,000 records and fails closed on
+missing or inconsistent source evidence.
