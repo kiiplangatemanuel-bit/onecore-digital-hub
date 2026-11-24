@@ -10,8 +10,16 @@ from app.api.workspace_access import OrganizationFirstLoginSetupIn, save_organiz
 from app.core.database import Base
 from app.core.models import AccountingFiscalPeriod, AuditEvent, Branch, Organization, Record, User
 
+def _ready_onboarding(_db, organization_id):
+    return {
+        "ready": True, "state": "ready", "organization_id": organization_id,
+        "categories": [], "gates": {}, "missing_gates": [], "missing_categories": [],
+    }
 
-def test_first_login_setup_is_tenant_scoped_and_safe_to_retry():
+
+
+def test_first_login_setup_is_tenant_scoped_and_safe_to_retry(monkeypatch):
+    monkeypatch.setattr("app.services.organization_onboarding.organization_onboarding_readiness", _ready_onboarding)
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Branch.__table__,
@@ -83,7 +91,8 @@ def test_first_login_setup_is_tenant_scoped_and_safe_to_retry():
 
 
 
-def test_first_login_setup_rejects_branch_from_another_organization():
+def test_first_login_setup_rejects_branch_from_another_organization(monkeypatch):
+    monkeypatch.setattr("app.services.organization_onboarding.organization_onboarding_readiness", _ready_onboarding)
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Branch.__table__,
