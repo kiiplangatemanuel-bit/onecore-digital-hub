@@ -54,3 +54,9 @@ def test_provider_acceptance_is_not_reported_as_inbox_delivery():
     assert 'delivery.delivered_at = delivery.updated_at' in payroll_source
     assert 'email.bounced' in payroll_source
     assert 'email.complained' in payroll_source
+
+
+def test_manual_statutory_or_bank_status_cannot_claim_provider_confirmation():
+    workforce_source = (Path(__file__).resolve().parents[1] / "app" / "api" / "hr_workforce.py").read_text()
+    assert "only be set by a verified KRA/NSSF/SHA provider receipt callback" in workforce_source
+    assert "Payment confirmation requires provider-authenticated bank evidence" in workforce_source
