@@ -102,6 +102,14 @@ def test_company_verification_approval_and_rejection_are_http_audited():
             "company_review": False, "email_verification": False, "provider_payment": False,
         }
         assert application["package_snapshot"]["package_version"] == 2
+        subscription_rows = client.get("/api/v1/admin/platform/subscriptions")
+        assert subscription_rows.status_code == 200
+        contract = subscription_rows.json()[0]
+        assert contract["organization_id"] == org.id
+        assert contract["amount"] == "1000.00"
+        assert contract["currency"] == "KES"
+        assert contract["billing_interval"] == "monthly"
+        assert contract["commercial_snapshot"] == {}
 
         response = client.post(
             f"/api/v1/admin/platform/organizations/{org.id}/company-verification",
