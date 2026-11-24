@@ -2594,7 +2594,8 @@ def payroll_source_reconciliation(run_id: int, membership=Depends(active_members
     slip_deductions = rounded(sum((dec(x.total_deductions) for x in slips), ZERO))
     slip_net = rounded(sum((dec(x.net_pay) for x in slips), ZERO))
     payslip_check = {
-        "ready": len(slips) == run.employee_count and len(slips) > 0
+        "ready": run.status in {"approved", "posted", "paid"}
+            and len(slips) == run.employee_count and len(slips) > 0
             and slip_gross == rounded(run.gross_total)
             and slip_deductions == rounded(run.deductions_total)
             and slip_net == rounded(run.net_total),
@@ -2624,7 +2625,8 @@ def payroll_source_reconciliation(run_id: int, membership=Depends(active_members
             expected_journal_total = rounded(slip_gross + employer_contributions)
             branch_valid = all(x.branch_id == journal.branch_id for x in lines)
             journal_check = {
-                "ready": journal.status == "posted" and len(lines) >= 2
+                "ready": journal.status == "posted" and journal.reference == f"PAYROLL-RUN-{run.id}"
+                    and journal.branch_id == run.branch_id and len(lines) >= 2
                     and debits == credits == expected_journal_total and branch_valid,
                 "journal_id": journal.id, "status": journal.status,
                 "debits": str(debits), "credits": str(credits),
@@ -2647,18 +2649,31 @@ def payroll_source_reconciliation(run_id: int, membership=Depends(active_members
         settlement = db.query(AccountingJournal).filter_by(
             id=item.settlement_journal_id, organization_id=membership.organization_id
         ).first() if item.settlement_journal_id else None
+        settlement_lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id, journal_id=settlement.id
+        ).all() if settlement else []
+        settlement_debits = rounded(sum((dec(x.debit) for x in settlement_lines), ZERO))
+        settlement_credits = rounded(sum((dec(x.credit) for x in settlement_lines), ZERO))
+        settlement_branch_valid = bool(settlement_lines) and all(
+            x.branch_id == run.branch_id for x in settlement_lines
+        )
         verified = bool(
-            item.status == "paid" and item.paid_at and item.payment_reference
-            and statement and statement.reference == item.payment_reference
-            and dec(statement.amount) == dec(item.amount)
-            and statement.currency == item.currency
-            and settlement and settlement.status == "posted"
+            item.branch_id == run.branch_id and item.status == "paid" and item.paid_at
+            and item.payment_reference and statement and statement.reference == item.payment_reference
+            and dec(statement.amount) == dec(item.amount) and statement.currency == item.currency
+            and statement.bank_account_id is not None and settlement and settlement.status == "posted"
+            and settlement.reference == f"PAYROLL-BATCH-{item.batch_id}-RUN-{run.id}"
+            and settlement.branch_id == run.branch_id
+            and settlement_debits == settlement_credits == rounded(item.amount)
+            and settlement_branch_valid
         )
         payment_evidence.append({
             "batch_item_id": item.id, "status": item.status, "amount": str(item.amount),
             "currency": item.currency, "payment_reference": item.payment_reference,
             "statement_line_id": statement.id if statement else None,
             "settlement_journal_id": settlement.id if settlement else None,
+            "settlement_debits": str(settlement_debits), "settlement_credits": str(settlement_credits),
+            "settlement_branch_lines_valid": settlement_branch_valid,
             "ready": verified,
         })
     payment_check = {
