@@ -222,12 +222,14 @@ def post_leave_accruals(payload: LeaveAccrualIn, membership=Depends(active_membe
         raise HTTPException(409, "No approved leave policies cover the accrual period")
     created = []
     for policy in policies:
-        employees = _scope(db.query(HREmployee).filter(
+        employee_query = db.query(HREmployee).filter(
             HREmployee.organization_id == membership.organization_id,
             HREmployee.employment_status.in_({"active", "on_probation", "on_leave"}),
             HREmployee.hire_date <= datetime.combine(payload.period_end, datetime.max.time(), tzinfo=timezone.utc),
-            or_(policy.branch_id.is_(None), HREmployee.branch_id == policy.branch_id),
-        ), HREmployee, membership).with_for_update().limit(5001).all()
+        )
+        if policy.branch_id is not None:
+            employee_query = employee_query.filter(HREmployee.branch_id == policy.branch_id)
+        employees = _scope(employee_query, HREmployee, membership).with_for_update().limit(5001).all()
         if len(employees) > 5000:
             raise HTTPException(409, "Leave accrual exceeds the 5,000 employee safety limit; split the accrual by branch")
         for employee in employees:
