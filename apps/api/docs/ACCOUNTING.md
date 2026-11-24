@@ -492,7 +492,7 @@ for compatibility with older consumers, but allocation rows are authoritative.
 - `GET /api/v1/accounting/source-reconciliation?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`
 - The report is scoped to the active organization and permitted branches.
 - Implemented adapters in this increment: receivable invoices, payable invoices,
-  customer invoice payments, posted credit notes, and posted journal reversals.
+  receivable and payable invoice payments (including batched supplier settlements), posted credit notes, and posted journal reversals.
 - Invoice adapters compare source totals with posted journal debit/credit totals
   and the configured AR/AP control-account movement.
 - Payment adapters compare source totals, the AR control-account movement and the
@@ -518,4 +518,4 @@ allocations, journal-line split allocations, signed outflows and over-allocation
 rejection. The route and migration still require a clean disposable PostgreSQL
 upgrade, RLS and two-tenant/branch tests, route-level API tests, concurrent
 allocation attempts, full accounting regression suites and evidence review.
-Migration 0149 is additive and must remain staging-only until those gates pass.
+The allocation ledger is append-only for the API runtime role (SELECT/INSERT only); corrections require a separately reviewed compensating workflow. Migration 0149 is additive and must remain staging-only until those gates pass.
