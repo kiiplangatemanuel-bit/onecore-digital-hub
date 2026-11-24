@@ -9,7 +9,7 @@ from app.core.database import engine
     engine.dialect.name != "postgresql",
     reason="PostgreSQL policy catalog is required",
 )
-@pytest.mark.parametrize("table", ["inventory_cost_allocations", "inventory_adjustment_cost_allocations"])
+@pytest.mark.parametrize("table", ["inventory_cost_allocations", "inventory_adjustment_cost_allocations", "hr_leave_policies", "hr_leave_ledger_entries"])
 def test_inventory_cost_allocations_have_restrictive_branch_scope_policy(table):
     with engine.connect() as connection:
         policy = connection.execute(text("""
@@ -28,3 +28,22 @@ def test_inventory_cost_allocations_have_restrictive_branch_scope_policy(table):
     assert "branch_id" in policy["qual"]
     assert "app.branch_scope" in policy["with_check"]
     assert "branch_id" in policy["with_check"]
+
+
+def test_leave_branch_rls_does_not_treat_null_branch_as_visible_to_restricted_scope():
+    if engine.dialect.name != "postgresql":
+        pytest.skip("PostgreSQL policy catalog is required")
+    with engine.connect() as connection:
+        rows = connection.execute(text("""
+            SELECT tablename, qual, with_check
+            FROM pg_policies
+            WHERE schemaname = 'public'
+              AND tablename IN ('hr_leave_policies', 'hr_leave_ledger_entries')
+              AND policyname = 'onecore_branch_scope_restrictive'
+        """)).mappings().all()
+    assert {row["tablename"] for row in rows} == {"hr_leave_policies", "hr_leave_ledger_entries"}
+    for row in rows:
+        assert "branch_id IS NOT NULL" in row["qual"]
+        assert "branch_id IS NOT NULL" in row["with_check"]
+        assert "app.branch_scope" in row["qual"]
+        assert "app.branch_scope" in row["with_check"]
