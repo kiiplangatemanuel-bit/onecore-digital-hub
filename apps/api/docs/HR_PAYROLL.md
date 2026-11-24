@@ -395,3 +395,10 @@ PostgreSQL RLS, concurrency, migration upgrade/downgrade, full browser-to-databa
 - Concurrency lock order is now consistent: payroll run creation and leave-policy approval serialize on the organization row before dependent work; leave approval/consumption lock employee before request and policy; accrual locks employees in deterministic employee-number order. This avoids the previous employee/request/policy/organization lock inversion that could deadlock payroll and leave operations.
 - API integration coverage now exercises a complete payroll run through approval, accrual journal, payment batch, imported/matched bank statement, settlement journal and read-only source reconciliation; it also exercises final offboarding after settlement. A signed webhook integration test persists delivery, delay, failure, bounce and complaint events. A PostgreSQL runtime-role test checks tenant and branch RLS for shared and branch-specific leave policies.
 - These tests are committed but remain unverified until GitHub Actions allocates runners and reports completed job steps. No local test execution is available in this session.
+Official provider references reviewed:
+- KRA simplified PAYE rollout notice: https://www.kra.go.ke/news-center/public-notices/2230-kra-simplifies-the-paye-return-filing-process
+- KRA GavaConnect API catalogue: https://developer.go.ke/apis
+- NSSF employer self-service and SF24/payment-order resources: https://selfservice.nssf.or.ke/employers/
+- NSSF employer guide: https://www.selfservice.nssf.or.ke/wp-content/uploads/download-manager-files/NSSF%20Employer%20Self%20Service%20Guide.pdf
+- SHA employer portal: https://employers.sha.go.ke/registration/corporate
+- Co-operative Bank corporate and Co-op Connect information: https://www.co-opbank.co.ke/corporate/corporates/
