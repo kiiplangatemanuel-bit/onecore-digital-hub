@@ -23,7 +23,7 @@ from app.core.config import settings
 from app.core.database import get_db, SessionLocal
 from app.core.models import (
     AuditEvent, Organization, MpesaPaymentIntent, MpesaRefundIntent, POSPayment,
-    POSSale, POSRefund, POSReturn, HealthcareResource,
+    POSSale, POSRefund, POSReturn, HealthcareResource, Record,
 )
 from app.core.sacco_loan_models import (
     SaccoLoanApplication, SaccoLoanProduct, SaccoLoanDisbursement,
@@ -327,6 +327,137 @@ def initiate_stk_push(sale_id: int, payment_id: int, payload: STKPushIn,
 
 
 
+
+
+class SchoolFeeSTKPushIn(BaseModel):
+    phone_number: str = Field(min_length=9, max_length=20)
+
+
+@router.post("/school/fees/payments/{payment_id}/stk-push", status_code=202)
+def initiate_school_fee_stk_push(payment_id: int, payload: SchoolFeeSTKPushIn,
+        membership=Depends(active_membership), user=Depends(current_user), db: Session=Depends(get_db)):
+    """Initiate Daraja STK for an existing school fee receipt; callback alone verifies it."""
+    require_permission(membership,"create")
+    _enabled()
+    from app.core.models import Record
+    payment=db.query(Record).filter_by(id=payment_id,organization_id=membership.organization_id,
+        module_key="school_advanced",record_type="fee_payment").with_for_update().first()
+    if not payment or not can_access_branch(membership,payment.branch_id):
+        raise HTTPException(404,"School fee receipt not found")
+    data=dict(payment.data or {})
+    if data.get("method")!="mpesa" or data.get("status") not in {"pending_verification","pending_provider"}:
+        raise HTTPException(409,"Only pending M-Pesa school fee receipts can start STK collection")
+    amount=Decimal(str(data.get("amount","0"))).quantize(CENT)
+    if amount<=0 or amount!=amount.quantize(Decimal("1")):
+        raise HTTPException(422,"Daraja school fee collection requires a positive whole-KES amount")
+    currency=db.query(Organization.currency).filter_by(id=membership.organization_id).scalar()
+    if currency!="KES":
+        raise HTTPException(422,"M-Pesa school fee collection requires KES organization currency")
+    try: phone=normalize_phone(payload.phone_number)
+    except ValueError as exc: raise HTTPException(422,str(exc)) from exc
+    intents=db.query(Record).filter_by(organization_id=membership.organization_id,
+        module_key="school_advanced",record_type="school_fee_mpesa_intent").all()
+    active=next((x for x in intents if x.data.get("payment_id")==payment.id
+        and x.data.get("status") in {"initiating","pending","unknown"}),None)
+    if active:
+        return {"intent_id":active.id,"status":active.data["status"],
+            "message":"An M-Pesa request is already active; reconcile before retrying"}
+    token=secrets.token_urlsafe(32)
+    intent=Record(organization_id=membership.organization_id,module_key="school_advanced",
+        record_type="school_fee_mpesa_intent",branch_id=payment.branch_id,created_by=user.id,
+        data={"payment_id":payment.id,"amount":str(amount),"phone_number":phone,
+            "callback_token_hash":hashlib.sha256(token.encode()).hexdigest(),
+            "status":"initiating","created_at":datetime.now(timezone.utc).isoformat()})
+    db.add(intent);db.flush();db.commit()
+    timestamp=_timestamp();shortcode=settings.mpesa_shortcode
+    try:
+        response=_post("mpesa/stkpush/v1/processrequest",{
+            "BusinessShortCode":shortcode,"Password":stk_password(shortcode,settings.mpesa_passkey,timestamp),
+            "Timestamp":timestamp,"TransactionType":settings.mpesa_transaction_type,
+            "Amount":int(amount),"PartyA":phone,"PartyB":shortcode,"PhoneNumber":phone,
+            "CallBackURL":_callback_url("stk",token),
+            "AccountReference":f"OC-S{payment.id}"[:12],"TransactionDesc":f"School fee {payment.id}"[:13]})
+    except HTTPException as exc:
+        data=dict(intent.data);data.update(status="unknown" if exc.status_code==503 else "failed",
+            result_description=str(exc.detail)[:500]);intent.data=data;db.commit();raise
+    if response.get("ResponseCode")!="0" or not response.get("CheckoutRequestID"):
+        data=dict(intent.data);data.update(status="failed",result_description=str(
+            response.get("ResponseDescription") or response.get("errorMessage") or "Daraja rejected request")[:500])
+        intent.data=data;db.commit();raise HTTPException(502,data["result_description"])
+    data=dict(intent.data);data.update(status="pending",
+        checkout_request_id=str(response["CheckoutRequestID"])[:100],
+        merchant_request_id=str(response.get("MerchantRequestID") or "")[:100])
+    intent.data=data
+    _audit(db,membership.organization_id,user.id,"mpesa.school_fee.stk.initiated",
+        "fee_payment",payment.id,f"intent:{intent.id};amount:{amount};phone:{phone[-4:]}")
+    db.commit()
+    return {"intent_id":intent.id,"status":"pending","checkout_request_id":data["checkout_request_id"],
+        "customer_message":response.get("CustomerMessage","Check your phone to complete M-Pesa payment")}
+
+
+def _school_fee_stk_callback(db: Session, token: str, body: dict) -> bool:
+    digest=hashlib.sha256(token.encode()).hexdigest()
+    set_provider_callback_token_context(db,digest)
+    intent=db.query(Record).filter_by(module_key="school_advanced",
+        record_type="school_fee_mpesa_intent").all()
+    intent=next((x for x in intent if x.data.get("callback_token_hash")==digest),None)
+    if not intent: return False
+    set_verified_organization_context(db,intent.organization_id)
+    set_verified_branch_scope(db,intent.branch_id)
+    data=dict(intent.data or {})
+    callback=(body.get("Body") or {}).get("stkCallback") or {}
+    checkout=str(callback.get("CheckoutRequestID") or "")
+    if not checkout: return False
+    if data.get("checkout_request_id") and checkout!=data["checkout_request_id"]: return False
+    if not data.get("checkout_request_id") and data.get("status") in {"initiating","unknown"}:
+        data["checkout_request_id"]=checkout[:100]
+    if data.get("status") in {"success","failed","exception"}: return True
+    code=callback.get("ResultCode")
+    data["result_code"]=str(code if code is not None else "")[:40]
+    data["result_description"]=str(callback.get("ResultDesc") or "")[:500]
+    if str(code)!="0":
+        data["status"]="failed";intent.data=data;db.commit();return True
+    items=((callback.get("CallbackMetadata") or {}).get("Item") or [])
+    meta={str(x.get("Name")):x.get("Value") for x in items if isinstance(x,dict)}
+    try:
+        paid=Decimal(str(meta["Amount"])).quantize(CENT)
+        phone=normalize_phone(str(meta["PhoneNumber"]))
+        receipt=str(meta["MpesaReceiptNumber"] or "").strip().upper()
+    except Exception:
+        data.update(status="exception",result_description="Successful callback omitted valid amount, phone or receipt")
+        intent.data=data;db.commit();return True
+    if paid!=Decimal(str(data["amount"])).quantize(CENT) or phone!=data["phone_number"] or not receipt or len(receipt)>40:
+        data.update(status="exception",result_description="Provider callback amount, phone or receipt did not match the request")
+        intent.data=data;db.commit();return True
+    _lock_mpesa_receipt(db,receipt)
+    payment=db.query(Record).filter_by(id=int(data["payment_id"]),organization_id=intent.organization_id,
+        module_key="school_advanced",record_type="fee_payment").with_for_update().first()
+    if not payment or payment.branch_id!=intent.branch_id:
+        data.update(status="exception",result_description="School fee payment was not found in the intent branch")
+        intent.data=data;db.commit();return True
+    duplicate=any(x.id!=intent.id and x.data.get("mpesa_receipt_number")==receipt
+        for x in db.query(Record).filter_by(organization_id=intent.organization_id,
+            module_key="school_advanced",record_type="school_fee_mpesa_intent").all())
+    if duplicate or db.query(MpesaPaymentIntent).filter_by(mpesa_receipt_number=receipt).first():
+        data.update(status="exception",result_description="M-Pesa receipt was already applied")
+        intent.data=data;db.commit();return True
+    pdata=dict(payment.data or {})
+    if pdata.get("status") not in {"pending_verification","pending_provider"}:
+        data.update(status="exception",result_description="School fee receipt is no longer awaiting provider confirmation")
+        intent.data=data;db.commit();return True
+    pdata.update(status="verified",provider="safaricom_daraja",provider_reference=receipt,
+        verification_method="daraja_stk_callback",provider_verified_at=datetime.now(timezone.utc).isoformat(),
+        provider_intent_id=intent.id,verified_by=None)
+    payment.data=pdata
+    data.update(status="success",mpesa_receipt_number=receipt,
+        completed_at=datetime.now(timezone.utc).isoformat())
+    intent.data=data
+    _audit(db,intent.organization_id,None,"mpesa.school_fee.stk.succeeded",
+        "fee_payment",payment.id,f"receipt:{receipt};intent:{intent.id}")
+    db.commit()
+    return True
+
+
 @router.post("/healthcare/invoices/{invoice_id}/stk-push", status_code=202)
 def initiate_healthcare_invoice_stk_push(
     invoice_id: int, payload: HealthcareInvoiceSTKPushIn,
@@ -588,7 +719,7 @@ def _stk_callback(db: Session, token: str, body: dict):
     set_provider_callback_token_context(db, digest)
     intent = db.query(MpesaPaymentIntent).filter_by(callback_token_hash=digest).with_for_update().first()
     if not intent:
-        return False
+        return _school_fee_stk_callback(db, token, body)
     set_verified_organization_context(db, intent.organization_id)
     set_verified_branch_scope(db, intent.branch_id)
     callback = (body.get("Body") or {}).get("stkCallback") or {}
