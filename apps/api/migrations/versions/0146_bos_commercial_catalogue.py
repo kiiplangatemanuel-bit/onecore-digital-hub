@@ -97,7 +97,7 @@ def upgrade():
     op.create_table(
         "platform_commercial_packages",
         sa.Column("id", sa.Integer(), primary_key=True),
-        sa.Column("package_code", sa.String(40), nullable=False, unique=True),
+        sa.Column("package_code", sa.String(40), nullable=False),
         sa.Column("name", sa.String(120), nullable=False),
         sa.Column("description", sa.Text(), nullable=False, server_default=""),
         sa.Column("discount_percent", sa.Integer(), nullable=False, server_default="0"),
@@ -105,6 +105,7 @@ def upgrade():
         sa.Column("version", sa.Integer(), nullable=False, server_default="1"),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.UniqueConstraint("package_code", "version", name="uq_commercial_package_code_version"),
         sa.CheckConstraint("discount_percent BETWEEN 0 AND 100", name="ck_commercial_package_discount"),
         sa.CheckConstraint("status IN ('draft','active','disabled','retired')", name="ck_commercial_package_status"),
         sa.CheckConstraint("version > 0", name="ck_commercial_package_version"),
@@ -139,6 +140,19 @@ def upgrade():
     )
     op.create_index("ix_platform_solution_category_prices_category_id", "platform_solution_category_prices", ["category_id"])
     op.create_index("ix_solution_category_price_current", "platform_solution_category_prices", ["category_id", "is_current"])
+    op.create_index(
+        "uq_solution_category_price_current",
+        "platform_solution_category_prices",
+        ["category_id"],
+        unique=True,
+        postgresql_where=sa.text("is_current = true"),
+        sqlite_where=sa.text("is_current = 1"),
+    )
+    op.create_check_constraint(
+        "ck_solution_category_price_effective_window",
+        "platform_solution_category_prices",
+        "effective_to IS NULL OR effective_to > effective_from",
+    )
 
     bind = op.get_bind()
     category_ids = {}
