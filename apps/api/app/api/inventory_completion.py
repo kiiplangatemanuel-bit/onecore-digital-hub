@@ -416,22 +416,59 @@ def receive_transfer(transfer_id:int,membership=Depends(active_membership),user:
     row=db.query(InventoryTransfer).filter_by(id=transfer_id,organization_id=membership.organization_id).with_for_update().first()
     if not row: raise HTTPException(404,"Transfer not found")
     if row.status!="in_transit": raise HTTPException(409,"Only dispatched transfers can be received")
+    src=get_warehouse(db,membership.organization_id,row.source_warehouse_id,membership)
     dst=get_warehouse(db,membership.organization_id,row.destination_warehouse_id,membership)
     lines=db.query(InventoryTransferLine).filter_by(transfer_id=row.id,organization_id=membership.organization_id).order_by(InventoryTransferLine.product_id.asc()).all()
-    # Transfers, reservations and stock movements share product-row locks.
-    # Acquire them in ascending product order before adding destination ledger rows.
     for line in lines:
         product=db.query(InventoryProduct).filter_by(
             id=line.product_id,organization_id=membership.organization_id,is_active=True
         ).with_for_update().first()
         if not product: raise HTTPException(404,"Product not found")
+    allocations=db.query(InventoryTransferCostAllocation).filter_by(
+        organization_id=membership.organization_id,transfer_id=row.id,status="in_transit"
+    ).order_by(InventoryTransferCostAllocation.id).with_for_update().all()
+    if not allocations:raise HTTPException(409,"Transfer has no persisted in-transit batch cost allocations")
+    mapping=db.query(POSAccountingMapping).filter_by(organization_id=membership.organization_id).first()
+    if not mapping or not mapping.inventory_asset_account_id or not mapping.inventory_in_transit_account_id:
+        raise HTTPException(409,"Inventory asset and in-transit accounts must remain configured through receipt")
+    total=sum((dec(x.cost_amount) for x in allocations),Decimal("0.00"))
+    journal=post_inventory_transfer_journal(db,membership.organization_id,
+        f"INV-TRANSFER-IN-{row.id}",f"INV-TRANSFER:RECEIPT:{row.id}",
+        f"Receive inventory transfer {row.transfer_number}",
+        datetime.now(timezone.utc).date(),user.id,[
+            (mapping.inventory_asset_account_id,dst.branch_id,total,Decimal("0.00"),"Inventory received at destination"),
+            (mapping.inventory_in_transit_account_id,src.branch_id,Decimal("0.00"),total,"Clear inventory in transit")])
+    for allocation in allocations:
+        source_batch=db.query(InventoryBatch).filter_by(
+            id=allocation.source_batch_id,organization_id=membership.organization_id
+        ).with_for_update().first()
+        if not source_batch:raise HTTPException(409,"Original transfer batch is missing")
+        remaining_source=dec(source_batch.quantity_on_hand)
+        if remaining_source==0:
+            source_batch.warehouse_id=dst.id
+            source_batch.quantity_on_hand=dec(allocation.quantity)
+            source_batch.status="available"
+            destination_batch=source_batch
+        else:
+            destination_batch=InventoryBatch(
+                organization_id=membership.organization_id,warehouse_id=dst.id,
+                product_id=source_batch.product_id,lot_number=source_batch.lot_number,
+                expiry_date=source_batch.expiry_date,quantity_on_hand=dec(allocation.quantity),
+                unit_cost=dec(allocation.unit_cost),status="available")
+            db.add(destination_batch);db.flush()
+        allocation.destination_batch_id=destination_batch.id
+        allocation.receipt_journal_id=journal.id
+        allocation.status="received"
     for line in lines:
         db.add(InventoryStockMovement(organization_id=membership.organization_id,product_id=line.product_id,branch_id=dst.branch_id,warehouse_id=dst.id,
             quantity_delta=dec(line.quantity),movement_type="transfer_in",reference=row.transfer_number,
             idempotency_key=f"transfer-{row.id}-{line.product_id}-in",created_by=user.id))
     row.status="received";row.received_at=datetime.now(timezone.utc)
-    audit(db,user,membership.organization_id,"inventory.transfer.received","inventory_transfer",row.id);db.commit()
-    return {"id":row.id,"status":row.status,"received_at":row.received_at.isoformat()}
+    audit(db,user,membership.organization_id,"inventory.transfer.received","inventory_transfer",row.id,
+        f"cost={total};journal_id={journal.id}")
+    db.commit()
+    return {"id":row.id,"status":row.status,"received_at":row.received_at.isoformat(),
+            "carrying_value":str(total),"journal_id":journal.id}
 
 
 @router.get("/transfers")
