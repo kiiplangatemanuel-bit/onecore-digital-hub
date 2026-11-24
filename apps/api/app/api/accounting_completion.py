@@ -954,11 +954,15 @@ def accounting_industry_reconciliation(
             ProcurementPurchaseOrder.id.in_(source_po_ids),
         ).all()
     } if source_po_ids else {}
+    procurement_link_rows = db.query(AccountingProcurementLink).filter(
+        AccountingProcurementLink.organization_id == membership.organization_id,
+        AccountingProcurementLink.procurement_invoice_id.in_(
+            [row.id for row in source_invoices] or [-1]
+        ),
+    ).order_by(AccountingProcurementLink.id).limit(10001).all()
+    procurement_links_truncated = len(procurement_link_rows) > 10000
     procurement_links = {
-        row.procurement_invoice_id: row
-        for row in db.query(AccountingProcurementLink).filter_by(
-            organization_id=membership.organization_id
-        ).all()
+        row.procurement_invoice_id: row for row in procurement_link_rows[:10000]
     }
     procurement_ap_mismatches = []
     for source in source_invoices:
@@ -968,8 +972,21 @@ def accounting_industry_reconciliation(
         ).first() if link else None
         expected = Decimal(source.subtotal) + Decimal(source.tax_total)
         expected_branch_id = source_po_branches.get(source.purchase_order_id)
+        ap_journal = db.query(AccountingJournal).filter_by(
+            id=ap.journal_id, organization_id=membership.organization_id
+        ).first() if ap and ap.journal_id else None
+        ap_lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id, journal_id=ap.journal_id
+        ).all() if ap and ap.journal_id else []
+        ap_debit = sum((Decimal(line.debit) for line in ap_lines), Decimal("0.00"))
+        ap_credit = sum((Decimal(line.credit) for line in ap_lines), Decimal("0.00"))
         if (not ap or ap.invoice_type != "payable" or ap.supplier_id != source.supplier_id
-                or ap.branch_id != expected_branch_id or Decimal(ap.total) != expected):
+                or ap.branch_id != expected_branch_id or Decimal(ap.total) != expected
+                or ap.status not in ("posted", "partially_paid", "paid")
+                or not ap_journal or ap_journal.status != "posted"
+                or ap_journal.branch_id != expected_branch_id
+                or ap_debit <= 0 or ap_debit != ap_credit or ap_debit != expected
+                or any(line.branch_id != expected_branch_id for line in ap_lines)):
             procurement_ap_mismatches.append({
                 "supplier_invoice_id": source.id, "invoice_number": source.invoice_number,
                 "expected_ap_total": str(expected), "accounting_invoice_id": ap.id if ap else None,
@@ -1250,6 +1267,7 @@ def accounting_industry_reconciliation(
             ("posted_journals", journals_truncated),
             ("posted_invoices", invoices_truncated),
             ("procurement_supplier_invoices", source_invoices_truncated),
+            ("accounting_procurement_links", procurement_links_truncated),
             ("accounting_invoice_payments", payments_truncated),
             ("accounting_refunds", refunds_truncated),
             ("bank_statements", statements_truncated),
@@ -1300,7 +1318,10 @@ def accounting_industry_reconciliation(
                 "refunds_checked": len(refund_rows), "refund_mismatches": refund_mismatches,
                 "payments_checked": len(payment_rows), "payment_mismatches": payment_mismatches,
             },
-            "procurement_ap_integrations": {"checked": len(source_invoices), "mismatches": procurement_ap_mismatches},
+            "procurement_ap_integrations": {
+                "checked": len(source_invoices), "links_checked": len(procurement_links),
+                "mismatches": procurement_ap_mismatches,
+            },
             "bank_statement_lines": {
                 "unmatched": unmatched_bank_lines, "statements_checked": len(statements),
                 "lines_checked": len(bank_line_rows), "mismatches": bank_statement_mismatches,
