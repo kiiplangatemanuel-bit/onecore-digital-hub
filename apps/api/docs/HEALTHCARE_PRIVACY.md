@@ -80,3 +80,17 @@ requires key rotation/recovery procedures, MFA/step-up for privileged users,
 retention/deletion and data-subject request workflows, legal-hold rules, TLS,
 database/backup encryption, penetration testing, security monitoring, clinical
 governance review and live UAT.
+
+
+## Stage 22 clinical workflow and financial controls
+
+- Appointment booking locks the assigned provider row before checking overlaps, serializing concurrent requests for the same clinician. Active booking states are scheduled, checked-in and in-progress; terminal states cannot be reopened. Appointment directory and status changes are branch- and patient-grant-scoped and audited.
+- Encounter directory/create workspace endpoints use the same encrypted clinical-note storage and care-team authorization as patient-scoped endpoints. Closing an encounter requires the author or healthcare administrator, a reason and current treatment consent (unless authorized break-glass applies).
+- Hospital and pharmacy invoices are both visible in patient billing statements. Cash, bank and card invoice receipts enter pending verification; the maker cannot verify their own receipt. Cash requires a separate verification reference. Bank/card verification requires an unmatched imported statement credit with exact amount, reference and branch; the matching bank line is linked to the generated cash-clearing journal line in the same transaction. Invoice balance and GL are not updated until verification.
+- Insurance claims must be independently approved before settlement. The claim submitter cannot settle their own claim. Settlement requires an unmatched imported bank credit with exact amount, payer reference and same branch; the imported line is linked to the cash-clearing journal line.
+- Manually entered M-Pesa receipt references remain blocked. The Daraja healthcare STK workflow is the provider-confirmed collection route. Callback token, checkout request, invoice tenant/branch, amount and receipt uniqueness checks remain mandatory.
+- Workspace API paths and request shapes now map to the implemented appointment, encounter, doctor-order, admission, billing, pharmacy and laboratory endpoints. Pharmacy dispensing still requires a second pharmacist verifier and consumes actual batch stock; lab result validation is independent of the result author, and only validated results can be delivered or billed.
+
+### Stage 22 verification boundary
+
+Regression tests were added for appointment lifecycle and booking serialization, route registration, independent invoice-payment verification, imported bank-line matching, approved insurer settlement and Daraja-only M-Pesa receipts. They are committed but have not yet been executed successfully in CI. Do not claim PostgreSQL concurrency, migrations, provider sandbox, analyzer, browser-to-database or customer UAT passed until a successful disposable staging run provides evidence. No production patient records, production database or live payment transaction was used.
