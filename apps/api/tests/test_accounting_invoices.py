@@ -256,7 +256,7 @@ def test_supplier_invoice_payment_requires_matching_unmatched_bank_evidence():
     from datetime import datetime, timezone
     from types import SimpleNamespace
     from app.api.routes import _accounting_validate_payment_bank_evidence
-    from app.core.models import AccountingBankStatementLine, AccountingBankStatement
+    from app.core.models import AccountingBankStatementLine, AccountingBankStatement, AccountingBankMatchAllocation
 
     bank_line = SimpleNamespace(
         id=10, statement_id=7, bank_account_id=3, matched_journal_line_id=None,
@@ -264,11 +264,17 @@ def test_supplier_invoice_payment_requires_matching_unmatched_bank_evidence():
         reference="PAY-001",
     )
     statement = SimpleNamespace(bank_account_id=3, branch_id=None)
+    allocation_exists = {"value": False}
     class Query:
         def __init__(self, model): self.model=model
         def filter_by(self, **kwargs): return self
         def with_for_update(self): return self
-        def first(self): return bank_line if self.model is AccountingBankStatementLine else statement
+        def first(self):
+            if self.model is AccountingBankStatementLine: return bank_line
+            if self.model is AccountingBankStatement: return statement
+            if self.model is AccountingBankMatchAllocation.id:
+                return SimpleNamespace(id=1) if allocation_exists["value"] else None
+            return None
     class DB:
         def query(self, model): return Query(model)
     membership = SimpleNamespace(organization_id=4, branch_scope=None, _effective_permissions={"manage"})
@@ -277,6 +283,11 @@ def test_supplier_invoice_payment_requires_matching_unmatched_bank_evidence():
     payload = SimpleNamespace(bank_statement_line_id=10, amount=Decimal("125.00"),
                               payment_date=date(2026, 11, 19), reference="pay-001")
     assert _accounting_validate_payment_bank_evidence(DB(), membership, invoice, account, payload) is bank_line
+    allocation_exists["value"] = True
+    with pytest.raises(HTTPException) as allocated:
+        _accounting_validate_payment_bank_evidence(DB(), membership, invoice, account, payload)
+    assert allocated.value.status_code == 409
+    allocation_exists["value"] = False
     bank_line.matched_journal_line_id = 99
     with pytest.raises(HTTPException) as duplicate:
         _accounting_validate_payment_bank_evidence(DB(), membership, invoice, account, payload)
