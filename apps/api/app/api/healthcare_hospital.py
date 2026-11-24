@@ -834,7 +834,16 @@ def verify_invoice_payment(invoice_id:int,payment_id:int,payload:dict,m=Depends(
     invoice.status="paid" if new_balance==0 else "partially_paid"
     invoice.updated_by=u.id;invoice.updated_at=NOW()
     from app.services.healthcare_accounting import post_healthcare_general_ledger
-    post_healthcare_general_ledger(db,m,u,payment,"payment",amount=amount)
+    journal=post_healthcare_general_ledger(db,m,u,payment,"payment",amount=amount)
+    if method in {"bank","card"}:
+        cash_line=db.query(AccountingJournalLine).filter_by(
+            organization_id=m.organization_id,journal_id=journal.id,
+            account_id=db.query(HealthcareAccountingMapping.cash_clearing_account_id).filter_by(
+                organization_id=m.organization_id).scalar()).filter(
+                    AccountingJournalLine.debit==amount,
+                    AccountingJournalLine.credit==Decimal("0.00")).first()
+        if not cash_line:raise HTTPException(409,"Healthcare payment journal has no matching cash-clearing debit line")
+        line.matched_journal_line_id=cash_line.id;line.matched_by=u.id;line.matched_at=NOW()
     _audit(db,m,u,patient,"billing.invoice.payment.verified",str(evidence),emergency)
     _event(db,m,u,patient.id,patient.branch_id,"invoice.payment.verified",
         {"invoice_id":invoice.id,"payment_id":payment.id,"amount":str(amount)},invoice.id)
@@ -935,6 +944,23 @@ def settle_claim(claim_id: int, payload: dict, m=Depends(active_membership), u: 
     patient, emergency, _ = _patient_access(db, m, u, claim.patient_id, "patient.read", write=False)
     _need(db, m, u, "insurance.manage", patient.branch_id)
     amount = _money(payload.get("settled_amount"))
+    if claim.status not in {"submitted","partially_settled"}:
+        raise HTTPException(409,"Only submitted or partially settled insurance claims can receive a settlement")
+    if claim.created_by==u.id:
+        raise HTTPException(403,"The claim submitter cannot independently verify the insurer settlement")
+    try:bank_line_id=int(payload.get("bank_statement_line_id",0))
+    except (TypeError,ValueError):bank_line_id=0
+    bank_line=db.query(AccountingBankStatementLine).filter_by(
+        id=bank_line_id,organization_id=m.organization_id).with_for_update().first() if bank_line_id else None
+    bank_statement=db.query(AccountingBankStatement).filter_by(
+        id=bank_line.statement_id if bank_line else -1,organization_id=m.organization_id).first()
+    settlement_reference=_required_text(payload,"settlement_reference",100)
+    if (not bank_line or not bank_statement or bank_statement.status=="reconciled"
+        or not can_access_branch(m,bank_statement.branch_id)
+        or bank_line.matched_journal_line_id is not None
+        or Decimal(str(bank_line.amount)).quantize(Decimal("0.01"))!=amount
+        or bank_line.reference.strip()!=settlement_reference):
+        raise HTTPException(409,"Insurance settlement requires an unmatched imported bank credit with exact amount and payer reference")
     data = _payload(claim); already = Decimal(data.get("settled_amount", "0"))
     if amount + already > (claim.amount or Decimal("0")): raise HTTPException(422, "Settlement exceeds claim value")
     invoice=None; invoice_data=None
@@ -944,7 +970,8 @@ def settle_claim(claim_id: int, payload: dict, m=Depends(active_membership), u: 
         invoice_data=_payload(invoice)
         outstanding=Decimal(invoice_data.get("balance",str(invoice.amount or "0")))
         if amount>outstanding: raise HTTPException(422,"Insurance settlement exceeds invoice balance")
-    data.update({"settled_amount": str(already + amount), "settlement_reference": _required_text(payload, "settlement_reference", 100),
+    data.update({"settled_amount": str(already + amount), "settlement_reference": settlement_reference,
+        "bank_statement_line_id":bank_line.id,"settled_by":u.id,
         "settled_at": NOW().isoformat(), "adjustment_reason": str(payload.get("adjustment_reason", ""))[:1000]})
     claim.encrypted_payload=encrypt(data); claim.status="settled" if already+amount==(claim.amount or Decimal("0")) else "partially_settled"
     claim.updated_by=u.id
@@ -952,7 +979,15 @@ def settle_claim(claim_id: int, payload: dict, m=Depends(active_membership), u: 
         "amount":str(amount),"settled_at":data["settled_at"]},patient.branch_id,patient.id,
         status="posted",external_key=data["settlement_reference"],amount=amount,currency=claim.currency)
     from app.services.healthcare_accounting import post_healthcare_general_ledger
-    post_healthcare_general_ledger(db, m, u, settlement, "payment", amount=amount)
+    journal=post_healthcare_general_ledger(db, m, u, settlement, "payment", amount=amount)
+    cash_line=db.query(AccountingJournalLine).filter_by(
+        organization_id=m.organization_id,journal_id=journal.id,
+        account_id=db.query(HealthcareAccountingMapping.cash_clearing_account_id).filter_by(
+            organization_id=m.organization_id).scalar()).filter(
+                AccountingJournalLine.debit==amount,
+                AccountingJournalLine.credit==Decimal("0.00")).first()
+    if not cash_line:raise HTTPException(409,"Insurance settlement journal has no cash-clearing debit line")
+    bank_line.matched_journal_line_id=cash_line.id;bank_line.matched_by=u.id;bank_line.matched_at=NOW()
     if invoice is not None:
         paid=Decimal(invoice_data.get("paid_amount","0.00"))+amount
         balance=Decimal(invoice_data.get("balance",str(invoice.amount or "0")))-amount
