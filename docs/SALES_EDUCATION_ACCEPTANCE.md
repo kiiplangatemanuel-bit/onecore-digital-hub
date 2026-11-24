@@ -126,3 +126,19 @@ Do not mark Education Management accepted until the complete learner lifecycle
 and finance reconciliation scenarios above pass on disposable PostgreSQL with
 two tenants and multiple branches, the browser workflows pass, and school
 registrar/teacher/bursar/guardian UAT and safeguarding review are signed off.
+
+
+## Stage 21 completion implementation — 24 November 2026
+
+Additional API workflows now include:
+- Admissions application submission, private malware-cleared evidence references, independent review decisions, capacity-aware waitlisting, waitlist ordering and explicit enrolment into the existing learner/class records.
+- Bursary/scholarship/waiver requests and independent approval, fee adjustments with independent approval, and refund request/approval with separate settlement verification.
+- Provider-confirmed Daraja STK school fee collections: initiation is persisted before the provider call; only a callback matching token, checkout request, amount, phone and unique receipt marks the receipt verified. Provider success is not inferred from the STK initiation response.
+- Daraja B2C refund initiation and callback correlation; successful payouts remain pending ledger posting until a separate finance actor posts the refund reversal.
+- Bank statement debit/credit matching to the exact school receipt/refund journal line, and school reconciliation across charge journals, receipt journals, fee allocations, bursary/adjustment movements, refunds, student balances and bank evidence.
+- Published report-card PDF and PDF transcript endpoints with private/no-store response headers and a SHA-256 transcript digest.
+- Guardian SMS/WhatsApp fan-out through the existing encrypted retrying delivery outbox; provider delivery receipts are queryable by school notification ID. No delivery is marked delivered until the provider receipt callback arrives.
+
+Admission supporting evidence is linked to existing organization-owned ManagedFile objects only when the object is private, malware-cleared, within size/type limits and not deleted. This API does not accept arbitrary public URLs or client-supplied object keys.
+
+**Acceptance still required before production:** run CI on the completion PR; execute PostgreSQL two-tenant/two-branch negative tests and concurrent replay tests; exercise the Safaricom Daraja sandbox with actual callbacks and duplicate/replay/timeout cases; validate bank statement sign/account/reference/date behavior; verify private storage download authorization; test SMS/WhatsApp provider delivery receipts; and complete signed registrar, teacher, bursar and guardian UAT plus safeguarding review. Browser workflows must use the deployed staging API and disposable staging data. No production database or live payment collection is authorized by this change.
