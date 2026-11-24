@@ -490,7 +490,7 @@ def test_stage22_insurance_settlement_requires_approval_and_imported_bank_credit
 
 
 def test_stage22_healthcare_workspace_uses_real_api_request_contracts():
-    root=Path(__file__).resolve().parents[2]
+    root=Path(__file__).resolve().parents[3]
     source=(root/"apps"/"web"/"src"/"routes"/"app.$module.tsx").read_text(encoding="utf-8")
     for route in (
         '"/healthcare/appointments"',
