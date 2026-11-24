@@ -21,6 +21,7 @@ from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids
 from app.core.inventory_models import InventoryBatch, InventoryWarehouse, InventoryCostAllocation
 from app.core.models import InventoryStockMovement
+from app.core.procurement_workflow_models import ProcurementLandedCost, ProcurementLandedCostAllocation
 
 router = APIRouter(prefix="/api/v1/accounting", tags=["POS accounting"])
 CENT = Decimal("0.01")
@@ -382,7 +383,26 @@ def _post_inventory_cost_journal(db, organization_id, branch_id, source_type,
                     take = min(warehouse_remaining, available)
                     if take <= 0:
                         continue
-                    unit_cost = Decimal(str(batch.unit_cost))
+                    # COGS must carry the same approved/capitalized landed cost
+                    # basis as the inventory valuation report. Allocation amount is
+                    # prorated over accepted receipt quantity; remaining batch quantity
+                    # determines the unconsumed landed-cost balance.
+                    landed_unit_cost = db.query(func.coalesce(func.sum(
+                        ProcurementLandedCostAllocation.allocation_amount
+                        / ProcurementLandedCostAllocation.accepted_quantity
+                    ), 0)).join(
+                        ProcurementLandedCost,
+                        ProcurementLandedCost.id == ProcurementLandedCostAllocation.landed_cost_id,
+                    ).filter(
+                        ProcurementLandedCost.organization_id == organization_id,
+                        ProcurementLandedCost.status == "capitalized",
+                        ProcurementLandedCostAllocation.organization_id == organization_id,
+                        ProcurementLandedCostAllocation.inventory_batch_id == batch.id,
+                        ProcurementLandedCostAllocation.accepted_quantity > 0,
+                    ).scalar() or ZERO
+                    unit_cost = (
+                        Decimal(str(batch.unit_cost)) + Decimal(str(landed_unit_cost))
+                    ).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
                     cost = (take * unit_cost).quantize(CENT, rounding=ROUND_HALF_UP)
                     batch.quantity_on_hand = available - take
                     allocations.append((sale_line, batch, take, unit_cost, cost))
