@@ -1,4 +1,4 @@
-"""Add the standard restrictive branch-scope policy to inventory cost allocations."""
+"""Add restrictive branch-scope policies to inventory cost allocation tables."""
 from alembic import op
 import sqlalchemy as sa
 
@@ -23,38 +23,39 @@ def upgrade():
         '"' + role.replace('"', '""') + '"' for role in sorted(runtime_roles)
     )
 
-    op.execute(f"""
-        CREATE POLICY onecore_branch_scope_restrictive
-        ON public.inventory_cost_allocations
-        AS RESTRICTIVE
-        FOR ALL TO {policy_roles}
-        USING (
-            branch_id IS NULL
-            OR NULLIF(current_setting('app.branch_scope', true), '') = '*'
-            OR (
-                NULLIF(current_setting('app.branch_scope', true), '') IS NOT NULL
-                AND branch_id::text = ANY(
-                    string_to_array(current_setting('app.branch_scope', true), ',')
+    for table in ("inventory_cost_allocations", "inventory_adjustment_cost_allocations"):
+        op.execute(f"""
+            CREATE POLICY onecore_branch_scope_restrictive
+            ON public.{table}
+            AS RESTRICTIVE
+            FOR ALL TO {policy_roles}
+            USING (
+                branch_id IS NULL
+                OR NULLIF(current_setting('app.branch_scope', true), '') = '*'
+                OR (
+                    NULLIF(current_setting('app.branch_scope', true), '') IS NOT NULL
+                    AND branch_id::text = ANY(
+                        string_to_array(current_setting('app.branch_scope', true), ',')
+                    )
                 )
             )
-        )
-        WITH CHECK (
-            branch_id IS NULL
-            OR NULLIF(current_setting('app.branch_scope', true), '') = '*'
-            OR (
-                NULLIF(current_setting('app.branch_scope', true), '') IS NOT NULL
-                AND branch_id::text = ANY(
-                    string_to_array(current_setting('app.branch_scope', true), ',')
+            WITH CHECK (
+                branch_id IS NULL
+                OR NULLIF(current_setting('app.branch_scope', true), '') = '*'
+                OR (
+                    NULLIF(current_setting('app.branch_scope', true), '') IS NOT NULL
+                    AND branch_id::text = ANY(
+                        string_to_array(current_setting('app.branch_scope', true), ',')
+                    )
                 )
             )
-        )
-    """)
+        """)
 
 
 def downgrade():
     if op.get_bind().dialect.name != "postgresql":
         return
     op.execute(
-        "DROP POLICY IF EXISTS onecore_branch_scope_restrictive "
-        "ON public.inventory_cost_allocations"
+        "; ".join(f"DROP POLICY IF EXISTS onecore_branch_scope_restrictive ON public.{table}" for table in ("
+        "inventory_cost_allocations", "inventory_adjustment_cost_allocations"))
     )
