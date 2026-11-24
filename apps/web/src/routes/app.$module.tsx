@@ -914,9 +914,9 @@ function ModulePage() {
     if (!action) return;
     try {
       const path = resolveWorkflowActionPath(action.path, targetId);
-      if (module === "pharmacy" && path.includes("/pharmacy/medicines/") && !actionPayload.includes('"branch_id"')) {
-        const batchBody = JSON.parse(actionPayload);
-        batchBody.branch_id = getActiveBranchId();
+      const requestBody = action.body === undefined ? undefined : JSON.parse(actionPayload);
+      if (module === "pharmacy" && path.includes("/pharmacy/medicines/") && requestBody && !requestBody.branch_id) {
+        requestBody.branch_id = getActiveBranchId();
       }
       if (path.endsWith("/payslips/send") && !window.confirm("Send a separate confidential PDF payslip to every eligible employee with a linked, active OneCore account and email notifications enabled? Employees without a valid linked email will be skipped.")) return;
       if (action.csvImport) {
@@ -960,7 +960,7 @@ function ModulePage() {
         toast.success("CSV export downloaded");
         return;
       }
-      const body = action.body === undefined ? undefined : JSON.parse(actionPayload);
+      const body = requestBody;
       const result = await apiRequest<unknown>(path,{method:action.method ?? "POST",...(body === undefined ? {} : {body})});
       setResultText(json(result)); toast.success("OneCore operation completed"); await refresh();
     } catch (error) { toast.error(error instanceof SyntaxError ? "The action JSON is invalid" : describeApiError(error)); }
