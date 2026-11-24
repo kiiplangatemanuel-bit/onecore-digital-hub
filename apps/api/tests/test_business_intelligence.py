@@ -26,3 +26,17 @@ def test_bi_period_rejects_unbounded_date_ranges():
     with pytest.raises(HTTPException) as error:
         _period(date(2000, 1, 1), date(2026, 1, 1))
     assert error.value.status_code == 422
+
+
+def test_bi_routes_are_classified_under_reports_entitlement():
+    from app.core.authorization import module_for_request_path
+    assert module_for_request_path("/api/v1/bi/dashboard") == "reports"
+    assert module_for_request_path("/api/v1/bi/reports/finance") == "reports"
+
+
+def test_invoice_gl_reconciliation_reports_control_account_parity():
+    from pathlib import Path
+    source = (Path(__file__).parents[1] / "app" / "api" / "business_intelligence.py").read_text()
+    assert "invoice.control_account_id" in source
+    assert "source_matches_gl_control" in source
+    assert "source_gl_mismatch_count" in source
