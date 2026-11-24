@@ -924,12 +924,13 @@ def reconcile_service_work_invoice(
                 AccountingJournalLine.account_id == payment.payment_account_id,
                 AccountingJournalLine.id.in_([row.journal_line_id for row in allocations] or [-1]),
             ).first() if bank_line else None
+            payment_allocation = sum((Decimal(row.amount) for row in allocations
+                                      if matched_line and row.journal_line_id == matched_line.id), Decimal("0.00"))
             bank_evidence_ok = bool(
                 bank_line and matched_line and allocation_total == Decimal(str(bank_line.amount))
-                and any(row.journal_line_id == matched_line.id for row in allocations)
+                and payment_allocation == Decimal(str(payment.amount))
                 and bank_line.reference.strip().upper() == payment.reference.strip().upper()
                 and bank_line.transaction_date.date() == payment.payment_date.date()
-                and Decimal(str(bank_line.amount)) == Decimal(str(payment.amount))
             )
         payment_ok = bool(
             bank_evidence_ok and payment_journal and debits == Decimal(str(payment.amount))
