@@ -1862,7 +1862,7 @@ def set_organization_status(organization_id: int, payload: OrganizationStatusIn,
         # Require a currently valid subscription and active plan before restoring
         # tenant login/API access.
         from app.services.organization_access import resolve_organization_access
-        state = resolve_organization_access(db, row.id)
+        state = resolve_organization_access(db, row.id, allow_suspended=True)
         if not state["allowed"]:
             raise HTTPException(
                 409,
