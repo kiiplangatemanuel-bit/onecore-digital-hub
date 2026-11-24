@@ -103,7 +103,8 @@ def _subscription_out(row, plan=None):
             "billing_interval": row.billing_interval, "status": _subscription_effective_status(row),
             "starts_at": row.starts_at.isoformat() if row.starts_at else None,
             "ends_at": row.ends_at.isoformat() if row.ends_at else None,
-            "auto_renew": row.auto_renew, "created_at": row.created_at.isoformat()}
+            "auto_renew": row.auto_renew, "commercial_snapshot": row.commercial_snapshot or {},
+            "created_at": row.created_at.isoformat()}
 
 
 @router.get("/subscription-plans")
@@ -147,7 +148,17 @@ def start_subscription(payload: SubscriptionStartIn, membership=Depends(active_m
         raise HTTPException(409, "An active or pending subscription already exists; contact OneCore to change plans")
     row = OrganizationSubscription(organization_id=membership.organization_id, plan_id=plan.id,
                                     status="pending_payment", amount=plan.amount, currency=plan.currency,
-                                    billing_interval=plan.interval, auto_renew=False, created_by=user.id)
+                                    billing_interval=plan.interval,
+                                    commercial_snapshot={
+                                        "schema_version": 1, "package_code": plan.code,
+                                        "package_version": None, "solution_categories": [],
+                                        "category_prices": {}, "discount_percent": 0,
+                                        "quoted_total": str(plan.amount), "currency": plan.currency,
+                                        "billing_interval": plan.interval,
+                                        "capability_keys": sorted((plan.entitlements or {}).get("modules", [])),
+                                        "entitlements": dict(plan.entitlements or {}),
+                                    },
+                                    auto_renew=False, created_by=user.id)
     db.add(row); db.flush()
     _audit(db, user.id, membership.organization_id, "subscription.started", "subscription", row.id,
            f"plan={plan.code};status=pending_payment")
@@ -208,7 +219,7 @@ def request_subscription_change(
     if current_plan.currency != requested_plan.currency:
         raise HTTPException(422, "Plan changes across currencies require a separately reviewed billing conversion")
     def monthly_price(plan):
-        return Decimal(str(plan.amount)) / Decimal("12") if plan.interval == "yearly" else Decimal(str(plan.amount))
+        return Decimal(str(plan.amount)) / Decimal("12") if plan.interval == "annual" else Decimal(str(plan.amount))
     current_value = monthly_price(current_plan)
     requested_value = monthly_price(requested_plan)
     if current_value == requested_value:
@@ -828,15 +839,30 @@ def review_subscription_payment(payment_id: int, payload: PaymentReviewIn,
         plan = requested_change_plan or db.get(SubscriptionPlan, subscription.plan_id)
         if not plan or not plan.is_active:
             raise HTTPException(409, "The subscription plan is inactive; payment cannot activate or renew it")
-        if payment.amount != plan.amount or payment.currency != plan.currency:
-            raise HTTPException(409, "Verified payment does not match the target plan amount and currency")
+        # Renewals settle against the immutable subscription contract, not
+        # today's mutable plan catalogue price. Approved plan changes settle
+        # against the explicitly requested target plan price.
+        expected_amount = plan.amount if change_request else subscription.amount
+        expected_currency = plan.currency if change_request else subscription.currency
+        if payment.amount != expected_amount or payment.currency != expected_currency:
+            raise HTTPException(409, "Verified payment does not match the frozen subscription or approved change amount and currency")
         if change_request:
             subscription.plan_id = plan.id
             subscription.amount = plan.amount
             subscription.currency = plan.currency
             subscription.billing_interval = plan.interval
+            subscription.commercial_snapshot = {
+                "schema_version": 1, "package_code": plan.code,
+                "package_version": None, "solution_categories": [],
+                "category_prices": {}, "discount_percent": 0,
+                "quoted_total": str(plan.amount), "currency": plan.currency,
+                "billing_interval": plan.interval,
+                "capability_keys": sorted((plan.entitlements or {}).get("modules", [])),
+                "entitlements": dict(plan.entitlements or {}),
+                "change_request_id": change_request.id,
+            }
         now = _utc()
-        months = 12 if subscription.billing_interval == "yearly" else 1
+        months = 12 if subscription.billing_interval == "annual" else 1
         effective_status = _subscription_effective_status(subscription, now)
         if effective_status in {"pending_payment", "expired"}:
             # A first activation or an expired-term renewal starts a fresh term

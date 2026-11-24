@@ -33,6 +33,8 @@ class OrganizationSubscription(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"))
     currency: Mapped[str] = mapped_column(String(3), default="KES")
     billing_interval: Mapped[str] = mapped_column(String(16), default="monthly")
+    # Immutable commercial contract captured at purchase/approved plan change.
+    commercial_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
     starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     auto_renew: Mapped[bool] = mapped_column(Boolean, default=False)

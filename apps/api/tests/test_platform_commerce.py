@@ -145,6 +145,17 @@ def test_subscription_payment_is_idempotent_and_activates_only_after_admin_verif
         assert concurrent_pending.value.status_code == 409
         row = db.query(OrganizationSubscription).filter_by(id=subscription["id"]).one()
         assert row.status == "pending_payment"
+        assert row.commercial_snapshot["package_code"] == "starter"
+        assert row.commercial_snapshot["quoted_total"] == "2500.00"
+        assert row.commercial_snapshot["capability_keys"] == ["school"]
+        # A later catalogue/plan edit must not rewrite this paid-contract quote.
+        plan.amount = Decimal("3900.00")
+        db.flush()
+        from app.api.platform_commerce import _subscription_out
+        frozen = _subscription_out(row, plan)["commercial_snapshot"]
+        assert frozen["quoted_total"] == "2500.00"
+        assert row.amount == Decimal("2500.00")
+        plan.amount = Decimal("2500.00")
         assert _has_active_module_entitlement(db, org.id, "school") is False
         assert row.amount == Decimal("2500.00")
         assert row.currency == "KES"
@@ -1048,3 +1059,56 @@ def test_platform_subscription_lifecycle_reason_is_normalized_and_nonblank():
         reason="  Compliance review  ",
     )
     assert payload.reason == "Compliance review"
+
+
+def test_annual_subscription_payment_grants_twelve_months_not_one():
+    from app.api.platform_commerce import (
+        SubscriptionStartIn, SubscriptionPaymentIn, PaymentReviewIn,
+        start_subscription, submit_subscription_payment, review_subscription_payment,
+    )
+    engine = _db()
+    try:
+        with Session(engine) as db:
+            admin = User(email="annual-admin@example.test", full_name="Annual Admin", password_hash="unused")
+            root = User(email="annual-root@example.test", full_name="Platform Admin",
+                        password_hash="unused", platform_role="root_superadmin")
+            org = Organization(name="Annual Tenant", slug="annual-tenant", is_active=True)
+            db.add_all([admin, root, org]); db.flush()
+            membership = Membership(user_id=admin.id, organization_id=org.id, role="org_admin", is_active=True)
+            plan = SubscriptionPlan(code="annual-plan", name="Annual", amount=Decimal("24000"),
+                                    currency="KES", interval="annual", entitlements={"modules": ["finance"]},
+                                    is_active=True)
+            db.add_all([membership, plan]); db.commit()
+            subscription = start_subscription(SubscriptionStartIn(plan_id=plan.id), membership, admin, db)
+            payment = submit_subscription_payment(
+                subscription["id"],
+                SubscriptionPaymentIn(method="bank_transfer", external_reference="ANNUAL-SETTLEMENT-01",
+                                      idempotency_key="annual-settlement-0001"),
+                membership, admin, db,
+            )
+            # Catalogue price changes after purchase must not change this
+            # contract or cause a valid renewal payment to be rejected.
+            plan.amount = Decimal("30000")
+            db.flush()
+            review_subscription_payment(
+                payment["id"], PaymentReviewIn(decision="verified", note="Annual settlement confirmed"),
+                root, db,
+            )
+            row = db.query(OrganizationSubscription).filter_by(id=subscription["id"]).one()
+            assert row.amount == Decimal("24000.00")
+            assert row.commercial_snapshot["quoted_total"] == "24000.00"
+            assert row.billing_interval == "annual"
+            assert row.ends_at > row.starts_at + timedelta(days=360)
+            assert row.ends_at < row.starts_at + timedelta(days=370)
+    finally:
+        engine.dispose()
+
+
+def test_subscription_snapshot_migration_is_chained_after_bos_catalogue():
+    from pathlib import Path
+    path = Path(__file__).parents[1] / "migrations" / "versions" / "0147_subscription_commercial_snapshot.py"
+    source = path.read_text()
+    assert 'revision = "0147_subscription_commercial_snapshot"' in source
+    assert 'down_revision = "0146_bos_commercial_catalogue"' in source
+    assert '"commercial_snapshot"' in source
+    assert "UPDATE organization_subscriptions" in source
