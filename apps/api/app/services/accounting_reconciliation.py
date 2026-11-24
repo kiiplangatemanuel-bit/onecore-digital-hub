@@ -59,3 +59,62 @@ def reconcile_posted_journal(
         "debit": debit, "credit": credit,
         "status": "matched" if balanced else "mismatch",
     }
+
+
+def evaluate_source_journal(*, source_type, source_id, expected_amount, journal,
+                            journal_lines, control_account_id=None,
+                            expected_control_movement=None, cash_account_id=None,
+                            expected_cash_movement=None, expected_branch_id=None):
+    """Compare an immutable source amount and control movements with its linked posted journal."""
+    cent = Decimal("0.01")
+    expected = Decimal(str(expected_amount)).quantize(cent)
+    row = {
+        "source_type": source_type, "source_id": source_id,
+        "source_amount": str(expected), "journal_id": getattr(journal, "id", None),
+        "journal_status": getattr(journal, "status", None),
+        "debits": "0.00", "credits": "0.00", "journal_amount_variance": str(-expected),
+        "control_account_id": control_account_id, "control_movement": None,
+        "control_variance": None, "cash_account_id": cash_account_id,
+        "cash_movement": None, "cash_variance": None,
+        "status": "missing_journal", "exceptions": [],
+    }
+    if journal is None:
+        row["exceptions"].append("linked_journal_missing")
+        return row
+    if journal.status != "posted":
+        row["status"] = "journal_not_posted"
+        row["exceptions"].append("linked_journal_not_posted")
+        return row
+    if journal.branch_id != expected_branch_id:
+        row["status"] = "variance"
+        row["exceptions"].append("journal_branch_mismatch")
+        return row
+    if any(line.branch_id is not None and line.branch_id != journal.branch_id for line in journal_lines):
+        row["status"] = "variance"
+        row["exceptions"].append("journal_line_branch_mismatch")
+        return row
+    debits = sum((Decimal(line.debit or 0) for line in journal_lines), Decimal("0.00")).quantize(cent)
+    credits = sum((Decimal(line.credit or 0) for line in journal_lines), Decimal("0.00")).quantize(cent)
+    row["debits"], row["credits"] = str(debits), str(credits)
+    row["journal_amount_variance"] = str(debits - expected)
+    if debits != credits:
+        row["exceptions"].append("journal_unbalanced")
+    if debits != expected:
+        row["exceptions"].append("source_amount_does_not_match_journal")
+    movements = {}
+    for line in journal_lines:
+        movements[line.account_id] = movements.get(line.account_id, Decimal("0.00")) + Decimal(line.debit or 0) - Decimal(line.credit or 0)
+    if control_account_id is not None and expected_control_movement is not None:
+        actual = movements.get(control_account_id, Decimal("0.00")).quantize(cent)
+        target = Decimal(str(expected_control_movement)).quantize(cent)
+        row["control_movement"], row["control_variance"] = str(actual), str(actual - target)
+        if actual != target:
+            row["exceptions"].append("control_account_movement_mismatch")
+    if cash_account_id is not None and expected_cash_movement is not None:
+        actual = movements.get(cash_account_id, Decimal("0.00")).quantize(cent)
+        target = Decimal(str(expected_cash_movement)).quantize(cent)
+        row["cash_movement"], row["cash_variance"] = str(actual), str(actual - target)
+        if actual != target:
+            row["exceptions"].append("cash_account_movement_mismatch")
+    row["status"] = "reconciled" if not row["exceptions"] else "variance"
+    return row

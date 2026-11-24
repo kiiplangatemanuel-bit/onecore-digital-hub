@@ -1,0 +1,327 @@
+from datetime import date, datetime, time, timezone
+from decimal import Decimal
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.models import (
+    AccountingCreditNote, AccountingInvoice, AccountingInvoicePayment,
+    AccountingJournal, AccountingJournalLine, Organization,
+)
+from app.core.security import current_user
+from app.core.tenancy import active_membership
+from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
+from app.core.hr_payroll_models import PayrollRun, PayrollPayslip, PayrollAccountingLink
+from app.services.accounting_reconciliation import evaluate_source_journal
+
+router = APIRouter(prefix="/api/v1/accounting", tags=["accounting-source-reconciliation"])
+
+
+@router.get("/source-reconciliation")
+def accounting_source_reconciliation(
+    start_date: date | None = None,
+    end_date: date | None = None,
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Reconcile AR/AP invoices, settlements and credit notes to immutable posted journals."""
+    require_permission(membership, "read")
+    if start_date and end_date and end_date < start_date:
+        raise HTTPException(422, "end_date must not precede start_date")
+    organization_id = membership.organization_id
+    currency = (db.query(Organization.currency).filter_by(id=organization_id).scalar() or "KES").upper()
+    allowed = branch_scope_ids(membership)
+
+    def visible(branch_id):
+        return can_access_branch(membership, branch_id) and not (allowed is not None and branch_id is None)
+
+    def in_period(column):
+        query = True
+        if start_date:
+            query = query & (column >= datetime.combine(start_date, time.min, tzinfo=timezone.utc))
+        if end_date:
+            query = query & (column <= datetime.combine(end_date, time.max, tzinfo=timezone.utc))
+        return query
+
+    def reconcile(source_type, source_id, amount, journal_id, branch_id,
+                  control_account_id=None, control_delta=None,
+                  cash_account_id=None, cash_delta=None, source_currency=currency):
+        if not visible(branch_id):
+            return None
+        if source_currency.upper() != currency:
+            return {
+                "source_type": source_type, "source_id": source_id, "journal_id": journal_id,
+                "source_amount": str(amount), "source_currency": source_currency,
+                "ledger_currency": currency, "status": "not_comparable",
+                "exceptions": ["foreign_currency_requires_fx_adapter"],
+            }
+        journal = db.query(AccountingJournal).filter_by(
+            id=journal_id, organization_id=organization_id
+        ).first() if journal_id else None
+        lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=organization_id, journal_id=journal.id
+        ).all() if journal else []
+        result = evaluate_source_journal(
+            source_type=source_type, source_id=source_id, expected_amount=amount,
+            journal=journal, journal_lines=lines, control_account_id=control_account_id,
+            expected_control_movement=control_delta, cash_account_id=cash_account_id,
+            expected_cash_movement=cash_delta, expected_branch_id=branch_id,
+        )
+        result["source_currency"] = source_currency
+        result["ledger_currency"] = currency
+        return result
+
+    results = []
+    invoices_query = db.query(AccountingInvoice).filter(
+        AccountingInvoice.organization_id == organization_id,
+        AccountingInvoice.status.in_(["posted", "partially_paid", "paid"]),
+        in_period(AccountingInvoice.issue_date),
+    )
+    if allowed is not None:
+        invoices_query = invoices_query.filter(AccountingInvoice.branch_id.in_(allowed)) if allowed else invoices_query.filter(False)
+    invoices = invoices_query.order_by(AccountingInvoice.id).limit(10001).all()
+    invoices_truncated = len(invoices) > 10000
+    for invoice in invoices[:10000]:
+        delta = Decimal(invoice.total) if invoice.invoice_type == "receivable" else -Decimal(invoice.total)
+        row = reconcile(
+            f"{invoice.invoice_type}_invoice", invoice.id, invoice.total,
+            invoice.journal_id, invoice.branch_id,
+            control_account_id=invoice.control_account_id, control_delta=delta,
+            source_currency=invoice.currency,
+        )
+        if row:
+            results.append(row)
+
+    payments_query = db.query(AccountingInvoicePayment, AccountingInvoice).join(
+        AccountingInvoice, AccountingInvoice.id == AccountingInvoicePayment.invoice_id
+    ).filter(
+        AccountingInvoicePayment.organization_id == organization_id,
+        AccountingInvoice.organization_id == organization_id,
+        in_period(AccountingInvoicePayment.payment_date),
+    )
+    if allowed is not None:
+        payments_query = payments_query.filter(AccountingInvoice.branch_id.in_(allowed)) if allowed else payments_query.filter(False)
+    payments = payments_query.order_by(AccountingInvoicePayment.id).limit(10001).all()
+    payments_truncated = len(payments) > 10000
+    for payment, invoice in payments[:10000]:
+        incoming = invoice.invoice_type == "receivable"
+        row = reconcile(
+            "invoice_payment", payment.id, payment.amount, payment.journal_id,
+            invoice.branch_id, control_account_id=invoice.control_account_id,
+            control_delta=-Decimal(payment.amount) if incoming else Decimal(payment.amount),
+            cash_account_id=payment.payment_account_id,
+            cash_delta=Decimal(payment.amount) if incoming else -Decimal(payment.amount),
+            source_currency=invoice.currency,
+        )
+        if row:
+            results.append(row)
+
+    credits_query = db.query(AccountingCreditNote, AccountingInvoice).join(
+        AccountingInvoice, AccountingInvoice.id == AccountingCreditNote.invoice_id
+    ).filter(
+        AccountingCreditNote.organization_id == organization_id,
+        AccountingCreditNote.status == "posted",
+        AccountingInvoice.organization_id == organization_id,
+        in_period(AccountingCreditNote.issue_date),
+    )
+    if allowed is not None:
+        credits_query = credits_query.filter(AccountingCreditNote.branch_id.in_(allowed)) if allowed else credits_query.filter(False)
+    credits = credits_query.order_by(AccountingCreditNote.id).limit(10001).all()
+    credits_truncated = len(credits) > 10000
+    for credit, invoice in credits[:10000]:
+        delta = -Decimal(credit.total) if invoice.invoice_type == "receivable" else Decimal(credit.total)
+        row = reconcile(
+            "credit_note", credit.id, credit.total, credit.journal_id,
+            credit.branch_id, control_account_id=invoice.control_account_id,
+            control_delta=delta, source_currency=credit.currency,
+        )
+        if row:
+            results.append(row)
+
+    # Payroll accruals are reconciled from immutable payslip snapshots, not mutable
+    # employee profiles or current accounting mappings.
+    payroll_query = db.query(PayrollRun).filter(
+        PayrollRun.organization_id == organization_id,
+        or_(
+            PayrollRun.status == "approved",
+            PayrollRun.id.in_(db.query(PayrollAccountingLink.payroll_run_id).filter(
+                PayrollAccountingLink.organization_id == organization_id,
+                PayrollAccountingLink.reversal_journal_id.isnot(None),
+            )),
+        ),
+        in_period(PayrollRun.period_end),
+    )
+    if allowed is not None:
+        payroll_query = payroll_query.filter(PayrollRun.branch_id.in_(allowed)) if allowed else payroll_query.filter(False)
+    payroll_runs = payroll_query.order_by(PayrollRun.id).limit(10001).all()
+    payroll_truncated = len(payroll_runs) > 10000
+    for run in payroll_runs[:10000]:
+        if not visible(run.branch_id):
+            continue
+        link = db.query(PayrollAccountingLink).filter_by(
+            organization_id=organization_id, payroll_run_id=run.id,
+        ).first()
+        if not link:
+            results.append({
+                "source_type": "payroll_accrual", "source_id": run.id,
+                "journal_id": None, "source_amount": str(Decimal(run.gross_total) + Decimal(run.employer_cost_total)),
+                "source_currency": run.currency, "ledger_currency": currency,
+                "status": "missing_journal", "exceptions": ["payroll_accounting_link_missing"],
+            })
+            continue
+        if link.reversal_journal_id:
+            results.append({
+                "source_type": "payroll_accrual", "source_id": run.id,
+                "journal_id": link.journal_id, "source_amount": str(Decimal(run.gross_total) + Decimal(run.employer_cost_total)),
+                "source_currency": run.currency, "ledger_currency": currency,
+                "status": "reversed", "exceptions": ["payroll_accrual_has_reversal"],
+                "reversal_journal_id": link.reversal_journal_id,
+            })
+            continue
+        if run.currency.upper() != currency:
+            results.append({
+                "source_type": "payroll_accrual", "source_id": run.id,
+                "journal_id": link.journal_id, "source_amount": str(Decimal(run.gross_total) + Decimal(run.employer_cost_total)),
+                "source_currency": run.currency, "ledger_currency": currency,
+                "status": "not_comparable", "exceptions": ["payroll_foreign_currency_requires_fx_adapter"],
+            })
+            continue
+        slips = db.query(PayrollPayslip).filter_by(
+            organization_id=organization_id, payroll_run_id=run.id,
+        ).order_by(PayrollPayslip.id).all()
+        journal = db.query(AccountingJournal).filter_by(
+            id=link.journal_id, organization_id=organization_id,
+        ).first()
+        lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=organization_id, journal_id=link.journal_id,
+        ).all() if journal else []
+        exceptions = []
+        if len(slips) != run.employee_count or not slips:
+            exceptions.append("payroll_payslip_snapshot_count_mismatch")
+        if not journal or journal.status != "posted":
+            exceptions.append("payroll_accrual_journal_missing_or_unposted")
+        if journal and journal.branch_id != run.branch_id:
+            exceptions.append("payroll_journal_branch_mismatch")
+        if journal and journal.entry_date.date() != run.period_end.date():
+            exceptions.append("payroll_journal_date_mismatch")
+        if any(s.currency.upper() != run.currency.upper() for s in slips):
+            exceptions.append("payroll_payslip_currency_mismatch")
+        if any(line.branch_id != run.branch_id for line in lines):
+            exceptions.append("payroll_journal_line_branch_mismatch")
+        mapping = link.mapping_snapshot or {}
+        required_mapping = (
+            "salary_expense_account_id", "employer_contribution_expense_account_id",
+            "net_payable_account_id", "paye_payable_account_id", "nssf_payable_account_id",
+            "shif_payable_account_id", "housing_levy_payable_account_id", "pension_payable_account_id",
+        )
+        if any(not mapping.get(key) for key in required_mapping):
+            exceptions.append("payroll_accounting_mapping_snapshot_incomplete")
+        slip_gross = sum((Decimal(s.gross_pay) for s in slips), Decimal("0.00"))
+        slip_net = sum((Decimal(s.net_pay) for s in slips), Decimal("0.00"))
+        slip_deductions = sum((Decimal(s.total_deductions) for s in slips), Decimal("0.00"))
+        nssf_employee = sum((Decimal(s.nssf_employee) for s in slips), Decimal("0.00"))
+        nssf_employer = sum((Decimal(s.nssf_employer) for s in slips), Decimal("0.00"))
+        paye = sum((Decimal(s.paye) for s in slips), Decimal("0.00"))
+        shif = sum((Decimal(s.shif_employee) for s in slips), Decimal("0.00"))
+        housing_employee = sum((Decimal(s.housing_levy_employee) for s in slips), Decimal("0.00"))
+        housing_employer = sum((Decimal(s.housing_levy_employer) for s in slips), Decimal("0.00"))
+        pension = sum((Decimal(s.pension_employee) for s in slips), Decimal("0.00"))
+        other_deductions = sum((Decimal(str((s.snapshot or {}).get("one_off_deductions", 0))) for s in slips), Decimal("0.00"))
+        employer_contributions = nssf_employer + housing_employer
+        if slip_gross != Decimal(run.gross_total):
+            exceptions.append("payroll_gross_total_differs_from_payslips")
+        if slip_net != Decimal(run.net_total):
+            exceptions.append("payroll_net_total_differs_from_payslips")
+        if slip_deductions != Decimal(run.deductions_total):
+            exceptions.append("payroll_deductions_total_differs_from_payslips")
+        if employer_contributions != Decimal(run.employer_cost_total):
+            exceptions.append("payroll_employer_cost_differs_from_payslips")
+        expected = {}
+        def expect(account_key, debit=Decimal("0.00"), credit=Decimal("0.00")):
+            account_id = mapping.get(account_key)
+            if not account_id:
+                if debit or credit:
+                    exceptions.append("missing_account_mapping:" + account_key)
+                return
+            bucket = expected.setdefault(int(account_id), [Decimal("0.00"), Decimal("0.00")])
+            bucket[0] += debit
+            bucket[1] += credit
+        expect("salary_expense_account_id", debit=Decimal(run.gross_total))
+        expect("employer_contribution_expense_account_id", debit=employer_contributions)
+        expect("net_payable_account_id", credit=Decimal(run.net_total))
+        expect("paye_payable_account_id", credit=paye)
+        expect("nssf_payable_account_id", credit=nssf_employee + nssf_employer)
+        expect("shif_payable_account_id", credit=shif)
+        expect("housing_levy_payable_account_id", credit=housing_employee + housing_employer)
+        expect("pension_payable_account_id", credit=pension)
+        if other_deductions:
+            expect("other_deductions_payable_account_id", credit=other_deductions)
+        actual = {}
+        for line in lines:
+            bucket = actual.setdefault(line.account_id, [Decimal("0.00"), Decimal("0.00")])
+            bucket[0] += Decimal(line.debit)
+            bucket[1] += Decimal(line.credit)
+        for account_id in set(expected) | set(actual):
+            if expected.get(account_id, [Decimal("0.00"), Decimal("0.00")]) != actual.get(account_id, [Decimal("0.00"), Decimal("0.00")]):
+                exceptions.append("payroll_gl_account_movement_mismatch:" + str(account_id))
+        debits = sum((Decimal(line.debit) for line in lines), Decimal("0.00"))
+        credits_total = sum((Decimal(line.credit) for line in lines), Decimal("0.00"))
+        if debits != credits_total:
+            exceptions.append("payroll_journal_unbalanced")
+        results.append({
+            "source_type": "payroll_accrual", "source_id": run.id,
+            "journal_id": link.journal_id, "source_amount": str(Decimal(run.gross_total) + Decimal(run.employer_cost_total)),
+            "source_currency": run.currency, "ledger_currency": currency,
+            "debits": str(debits), "credits": str(credits_total),
+            "status": "reconciled" if not exceptions else "variance",
+            "exceptions": sorted(set(exceptions)),
+            "employee_count": len(slips), "period_start": run.period_start.date().isoformat(),
+            "period_end": run.period_end.date().isoformat(),
+            "branch_id": run.branch_id,
+        })
+
+    status_counts = {}
+    totals = {}
+    for row in results:
+        status_counts[row["status"]] = status_counts.get(row["status"], 0) + 1
+        if row["status"] in {"reconciled", "variance"}:
+            bucket = totals.setdefault(row["source_currency"], {
+                "source_total": Decimal("0.00"), "journal_debits": Decimal("0.00"),
+                "journal_credits": Decimal("0.00"),
+            })
+            bucket["source_total"] += Decimal(row["source_amount"])
+            bucket["journal_debits"] += Decimal(row["debits"])
+            bucket["journal_credits"] += Decimal(row["credits"])
+
+    truncated = {
+        "invoices": invoices_truncated,
+        "payments": payments_truncated,
+        "credit_notes": credits_truncated,
+        "payroll_runs": payroll_truncated,
+    }
+    return {
+        "organization_id": organization_id,
+        "period": {
+            "start_date": start_date.isoformat() if start_date else None,
+            "end_date": end_date.isoformat() if end_date else None,
+        },
+        "base_currency": currency,
+        "summary": {
+            "sources_checked": len(results), "status_counts": status_counts,
+            "truncated_scans": [key for key, value in truncated.items() if value],
+            "ready": bool(results) and not any(row["status"] != "reconciled" for row in results) and not any(truncated.values()),
+            "no_sources": not bool(results),
+            "totals_by_currency": {
+                key: {name: str(value) for name, value in bucket.items()}
+                for key, bucket in sorted(totals.items())
+            },
+        },
+        "results": results,
+        "limitations": [
+            "Foreign-currency source rows are not comparable until an evidenced FX conversion adapter is available.",
+            "This report covers AR/AP invoices, settlements, posted credit notes and payroll accruals; inventory/COGS and the industry subledgers require dedicated source adapters.",
+            "A clean report is not a substitute for PostgreSQL RLS, concurrency, bank/provider settlement and operational acceptance tests.",
+        ],
+    }
