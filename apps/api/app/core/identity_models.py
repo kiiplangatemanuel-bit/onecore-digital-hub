@@ -71,6 +71,10 @@ class IdentityEmailDelivery(Base):
             "status IN ('pending', 'sending', 'delivered', 'failed', 'cancelled')",
             name="ck_identity_email_status",
         ),
+        CheckConstraint(
+            "provider_delivery_status IN ('pending','accepted','delivered','bounced','complained','delayed','failed')",
+            name="ck_identity_email_provider_delivery_status",
+        ),
         CheckConstraint("attempts >= 0", name="ck_identity_email_attempts"),
         Index(
             "ix_identity_email_delivery_due",
