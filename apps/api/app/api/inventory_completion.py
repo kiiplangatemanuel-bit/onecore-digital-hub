@@ -1136,7 +1136,37 @@ def inventory_valuation_reconciliation(
         InventoryBatch.warehouse_id.in_(warehouse_ids),
         InventoryBatch.status.in_(["available", "quarantined"]),
     ).group_by(InventoryBatch.product_id).all()
-    batch_value = {int(pid): dec(value or 0) for pid, value in value_rows}
+    # Capitalized landed cost remains part of the inventory asset until the
+    # associated receipt quantity is consumed. Use the same remaining-quantity
+    # proration as the valuation and POS COGS paths so the GL control does not
+    # report a false variance after freight/duty/other landed costs are posted.
+    landed_value_rows = db.query(
+        InventoryBatch.product_id,
+        func.coalesce(func.sum(
+            ProcurementLandedCostAllocation.allocation_amount
+            * InventoryBatch.quantity_on_hand
+            / ProcurementLandedCostAllocation.accepted_quantity
+        ), 0),
+    ).join(
+        ProcurementLandedCostAllocation,
+        ProcurementLandedCostAllocation.inventory_batch_id == InventoryBatch.id,
+    ).join(
+        ProcurementLandedCost,
+        ProcurementLandedCost.id == ProcurementLandedCostAllocation.landed_cost_id,
+    ).filter(
+        InventoryBatch.organization_id == organization_id,
+        InventoryBatch.warehouse_id.in_(warehouse_ids),
+        InventoryBatch.status.in_(["available", "quarantined"]),
+        ProcurementLandedCost.organization_id == organization_id,
+        ProcurementLandedCost.status == "capitalized",
+        ProcurementLandedCostAllocation.organization_id == organization_id,
+        ProcurementLandedCostAllocation.accepted_quantity > 0,
+    ).group_by(InventoryBatch.product_id).all()
+    landed_value = {int(pid): dec(value or 0) for pid, value in landed_value_rows}
+    batch_value = {
+        int(pid): dec(value or 0) + landed_value.get(int(pid), Decimal("0"))
+        for pid, value in value_rows
+    }
 
     products = db.query(InventoryProduct).filter_by(
         organization_id=organization_id, is_active=True
