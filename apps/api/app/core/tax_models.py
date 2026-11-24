@@ -99,6 +99,8 @@ class TaxInvoiceSnapshot(Base):
     issue_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="KES")
     customer_pin: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    customer_name: Mapped[str] = mapped_column(String(60), nullable=False, default="")
+    payment_type_code: Mapped[str] = mapped_column(String(5), nullable=False, default="")
     lines: Mapped[list] = mapped_column(JSON, nullable=False)
     subtotal: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
     tax_total: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
