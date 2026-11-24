@@ -375,7 +375,7 @@ def upgrade():
               IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='onecore_ci_runtime') THEN
                 GRANT EXECUTE ON FUNCTION public.onecore_tax_snapshot_guard() TO onecore_ci_runtime;
               END IF;
-            END
+            END;
             $grant$;
             CREATE TRIGGER trg_tax_invoice_snapshot_immutable
             BEFORE UPDATE OR DELETE ON public.tax_invoice_snapshots
