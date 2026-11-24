@@ -28,6 +28,7 @@ from app.core import platform_operations_models  # noqa: F401 - register mainten
 from app.core import platform_catalog_models  # noqa: F401 - register products, global config and tenant entitlements
 from app.core import platform_solution_models  # noqa: F401 - register BOS solution and commercial catalogue tables
 from app.core import developer_access_models  # noqa: F401 - register developer access approvals
+from app.core import tax_models  # noqa: F401 - register Stage 19 tax and eTIMS tables
 from app.core.security import hash_password, set_verified_user_context
 from app.api.routes import router
 from app.api.inventory_completion import router as inventory_completion_router
@@ -38,6 +39,7 @@ from app.api.platform_programme import router as platform_programme_router
 from app.api.accounting_statements import router as accounting_statements_router
 from app.api.accounting_completion import router as accounting_completion_router
 from app.api.accounting_pos import router as accounting_pos_router
+from app.api.tax_management import router as tax_management_router
 from app.api.mpesa import router as mpesa_router
 from app.api.mpesa_settlements import router as mpesa_settlements_router
 from app.api.mpesa_accounting import router as mpesa_accounting_router
@@ -342,6 +344,7 @@ app.include_router(platform_programme_router)
 app.include_router(accounting_statements_router)
 app.include_router(accounting_completion_router)
 app.include_router(accounting_pos_router)
+app.include_router(tax_management_router)
 app.include_router(mpesa_router)
 app.include_router(mpesa_settlements_router)
 app.include_router(mpesa_accounting_router)
