@@ -2572,3 +2572,131 @@ def resolve_payroll_bank_statement_line(line_id: int, payload: PayrollStatementR
     return {"id": line.id, "status": line.status, "batch_item_id": line.batch_item_id,
             "matched_by": line.matched_by, "matched_at": line.matched_at.isoformat(),
             "match_note": line.match_note}
+
+
+@router.get("/payroll/runs/{run_id}/source-reconciliation")
+def payroll_source_reconciliation(run_id: int, membership=Depends(active_membership),
+                                  db: Session=Depends(get_db)):
+    """Read-only reconciliation across immutable payroll, payslips, GL, bank and statutory evidence."""
+    require_permission(membership, "read")
+    require_hr_read(membership)
+    run = db.query(PayrollRun).filter_by(
+        id=run_id, organization_id=membership.organization_id
+    ).first()
+    if not run or not can_access_branch(membership, run.branch_id):
+        raise HTTPException(404, "Payroll run not found")
+
+    slips = _payslips_for_authorized_branch_scope(db, membership, run).all()
+    slip_gross = rounded(sum((dec(x.gross_pay) for x in slips), ZERO))
+    slip_deductions = rounded(sum((dec(x.total_deductions) for x in slips), ZERO))
+    slip_net = rounded(sum((dec(x.net_pay) for x in slips), ZERO))
+    payslip_check = {
+        "ready": len(slips) == run.employee_count and len(slips) > 0
+            and slip_gross == rounded(run.gross_total)
+            and slip_deductions == rounded(run.deductions_total)
+            and slip_net == rounded(run.net_total),
+        "expected_employee_count": run.employee_count, "actual_payslip_count": len(slips),
+        "run_gross": str(run.gross_total), "payslip_gross": str(slip_gross),
+        "run_deductions": str(run.deductions_total), "payslip_deductions": str(slip_deductions),
+        "run_net": str(run.net_total), "payslip_net": str(slip_net),
+    }
+
+    link = db.query(PayrollAccountingLink).filter_by(
+        organization_id=membership.organization_id, payroll_run_id=run.id
+    ).first()
+    journal_check = {"ready": False, "journal_id": None, "status": "missing"}
+    if link and not link.reversal_journal_id:
+        journal = db.query(AccountingJournal).filter_by(
+            id=link.journal_id, organization_id=membership.organization_id
+        ).first()
+        if journal:
+            lines = db.query(AccountingJournalLine).filter_by(
+                organization_id=membership.organization_id, journal_id=journal.id
+            ).all()
+            debits = rounded(sum((dec(x.debit) for x in lines), ZERO))
+            credits = rounded(sum((dec(x.credit) for x in lines), ZERO))
+            employer_contributions = rounded(sum(
+                (dec(x.nssf_employer) + dec(x.housing_levy_employer) for x in slips), ZERO
+            ))
+            expected_journal_total = rounded(slip_gross + employer_contributions)
+            branch_valid = all(x.branch_id == journal.branch_id for x in lines)
+            journal_check = {
+                "ready": journal.status == "posted" and len(lines) >= 2
+                    and debits == credits == expected_journal_total and branch_valid,
+                "journal_id": journal.id, "status": journal.status,
+                "debits": str(debits), "credits": str(credits),
+                "expected_total": str(expected_journal_total),
+                "line_count": len(lines), "branch_lines_valid": branch_valid,
+            }
+        else:
+            journal_check = {"ready": False, "journal_id": link.journal_id, "status": "missing_journal"}
+    elif link and link.reversal_journal_id:
+        journal_check = {"ready": False, "journal_id": link.journal_id, "status": "reversed"}
+
+    payment_items = db.query(PayrollPaymentBatchItem).filter_by(
+        organization_id=membership.organization_id, payroll_run_id=run.id
+    ).all()
+    payment_evidence = []
+    for item in payment_items:
+        statement = db.query(PayrollBankStatementLine).filter_by(
+            organization_id=membership.organization_id, batch_item_id=item.id, status="matched"
+        ).first()
+        settlement = db.query(AccountingJournal).filter_by(
+            id=item.settlement_journal_id, organization_id=membership.organization_id
+        ).first() if item.settlement_journal_id else None
+        verified = bool(
+            item.status == "paid" and item.paid_at and item.payment_reference
+            and statement and statement.reference == item.payment_reference
+            and dec(statement.amount) == dec(item.amount)
+            and statement.currency == item.currency
+            and settlement and settlement.status == "posted"
+        )
+        payment_evidence.append({
+            "batch_item_id": item.id, "status": item.status, "amount": str(item.amount),
+            "currency": item.currency, "payment_reference": item.payment_reference,
+            "statement_line_id": statement.id if statement else None,
+            "settlement_journal_id": settlement.id if settlement else None,
+            "ready": verified,
+        })
+    payment_check = {
+        "ready": bool(payment_evidence) and all(x["ready"] for x in payment_evidence),
+        "items": payment_evidence,
+    }
+
+    from app.core.hr_workforce_models import HRWorkforceRecord
+    filings = db.query(HRWorkforceRecord).filter(
+        HRWorkforceRecord.organization_id == membership.organization_id,
+        HRWorkforceRecord.record_type == "statutory_filing",
+    ).all()
+    statutory = []
+    for filing in filings:
+        payload = filing.payload or {}
+        if str(payload.get("payroll_run_id")) != str(run.id):
+            continue
+        provider_status = str(payload.get("provider_submission_status", "not_submitted"))
+        receipt = str(payload.get("provider_receipt_reference", "")).strip()
+        statutory.append({
+            "filing_id": filing.id, "authority": payload.get("authority"),
+            "status": filing.status, "provider_status": provider_status,
+            "receipt_reference_present": bool(receipt),
+            "ready": filing.status in {"accepted", "reconciled"}
+                and provider_status in {"accepted", "paid", "reconciled"} and bool(receipt),
+        })
+    statutory_check = {
+        "ready": len(statutory) >= 3 and {x["authority"] for x in statutory} >= {"KRA", "NSSF", "SHA"}
+            and all(x["ready"] for x in statutory),
+        "filings": statutory,
+        "note": "A filing package or manually typed reference is not a provider acknowledgement or payment receipt.",
+    }
+
+    checks = {
+        "payslips": payslip_check, "payroll_accrual_journal": journal_check,
+        "bank_confirmed_payments": payment_check, "statutory_provider_receipts": statutory_check,
+    }
+    ready = all(item["ready"] for item in checks.values())
+    return {
+        "payroll_run_id": run.id, "organization_id": membership.organization_id,
+        "branch_id": run.branch_id, "currency": run.currency, "ready": ready,
+        "checks": checks,
+        "reconciliation_note": "Read-only evidence check; no journal, payment, filing or source record is modified.",
+    }
