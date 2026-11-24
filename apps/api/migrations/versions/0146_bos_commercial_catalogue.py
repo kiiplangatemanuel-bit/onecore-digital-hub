@@ -205,25 +205,53 @@ def upgrade():
 
     if bind.dialect.name == "postgresql":
         for table in ("platform_solution_categories", "platform_solution_capabilities", "platform_commercial_packages", "platform_package_categories", "platform_solution_category_prices"):
-            policy = table + "_admin_access"
-            _admin_policy(table, policy)
-            op.execute(f"""
-                CREATE POLICY {table}_public_read ON public.{table}
-                FOR SELECT USING (
-                    CASE
-                      WHEN '{table}' = 'platform_solution_categories' THEN status='active'
-                      WHEN '{table}' = 'platform_commercial_packages' THEN status='active'
-                      WHEN '{table}' = 'platform_solution_category_prices' THEN is_current=true AND effective_from <= now() AND (effective_to IS NULL OR effective_to > now())
-                      ELSE true
-                    END
-                )
-            """)
+            _admin_policy(table, table + "_admin_access")
+        op.execute("""
+            CREATE POLICY platform_solution_categories_public_read
+            ON public.platform_solution_categories FOR SELECT USING (status='active')
+        """)
+        op.execute("""
+            CREATE POLICY platform_solution_capabilities_public_read
+            ON public.platform_solution_capabilities FOR SELECT USING (
+                EXISTS (SELECT 1 FROM public.platform_solution_categories c
+                        WHERE c.id=category_id AND c.status='active')
+            )
+        """)
+        op.execute("""
+            CREATE POLICY platform_commercial_packages_public_read
+            ON public.platform_commercial_packages FOR SELECT USING (status='active')
+        """)
+        op.execute("""
+            CREATE POLICY platform_package_categories_public_read
+            ON public.platform_package_categories FOR SELECT USING (
+                EXISTS (SELECT 1 FROM public.platform_commercial_packages p
+                        JOIN public.platform_solution_categories c ON c.id=category_id
+                        WHERE p.id=package_id AND p.status='active' AND c.status='active')
+            )
+        """)
+        op.execute("""
+            CREATE POLICY platform_solution_category_prices_public_read
+            ON public.platform_solution_category_prices FOR SELECT USING (
+                is_current=true AND effective_from <= now()
+                AND (effective_to IS NULL OR effective_to > now())
+                AND EXISTS (SELECT 1 FROM public.platform_solution_categories c
+                            WHERE c.id=category_id AND c.status='active')
+            )
+        """)
 
 def downgrade():
     bind = op.get_bind()
     if bind.dialect.name == "postgresql":
         for table in ("platform_solution_category_prices", "platform_package_categories", "platform_commercial_packages", "platform_solution_capabilities", "platform_solution_categories"):
             op.execute(f"DROP POLICY IF EXISTS {table}_public_read ON public.{table}")
+        for policy, table in (
+            ("platform_solution_categories_public_read", "platform_solution_categories"),
+            ("platform_solution_capabilities_public_read", "platform_solution_capabilities"),
+            ("platform_commercial_packages_public_read", "platform_commercial_packages"),
+            ("platform_package_categories_public_read", "platform_package_categories"),
+            ("platform_solution_category_prices_public_read", "platform_solution_category_prices"),
+        ):
+            op.execute(f"DROP POLICY IF EXISTS {policy} ON public.{table}")
             op.execute(f"DROP POLICY IF EXISTS {table}_admin_access ON public.{table}")
             op.execute(f"ALTER TABLE public.{table} NO FORCE ROW LEVEL SECURITY")
             op.execute(f"ALTER TABLE public.{table} DISABLE ROW LEVEL SECURITY")
