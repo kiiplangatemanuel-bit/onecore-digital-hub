@@ -15,6 +15,7 @@ from app.core.database import get_db
 from app.core.models import AuditEvent, Branch, EmailVerification, Membership, Organization, OrganizationInvitation, PasswordResetToken, PortalAuthorizationCode, PortalWorkflowRecord, User, Record
 from app.core.identity_models import IdentityEmailDelivery, UserSession
 from app.core.platform_catalog_models import PlatformModule, PlatformProduct
+from app.core.platform_solution_models import PlatformCommercialPackage
 from app.core.platform_commerce_models import OrganizationRegistrationOrder, OrganizationSubscription, SubscriptionPlan
 from app.core.schemas import ApplicantRegistrationIn, EmailVerificationIn, OrganizationRegistrationIn, PasswordResetRequestIn, PasswordResetConfirmIn
 from app.core.security import hash_password, set_verified_user_context
@@ -336,8 +337,12 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
     else:
         total = (total * (Decimal("1") - plan_discount)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
     if selected_plan and payload.plan_code in {"starter", "custom", "enterprise"}:
+        package_version = db.query(PlatformCommercialPackage).filter_by(
+            package_code=payload.plan_code, status="active"
+        ).order_by(PlatformCommercialPackage.version.desc()).first()
         pricing_snapshot["_commercial_snapshot"] = {
             "package_code": payload.plan_code,
+            "package_version": package_version.version if package_version else None,
             "solution_categories": sorted(selected_categories),
             "category_prices": {
                 key: {
