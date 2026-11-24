@@ -1007,17 +1007,49 @@ def accounting_industry_reconciliation(
                     family_mismatches.append({"id": record.id, "issue": "closing_rate_evidence_missing"})
                 snapshot_gain = Decimal("0.00")
                 snapshot_loss = Decimal("0.00")
+                snapshot_ids = []
+                snapshot_invalid = False
                 for position in (record.position_snapshot or []):
-                    difference = Decimal(str(position.get("difference", "0")))
-                    gain = ((difference > 0 and position.get("position_type") == "asset")
-                            or (difference < 0 and position.get("position_type") == "liability"))
-                    if gain:
-                        snapshot_gain += abs(difference)
-                    else:
-                        snapshot_loss += abs(difference)
-                if (snapshot_gain != Decimal(record.total_gain)
+                    try:
+                        account_id = int(position["account_id"])
+                        position_type = position["position_type"]
+                        foreign_balance = Decimal(str(position["foreign_balance"]))
+                        carrying = Decimal(str(position["carrying_base_amount"]))
+                        closing_base = Decimal(str(position["closing_base_amount"]))
+                        difference = Decimal(str(position["difference"]))
+                        expected_closing = (foreign_balance / Decimal(record.closing_rate)).quantize(
+                            CENT, rounding=ROUND_HALF_UP
+                        )
+                        if (position_type not in ("asset", "liability") or foreign_balance <= 0
+                                or expected_closing != closing_base
+                                or closing_base - carrying != difference):
+                            snapshot_invalid = True
+                        snapshot_ids.append(account_id)
+                        gain = ((difference > 0 and position_type == "asset")
+                                or (difference < 0 and position_type == "liability"))
+                        if difference:
+                            if gain:
+                                snapshot_gain += abs(difference)
+                            else:
+                                snapshot_loss += abs(difference)
+                    except (KeyError, TypeError, ValueError, ArithmeticError):
+                        snapshot_invalid = True
+                if (snapshot_invalid or len(snapshot_ids) != len(set(snapshot_ids))
+                        or snapshot_gain != Decimal(record.total_gain)
                         or snapshot_loss != Decimal(record.total_loss)):
                     family_mismatches.append({"id": record.id, "issue": "position_snapshot_gain_loss_mismatch"})
+                snapshot_accounts = db.query(AccountingAccount).filter(
+                    AccountingAccount.organization_id == membership.organization_id,
+                    AccountingAccount.id.in_(snapshot_ids or [-1]),
+                ).all()
+                snapshot_account_types = {row.id: row.account_type for row in snapshot_accounts}
+                if len(snapshot_account_types) != len(snapshot_ids) or any(
+                    snapshot_account_types.get(position["account_id"]) != (
+                        "asset" if position["position_type"] == "asset" else "liability"
+                    ) for position in (record.position_snapshot or [])
+                    if isinstance(position, dict) and "account_id" in position and "position_type" in position
+                ):
+                    family_mismatches.append({"id": record.id, "issue": "position_snapshot_account_mismatch"})
                 expected_total = Decimal(record.total_gain) + Decimal(record.total_loss)
             else:
                 if Decimal(record.settlement_rate) <= 0:
