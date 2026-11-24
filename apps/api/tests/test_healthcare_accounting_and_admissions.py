@@ -485,7 +485,7 @@ def test_stage22_insurance_settlement_requires_approval_and_imported_bank_credit
     assert 'claim.status not in {"approved","partially_settled"}' in settlement
     assert 'claim.created_by==u.id' in settlement
     assert 'bank_line.matched_journal_line_id is not None' in settlement
-    assert 'bank_line.reference.strip()!=settlement_reference' in settlement
+    assert 'bank_line.reference.strip().upper()!=settlement_reference.upper()' in settlement
     assert 'bank_line.matched_journal_line_id=cash_line.id' in settlement
 
 
