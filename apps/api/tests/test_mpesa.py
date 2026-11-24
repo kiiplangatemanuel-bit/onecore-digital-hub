@@ -1285,3 +1285,23 @@ def test_mpesa_receipts_are_unique_across_collection_and_refund_flows():
             )
     finally:
         engine.dispose()
+
+
+def test_sacco_savings_failed_provider_callback_rejects_without_fake_approval():
+    from app.api.mpesa import _stk_callback
+    db = _mpesa_test_session()
+    token, intent, transaction = _seed_sacco_savings_mpesa_callback(db)
+    body = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_SACCO_SAVINGS_701",
+        "ResultCode": 1032,
+        "ResultDesc": "Request cancelled by user",
+    }}}
+    assert _stk_callback(db, token, body) is True
+    db.refresh(intent)
+    db.refresh(transaction)
+    assert intent.status == "failed"
+    assert transaction.status == "rejected"
+    assert transaction.decided_by is None
+    assert transaction.decided_at is None
+    assert db.query(SaccoLedgerEntry).filter_by(transaction_id=transaction.id).count() == 0
+    db.close()
