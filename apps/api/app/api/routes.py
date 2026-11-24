@@ -4686,13 +4686,14 @@ def accounting_bank_statement_match_candidates(statement_id:int,membership=Depen
         AccountingJournal.status=="posted",
         AccountingJournal.entry_date>=statement.start_date,
         AccountingJournal.entry_date<=statement.end_date)
+    effective_branch=func.coalesce(AccountingJournalLine.branch_id,AccountingJournal.branch_id)
     if statement.branch_id is not None:
-        query=query.filter(AccountingJournalLine.branch_id==statement.branch_id)
+        query=query.filter(effective_branch==statement.branch_id)
     else:
         allowed=branch_scope_ids(membership)
         if allowed is not None:
             if not allowed:return []
-            query=query.filter((AccountingJournalLine.branch_id==None)|(AccountingJournalLine.branch_id.in_(allowed)))
+            query=query.filter((effective_branch==None)|(effective_branch.in_(allowed)))
     rows=query.order_by(AccountingJournal.entry_date.desc(),AccountingJournal.id.desc()).limit(1000).all()
     journal_line_ids=[line.id for line,journal in rows]
     allocation_totals=dict(db.query(AccountingBankMatchAllocation.journal_line_id,
@@ -4702,14 +4703,17 @@ def accounting_bank_statement_match_candidates(statement_id:int,membership=Depen
     ).group_by(AccountingBankMatchAllocation.journal_line_id).all())
     output=[]
     for line,journal in rows:
+        line_branch=line.branch_id or journal.branch_id
+        if not can_access_branch(membership,line_branch):
+            continue
         movement=Decimal(line.debit)-Decimal(line.credit)
         allocated=Decimal(str(allocation_totals.get(line.id,0)))
         remaining=movement-allocated
         if remaining==0: continue
         output.append({"id":line.id,"journal_id":journal.id,"journal_number":journal.journal_number,
             "entry_date":journal.entry_date.date().isoformat(),"description":line.description,
-            "reference":journal.reference,"debit":str(line.debit),"credit":str(line.credit),
-            "amount":str(movement),"allocated_amount":str(allocated),"available_amount":str(remaining)})
+            "reference":journal.reference,"branch_id":line_branch,
+            "debit":str(line.debit),"credit":str(line.credit),"amount":str(movement),"allocated_amount":str(allocated),"available_amount":str(remaining)})
     return output
 
 @router.post("/accounting/bank-statements/{statement_id}/match")
@@ -4728,7 +4732,7 @@ def match_accounting_bank_statement_line(statement_id:int,payload:AccountingBank
     line_allocated=Decimal(str(db.query(func.coalesce(func.sum(AccountingBankMatchAllocation.amount),0)).filter_by(
         organization_id=membership.organization_id,statement_line_id=line.id).scalar() or 0))
     if line_allocated!=0: raise HTTPException(409,"This statement line already has allocations; use the allocation endpoint")
-    journal_line=db.query(AccountingJournalLine).join(
+    journal_line,journal=db.query(AccountingJournalLine,AccountingJournal).join(
         AccountingJournal,AccountingJournal.id==AccountingJournalLine.journal_id).filter(
         AccountingJournalLine.id==payload.journal_line_id,
         AccountingJournalLine.organization_id==membership.organization_id,
@@ -4736,11 +4740,12 @@ def match_accounting_bank_statement_line(statement_id:int,payload:AccountingBank
         AccountingJournal.organization_id==membership.organization_id,
         AccountingJournal.status=="posted",
         AccountingJournal.entry_date>=statement.start_date,
-        AccountingJournal.entry_date<=statement.end_date).with_for_update().first()
+        AccountingJournal.entry_date<=statement.end_date).with_for_update().first() or (None,None)
     if not journal_line: raise HTTPException(404,"Matching posted bank ledger line not found in this statement period")
-    if statement.branch_id is not None and journal_line.branch_id!=statement.branch_id:
+    journal_branch=journal_line.branch_id or journal.branch_id
+    if statement.branch_id is not None and journal_branch!=statement.branch_id:
         raise HTTPException(422,"Journal line belongs to a different branch")
-    if not can_access_branch(membership,journal_line.branch_id):
+    if not can_access_branch(membership,journal_branch):
         raise HTTPException(404,"Matching journal line not found")
     movement=Decimal(journal_line.debit)-Decimal(journal_line.credit)
     if movement!=Decimal(line.amount):
@@ -4754,7 +4759,7 @@ def match_accounting_bank_statement_line(statement_id:int,payload:AccountingBank
     line.matched_journal_line_id=journal_line.id;line.matched_by=user.id;line.matched_at=datetime.now(timezone.utc)
     db.add(AccountingBankMatchAllocation(
         organization_id=membership.organization_id,statement_id=statement.id,
-        statement_line_id=line.id,journal_line_id=journal_line.id,branch_id=journal_line.branch_id,amount=movement,
+        statement_line_id=line.id,journal_line_id=journal_line.id,branch_id=journal_branch,amount=movement,
         idempotency_key=f"legacy-bank-match-{statement.id}-{line.id}-{journal_line.id}",
         allocated_by=user.id,
     ))
@@ -5597,18 +5602,19 @@ def allocate_accounting_bank_statement_line(statement_id: int, payload: Accounti
     if line.matched_journal_line_id and not db.query(AccountingBankMatchAllocation.id).filter_by(
         organization_id=membership.organization_id,statement_line_id=line.id).first():
         raise HTTPException(409,"Legacy matched statement line has no allocation evidence")
-    journal_line=db.query(AccountingJournalLine).join(
+    journal_line,journal=db.query(AccountingJournalLine,AccountingJournal).join(
         AccountingJournal,AccountingJournal.id==AccountingJournalLine.journal_id).filter(
         AccountingJournalLine.id==payload.journal_line_id,
         AccountingJournalLine.organization_id==membership.organization_id,
         AccountingJournalLine.account_id==statement.bank_account_id,
         AccountingJournal.organization_id==membership.organization_id,AccountingJournal.status=="posted",
         AccountingJournal.entry_date>=statement.start_date,AccountingJournal.entry_date<=statement.end_date,
-    ).with_for_update().first()
+    ).with_for_update().first() or (None,None)
     if not journal_line: raise HTTPException(404,"Matching posted bank ledger line not found in this statement period")
-    if statement.branch_id is not None and journal_line.branch_id!=statement.branch_id:
+    journal_branch=journal_line.branch_id or journal.branch_id
+    if statement.branch_id is not None and journal_branch!=statement.branch_id:
         raise HTTPException(422,"Journal line belongs to a different branch")
-    if not can_access_branch(membership,journal_line.branch_id):
+    if not can_access_branch(membership,journal_branch):
         raise HTTPException(404,"Matching journal line not found")
     movement=Decimal(journal_line.debit)-Decimal(journal_line.credit)
     amount=Decimal(payload.amount).quantize(Decimal("0.01"))
@@ -5625,7 +5631,7 @@ def allocate_accounting_bank_statement_line(statement_id: int, payload: Accounti
         raise HTTPException(409,"Allocation exceeds remaining statement-line or journal-line amount")
     allocation=AccountingBankMatchAllocation(
         organization_id=membership.organization_id,statement_id=statement.id,statement_line_id=line.id,
-        journal_line_id=journal_line.id,branch_id=journal_line.branch_id,amount=amount,idempotency_key=payload.idempotency_key,allocated_by=user.id)
+        journal_line_id=journal_line.id,branch_id=journal_branch,amount=amount,idempotency_key=payload.idempotency_key,allocated_by=user.id)
     db.add(allocation)
     try: db.flush()
     except IntegrityError:
