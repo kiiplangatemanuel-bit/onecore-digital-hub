@@ -22,11 +22,11 @@ Draft PR: [#476 — Stage 19 KRA eTIMS](https://github.com/kiiplangatemanuel-bit
 
 ## KRA integration boundary — still blocked
 
-The exact taxpayer-authorized KRA onboarding path, current OSCU/VSCU technical contract/version, approved endpoint, authentication/signing rules, device registration contract, provider query/callback semantics and sandbox credentials have not been supplied or verified.
+The exact taxpayer-authorized KRA onboarding path, current OSCU/VSCU technical contract/version, approved endpoint, authentication/signing rules, device registration contract, provider query/callback semantics and sandbox credentials have not been supplied or internally approved.
 
 For that reason:
 - `POST /api/v1/tax/transmissions/{id}/dispatch` deliberately returns HTTP 503 and does not make a speculative network call.
-- The outbox state-machine helpers accept only normalized results from a future verified adapter; they are not a KRA callback endpoint.
+- The outbox state-machine helpers accept only normalized results from a future internally approved adapter; they are not a KRA callback endpoint.
 - No KRA receipt, invoice number, QR payload, acceptance or rejection is fabricated.
 - Credit/debit notes can only be created against an invoice that has a real accepted KRA result and receipt; note transmission still requires the authorized adapter.
 - No live invoices, KRA filings or tax payments have been submitted.
