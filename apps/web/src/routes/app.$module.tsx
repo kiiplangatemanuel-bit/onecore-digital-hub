@@ -86,6 +86,8 @@ export const modules: Record<string, ModuleConfig> = {
     resource("budgets","Budget Setup & Performance","/accounting/budgets","/accounting/budgets",{fiscal_period_id:1,name:"FY2027 Operating Budget",lines:[{account_id:1,branch_id:null,amount:"100000"},{account_id:2,branch_id:null,amount:"50000"}]},[{label:"Approve budget",path:"/accounting/budgets/{id}/approve"},{label:"View budget performance",method:"GET",path:"/accounting/budgets/{id}/performance"}]),
     resource("trial-balance","Trial Balance","/accounting/trial-balance"),
     resource("statements","Financial Statements","/accounting/financial-statements"),
+    resource("reconciliation-readiness","Finance Reconciliation Readiness","/accounting/industry-reconciliation"),
+    resource("credit-note-refunds","Credit Note Refunds","/accounting/refunds"),
     resource("cash-flow","Cash Flow","/accounting/cash-flow"),
     resource("tax-summary","Tax Ledger Workpaper","/accounting/statutory-tax-summary"),
     resource("fx-rates","FX Rates","/api/v1/accounting/fx/rates","/api/v1/accounting/fx/rates",{currency:"USD",rate_date:"2026-11-13",units_per_base:"0.0076923077",source:"Treasury",reference:"FX-REF-001"}),
