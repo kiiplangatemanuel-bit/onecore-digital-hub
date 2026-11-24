@@ -13,8 +13,8 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.inventory_models import InventoryWarehouse, InventoryReservation, InventoryBatch
 from app.core.pos_completion_models import POSCustomer, POSCustomerSale, POSLoyaltyEntry, POSLoyaltyRewardPolicy, POSPeripheralCommand
-from app.core.models import User, UserMFAFactor, Organization, Membership, Branch, Record, AuditEvent, InventoryProduct, InventoryStockMovement, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, AccountingFiscalPeriod, AccountingBudget, AccountingBudgetLine, AccountingFixedAsset, AccountingDepreciationEntry, AccountingBankStatement, AccountingBankStatementLine, AccountingInvoiceApproval, AccountingCreditNote, AccountingCreditNoteLine, CRMContact, CRMLead, CRMActivity, CRMQuote, CRMQuoteLine, CRMSalesOrder, CRMSalesOrderLine, CRMContactConsent, CRMCampaign, CRMCampaignRecipient, CRMCampaignAttribution, ProcurementSupplier, ProcurementPurchaseOrder, ProcurementPurchaseOrderLine, ProcurementRequisition, ProcurementRequisitionLine, ProcurementGoodsReceipt, ProcurementGoodsReceiptLine, ProcurementApprovalRule, ProcurementApprovalAction, ProcurementRFQ, ProcurementRFQLine, ProcurementRFQInvitation, ProcurementRFQQuote, ProcurementRFQQuoteLine, ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine, ProcurementSupplierReturn, ProcurementSupplierReturnLine, POSShift, POSCashMovement, POSSale, POSSaleLine, POSPayment, POSReturn, POSReturnLine, POSRefund, SchoolClass, SchoolLearner, SchoolSubject, SchoolAssessment, SchoolMark, SchoolGradeBand, SchoolAttendance, SchoolEnrollmentHistory
-from app.core.schemas import OrganizationIn, RecordIn, BranchIn, InventoryProductIn, InventoryProductTaxRateIn, InventoryMovementIn, AccountingAccountIn, AccountingAccountUpdateIn, AccountingJournalIn, AccountingInvoiceIn, AccountingInvoicePaymentIn, AccountingFiscalPeriodIn, AccountingBudgetIn, AccountingFixedAssetIn, AccountingDepreciationIn, AccountingBankStatementIn, AccountingBankStatementCsvIn, AccountingBankMatchIn, AccountingInvoiceApprovalDecisionIn, AccountingCreditNoteIn, CRMContactIn, CRMLeadIn, CRMLeadStageIn, CRMActivityIn, CRMQuoteIn, CRMQuoteConvertIn, CRMContactConsentIn, CRMCampaignIn, ProcurementSupplierIn, PurchaseOrderIn, PurchaseOrderReceiptIn, ProcurementRequisitionIn, ProcurementRequisitionReviewIn, GoodsReceiptIn, GoodsReceiptInspectionIn, RequisitionConvertIn, ProcurementApprovalRuleIn, ProcurementRFQIn, ProcurementRFQQuoteIn, SupplierInvoiceIn, SupplierReturnIn, POSShiftOpenIn, POSShiftCloseIn, POSCashMovementIn, POSShiftReviewIn, POSSaleSyncIn, POSReturnIn, SchoolClassIn, SchoolLearnerIn, SchoolSubjectIn, SchoolAssessmentIn, SchoolMarksIn, SchoolGradeBandIn, SchoolAttendanceIn, SchoolLearnerPlacementIn
+from app.core.models import User, UserMFAFactor, Organization, Membership, Branch, Record, AuditEvent, InventoryProduct, InventoryStockMovement, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, AccountingFiscalPeriod, AccountingBudget, AccountingBudgetLine, AccountingFixedAsset, AccountingDepreciationEntry, AccountingBankStatement, AccountingBankStatementLine, AccountingBankMatchAllocation, AccountingInvoiceApproval, AccountingCreditNote, AccountingCreditNoteLine, CRMContact, CRMLead, CRMActivity, CRMQuote, CRMQuoteLine, CRMSalesOrder, CRMSalesOrderLine, CRMContactConsent, CRMCampaign, CRMCampaignRecipient, CRMCampaignAttribution, ProcurementSupplier, ProcurementPurchaseOrder, ProcurementPurchaseOrderLine, ProcurementRequisition, ProcurementRequisitionLine, ProcurementGoodsReceipt, ProcurementGoodsReceiptLine, ProcurementApprovalRule, ProcurementApprovalAction, ProcurementRFQ, ProcurementRFQLine, ProcurementRFQInvitation, ProcurementRFQQuote, ProcurementRFQQuoteLine, ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine, ProcurementSupplierReturn, ProcurementSupplierReturnLine, POSShift, POSCashMovement, POSSale, POSSaleLine, POSPayment, POSReturn, POSReturnLine, POSRefund, SchoolClass, SchoolLearner, SchoolSubject, SchoolAssessment, SchoolMark, SchoolGradeBand, SchoolAttendance, SchoolEnrollmentHistory
+from app.core.schemas import OrganizationIn, RecordIn, BranchIn, InventoryProductIn, InventoryProductTaxRateIn, InventoryMovementIn, AccountingAccountIn, AccountingAccountUpdateIn, AccountingJournalIn, AccountingInvoiceIn, AccountingInvoicePaymentIn, AccountingFiscalPeriodIn, AccountingBudgetIn, AccountingFixedAssetIn, AccountingDepreciationIn, AccountingBankStatementIn, AccountingBankStatementCsvIn, AccountingBankMatchIn, AccountingBankAllocationIn, AccountingInvoiceApprovalDecisionIn, AccountingCreditNoteIn, CRMContactIn, CRMLeadIn, CRMLeadStageIn, CRMActivityIn, CRMQuoteIn, CRMQuoteConvertIn, CRMContactConsentIn, CRMCampaignIn, ProcurementSupplierIn, PurchaseOrderIn, PurchaseOrderReceiptIn, ProcurementRequisitionIn, ProcurementRequisitionReviewIn, GoodsReceiptIn, GoodsReceiptInspectionIn, RequisitionConvertIn, ProcurementApprovalRuleIn, ProcurementRFQIn, ProcurementRFQQuoteIn, SupplierInvoiceIn, SupplierReturnIn, POSShiftOpenIn, POSShiftCloseIn, POSCashMovementIn, POSShiftReviewIn, POSSaleSyncIn, POSReturnIn, SchoolClassIn, SchoolLearnerIn, SchoolSubjectIn, SchoolAssessmentIn, SchoolMarksIn, SchoolGradeBandIn, SchoolAttendanceIn, SchoolLearnerPlacementIn
 from app.core.security import current_user, verify_password, create_access_token, require_platform_admin, platform_role_requires_mfa, organization_requires_mfa, set_verified_user_context, set_verified_organization_context, set_verified_branch_scope
 from app.api.auth_mfa import issue_mfa_challenge
 from app.core.tenancy import active_membership
@@ -22,6 +22,7 @@ from app.core.authorization import require_permission, branch_scope_ids, can_acc
 from app.integrations.registry import public_provider_status
 from app.services.inventory import validate_stock_delta, resulting_balance
 from app.services.accounting import validate_journal_lines
+from app.services.accounting_reconciliation import evaluate_source_journal, validate_bank_allocation
 from app.services.crm import validate_stage_transition
 from app.services.user_sessions import create_user_session
 from app.services.pos import money, calculate_pos_line, validate_payment_total, canonical_request_hash, canonical_return_hash, validate_return_refund_total, apply_loyalty_redemption, calculate_loyalty_return_adjustments
@@ -3844,8 +3845,10 @@ def _accounting_validate_payment_bank_evidence(db, membership, invoice, payment_
         raise HTTPException(404, "Bank statement evidence not found")
     if bank_line.bank_account_id != payment_account.id or statement.bank_account_id != payment_account.id:
         raise HTTPException(422, "Payment account must match the bank account that supplied the statement evidence")
-    if bank_line.matched_journal_line_id is not None:
-        raise HTTPException(409, "Bank statement evidence has already been reconciled")
+    if bank_line.matched_journal_line_id is not None or db.query(AccountingBankMatchAllocation.id).filter_by(
+        organization_id=membership.organization_id, statement_line_id=bank_line.id,
+    ).first():
+        raise HTTPException(409, "Bank statement evidence has already been allocated or reconciled")
     expected_amount = -payload.amount if invoice.invoice_type == "payable" else payload.amount
     if Decimal(bank_line.amount) != expected_amount:
         raise HTTPException(409, "Bank statement amount does not match the invoice payment direction and amount")
@@ -3922,6 +3925,14 @@ def record_accounting_invoice_payment(invoice_id:int,payload:AccountingInvoicePa
         bank_evidence.matched_journal_line_id = evidence_journal_line.id
         bank_evidence.matched_by = user.id
         bank_evidence.matched_at = datetime.now(timezone.utc)
+        db.add(AccountingBankMatchAllocation(
+            organization_id=membership.organization_id, statement_id=bank_evidence.statement_id,
+            statement_line_id=bank_evidence.id, journal_line_id=evidence_journal_line.id,
+            branch_id=evidence_journal_line.branch_id,
+            amount=Decimal(evidence_journal_line.debit)-Decimal(evidence_journal_line.credit),
+            idempotency_key="invoice-payment-bank-" + hashlib.sha256(payload.idempotency_key.encode()).hexdigest(),
+            allocated_by=user.id,
+        ))
     payment=AccountingInvoicePayment(
         organization_id=membership.organization_id,invoice_id=invoice.id,payment_account_id=payment_account.id,
         journal_id=journal.id,bank_statement_line_id=bank_evidence.id if bank_evidence else None,
@@ -4568,10 +4579,14 @@ def list_accounting_bank_statements(membership=Depends(active_membership),db:Ses
     for x in rows:
         total=db.query(AccountingBankStatementLine).filter_by(
             organization_id=membership.organization_id,statement_id=x.id).count()
-        matched=db.query(AccountingBankStatementLine).filter(
-            AccountingBankStatementLine.organization_id==membership.organization_id,
-            AccountingBankStatementLine.statement_id==x.id,
-            AccountingBankStatementLine.matched_journal_line_id.isnot(None)).count()
+        statement_lines=db.query(AccountingBankStatementLine).filter_by(
+            organization_id=membership.organization_id,statement_id=x.id).all()
+        totals=dict(db.query(AccountingBankMatchAllocation.statement_line_id,
+            func.coalesce(func.sum(AccountingBankMatchAllocation.amount),0)).filter_by(
+            organization_id=membership.organization_id,statement_id=x.id).group_by(
+            AccountingBankMatchAllocation.statement_line_id).all())
+        matched=sum(1 for line in statement_lines
+            if Decimal(str(totals.get(line.id,0)))==Decimal(line.amount))
         result.append({"id":x.id,"statement_reference":x.statement_reference,
             "bank_account_id":x.bank_account_id,"start_date":x.start_date.date().isoformat(),
             "end_date":x.end_date.date().isoformat(),"opening_balance":str(x.opening_balance),
@@ -4586,33 +4601,39 @@ def list_unmatched_accounting_bank_evidence(
 ):
     require_permission(membership, "read")
     query = db.query(AccountingBankStatementLine, AccountingBankStatement).join(
-        AccountingBankStatement,
-        AccountingBankStatement.id == AccountingBankStatementLine.statement_id,
+        AccountingBankStatement, AccountingBankStatement.id == AccountingBankStatementLine.statement_id,
     ).filter(
         AccountingBankStatementLine.organization_id == membership.organization_id,
         AccountingBankStatement.organization_id == membership.organization_id,
-        AccountingBankStatementLine.matched_journal_line_id.is_(None),
         AccountingBankStatement.status != "reconciled",
     )
     if bank_account_id is not None:
         query = query.filter(AccountingBankStatement.bank_account_id == bank_account_id)
     allowed = branch_scope_ids(membership)
     if allowed is not None:
-        if not allowed:
-            return []
+        if not allowed: return []
         query = query.filter(AccountingBankStatement.branch_id.in_(allowed))
     rows = query.order_by(AccountingBankStatementLine.transaction_date.desc(),
-                          AccountingBankStatementLine.id.desc()).limit(250).all()
-    return [{
-        "id": line.id, "statement_id": statement.id,
-        "statement_reference": statement.statement_reference,
-        "bank_account_id": statement.bank_account_id,
-        "branch_id": statement.branch_id,
-        "transaction_date": line.transaction_date.date().isoformat(),
-        "description": line.description, "reference": line.reference,
-        "amount": str(line.amount),
-    } for line, statement in rows]
-
+                          AccountingBankStatementLine.id.desc()).limit(500).all()
+    line_ids=[line.id for line,statement in rows]
+    allocation_totals=dict(db.query(AccountingBankMatchAllocation.statement_line_id,
+        func.coalesce(func.sum(AccountingBankMatchAllocation.amount),0)).filter(
+        AccountingBankMatchAllocation.organization_id==membership.organization_id,
+        AccountingBankMatchAllocation.statement_line_id.in_(line_ids or [-1]),
+    ).group_by(AccountingBankMatchAllocation.statement_line_id).all())
+    output=[]
+    for line, statement in rows:
+        allocated=Decimal(str(allocation_totals.get(line.id,0)))
+        remaining=Decimal(line.amount)-allocated
+        if remaining==0: continue
+        output.append({
+            "id":line.id,"statement_id":statement.id,"statement_reference":statement.statement_reference,
+            "bank_account_id":statement.bank_account_id,"branch_id":statement.branch_id,
+            "transaction_date":line.transaction_date.date().isoformat(),"description":line.description,
+            "reference":line.reference,"amount":str(line.amount),
+            "allocated_amount":str(allocated),"remaining_amount":str(remaining),
+        })
+    return output
 
 @router.get("/accounting/bank-statements/{statement_id}")
 def get_accounting_bank_statement(statement_id:int,membership=Depends(active_membership),db:Session=Depends(get_db)):
@@ -4624,13 +4645,30 @@ def get_accounting_bank_statement(statement_id:int,membership=Depends(active_mem
     lines=db.query(AccountingBankStatementLine).filter_by(
         organization_id=membership.organization_id,statement_id=statement.id).order_by(
         AccountingBankStatementLine.line_number).all()
+    line_ids=[line.id for line in lines]
+    allocations=db.query(AccountingBankMatchAllocation).filter(
+        AccountingBankMatchAllocation.organization_id==membership.organization_id,
+        AccountingBankMatchAllocation.statement_line_id.in_(line_ids or [-1]),
+    ).order_by(AccountingBankMatchAllocation.id).all()
+    allocations_by_line={}
+    for allocation in allocations:
+        allocations_by_line.setdefault(allocation.statement_line_id,[]).append(allocation)
+    line_payload=[]
+    for line in lines:
+        line_allocations=allocations_by_line.get(line.id,[])
+        allocated=sum((Decimal(item.amount) for item in line_allocations),Decimal("0.00"))
+        line_payload.append({"id":line.id,"line_number":line.line_number,
+            "transaction_date":line.transaction_date.date().isoformat(),"description":line.description,
+            "reference":line.reference,"amount":str(line.amount),"allocated_amount":str(allocated),
+            "remaining_amount":str(Decimal(line.amount)-allocated),
+            "matched_journal_line_id":line.matched_journal_line_id,
+            "allocations":[{"id":item.id,"journal_line_id":item.journal_line_id,"amount":str(item.amount)}
+                for item in line_allocations]})
     return {"id":statement.id,"statement_reference":statement.statement_reference,
         "status":statement.status,"bank_account_id":statement.bank_account_id,
         "start_date":statement.start_date.date().isoformat(),"end_date":statement.end_date.date().isoformat(),
         "opening_balance":str(statement.opening_balance),"closing_balance":str(statement.closing_balance),
-        "lines":[{"id":x.id,"line_number":x.line_number,"transaction_date":x.transaction_date.date().isoformat(),
-            "description":x.description,"reference":x.reference,"amount":str(x.amount),
-            "matched_journal_line_id":x.matched_journal_line_id} for x in lines]}
+        "lines":line_payload}
 
 
 @router.get("/accounting/bank-statements/{statement_id}/candidates")
@@ -4640,9 +4678,6 @@ def accounting_bank_statement_match_candidates(statement_id:int,membership=Depen
         id=statement_id,organization_id=membership.organization_id).first()
     if not statement or (statement.branch_id is None and branch_scope_ids(membership) is not None) or (statement.branch_id and not can_access_branch(membership,statement.branch_id)):
         raise HTTPException(404,"Bank statement not found")
-    matched_ids={row[0] for row in db.query(AccountingBankStatementLine.matched_journal_line_id).filter(
-        AccountingBankStatementLine.organization_id==membership.organization_id,
-        AccountingBankStatementLine.matched_journal_line_id.isnot(None)).all()}
     query=db.query(AccountingJournalLine,AccountingJournal).join(
         AccountingJournal,AccountingJournal.id==AccountingJournalLine.journal_id).filter(
         AccountingJournalLine.organization_id==membership.organization_id,
@@ -4651,20 +4686,35 @@ def accounting_bank_statement_match_candidates(statement_id:int,membership=Depen
         AccountingJournal.status=="posted",
         AccountingJournal.entry_date>=statement.start_date,
         AccountingJournal.entry_date<=statement.end_date)
+    effective_branch=func.coalesce(AccountingJournalLine.branch_id,AccountingJournal.branch_id)
     if statement.branch_id is not None:
-        query=query.filter(AccountingJournalLine.branch_id==statement.branch_id)
+        query=query.filter(effective_branch==statement.branch_id)
     else:
         allowed=branch_scope_ids(membership)
         if allowed is not None:
             if not allowed:return []
-            query=query.filter((AccountingJournalLine.branch_id==None)|(AccountingJournalLine.branch_id.in_(allowed)))
+            query=query.filter((effective_branch==None)|(effective_branch.in_(allowed)))
     rows=query.order_by(AccountingJournal.entry_date.desc(),AccountingJournal.id.desc()).limit(1000).all()
-    return [{"id":line.id,"journal_id":journal.id,"journal_number":journal.journal_number,
-        "entry_date":journal.entry_date.date().isoformat(),"description":line.description,
-        "reference":journal.reference,"debit":str(line.debit),"credit":str(line.credit),
-        "amount":str(Decimal(line.debit)-Decimal(line.credit))}
-        for line,journal in rows if line.id not in matched_ids]
-
+    journal_line_ids=[line.id for line,journal in rows]
+    allocation_totals=dict(db.query(AccountingBankMatchAllocation.journal_line_id,
+        func.coalesce(func.sum(AccountingBankMatchAllocation.amount),0)).filter(
+        AccountingBankMatchAllocation.organization_id==membership.organization_id,
+        AccountingBankMatchAllocation.journal_line_id.in_(journal_line_ids or [-1]),
+    ).group_by(AccountingBankMatchAllocation.journal_line_id).all())
+    output=[]
+    for line,journal in rows:
+        line_branch=line.branch_id or journal.branch_id
+        if not can_access_branch(membership,line_branch):
+            continue
+        movement=Decimal(line.debit)-Decimal(line.credit)
+        allocated=Decimal(str(allocation_totals.get(line.id,0)))
+        remaining=movement-allocated
+        if remaining==0: continue
+        output.append({"id":line.id,"journal_id":journal.id,"journal_number":journal.journal_number,
+            "entry_date":journal.entry_date.date().isoformat(),"description":line.description,
+            "reference":journal.reference,"branch_id":line_branch,
+            "debit":str(line.debit),"credit":str(line.credit),"amount":str(movement),"allocated_amount":str(allocated),"available_amount":str(remaining)})
+    return output
 
 @router.post("/accounting/bank-statements/{statement_id}/match")
 def match_accounting_bank_statement_line(statement_id:int,payload:AccountingBankMatchIn,
@@ -4679,7 +4729,10 @@ def match_accounting_bank_statement_line(statement_id:int,payload:AccountingBank
         organization_id=membership.organization_id).with_for_update().first()
     if not line: raise HTTPException(404,"Statement line not found")
     if line.matched_journal_line_id: raise HTTPException(409,"Statement line is already matched")
-    journal_line=db.query(AccountingJournalLine).join(
+    line_allocated=Decimal(str(db.query(func.coalesce(func.sum(AccountingBankMatchAllocation.amount),0)).filter_by(
+        organization_id=membership.organization_id,statement_line_id=line.id).scalar() or 0))
+    if line_allocated!=0: raise HTTPException(409,"This statement line already has allocations; use the allocation endpoint")
+    journal_line,journal=db.query(AccountingJournalLine,AccountingJournal).join(
         AccountingJournal,AccountingJournal.id==AccountingJournalLine.journal_id).filter(
         AccountingJournalLine.id==payload.journal_line_id,
         AccountingJournalLine.organization_id==membership.organization_id,
@@ -4687,11 +4740,12 @@ def match_accounting_bank_statement_line(statement_id:int,payload:AccountingBank
         AccountingJournal.organization_id==membership.organization_id,
         AccountingJournal.status=="posted",
         AccountingJournal.entry_date>=statement.start_date,
-        AccountingJournal.entry_date<=statement.end_date).first()
+        AccountingJournal.entry_date<=statement.end_date).with_for_update().first() or (None,None)
     if not journal_line: raise HTTPException(404,"Matching posted bank ledger line not found in this statement period")
-    if statement.branch_id is not None and journal_line.branch_id!=statement.branch_id:
+    journal_branch=journal_line.branch_id or journal.branch_id
+    if statement.branch_id is not None and journal_branch!=statement.branch_id:
         raise HTTPException(422,"Journal line belongs to a different branch")
-    if not can_access_branch(membership,journal_line.branch_id):
+    if not can_access_branch(membership,journal_branch):
         raise HTTPException(404,"Matching journal line not found")
     movement=Decimal(journal_line.debit)-Decimal(journal_line.credit)
     if movement!=Decimal(line.amount):
@@ -4699,7 +4753,16 @@ def match_accounting_bank_statement_line(statement_id:int,payload:AccountingBank
     already=db.query(AccountingBankStatementLine).filter_by(
         organization_id=membership.organization_id,matched_journal_line_id=journal_line.id).first()
     if already: raise HTTPException(409,"Bank ledger line is already matched to another statement line")
+    journal_allocated=Decimal(str(db.query(func.coalesce(func.sum(AccountingBankMatchAllocation.amount),0)).filter_by(
+        organization_id=membership.organization_id,journal_line_id=journal_line.id).scalar() or 0))
+    if journal_allocated!=0: raise HTTPException(409,"This journal line already has allocations; use the allocation endpoint")
     line.matched_journal_line_id=journal_line.id;line.matched_by=user.id;line.matched_at=datetime.now(timezone.utc)
+    db.add(AccountingBankMatchAllocation(
+        organization_id=membership.organization_id,statement_id=statement.id,
+        statement_line_id=line.id,journal_line_id=journal_line.id,branch_id=journal_branch,amount=movement,
+        idempotency_key=f"legacy-bank-match-{statement.id}-{line.id}-{journal_line.id}",
+        allocated_by=user.id,
+    ))
     db.add(AuditEvent(
         actor_user_id=user.id, organization_id=membership.organization_id,
         action="accounting.bank_statement.line_matched", resource_type="bank_statement_line",
@@ -4719,10 +4782,16 @@ def reconcile_accounting_bank_statement(statement_id:int,membership=Depends(acti
         id=statement_id,organization_id=membership.organization_id,status="draft").with_for_update().first()
     if not statement or (statement.branch_id is None and branch_scope_ids(membership) is not None) or (statement.branch_id and not can_access_branch(membership,statement.branch_id)):
         raise HTTPException(404,"Draft bank statement not found")
-    unmatched=db.query(AccountingBankStatementLine).filter_by(
-        organization_id=membership.organization_id,statement_id=statement.id,
-        matched_journal_line_id=None).count()
-    if unmatched: raise HTTPException(409,f"{unmatched} statement lines remain unmatched")
+    statement_lines=db.query(AccountingBankStatementLine).filter_by(
+        organization_id=membership.organization_id,statement_id=statement.id).all()
+    allocation_totals=dict(db.query(
+        AccountingBankMatchAllocation.statement_line_id,
+        func.coalesce(func.sum(AccountingBankMatchAllocation.amount),0),
+    ).filter_by(organization_id=membership.organization_id,statement_id=statement.id)
+     .group_by(AccountingBankMatchAllocation.statement_line_id).all())
+    unmatched=sum(1 for row in statement_lines
+                  if Decimal(str(allocation_totals.get(row.id,0)))!=Decimal(row.amount))
+    if unmatched: raise HTTPException(409,f"{unmatched} statement lines remain partially or wholly unmatched")
     q=db.query(func.coalesce(func.sum(AccountingJournalLine.debit-AccountingJournalLine.credit),0)).join(
         AccountingJournal,AccountingJournal.id==AccountingJournalLine.journal_id).filter(
         AccountingJournalLine.organization_id==membership.organization_id,
@@ -5502,3 +5571,269 @@ def branch_administrative_report(
         "scope": "organization_and_branch",
         "note": "Counts cover records stored in the shared Records registry; module-specific financial and operational totals require each module's reconciliation report.",
     }
+
+
+@router.post("/accounting/bank-statements/{statement_id}/allocations", status_code=201)
+def allocate_accounting_bank_statement_line(statement_id: int, payload: AccountingBankAllocationIn,
+    membership=Depends(active_membership), user: User=Depends(current_user), db: Session=Depends(get_db)):
+    """Allocate part of a statement movement to a posted bank GL movement."""
+    require_permission(membership, "manage")
+    replay=db.query(AccountingBankMatchAllocation).filter_by(
+        organization_id=membership.organization_id,idempotency_key=payload.idempotency_key).first()
+    if replay:
+        replay_statement=db.query(AccountingBankStatement).filter_by(
+            id=replay.statement_id,organization_id=membership.organization_id).first()
+        if (not replay_statement
+            or (replay_statement.branch_id is None and branch_scope_ids(membership) is not None)
+            or (replay_statement.branch_id and not can_access_branch(membership,replay_statement.branch_id))):
+            raise HTTPException(404,"Bank allocation not found")
+        if (replay.statement_id==statement_id and replay.statement_line_id==payload.statement_line_id
+            and replay.journal_line_id==payload.journal_line_id and Decimal(replay.amount)==payload.amount):
+            return {"id":replay.id,"status":"already_applied","statement_line_id":replay.statement_line_id,
+                    "journal_line_id":replay.journal_line_id,"allocated_amount":str(replay.amount)}
+        raise HTTPException(409,"Bank allocation idempotency key was already used")
+    statement=db.query(AccountingBankStatement).filter_by(
+        id=statement_id,organization_id=membership.organization_id,status="draft").with_for_update().first()
+    if not statement or (statement.branch_id is None and branch_scope_ids(membership) is not None) or (statement.branch_id and not can_access_branch(membership,statement.branch_id)):
+        raise HTTPException(404,"Draft bank statement not found")
+    line=db.query(AccountingBankStatementLine).filter_by(
+        id=payload.statement_line_id,statement_id=statement.id,organization_id=membership.organization_id).with_for_update().first()
+    if not line: raise HTTPException(404,"Statement line not found")
+    if line.matched_journal_line_id and not db.query(AccountingBankMatchAllocation.id).filter_by(
+        organization_id=membership.organization_id,statement_line_id=line.id).first():
+        raise HTTPException(409,"Legacy matched statement line has no allocation evidence")
+    journal_line,journal=db.query(AccountingJournalLine,AccountingJournal).join(
+        AccountingJournal,AccountingJournal.id==AccountingJournalLine.journal_id).filter(
+        AccountingJournalLine.id==payload.journal_line_id,
+        AccountingJournalLine.organization_id==membership.organization_id,
+        AccountingJournalLine.account_id==statement.bank_account_id,
+        AccountingJournal.organization_id==membership.organization_id,AccountingJournal.status=="posted",
+        AccountingJournal.entry_date>=statement.start_date,AccountingJournal.entry_date<=statement.end_date,
+    ).with_for_update().first() or (None,None)
+    if not journal_line: raise HTTPException(404,"Matching posted bank ledger line not found in this statement period")
+    journal_branch=journal_line.branch_id or journal.branch_id
+    if statement.branch_id is not None and journal_branch!=statement.branch_id:
+        raise HTTPException(422,"Journal line belongs to a different branch")
+    if not can_access_branch(membership,journal_branch):
+        raise HTTPException(404,"Matching journal line not found")
+    movement=Decimal(journal_line.debit)-Decimal(journal_line.credit)
+    amount=Decimal(payload.amount).quantize(Decimal("0.01"))
+    line_used=Decimal(str(db.query(func.coalesce(func.sum(AccountingBankMatchAllocation.amount),0)).filter_by(
+        organization_id=membership.organization_id,statement_line_id=line.id).scalar() or 0))
+    journal_used=Decimal(str(db.query(func.coalesce(func.sum(AccountingBankMatchAllocation.amount),0)).filter_by(
+        organization_id=membership.organization_id,journal_line_id=journal_line.id).scalar() or 0))
+    try:
+        capacity=validate_bank_allocation(amount=amount,statement_amount=Decimal(line.amount),
+            statement_allocated=line_used,journal_movement=movement,journal_allocated=journal_used)
+    except ValueError as exc:
+        if str(exc)=="allocation_sign_mismatch":
+            raise HTTPException(422,"Allocation sign must agree with statement and bank ledger movements")
+        raise HTTPException(409,"Allocation exceeds remaining statement-line or journal-line amount")
+    allocation=AccountingBankMatchAllocation(
+        organization_id=membership.organization_id,statement_id=statement.id,statement_line_id=line.id,
+        journal_line_id=journal_line.id,branch_id=journal_branch,amount=amount,idempotency_key=payload.idempotency_key,allocated_by=user.id)
+    db.add(allocation)
+    try: db.flush()
+    except IntegrityError:
+        db.rollback()
+        replay=db.query(AccountingBankMatchAllocation).filter_by(
+            organization_id=membership.organization_id,idempotency_key=payload.idempotency_key).first()
+        if replay and replay.statement_id==statement_id and replay.statement_line_id==payload.statement_line_id and replay.journal_line_id==payload.journal_line_id and Decimal(replay.amount)==amount:
+            return {"id":replay.id,"status":"already_applied","statement_line_id":replay.statement_line_id,
+                    "journal_line_id":replay.journal_line_id,"allocated_amount":str(replay.amount)}
+        raise HTTPException(409,"Bank allocation conflicted with an existing idempotency key")
+    all_allocations=db.query(AccountingBankMatchAllocation).filter_by(
+        organization_id=membership.organization_id,statement_line_id=line.id).all()
+    allocated_total=sum((Decimal(x.amount) for x in all_allocations),Decimal("0.00"))
+    journal_allocations=db.query(AccountingBankMatchAllocation).filter_by(
+        organization_id=membership.organization_id,journal_line_id=journal_line.id).all()
+    journal_allocated_total=sum((Decimal(x.amount) for x in journal_allocations),Decimal("0.00"))
+    if (allocated_total==Decimal(line.amount) and len(all_allocations)==1
+        and journal_allocated_total==movement and len(journal_allocations)==1):
+        line.matched_journal_line_id=journal_line.id;line.matched_by=user.id;line.matched_at=datetime.now(timezone.utc)
+    else:
+        line.matched_journal_line_id=None
+        line.matched_by=user.id if allocated_total==Decimal(line.amount) else None
+        line.matched_at=datetime.now(timezone.utc) if allocated_total==Decimal(line.amount) else None
+    db.add(AuditEvent(actor_user_id=user.id,organization_id=membership.organization_id,
+        action="accounting.bank_statement.allocation_created",resource_type="bank_statement_line",
+        resource_id=str(line.id),detail=f"allocation_id={allocation.id};journal_line_id={journal_line.id};amount={amount}"))
+    try: db.commit()
+    except IntegrityError:
+        db.rollback()
+        replay=db.query(AccountingBankMatchAllocation).filter_by(
+            organization_id=membership.organization_id,idempotency_key=payload.idempotency_key).first()
+        if replay and replay.statement_id==statement_id and replay.statement_line_id==payload.statement_line_id and replay.journal_line_id==payload.journal_line_id and Decimal(replay.amount)==amount:
+            return {"id":replay.id,"status":"already_applied","statement_line_id":replay.statement_line_id,
+                    "journal_line_id":replay.journal_line_id,"allocated_amount":str(replay.amount)}
+        raise HTTPException(409,"Bank allocation conflicted with a concurrent update")
+    return {"id":allocation.id,"status":"allocated","statement_line_id":line.id,
+        "journal_line_id":journal_line.id,"allocated_amount":str(amount),
+        "statement_line_allocated":str(capacity["statement_line_allocated"]),
+        "statement_line_remaining":str(capacity["statement_line_remaining"]),
+        "journal_line_remaining":str(capacity["journal_line_remaining"]),
+        "currency_basis":"organization_base_currency"}
+
+
+@router.get("/accounting/source-reconciliation")
+def accounting_source_reconciliation(start_date: date | None=Query(default=None),
+    end_date: date | None=Query(default=None),membership=Depends(active_membership),db: Session=Depends(get_db)):
+    """Report source amount, linked journal balance and AR/AP/cash control-account variance."""
+    require_permission(membership,"read")
+    if start_date and end_date and end_date<start_date: raise HTTPException(422,"end_date must not precede start_date")
+    start=datetime.combine(start_date,time.min,tzinfo=timezone.utc) if start_date else None
+    end=datetime.combine(end_date,time.max,tzinfo=timezone.utc) if end_date else None
+    allowed=branch_scope_ids(membership)
+    def visible(branch_id):
+        return can_access_branch(membership,branch_id) and not (allowed is not None and branch_id is None)
+    base_currency=db.query(Organization.currency).filter(Organization.id==membership.organization_id).scalar() or "KES"
+    base_currency=base_currency.upper()
+    def evidence(kind,source_id,journal_id,amount,control_id=None,control_delta=None,cash_id=None,cash_delta=None,branch_id=None,journal_total=None):
+        journal=db.query(AccountingJournal).filter_by(id=journal_id,organization_id=membership.organization_id).first() if journal_id else None
+        lines=db.query(AccountingJournalLine).filter_by(organization_id=membership.organization_id,journal_id=journal_id).all() if journal else []
+        row=evaluate_source_journal(source_type=kind,source_id=source_id,expected_amount=amount,
+            journal=journal,journal_lines=lines,control_account_id=control_id,
+            expected_control_movement=control_delta,cash_account_id=cash_id,expected_cash_movement=cash_delta,
+            expected_branch_id=branch_id,expected_journal_total=journal_total)
+        row["source_currency"]=base_currency
+        row["ledger_currency"]=base_currency
+        return row
+    def non_base_currency(kind,source_id,journal_id,amount,currency,source_ids=None,branch_id=None):
+        journal=db.query(AccountingJournal).filter_by(
+            id=journal_id,organization_id=membership.organization_id).first() if journal_id else None
+        exceptions=["foreign_currency_requires_fx_adapter"]
+        status="not_comparable"
+        if journal is None:
+            status="missing_journal"
+            exceptions.append("linked_journal_missing")
+        elif journal.status!="posted":
+            status="journal_not_posted"
+            exceptions.append("linked_journal_not_posted")
+        elif journal.branch_id!=branch_id:
+            status="variance"
+            exceptions.append("journal_branch_mismatch")
+        return {"source_type":kind,"source_id":source_id,"source_ids":source_ids or [source_id],
+            "source_amount":str(Decimal(amount)),"source_currency":currency,
+            "ledger_currency":base_currency,"journal_id":journal_id,
+            "journal_status":getattr(journal,"status",None),
+            "debits":None,"credits":None,"journal_amount_expected":None,"journal_amount_variance":None,
+            "control_account_id":None,"control_movement":None,"control_variance":None,
+            "cash_account_id":None,"cash_movement":None,"cash_variance":None,
+            "status":status,"exceptions":exceptions}
+    rows=[]
+    iq=db.query(AccountingInvoice).filter(AccountingInvoice.organization_id==membership.organization_id,
+        AccountingInvoice.status.in_(["posted","partially_paid","paid"]))
+    if start: iq=iq.filter(AccountingInvoice.issue_date>=start)
+    if end: iq=iq.filter(AccountingInvoice.issue_date<=end)
+    if allowed is not None: iq=iq.filter(AccountingInvoice.branch_id.in_(allowed)) if allowed else iq.filter(AccountingInvoice.branch_id=="__none__")
+    for inv in iq.order_by(AccountingInvoice.id).all():
+        if visible(inv.branch_id):
+            # Credit-note posting reduces the live invoice balance fields. Rebuild
+            # the original invoiced gross amount before checking its immutable journal.
+            credited=Decimal(str(db.query(func.coalesce(func.sum(AccountingCreditNote.total),0)).filter_by(
+                organization_id=membership.organization_id,invoice_id=inv.id,status="posted").scalar() or 0))
+            original_total=Decimal(inv.total)+credited
+            if (inv.currency or base_currency).upper()!=base_currency:
+                rows.append(non_base_currency(inv.invoice_type+"_invoice",inv.id,inv.journal_id,
+                    original_total,inv.currency or base_currency,branch_id=inv.branch_id))
+                continue
+            sign=Decimal("1") if inv.invoice_type=="receivable" else Decimal("-1")
+            rows.append(evidence(inv.invoice_type+"_invoice",inv.id,inv.journal_id,original_total,
+                inv.control_account_id,sign*original_total,branch_id=inv.branch_id))
+    pq=db.query(AccountingInvoicePayment,AccountingInvoice).join(AccountingInvoice,
+        AccountingInvoice.id==AccountingInvoicePayment.invoice_id).filter(
+        AccountingInvoicePayment.organization_id==membership.organization_id,
+        AccountingInvoice.organization_id==membership.organization_id)
+    if start: pq=pq.filter(AccountingInvoicePayment.payment_date>=start)
+    if end: pq=pq.filter(AccountingInvoicePayment.payment_date<=end)
+    if allowed is not None: pq=pq.filter(AccountingInvoice.branch_id.in_(allowed)) if allowed else pq.filter(AccountingInvoice.branch_id=="__none__")
+    payment_rows=pq.order_by(AccountingInvoicePayment.id).all()
+    journal_totals={}
+    journal_currencies={}
+    payment_groups={}
+    cash_totals={}
+    for payment,inv in payment_rows:
+        currency=(inv.currency or base_currency).upper()
+        journal_currencies.setdefault(payment.journal_id,set()).add(currency)
+        journal_key=(payment.journal_id,currency)
+        journal_totals[journal_key]=journal_totals.get(journal_key,Decimal("0.00"))+Decimal(payment.amount)
+        key=(payment.journal_id,inv.control_account_id,payment.payment_account_id,inv.invoice_type,inv.branch_id,currency)
+        group=payment_groups.setdefault(key,{"amount":Decimal("0.00"),"source_ids":[]})
+        group["amount"]+=Decimal(payment.amount)
+        group["source_ids"].append(payment.id)
+        cash_key=(payment.journal_id,payment.payment_account_id,currency)
+        cash_sign=Decimal("1") if inv.invoice_type=="receivable" else Decimal("-1")
+        cash_totals[cash_key]=cash_totals.get(cash_key,Decimal("0.00"))+cash_sign*Decimal(payment.amount)
+    for (journal_id,control_id,cash_id,invoice_type,branch_id,currency),group in payment_groups.items():
+        if visible(branch_id):
+            total=group["amount"]
+            if currency!=base_currency or len(journal_currencies.get(journal_id,set()))>1:
+                row=non_base_currency("invoice_payment",journal_id,journal_id,total,currency,group["source_ids"],branch_id=branch_id)
+                row["source_record_count"]=len(group["source_ids"])
+                rows.append(row)
+                continue
+            control_sign=Decimal("-1") if invoice_type=="receivable" else Decimal("1")
+            cash_delta=cash_totals[(journal_id,cash_id,currency)]
+            row=evidence("invoice_payment",journal_id,journal_id,total,
+                control_id,control_sign*total,cash_id,cash_delta,branch_id,journal_totals[(journal_id,currency)])
+            row["source_ids"]=group["source_ids"]
+            row["source_record_count"]=len(group["source_ids"])
+            rows.append(row)
+    cq=db.query(AccountingCreditNote,AccountingInvoice).join(AccountingInvoice,
+        AccountingInvoice.id==AccountingCreditNote.invoice_id).filter(
+        AccountingCreditNote.organization_id==membership.organization_id,AccountingCreditNote.status=="posted",
+        AccountingInvoice.organization_id==membership.organization_id)
+    if start: cq=cq.filter(AccountingCreditNote.issue_date>=start)
+    if end: cq=cq.filter(AccountingCreditNote.issue_date<=end)
+    if allowed is not None: cq=cq.filter(AccountingCreditNote.branch_id.in_(allowed)) if allowed else cq.filter(AccountingCreditNote.branch_id=="__none__")
+    for credit,inv in cq.order_by(AccountingCreditNote.id).all():
+        if visible(credit.branch_id):
+            if (credit.currency or base_currency).upper()!=base_currency:
+                rows.append(non_base_currency("credit_note",credit.id,credit.journal_id,
+                    credit.total,credit.currency or base_currency,branch_id=credit.branch_id))
+                continue
+            sign=Decimal("-1") if inv.invoice_type=="receivable" else Decimal("1")
+            rows.append(evidence("credit_note",credit.id,credit.journal_id,credit.total,
+                inv.control_account_id,sign*Decimal(credit.total),branch_id=credit.branch_id))
+    rq=db.query(AccountingJournal).filter(AccountingJournal.organization_id==membership.organization_id,
+        AccountingJournal.status=="posted",AccountingJournal.reversal_of_id.is_not(None))
+    if start: rq=rq.filter(AccountingJournal.entry_date>=start)
+    if end: rq=rq.filter(AccountingJournal.entry_date<=end)
+    if allowed is not None: rq=rq.filter(AccountingJournal.branch_id.in_(allowed)) if allowed else rq.filter(AccountingJournal.branch_id=="__none__")
+    for rev in rq.order_by(AccountingJournal.id).all():
+        original=db.query(AccountingJournal).filter_by(id=rev.reversal_of_id,organization_id=membership.organization_id).first()
+        rlines=db.query(AccountingJournalLine).filter_by(organization_id=membership.organization_id,journal_id=rev.id).all()
+        olines=db.query(AccountingJournalLine).filter_by(organization_id=membership.organization_id,journal_id=original.id).all() if original else []
+        total=sum((Decimal(x.debit) for x in olines),Decimal("0.00"))
+        row=evidence("journal_reversal",rev.id,rev.id,total,branch_id=rev.branch_id)
+        before={};after={}
+        for x in olines: before[x.account_id]=before.get(x.account_id,Decimal("0.00"))+Decimal(x.debit)-Decimal(x.credit)
+        for x in rlines: after[x.account_id]=after.get(x.account_id,Decimal("0.00"))+Decimal(x.debit)-Decimal(x.credit)
+        if not original or original.status!="posted":
+            row["exceptions"].append("reversal_original_missing_or_unposted");row["status"]="variance"
+        elif original.branch_id!=rev.branch_id:
+            row["exceptions"].append("reversal_original_branch_mismatch");row["status"]="variance"
+        if after!={k:-v for k,v in before.items()}:
+            row["exceptions"].append("reversal_does_not_exactly_reverse_original");row["status"]="variance"
+        row["reversal_of_journal_id"]=rev.reversal_of_id;rows.append(row)
+    by_type={}
+    for row in rows: by_type[row["source_type"]]=by_type.get(row["source_type"],0)+1
+    exceptions=[row for row in rows if row["status"]!="reconciled"]
+    variance_rows=[row for row in rows if row["status"] not in ("reconciled","not_comparable")]
+    not_comparable_count=sum(1 for row in rows if row["status"]=="not_comparable")
+    adapters={"receivable_invoice":"implemented","payable_invoice":"implemented",
+        "invoice_payment":"implemented","credit_note":"implemented","journal_reversal":"implemented",
+        "payroll":"not_implemented","inventory_and_cogs":"not_implemented","pos_sales_and_refunds":"not_implemented",
+        "procurement_receipts_and_supplier_settlements":"not_implemented","industry_subledgers":"not_implemented",
+        "fx_revaluation_and_settlement":"not_implemented","foreign_currency_source_conversion":"not_implemented"}
+    unimplemented=sum(1 for status in adapters.values() if status!="implemented")
+    readiness="has_variances" if variance_rows else "partial" if unimplemented or not_comparable_count else "reconciled"
+    return {"scope":{"organization_id":membership.organization_id,
+        "branch_scope":sorted(allowed) if allowed is not None else "*",
+        "start_date":start_date.isoformat() if start_date else None,"end_date":end_date.isoformat() if end_date else None},
+        "adapter_status":adapters,"implemented_adapter_count":len(adapters)-unimplemented,
+        "unimplemented_adapter_count":unimplemented,
+        "source_count":len(rows),"reconciled_count":len(rows)-len(exceptions),
+        "exception_count":len(exceptions),"variance_count":len(variance_rows),
+        "not_comparable_count":not_comparable_count,"counts_by_source":by_type,"sources":rows,"exceptions":exceptions,
+        "readiness":readiness}

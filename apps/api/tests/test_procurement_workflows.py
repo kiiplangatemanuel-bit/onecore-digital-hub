@@ -291,13 +291,14 @@ def _procurement_settlement_session():
     from app.core.database import Base
     from app.core.models import (
         AccountingAccount, AccountingInvoice, AccountingInvoicePayment, AuditEvent,
-        AccountingBankStatement, AccountingBankStatementLine,
+        AccountingBankStatement, AccountingBankStatementLine, AccountingBankMatchAllocation,
     )
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine, tables=[
         AccountingAccount.__table__, AccountingInvoice.__table__,
         AccountingInvoicePayment.__table__, AuditEvent.__table__,
         AccountingBankStatement.__table__, AccountingBankStatementLine.__table__,
+        AccountingBankMatchAllocation.__table__,
         ProcurementSettlement.__table__, ProcurementSettlementAllocation.__table__,
     ])
     return sessionmaker(bind=engine)()

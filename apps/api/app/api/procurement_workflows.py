@@ -20,7 +20,7 @@ from app.core.database import get_db, SessionLocal
 from app.core.models import (
     AccountingAccount, AccountingInvoice, AccountingInvoicePayment, AccountingJournal, AccountingJournalLine,
     AccountingInvoiceLine, AccountingCreditNote, AccountingCreditNoteLine, AccountingProcurementLink,
-    AccountingBankStatement, AccountingBankStatementLine, ProcurementSupplier, ProcurementPurchaseOrder,
+    AccountingBankStatement, AccountingBankStatementLine, AccountingBankMatchAllocation, ProcurementSupplier, ProcurementPurchaseOrder,
     ProcurementPurchaseOrderLine, ProcurementApprovalRule, ProcurementApprovalAction,
     ProcurementRFQ, ProcurementRFQLine, ProcurementRFQInvitation, ProcurementRFQQuote, ProcurementRFQQuoteLine,
     ProcurementSupplierReturn, ProcurementSupplierReturnLine, ProcurementGoodsReceipt, ProcurementGoodsReceiptLine,
@@ -445,6 +445,10 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
                 409,
                 "Supplier settlement requires an unmatched imported bank-statement debit/outflow with the same account, reference and amount",
             )
+        if db.query(AccountingBankMatchAllocation.id).filter_by(
+            organization_id=membership.organization_id,statement_line_id=bank_evidence.id,
+        ).first():
+            raise HTTPException(409, "Supplier settlement bank evidence has already been allocated")
         # Lock and validate the parent statement as well as its line. This prevents
         # settlement against a reconciled/closed statement or a line outside the
         # settlement date and branch context.
@@ -503,6 +507,12 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
         bank_evidence.matched_journal_line_id = cash_journal_line.id
         bank_evidence.matched_by = user.id
         bank_evidence.matched_at = datetime.now(timezone.utc)
+        db.add(AccountingBankMatchAllocation(
+            organization_id=membership.organization_id,statement_id=bank_statement.id,
+            statement_line_id=bank_evidence.id,journal_line_id=cash_journal_line.id,branch_id=cash_journal_line.branch_id,
+            amount=Decimal(cash_journal_line.debit)-Decimal(cash_journal_line.credit),
+            idempotency_key=f"procurement-settlement-bank-{settlement.id}",allocated_by=user.id,
+        ))
         settlement.bank_statement_line_id = bank_evidence.id
     for allocation in allocations:
         invoice = by_id[allocation.invoice_id]

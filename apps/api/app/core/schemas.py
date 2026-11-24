@@ -479,6 +479,22 @@ class AccountingBankMatchIn(BaseModel):
     journal_line_id: int = Field(gt=0)
 
 
+class AccountingBankAllocationIn(BaseModel):
+    statement_line_id: int = Field(gt=0)
+    journal_line_id: int = Field(gt=0)
+    amount: Decimal = Field(gt=Decimal("-9999999999999999"), lt=Decimal("9999999999999999"),
+                            multiple_of=Decimal("0.01"))
+    idempotency_key: str = Field(min_length=8, max_length=100)
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def nonblank_idempotency_key(cls, value):
+        value = value.strip()
+        if len(value) < 8:
+            raise ValueError("A nonblank allocation idempotency key is required")
+        return value
+
+
 class CRMQuoteLineIn(BaseModel):
     description: str = Field(min_length=2, max_length=240)
     quantity: Decimal = Field(gt=0, le=Decimal("999999999"), multiple_of=Decimal("0.001"))

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.models import (
-    AccountingAccount, AccountingBankStatementLine, AccountingCreditNote, AccountingInvoice,
+    AccountingAccount, AccountingBankStatementLine, AccountingBankMatchAllocation, AccountingCreditNote, AccountingInvoice,
     AccountingInvoiceLine, AccountingInvoicePayment, AccountingJournal, AccountingJournalLine,
     AccountingProcurementLink, AccountingRefund, AccountingFiscalPeriod, AccountingInvoiceApproval,
     AuditEvent, Organization, ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine,
@@ -808,7 +808,7 @@ def accounting_industry_reconciliation(
 
     bank_query = db.query(AccountingBankStatementLine).filter_by(
         organization_id=membership.organization_id
-    ).filter(AccountingBankStatementLine.matched_journal_line_id.is_(None))
+    )
     if start_date:
         bank_query = bank_query.filter(
             AccountingBankStatementLine.transaction_date >= datetime.combine(start_date, time.min, tzinfo=timezone.utc)
@@ -823,7 +823,21 @@ def accounting_industry_reconciliation(
             AccountingBankStatement,
             AccountingBankStatement.id == AccountingBankStatementLine.statement_id,
         ).filter(AccountingBankStatement.branch_id.in_(allowed)) if allowed else bank_query.filter(False)
-    unmatched_bank_lines = bank_query.count()
+    bank_lines = bank_query.limit(10001).all()
+    bank_scan_truncated = len(bank_lines) > 10000
+    bank_lines = bank_lines[:10000]
+    bank_line_ids = [line.id for line in bank_lines]
+    allocation_totals = dict(db.query(
+        AccountingBankMatchAllocation.statement_line_id,
+        func.coalesce(func.sum(AccountingBankMatchAllocation.amount), 0),
+    ).filter(
+        AccountingBankMatchAllocation.organization_id == membership.organization_id,
+        AccountingBankMatchAllocation.statement_line_id.in_(bank_line_ids or [-1]),
+    ).group_by(AccountingBankMatchAllocation.statement_line_id).all())
+    unmatched_bank_lines = sum(
+        1 for line in bank_lines
+        if Decimal(str(allocation_totals.get(line.id, 0))) != Decimal(line.amount)
+    )
 
     blockers = []
     truncated_scans = [
@@ -831,6 +845,7 @@ def accounting_industry_reconciliation(
             ("posted_journals", journals_truncated),
             ("posted_invoices", invoices_truncated),
             ("procurement_supplier_invoices", source_invoices_truncated),
+            ("bank_statement_lines", bank_scan_truncated),
         ) if truncated
     ]
     if truncated_scans:

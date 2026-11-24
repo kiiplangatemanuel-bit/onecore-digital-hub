@@ -91,7 +91,8 @@ export const modules: Record<string, ModuleConfig> = {
     resource("fx-rates","FX Rates","/api/v1/accounting/fx/rates","/api/v1/accounting/fx/rates",{currency:"USD",rate_date:"2026-11-13",units_per_base:"0.0076923077",source:"Treasury",reference:"FX-REF-001"}),
     resource("fx-postings","Foreign Currency Postings","/api/v1/accounting/fx/postings","/api/v1/accounting/fx/postings",{rate_id:1,entry_date:"2026-11-13",foreign_amount:"100",debit_account_id:1,credit_account_id:2,reference:"FX-001",memo:"USD transaction",idempotency_key:"fx-posting-001"}),
     resource("fx-revaluations","FX Revaluations","/api/v1/accounting/fx/revaluations","/api/v1/accounting/fx/revaluations",{currency:"USD",valuation_date:"2026-11-13",closing_rate:"0.0076923077",closing_rate_source:"Central Bank",closing_rate_reference:"CBK-REF",fx_gain_account_id:1,fx_loss_account_id:2,positions:[{account_id:3,position_type:"asset",foreign_balance:"100",carrying_base_amount:"13000"}],idempotency_key:"fx-revalue-001"}),
-    resource("bank-statements","Bank Statements","/accounting/bank-statements","/accounting/bank-statements",{bank_account_id:1,statement_reference:"BANK-001",start_date:"2026-11-01",end_date:"2026-11-30",opening_balance:"0",closing_balance:"0",lines:[{transaction_date:"2026-11-13",description:"Bank transaction",reference:"BANK-REF",amount:"1000.00"}]},[{label:"Match statement line",path:"/accounting/bank-statements/{id}/match",body:json({statement_line_id:1,journal_line_id:1})},{label:"Reconcile statement",path:"/accounting/bank-statements/{id}/reconcile"}]),
+    resource("bank-statements","Bank Statements","/accounting/bank-statements","/accounting/bank-statements",{bank_account_id:1,statement_reference:"BANK-001",start_date:"2026-11-01",end_date:"2026-11-30",opening_balance:"0",closing_balance:"0",lines:[{transaction_date:"2026-11-13",description:"Bank transaction",reference:"BANK-REF",amount:"1000.00"}]},[{label:"Reconcile statement",path:"/accounting/bank-statements/{id}/reconcile"}]),
+    resource("source-reconciliation","Source-to-GL Reconciliation","/accounting/source-reconciliation"),
     resource("bank-evidence","Unmatched Bank Payment Evidence","/accounting/bank-statements/unmatched"),
     resource("fiscal-periods","Fiscal Periods","/accounting/fiscal-periods","/accounting/fiscal-periods",{code:"FY2026",start_date:"2026-01-01",end_date:"2026-12-31"},[{label:"Check close readiness",method:"GET",path:"/accounting/fiscal-periods/{id}/close-check"},{label:"Close fiscal period",path:"/accounting/fiscal-periods/{id}/close"}]),
     resource("fx-settlements","FX Settlements","/api/v1/accounting/fx/settlements","/api/v1/accounting/fx/settlements",{currency:"USD",settlement_date:"2026-11-13",position_type:"asset",foreign_amount:"100",carrying_base_amount:"13000",settlement_rate:"0.0076923077",settlement_rate_source:"Treasury",settlement_rate_reference:"TREASURY-REF",position_account_id:1,bank_account_id:2,fx_gain_account_id:3,fx_loss_account_id:4,reference:"FX-SET-001",memo:"USD receivable settlement",idempotency_key:"fx-settlement-001"}),
@@ -585,21 +586,29 @@ export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next
 
 
 
+type BankStatementSummary = {id:number;statement_reference:string;status:string;matched_count:number;line_count:number};
 type BankStatementRow = {
-  id: number;
-  statement_reference: string;
-  status: string;
-  lines: Array<{id:number;line_number:number;transaction_date:string;description:string;reference:string;amount:string;matched_journal_line_id:number|null}>;
+  id:number; statement_reference:string; status:string;
+  lines:Array<{id:number;line_number:number;transaction_date:string;description:string;reference:string;
+    amount:string;allocated_amount:string;remaining_amount:string;matched_journal_line_id:number|null;
+    allocations:Array<{id:number;journal_line_id:number;amount:string}>}>;
 };
 type BankMatchCandidate = {
-  id:number; journal_id:number; journal_number:string; entry_date:string;
-  description:string; reference:string|null; debit:string; credit:string; amount:string;
+  id:number;journal_id:number;journal_number:string;entry_date:string;description:string;
+  reference:string|null;debit:string;credit:string;amount:string;allocated_amount:string;available_amount:string;
 };
 function BankStatementMatchPanel({org,onComplete}:{org:string;onComplete:()=>Promise<void>}) {
   const [statementId,setStatementId]=useState("");
   const [statementLineId,setStatementLineId]=useState("");
   const [journalLineId,setJournalLineId]=useState("");
+  const [allocationAmount,setAllocationAmount]=useState("");
+  const [allocationKey,setAllocationKey]=useState("");
   const validId=/^[1-9]\d*$/.test(statementId);
+  const statements=useQuery({
+    queryKey:["finance-bank-statements",org],
+    queryFn:()=>apiRequest<BankStatementSummary[]>("/accounting/bank-statements"),
+    enabled:!!org,retry:false,
+  });
   const statement=useQuery({
     queryKey:["finance-bank-match-statement",org,statementId],
     queryFn:()=>apiRequest<BankStatementRow>("/accounting/bank-statements/"+encodeURIComponent(statementId)),
@@ -610,32 +619,131 @@ function BankStatementMatchPanel({org,onComplete}:{org:string;onComplete:()=>Pro
     queryFn:()=>apiRequest<BankMatchCandidate[]>("/accounting/bank-statements/"+encodeURIComponent(statementId)+"/candidates"),
     enabled:!!org&&validId&&statement.isSuccess&&statement.data?.status==="draft",retry:false,
   });
-  const unmatched=statement.data?.lines.filter(line=>!line.matched_journal_line_id)??[];
+  const unmatched=statement.data?.lines.filter(line=>Number(line.remaining_amount)!==0)??[];
   const selectedLine=unmatched.find(line=>String(line.id)===statementLineId);
-  const match=useMutation({
-    mutationFn:()=>apiRequest("/accounting/bank-statements/"+encodeURIComponent(statementId)+"/match",{
-      method:"POST",body:{statement_line_id:Number(statementLineId),journal_line_id:Number(journalLineId)},
+  const selectedCandidate=candidates.data?.find(item=>String(item.id)===journalLineId);
+  const allocate=useMutation({
+    mutationFn:()=>apiRequest("/accounting/bank-statements/"+encodeURIComponent(statementId)+"/allocations",{
+      method:"POST",body:{statement_line_id:Number(statementLineId),journal_line_id:Number(journalLineId),
+        amount:allocationAmount,idempotency_key:allocationKey},
     }),
-    onSuccess:async()=>{toast.success("Bank statement line matched to its posted ledger entry");setStatementLineId("");setJournalLineId("");await statement.refetch();await candidates.refetch();await onComplete();},
+    onSuccess:async()=>{toast.success("Bank allocation saved");setStatementLineId("");setJournalLineId("");
+      setAllocationAmount("");setAllocationKey("");await statement.refetch();await candidates.refetch();await onComplete();},
     onError:error=>toast.error(describeApiError(error)),
   });
+  function selectLine(value:string) {
+    const line=unmatched.find(item=>String(item.id)===value);
+    setStatementLineId(value);setJournalLineId("");
+    setAllocationAmount(line?.remaining_amount??"");setAllocationKey(crypto.randomUUID());
+  }
+  function selectCandidate(value:string) {
+    const candidate=candidates.data?.find(item=>String(item.id)===value);
+    setJournalLineId(value);setAllocationKey(crypto.randomUUID());
+    if(selectedLine&&candidate) {
+      const remaining=Number(selectedLine.remaining_amount),available=Number(candidate.available_amount);
+      const sign=Math.sign(remaining);
+      const amount=sign===Math.sign(available)?Math.min(Math.abs(remaining),Math.abs(available))*sign:0;
+      setAllocationAmount(amount.toFixed(2));
+    }
+  }
+  const validAmount=Number.isFinite(Number(allocationAmount))&&Number(allocationAmount)!==0;
   return <div className="rounded-xl border bg-card p-5 space-y-4">
-    <div><h3 className="font-semibold">Guided bank reconciliation</h3><p className="mt-1 text-xs text-muted-foreground">Choose a bank statement, select an unmatched statement line and match it to a posted journal line from the same organization, bank account, period and branch. The API verifies exact amount equality before saving.</p></div>
-    <label className="block text-sm">Bank statement ID<input inputMode="numeric" className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={statementId} onChange={event=>{setStatementId(event.target.value.trim());setStatementLineId("");setJournalLineId("");}} placeholder="Enter a statement ID returned by the Bank Statements list"/></label>
+    <div><h3 className="font-semibold">Allocation-based bank reconciliation</h3>
+      <p className="mt-1 text-xs text-muted-foreground">Allocate all or part of a bank statement movement to posted bank journal lines. A statement line can be split across several journal lines, and a journal line can be split across statement lines. The API enforces signed amounts, remaining capacity, tenant/branch scope, period and idempotency.</p></div>
+    <label className="block text-sm">Bank statement<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={statementId}
+      onChange={event=>{setStatementId(event.target.value);setStatementLineId("");setJournalLineId("");setAllocationAmount("");setAllocationKey("");}}>
+      <option value="">{statements.isPending?"Loading bank statements…":"Select a bank statement"}</option>
+      {statements.data?.map(item=><option key={item.id} value={item.id}>#{item.id} · {item.statement_reference} · {item.status} · {item.matched_count}/{item.line_count} lines allocated</option>)}
+    </select></label>
+    {statements.isError&&<p role="alert" className="text-sm text-destructive">{describeApiError(statements.error)}</p>}
     {statement.isPending&&validId&&<p className="text-sm text-muted-foreground">Loading statement…</p>}
     {statement.isError&&<p role="alert" className="text-sm text-destructive">{describeApiError(statement.error)}</p>}
     {statement.data&&<div className="space-y-3">
-      <div className="rounded-lg bg-muted/30 p-3 text-sm"><strong>{statement.data.statement_reference}</strong><span className="ml-2 text-muted-foreground">· {statement.data.status}</span><p className="mt-1 text-xs text-muted-foreground">{unmatched.length} unmatched of {statement.data.lines.length} statement lines</p></div>
-      {statement.data.status!=="draft"?<p className="text-sm text-muted-foreground">This statement is not in draft status; matching is disabled.</p>:<>
-        <label className="block text-sm">Unmatched statement line<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={statementLineId} onChange={event=>{setStatementLineId(event.target.value);setJournalLineId("");}}><option value="">Select a statement line</option>{unmatched.map(line=><option key={line.id} value={line.id}>Line {line.line_number} · {line.transaction_date} · {line.description} · {line.amount} · {line.reference}</option>)}</select></label>
-        {selectedLine&&<div className="rounded-lg border p-3 text-sm"><strong>Selected statement movement: {selectedLine.amount}</strong><p className="mt-1 text-muted-foreground">{selectedLine.description} · {selectedLine.transaction_date} · {selectedLine.reference}</p></div>}
+      <div className="rounded-lg bg-muted/30 p-3 text-sm"><strong>{statement.data.statement_reference}</strong>
+        <span className="ml-2 text-muted-foreground">· {statement.data.status}</span>
+        <p className="mt-1 text-xs text-muted-foreground">{unmatched.length} statement lines still have an unallocated balance of {statement.data.lines.length} total lines</p></div>
+      {statement.data.status!=="draft"?<p className="text-sm text-muted-foreground">This statement is not in draft status; allocations are disabled.</p>:<>
+        <label className="block text-sm">Statement line with remaining balance<select className="mt-1 h-10 w-full rounded-md border bg-background px-3"
+          value={statementLineId} onChange={event=>selectLine(event.target.value)}>
+          <option value="">Select a statement line</option>{unmatched.map(line=><option key={line.id} value={line.id}>
+            Line {line.line_number} · {line.transaction_date} · {line.description} · remaining {line.remaining_amount} · {line.reference}</option>)}
+        </select></label>
+        {selectedLine&&<div className="rounded-lg border p-3 text-sm"><strong>Statement amount: {selectedLine.amount}</strong>
+          <p className="mt-1 text-muted-foreground">{selectedLine.description} · {selectedLine.transaction_date} · {selectedLine.reference}</p>
+          <p className="mt-1 font-medium">Already allocated: {selectedLine.allocated_amount} · Remaining: {selectedLine.remaining_amount}</p>
+          {selectedLine.allocations.length>0&&<ul className="mt-2 list-disc pl-5 text-xs text-muted-foreground">
+            {selectedLine.allocations.map(item=><li key={item.id}>Journal line {item.journal_line_id}: {item.amount}</li>)}</ul>}</div>}
         {candidates.isError&&<p role="alert" className="text-sm text-destructive">{describeApiError(candidates.error)}</p>}
-        {statementLineId&&<label className="block text-sm">Posted journal line<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={journalLineId} onChange={event=>setJournalLineId(event.target.value)} disabled={candidates.isPending||candidates.isError}><option value="">{candidates.isPending?"Loading eligible posted journal lines…":"Select a matching ledger line"}</option>{candidates.data?.map(item=><option key={item.id} value={item.id}>{item.journal_number} · {item.entry_date} · {item.description} · movement {item.amount} · ref {item.reference||"—"}</option>)}</select></label>}
-        {candidates.isSuccess&&candidates.data.length===0&&<p className="text-sm text-muted-foreground">No eligible unmatched posted journal lines were found for this statement.</p>}
-        <Button disabled={!statementLineId||!journalLineId||match.isPending||!selectedLine} onClick={()=>match.mutate()}>{match.isPending?"Matching…":"Match selected lines"}</Button>
+        {statementLineId&&<label className="block text-sm">Posted bank journal line<select className="mt-1 h-10 w-full rounded-md border bg-background px-3"
+          value={journalLineId} onChange={event=>selectCandidate(event.target.value)} disabled={candidates.isPending||candidates.isError}>
+          <option value="">{candidates.isPending?"Loading eligible posted journal lines…":"Select a matching ledger line"}</option>
+          {candidates.data?.map(item=><option key={item.id} value={item.id}>
+            {item.journal_number} · {item.entry_date} · {item.description} · available {item.available_amount} · ref {item.reference||"—"}</option>)}
+        </select></label>}
+        {selectedCandidate&&<p className="text-xs text-muted-foreground">Journal movement {selectedCandidate.amount}; previously allocated {selectedCandidate.allocated_amount}; available {selectedCandidate.available_amount}.</p>}
+        {selectedLine&&selectedCandidate&&<label className="block text-sm">Allocation amount (signed, organization base currency)
+          <input type="number" step="0.01" value={allocationAmount} onChange={event=>setAllocationAmount(event.target.value)}
+            className="mt-1 h-10 w-full rounded-md border bg-background px-3" placeholder="Enter the amount to allocate"/>
+          <span className="mt-1 block text-xs text-muted-foreground">Positive for deposits and negative for withdrawals. The amount cannot exceed either remaining balance.</span>
+        </label>}
+        <Button disabled={!selectedLine||!selectedCandidate||!validAmount||!allocationKey||allocate.isPending}
+          onClick={()=>allocate.mutate()}>{allocate.isPending?"Saving allocation…":"Allocate selected amount"}</Button>
+        {candidates.isSuccess&&candidates.data.length===0&&<p className="text-sm text-muted-foreground">No posted bank journal lines with remaining capacity were found for this statement.</p>}
       </>}
     </div>}
   </div>;
+}
+
+type SourceReconciliationReport = {
+  readiness:string;source_count:number;reconciled_count:number;exception_count:number;
+  adapter_status:Record<string,string>;
+  exceptions:Array<{source_type:string;source_id:number;journal_id:number|null;status:string;exceptions:string[];source_amount:string}>;
+};
+function SourceToGLReconciliationPanel({org}:{org:string}) {
+  const [startDate,setStartDate]=useState("");
+  const [endDate,setEndDate]=useState("");
+  const report=useQuery({
+    queryKey:["finance-source-to-gl",org,startDate,endDate],
+    queryFn:()=>{const params=new URLSearchParams();if(startDate)params.set("start_date",startDate);if(endDate)params.set("end_date",endDate);
+      const query=params.toString();
+      return apiRequest<SourceReconciliationReport>("/accounting/source-reconciliation"+(query?"?"+query:""));},
+    enabled:!!org,retry:false,
+  });
+  const adapters=Object.entries(report.data?.adapter_status??{});
+  const implemented=adapters.filter(([,status])=>status==="implemented").length;
+  const exceptions=report.data?.exceptions??[];
+  return <section className="rounded-xl border bg-card p-5 space-y-4">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div><h3 className="font-semibold">Shared source-to-GL reconciliation</h3>
+        <p className="mt-1 text-xs text-muted-foreground">Compare operational source records with posted journals and AR/AP or cash control-account movements. Unsupported adapters remain visible as incomplete.</p></div>
+      <Button type="button" variant="outline" onClick={()=>report.refetch()} disabled={report.isFetching}>Refresh report</Button>
+    </div>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <label className="text-sm">From date<input type="date" value={startDate} onChange={event=>setStartDate(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">To date<input type="date" min={startDate||undefined} value={endDate} onChange={event=>setEndDate(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+    </div>
+    {report.isPending&&<p className="text-sm text-muted-foreground">Loading source-to-GL evidence…</p>}
+    {report.isError&&<p role="alert" className="text-sm text-destructive">{describeApiError(report.error)}</p>}
+    {report.data&&<>
+      <div className="grid grid-cols-3 gap-2">
+        <div className="rounded-lg bg-muted/30 p-3"><p className="text-xs text-muted-foreground">Sources checked</p><p className="text-xl font-semibold">{report.data.source_count}</p></div>
+        <div className="rounded-lg bg-muted/30 p-3"><p className="text-xs text-muted-foreground">Reconciled</p><p className="text-xl font-semibold">{report.data.reconciled_count}</p></div>
+        <div className="rounded-lg bg-muted/30 p-3"><p className="text-xs text-muted-foreground">Exceptions</p><p className="text-xl font-semibold">{report.data.exception_count}</p></div>
+      </div>
+      <p className="text-sm">Readiness: <strong>{report.data.readiness.replaceAll("_"," ")}</strong> · {implemented} of {adapters.length} source adapters implemented</p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {adapters.map(([name,status])=><div key={name} className="flex items-center justify-between gap-3 rounded-lg border p-2 text-xs">
+          <span>{name.replaceAll("_"," ")}</span><span className={status==="implemented"?"text-emerald-700":"text-muted-foreground"}>{status.replaceAll("_"," ")}</span>
+        </div>)}
+      </div>
+      {exceptions.length>0&&<div className="space-y-2"><h4 className="text-sm font-semibold">Source exceptions</h4>
+        {exceptions.slice(0,30).map((item,index)=><div key={item.source_type+"-"+item.source_id+"-"+index} className="rounded-lg border p-3 text-xs">
+          <p className="font-medium">{item.source_type} #{item.source_id} · journal {item.journal_id??"missing"} · {item.status}</p>
+          <p className="mt-1 text-muted-foreground">Amount {item.source_amount} · {item.exceptions.join(", ")}</p>
+        </div>)}
+      </div>}
+    </>}
+  </section>;
 }
 
 function BankStatementCsvImport({onComplete}:{onComplete:()=>Promise<void>}) {
@@ -1066,7 +1174,8 @@ function ModulePage() {
               <p className="mt-1 text-xs text-muted-foreground">POST {current.createPath.startsWith("/api/v1/") ? current.createPath : "/api/v1" + current.createPath} · The backend validates the request and applies tenant permissions.</p>
               <form onSubmit={createRecord} className="mt-4 space-y-4">{module==="developer" && current.id==="keys" && <fieldset className="space-y-3 rounded-lg border p-4"><legend className="px-1 text-sm font-semibold">API key permissions (least privilege)</legend><p className="text-xs text-muted-foreground">Select only the read access this integration requires. Production keys can only be issued by an organization administrator. Never put a production key in browser-side code.</p><div className="grid gap-2 sm:grid-cols-2">{[["organization:read","Organization profile"],["procurement:suppliers:read","Procurement supplier directory"],["finance:accounts:read","Finance chart of accounts"],["inventory:products:read","Inventory product catalogue"],["hr:employees:read","HR employee directory (branch-scoped)"],["pos:sales:read","POS sale summaries (branch-scoped)"]].map(([scope,label])=><label key={scope} className="flex items-start gap-2 rounded-md border p-3 text-sm"><input type="checkbox" className="mt-0.5 size-4" checked={selectedScopes.includes(scope)} onChange={event=>setSelectedScopes(current=>event.target.checked?[...current,scope]:current.filter(item=>item!==scope))}/><span><span className="font-medium">{label}</span><span className="block text-xs text-muted-foreground">{scope}</span></span></label>)}</div>{selectedScopes.length===0&&<p role="alert" className="text-xs text-destructive">Select at least one scope.</p>}</fieldset>}<GuidedPayloadForm value={payload} onChange={value=>{setPayload(value);if(module==="finance"&&current?.id==="journals")setJournalIdempotencyKey(crypto.randomUUID());}}/><Button type="submit" disabled={module==="developer" && current.id==="keys" && selectedScopes.length===0}>Save record</Button></form>
             </div>}
-            {module === "finance" && current?.id === "bank-statements" && <BankStatementMatchPanel org={org} onComplete={refresh}/>}
+            {module === "finance" && current?.id === "bank-statements" && <><BankStatementMatchPanel org={org} onComplete={refresh}/><SourceToGLReconciliationPanel org={org}/></>}
+            {module === "finance" && current?.id === "source-reconciliation" && <SourceToGLReconciliationPanel org={org}/>}
             {actions.length>0 && !(module === "finance" && current?.id === "bank-statements") && <div className="rounded-xl border bg-card p-5">
               <div className="flex items-center gap-2"><Play className="size-5 text-primary"/><h3 className="font-semibold">Workflow actions</h3></div>
               <form onSubmit={runAction} className="mt-4 space-y-3">

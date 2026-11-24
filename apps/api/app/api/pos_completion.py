@@ -9,7 +9,7 @@ from sqlalchemy import func, and_, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.core.models import AuditEvent, Branch, Organization, User, POSShift, POSCashMovement, POSSale, POSPayment, POSRefund, POSReturn
+from app.core.models import AuditEvent, Branch, Organization, User, POSShift, POSCashMovement, POSSale, POSPayment, POSRefund, POSReturn, AccountingBankMatchAllocation, AccountingBankStatement, AccountingBankStatementLine, AccountingJournal, AccountingJournalLine
 from app.core.pos_completion_models import POSDevice, POSOfflineConflict, POSCustomer, POSLoyaltyEntry, POSPeripheralCommand, POSCustomerSale, POSLoyaltyRewardPolicy
 from app.core.security import current_user
 from app.core.tenancy import active_membership, _has_active_module_entitlement
@@ -568,10 +568,12 @@ def verify_settlement(payment_id:int,payload:SettlementIn,membership=Depends(act
         raise HTTPException(422,"Bank statement reference and positive amount must exactly match the POS bank transfer")
     if payment.status not in {"unsettled", "pending", "recorded"}:
         raise HTTPException(409,"POS payment is not awaiting bank settlement")
-    if line.matched_journal_line_id:
+    if line.matched_journal_line_id or db.query(AccountingBankMatchAllocation.id).filter_by(
+        organization_id=membership.organization_id,statement_line_id=line.id,
+    ).first():
         journal_id=db.query(AccountingJournalLine.journal_id).filter_by(
             id=line.matched_journal_line_id, organization_id=membership.organization_id,
-        ).scalar()
+        ).scalar() if line.matched_journal_line_id else None
         journal=db.query(AccountingJournal).filter_by(
             id=journal_id, organization_id=membership.organization_id,
         ).first()
@@ -586,15 +588,19 @@ def verify_settlement(payment_id:int,payload:SettlementIn,membership=Depends(act
         db,membership.organization_id,sale.branch_id,statement.bank_account_id,
         Decimal(str(payment.amount)),line.transaction_date.date(),"payment",payment.id,user.id,
     )
-    if db.query(AccountingBankStatementLine).filter(
-        AccountingBankStatementLine.organization_id==membership.organization_id,
-        AccountingBankStatementLine.matched_journal_line_id==bank_line.id,
-        AccountingBankStatementLine.id!=line.id,
-    ).first():
-        raise HTTPException(409,"POS bank settlement journal is already matched to another statement line")
+    journal_allocated=Decimal(str(db.query(func.coalesce(func.sum(AccountingBankMatchAllocation.amount),0)).filter_by(
+        organization_id=membership.organization_id,journal_line_id=bank_line.id).scalar() or 0))
+    if journal_allocated != 0:
+        raise HTTPException(409,"POS bank settlement journal line already has allocation evidence")
     line.matched_journal_line_id=bank_line.id
     line.matched_by=user.id
     line.matched_at=datetime.now(timezone.utc)
+    db.add(AccountingBankMatchAllocation(
+        organization_id=membership.organization_id,statement_id=statement.id,
+        statement_line_id=line.id,journal_line_id=bank_line.id,branch_id=bank_line.branch_id,
+        amount=Decimal(bank_line.debit)-Decimal(bank_line.credit),
+        idempotency_key=f"pos-bank-settlement-payment-{payment.id}",allocated_by=user.id,
+    ))
     _audit(db,user,membership.organization_id,"pos.payment.bank_statement_reconciled","pos_payment",payment.id,
            f"statement_line={line.id};journal={journal.id};accounting_status={accounting_link.status};{payload.evidence_note.strip()}")
     db.commit()

@@ -19,7 +19,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import Record, AuditEvent, User, SchoolClass, SchoolLearner, SchoolAssessment, SchoolMark, SchoolEnrollmentHistory, AccountingJournal, AccountingJournalLine, AccountingBankStatement, AccountingBankStatementLine
+from app.core.models import Record, AuditEvent, User, SchoolClass, SchoolLearner, SchoolAssessment, SchoolMark, SchoolEnrollmentHistory, AccountingJournal, AccountingJournalLine, AccountingBankStatement, AccountingBankStatementLine, AccountingBankMatchAllocation
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
@@ -726,7 +726,10 @@ def verify_school_fee_payment_bank(payment_id: int, payload: FeePaymentVerifyBan
     statement = db.query(AccountingBankStatement).filter_by(
         id=line.statement_id if line else -1, organization_id=m.organization_id
     ).with_for_update().first()
-    if not line or not statement or line.matched_journal_line_id is not None:
+    if (not line or not statement or line.matched_journal_line_id is not None
+            or db.query(AccountingBankMatchAllocation.id).filter_by(
+                organization_id=m.organization_id,statement_line_id=line.id if line else -1,
+            ).first()):
         raise HTTPException(409, "Unmatched imported bank-statement evidence is required")
     learner = _learner(db, m, int(data["learner_id"]))
     branch_id = payment.branch_id or learner.branch_id
@@ -843,6 +846,9 @@ def post_school_fee_payment(payment_id: int, payload: FeePaymentPostIn,
             organization_id=m.organization_id
         ).with_for_update().first()
         if (not bank_line or not statement or bank_line.matched_journal_line_id is not None
+                or db.query(AccountingBankMatchAllocation.id).filter_by(
+                    organization_id=m.organization_id,statement_line_id=bank_line.id if bank_line else -1,
+                ).first()
                 or bank_line.bank_account_id != payload.cash_account_id
                 or statement.bank_account_id != payload.cash_account_id
                 or Decimal(bank_line.amount) != amount
@@ -861,6 +867,11 @@ def post_school_fee_payment(payment_id: int, payload: FeePaymentPostIn,
         bank_line.matched_journal_line_id = cash_line.id
         bank_line.matched_by = u.id
         bank_line.matched_at = datetime.now(timezone.utc)
+        db.add(AccountingBankMatchAllocation(
+            organization_id=m.organization_id,statement_id=statement.id,
+            statement_line_id=bank_line.id,journal_line_id=cash_line.id,branch_id=cash_line.branch_id,amount=Decimal(cash_line.debit)-Decimal(cash_line.credit),
+            idempotency_key=f"school-fee-bank-{payment.id}",allocated_by=u.id,
+        ))
     data.update({
         "journal_id": journal.id,
         "posted_amount": str(amount),
