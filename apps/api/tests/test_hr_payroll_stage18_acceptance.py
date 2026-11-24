@@ -77,3 +77,17 @@ def test_statutory_remittance_requires_imported_bank_statement_line():
     assert "money(bank_line.amount) != -grand_total" in source
     assert "bank_line.reference.strip().upper()" in source
     assert "bank_line.matched_journal_line_id=bank_journal_line.id" in source
+
+
+def test_statutory_statement_provenance_migration_is_chained_after_email_receipts():
+    migration = (Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0153_payroll_statutory_bank_evidence.py").read_text()
+    assert 'down_revision = "0152_identity_email_provider_receipts"' in migration
+    assert '"bank_statement_line_id"' in migration
+    assert "uq_payroll_statutory_bank_statement_line" in migration
+
+
+def test_payroll_reconciliation_checks_statutory_bank_evidence_and_provider_receipts():
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "hr_payroll.py").read_text()
+    assert "bank_statement_confirmed_remittances" in source
+    assert "provider_receipt_signature_verified" in source
+    assert "bank_line.matched_journal_line_id" in source
