@@ -9,7 +9,6 @@ from calendar import monthrange
 import base64
 import hashlib
 import hmac
-import os
 import uuid
 from datetime import date, datetime, time, timezone
 from decimal import Decimal, ROUND_HALF_UP
@@ -22,6 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, HRAttendanceRecord, PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingMapping, PayrollAccountingLink, PayrollPaymentBatch, PayrollPaymentBatchItem, PayrollBankStatementLine, PayrollAdjustment, HRLeavePolicy, HRLeaveLedgerEntry
 from app.core.identity_models import IdentityEmailDelivery
@@ -2760,7 +2760,7 @@ def _verify_resend_webhook_signature(secret: str, event_id: str, timestamp: str,
 @router.post("/webhooks/resend/payslips")
 async def resend_payslip_delivery_webhook(request: Request, db: Session = Depends(get_db)):
     """Verify Resend/Svix signature before applying idempotent payslip delivery outcomes."""
-    secret = os.environ.get("RESEND_WEBHOOK_SECRET", "").strip()
+    secret = settings.resend_webhook_secret.strip()
     if not secret:
         raise HTTPException(503, "Resend webhook verification is not configured")
     event_id = request.headers.get("svix-id", "").strip()
