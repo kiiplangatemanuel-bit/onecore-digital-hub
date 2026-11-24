@@ -71,6 +71,7 @@ def upgrade():
         sa.Column("organization_id", sa.Integer(), sa.ForeignKey("organizations.id"), nullable=False),
         sa.Column("kra_pin", sa.String(16), nullable=False),
         sa.Column("legal_name", sa.String(200), nullable=False),
+        sa.Column("trade_name", sa.String(20), nullable=False),
         sa.Column("vat_registered", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("integration_mode", sa.String(8), nullable=False, server_default="oscu"),
         sa.Column("vat_registration_number", sa.String(40), nullable=False, server_default=""),
