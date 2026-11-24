@@ -1305,12 +1305,41 @@ def list_company_verifications(
         organization = db.get(Organization, row.organization_id)
         if not organization:
             continue
+        owner = db.get(User, organization.owner_user_id) if organization.owner_user_id else None
+        order = db.query(OrganizationRegistrationOrder).filter_by(
+            organization_id=organization.id, user_id=organization.owner_user_id
+        ).first()
+        verification = db.query(EmailVerification).filter_by(
+            user_id=organization.owner_user_id
+        ).order_by(EmailVerification.id.desc()).first() if organization.owner_user_id else None
+        subscription = db.get(OrganizationSubscription, order.subscription_id) if order else None
+        email_verified = bool(verification and verification.consumed_at is not None)
+        payment_confirmed = bool(order and order.payment_status == "paid")
+        company_verified = data.get("status") == "verified"
         result.append({
             "organization_id": organization.id, "organization_name": organization.name,
             "organization_slug": organization.slug, "registration_number": data.get("registration_number", ""),
             "country": data.get("country", organization.country), "status": data.get("status", "pending_review"),
             "submitted_at": data.get("submitted_at"), "reviewed_at": data.get("reviewed_at"),
             "review_reason": data.get("review_reason", ""),
+            "owner_name": owner.full_name if owner else None,
+            "owner_email": owner.email if owner else None,
+            "organization_active": bool(organization.is_active),
+            "email_verified": email_verified,
+            "payment_status": order.payment_status if order else "missing",
+            "payment_confirmed": payment_confirmed,
+            "payment_amount": str(order.amount) if order else None,
+            "payment_currency": order.currency if order else None,
+            "billing_interval": order.billing_interval if order else None,
+            "paid_at": order.paid_at.isoformat() if order and order.paid_at else None,
+            "subscription_id": subscription.id if subscription else None,
+            "subscription_status": subscription.status if subscription else "missing",
+            "package_snapshot": order.pricing_snapshot if order else {},
+            "activation_ready": bool(company_verified and email_verified and payment_confirmed),
+            "activation_gates": {
+                "company_review": company_verified, "email_verification": email_verified,
+                "provider_payment": payment_confirmed,
+            },
         })
     return result
 
