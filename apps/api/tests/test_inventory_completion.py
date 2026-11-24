@@ -210,3 +210,25 @@ def test_inventory_fifo_receipt_layers_have_a_stable_database_order():
     source = Path(__file__).resolve().parents[1] / "app" / "api" / "inventory_completion.py"
     code = source.read_text(encoding="utf-8")
     assert "order_by(InventoryBatch.created_at.asc(),InventoryBatch.id.asc())" in code
+
+
+def test_quarantined_batches_remain_in_physical_reconciliation_until_written_off():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "inventory_completion.py"
+    code = source.read_text(encoding="utf-8")
+    disposition = code.split("def update_batch_status(", 1)[1].split(
+        '@router.get("/batches")', 1
+    )[0]
+    reconciliation = code.split("def inventory_stock_reconciliation(", 1)[1].split(
+        '@router.get("/dashboard")', 1
+    )[0]
+
+    # Quarantine is a quality hold, not a disposal: physical stock remains on
+    # the ledger and must be included in the batch-side reconciliation total.
+    assert 'status.in_(("available", "quarantined"))' in reconciliation
+    # A write-off from either available or quarantined state must remove the
+    # quantity from physical on-hand ledger exactly once.
+    assert 'if payload.status in ("damaged", "expired"):' in disposition
+    assert 'movement_type="batch_disposition"' in disposition
+    assert 'idempotency_key=f"batch-{row.id}-disposition"' in disposition
