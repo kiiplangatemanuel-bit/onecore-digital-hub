@@ -57,6 +57,7 @@ def _send_email(payload: dict, delivery_id: int) -> None:
     result = response.json()
     if not isinstance(result, dict) or not result.get("id"):
         raise RuntimeError("Resend API response did not contain an email ID")
+    return str(result["id"])
 
 
 def _worker_engine():
@@ -146,7 +147,7 @@ def run_identity_email_worker(limit: int = BATCH_SIZE) -> int:
                     continue
                 try:
                     payload = decrypt_identity_email_payload(row)
-                    _send_email(payload, delivery_id)
+                    provider_message_id = _send_email(payload, delivery_id)
                 except Exception as exc:
                     row.status = "failed" if row.attempts >= MAX_ATTEMPTS else "pending"
                     delay_seconds = min(60 * (2 ** min(row.attempts, 6)), 3600)
@@ -162,6 +163,8 @@ def run_identity_email_worker(limit: int = BATCH_SIZE) -> int:
                 else:
                     delivered_at = datetime.now(timezone.utc)
                     row.status = "delivered"
+                    row.provider_message_id = provider_message_id
+                    row.provider_delivery_status = "accepted"
                     row.delivered_at = delivered_at
                     row.last_error = ""
                     row.updated_at = delivered_at
