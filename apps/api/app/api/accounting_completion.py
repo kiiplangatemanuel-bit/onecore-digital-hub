@@ -82,7 +82,10 @@ def _visible_branch(membership, branch_id):
         raise HTTPException(404, "Accounting record not found")
 
 
-def _fx_journal_evidence(db, organization_id, journal_id, expected_total, allowed_branches):
+def _fx_journal_evidence(
+    db, organization_id, journal_id, expected_total, allowed_branches,
+    expected_reference=None, expected_date=None,
+):
     journal = db.query(AccountingJournal).filter_by(
         id=journal_id, organization_id=organization_id
     ).first()
@@ -97,6 +100,19 @@ def _fx_journal_evidence(db, organization_id, journal_id, expected_total, allowe
     credit = sum((Decimal(row.credit) for row in lines), Decimal("0.00"))
     expected = Decimal(expected_total).quantize(CENT, rounding=ROUND_HALF_UP)
     issues = []
+    if expected_reference is not None and journal.reference != expected_reference:
+        issues.append("journal_reference_mismatch")
+    if expected_date is not None and journal.entry_date.date() != expected_date:
+        issues.append("journal_date_mismatch")
+    if any(row.branch_id != journal.branch_id for row in lines):
+        issues.append("journal_line_branch_mismatch")
+    account_ids = {row.account_id for row in lines}
+    owned_accounts = db.query(AccountingAccount.id).filter(
+        AccountingAccount.organization_id == organization_id,
+        AccountingAccount.id.in_(account_ids or [-1]),
+    ).all()
+    if {row[0] for row in owned_accounts} != account_ids:
+        issues.append("journal_account_tenant_mismatch")
     if journal.status != "posted":
         issues.append("journal_not_posted")
     if debit <= 0 or debit != credit or debit != expected:
@@ -1031,8 +1047,17 @@ def accounting_industry_reconciliation(
                 if (Decimal(record.settlement_rate) <= 0
                         or not str(record.settlement_rate_source).strip()):
                     family_mismatches.append({"id": record.id, "issue": "settlement_rate_evidence_missing"})
+            expected_reference = (
+                record.reference if family in ("postings", "settlements")
+                else f"FX-REVAL-{record.currency}-{record.valuation_date.date().isoformat()}"
+            )
+            expected_date = (
+                record.valuation_date.date() if family == "revaluations"
+                else journal.entry_date.date()
+            )
             journal_issues, checked_journal = _fx_journal_evidence(
-                db, membership.organization_id, record.journal_id, expected_total, allowed
+                db, membership.organization_id, record.journal_id, expected_total,
+                allowed, expected_reference, expected_date
             )
             if journal_issues:
                 family_mismatches.append({
