@@ -5,7 +5,7 @@ import { ArrowLeft, Download, RefreshCw, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { EmptyNotice, PageHero, Section } from "@/components/site/blocks";
-import { apiRequest, describeApiError, getAccessToken, getActiveOrganizationId, getActiveBranchId, setActiveBranchId, getApiBaseUrl } from "@/lib/api";
+import { apiRequest, describeApiError, getAccessToken, getActiveOrganizationId, getActiveBranchId, getApiBaseUrl } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 
 type ReportDefinition = { key: string; label: string; module: string };
@@ -27,6 +27,23 @@ const queryString = (start: string, end: string, branch: string) => {
   return params.toString();
 };
 
+async function biApiRequest<T>(path: string): Promise<T> {
+  const base = getApiBaseUrl();
+  const token = getAccessToken();
+  const organizationId = getActiveOrganizationId();
+  if (!base || !token || !organizationId) throw new Error("OneCore API session is not available.");
+  const headers: Record<string,string> = { Accept: "application/json", Authorization: "Bearer " + token, "X-Organization-ID": organizationId };
+  const response = await fetch(base + "/api/v1" + path, { headers, cache: "no-store" });
+  const raw = await response.text();
+  let payload: unknown = null;
+  try { payload = raw ? JSON.parse(raw) : null; } catch { payload = raw; }
+  if (!response.ok) {
+    const detail = payload && typeof payload === "object" && "detail" in payload ? String((payload as {detail:unknown}).detail) : "Report request failed (" + response.status + ")";
+    throw new Error(detail);
+  }
+  return payload as T;
+}
+
 export const Route = createFileRoute("/app/reports")({
   head: () => pageHead({ title: "Reports & Analytics", description: "Permission-aware OneCore executive and operational reporting.", path: "/app/reports", noindex: true }),
   component: BusinessIntelligenceWorkspace,
@@ -41,11 +58,11 @@ function BusinessIntelligenceWorkspace() {
   const [reportKey, setReportKey] = useState("finance");
   const [showReconciliation, setShowReconciliation] = useState(false);
   const params = queryString(startDate, endDate, branchId);
-  const access = useQuery({ queryKey: ["bi-workspace-access", organizationId], queryFn: () => apiRequest<WorkspaceAccess>("/workspace/access"), enabled: !!token && !!organizationId, retry: false });
-  const catalog = useQuery({ queryKey: ["bi-report-catalog", organizationId], queryFn: () => apiRequest<ReportDefinition[]>("/bi/reports"), enabled: !!token && !!organizationId, retry: false });
-  const dashboard = useQuery({ queryKey: ["bi-dashboard", organizationId, startDate, endDate, branchId], queryFn: () => apiRequest<DashboardResponse>("/bi/dashboard?" + params), enabled: !!token && !!organizationId && !!startDate && !!endDate && startDate <= endDate, retry: false });
-  const report = useQuery({ queryKey: ["bi-report", organizationId, reportKey, startDate, endDate, branchId], queryFn: () => apiRequest<ReportResponse>("/bi/reports/" + encodeURIComponent(reportKey) + "?" + params), enabled: !!token && !!organizationId && !!reportKey && !!startDate && !!endDate && startDate <= endDate, retry: false });
-  const reconciliation = useQuery({ queryKey: ["bi-invoice-gl-reconciliation", organizationId, startDate, endDate, branchId], queryFn: () => apiRequest<ReconciliationResponse>("/bi/reconciliation/invoices?" + params), enabled: !!token && !!organizationId && showReconciliation && !!startDate && !!endDate && startDate <= endDate, retry: false });
+  const access = useQuery({ queryKey: ["bi-workspace-access", organizationId], queryFn: () => biApiRequest<WorkspaceAccess>("/workspace/access"), enabled: !!token && !!organizationId, retry: false });
+  const catalog = useQuery({ queryKey: ["bi-report-catalog", organizationId], queryFn: () => biApiRequest<ReportDefinition[]>("/bi/reports"), enabled: !!token && !!organizationId, retry: false });
+  const dashboard = useQuery({ queryKey: ["bi-dashboard", organizationId, startDate, endDate, branchId], queryFn: () => biApiRequest<DashboardResponse>("/bi/dashboard?" + params), enabled: !!token && !!organizationId && !!startDate && !!endDate && startDate <= endDate, retry: false });
+  const report = useQuery({ queryKey: ["bi-report", organizationId, reportKey, startDate, endDate, branchId], queryFn: () => biApiRequest<ReportResponse>("/bi/reports/" + encodeURIComponent(reportKey) + "?" + params), enabled: !!token && !!organizationId && !!reportKey && !!startDate && !!endDate && startDate <= endDate, retry: false });
+  const reconciliation = useQuery({ queryKey: ["bi-invoice-gl-reconciliation", organizationId, startDate, endDate, branchId], queryFn: () => biApiRequest<ReconciliationResponse>("/bi/reconciliation/invoices?" + params), enabled: !!token && !!organizationId && showReconciliation && !!startDate && !!endDate && startDate <= endDate, retry: false });
   const branches = useMemo(() => access.data?.branches ?? [], [access.data]);
 
   async function exportReport(format: "csv" | "pdf") {
@@ -53,8 +70,6 @@ function BusinessIntelligenceWorkspace() {
     if (!base || !token) return;
     const headers: Record<string, string> = { Accept: format === "pdf" ? "application/pdf" : "text/csv", Authorization: "Bearer " + token };
     if (organizationId) headers["X-Organization-ID"] = organizationId;
-    const activeBranch = getActiveBranchId();
-    if (activeBranch) headers["X-Branch-ID"] = activeBranch;
     const response = await fetch(base + "/api/v1/bi/reports/" + encodeURIComponent(reportKey) + "?" + params + "&export=" + format, { headers, cache: "no-store" });
     if (!response.ok) {
       const message = await response.text();
@@ -89,7 +104,7 @@ function BusinessIntelligenceWorkspace() {
           <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className="text-sm">Start date<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" type="date" value={startDate} max={endDate || undefined} onChange={event => setStartDate(event.target.value)} /></label>
             <label className="text-sm">End date<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" type="date" value={endDate} min={startDate || undefined} max={initialEnd} onChange={event => setEndDate(event.target.value)} /></label>
-            <label className="text-sm">Branch scope<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={branchId} onChange={event => { const value=event.target.value; setBranchId(value); setActiveBranchId(value || null); }}><option value="">All authorized branches</option>{branches.map(branch => <option key={branch.id} value={branch.id}>{branch.code} — {branch.name}</option>)}</select></label>
+            <label className="text-sm">Branch scope<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={branchId} onChange={event => setBranchId(event.target.value)}><option value="">All authorized branches</option>{branches.map(branch => <option key={branch.id} value={branch.id}>{branch.code} — {branch.name}</option>)}</select></label>
             <label className="text-sm">Report<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={reportKey} onChange={event => { setReportKey(event.target.value); setShowReconciliation(false); }} disabled={catalog.isPending || catalog.isError}><option value="" disabled>Select a report</option>{catalog.data?.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}</select></label>
           </div>
           {startDate > endDate && <p role="alert" className="mt-3 text-sm text-destructive">Start date must be on or before end date.</p>}
