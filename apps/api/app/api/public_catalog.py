@@ -4,8 +4,12 @@ from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.platform_catalog_models import PlatformProduct, PlatformModule, PlatformGlobalConfig
-from app.services.registration_plans import _price, build_registration_plans, build_bos_packages, BOS_CATEGORY_NAMES, BOS_CATEGORIES, _bos_category
+from app.core.platform_catalog_models import PlatformProduct, PlatformModule
+from app.core.platform_solution_models import (
+    PlatformSolutionCategory, PlatformSolutionCapability, PlatformSolutionCategoryPrice,
+    PlatformCommercialPackage, PlatformPackageCategory,
+)
+from app.services.registration_plans import _price, build_registration_plans, build_bos_packages
 
 router = APIRouter(prefix="/api/v1/catalog", tags=["public catalogue"])
 
@@ -42,37 +46,66 @@ def list_public_products(db: Session, limit: int = 100):
     return public
 
 
-BOS_SOLUTION_DETAILS = {
-    "finance-accounting": ("Manage the organisation's financial position and accounting lifecycle.", "Invoice → receivable → payment → posting → bank reconciliation → financial statements", ["Finance", "Approvals", "Audit", "Reporting"]),
-    "people-workforce": ("Manage the employee lifecycle, attendance, payroll and workforce administration.", "Onboarding → attendance and leave → payroll → approval → payslip → payment → journal", ["Identity", "Approvals", "Documents", "Finance"]),
-    "inventory-supply-chain": ("Connect procurement, suppliers, warehouses, stock movements and valuation.", "Requisition → approval → purchase order → receipt → stock → invoice match → payable", ["Approvals", "Documents", "Finance", "Audit"]),
-    "sales-customer-operations": ("Manage the complete customer-to-cash lifecycle across CRM, sales orders, billing, collections and service delivery.", "Customer → quotation → approval/acceptance → sales order → invoice → verified payment/allocation → receipt → receivables and GL reconciliation", ["Customer", "Products", "Payments", "Finance"]),
-    "education-management": ("Manage the learner lifecycle from application and admission through enrolment, fees, attendance, examinations and results.", "Application → admission decision → enrolment/class allocation → fee assessment/invoice → payment/receipt → attendance → examinations → moderated results/report cards", ["Identity", "Documents", "Finance", "Notifications"]),
-    "healthcare-management": ("Connect patient administration, clinical encounters, pharmacy, laboratory and billing.", "Patient → encounter → clinical orders → service fulfilment → billing → claims/payment", ["Identity", "Documents", "Inventory", "Finance"]),
-    "hospitality-property": ("Operate accommodation, restaurant services, property units, leases and maintenance.", "Booking/lease → allocation → service charges → invoice → payment → reconciliation", ["Customer", "Products", "Documents", "Finance"]),
-    "financial-institutions": ("Manage member identity, savings, shares, credit, loans and repayments.", "Member → savings/shares → loan application → approval → disbursement → repayment", ["Identity", "Approvals", "Finance", "Audit"]),
-    "platform-intelligence": ("Provide shared platform services, controlled AI, analytics and integrations.", "Authorised request → policy check → approval → execution job → audit → reporting", ["Identity", "Workflows", "Audit", "Integrations"]),
-}
+def _commercial_catalogue(db: Session):
+    """Load the published commercial structure and explicit capability ownership."""
+    categories = (db.query(PlatformSolutionCategory)
+        .filter(PlatformSolutionCategory.status == "active")
+        .order_by(PlatformSolutionCategory.sort_order, PlatformSolutionCategory.category_key).all())
+    category_ids = {row.category_key: row.id for row in categories}
+    names = {row.category_key: row.name for row in categories}
+    capability_rows = (db.query(PlatformSolutionCapability, PlatformModule, PlatformProduct)
+        .join(PlatformModule, PlatformModule.module_key == PlatformSolutionCapability.module_key)
+        .join(PlatformProduct, PlatformProduct.id == PlatformModule.product_id)
+        .filter(PlatformModule.status == "active", PlatformProduct.status == "active").all())
+    capability_map = {row.category_key: set() for row in categories}
+    capability_names = {row.category_key: {} for row in categories}
+    for ownership, module, product in capability_rows:
+        category = next((item.category_key for item in categories if item.id == ownership.category_id), None)
+        if category:
+            capability_map[category].add(module.module_key)
+            capability_names[category][module.module_key] = {
+                "module_key": module.module_key, "name": module.name,
+                "description": module.description or "", "product_key": product.product_key,
+            }
+    package_rows = (db.query(PlatformCommercialPackage, PlatformPackageCategory, PlatformSolutionCategory)
+        .join(PlatformPackageCategory, PlatformPackageCategory.package_id == PlatformCommercialPackage.id)
+        .join(PlatformSolutionCategory, PlatformSolutionCategory.id == PlatformPackageCategory.category_id)
+        .filter(PlatformCommercialPackage.status == "active").all())
+    starter_categories = tuple(category.category_key for package, _link, category in package_rows
+                                if package.package_code == "starter" and _link.selection_mode == "included")
+    enterprise_categories = tuple(category.category_key for package, _link, category in package_rows
+                                   if package.package_code == "enterprise" and _link.selection_mode == "included")
+    package_discounts = {package.package_code: package.discount_percent for package, _link, _category in package_rows}
+    price_rows = (db.query(PlatformSolutionCategoryPrice)
+        .filter(PlatformSolutionCategoryPrice.is_current.is_(True)).all())
+    category_pricing = {}
+    for price in price_rows:
+        category = next((key for key, value in category_ids.items() if value == price.category_id), None)
+        if category:
+            category_pricing[category] = {
+                "enabled": True, "monthly_amount": str(price.monthly_amount),
+                "annual_amount": str(price.annual_amount), "currency": price.currency,
+                "version": price.version,
+            }
+    category_settings = {
+        row.category_key: {
+            "enabled": row.status == "active",
+            "starter_included": row.category_key in starter_categories,
+            "enterprise_included": row.category_key in enterprise_categories,
+        } for row in categories
+    }
+    return categories, capability_map, capability_names, category_pricing, category_settings, starter_categories, enterprise_categories, package_discounts
 
 
 @router.get("/solutions")
 def list_bos_solution_categories(db: Session = Depends(get_db)):
-    rows = (db.query(PlatformModule, PlatformProduct)
-        .join(PlatformProduct, PlatformProduct.id == PlatformModule.product_id)
-        .filter(PlatformModule.status == "active", PlatformProduct.status == "active").all())
-    grouped = {key: [] for key in BOS_CATEGORY_NAMES}
-    for module, product in rows:
-        category = _bos_category(module)
-        if category in grouped:
-            grouped[category].append({"module_key": module.module_key, "name": module.name})
+    categories, capability_map, capability_names, _prices, _settings, _starter, _enterprise, _discounts = _commercial_catalogue(db)
     return [{
-        "key": key, "name": name,
-        "description": BOS_SOLUTION_DETAILS[key][0],
-        "workflow": BOS_SOLUTION_DETAILS[key][1],
-        "shared_engines": BOS_SOLUTION_DETAILS[key][2],
-        "availability": "configured" if grouped[key] else "not_configured",
-        "configured_capabilities": grouped[key],
-    } for key, name in BOS_CATEGORY_NAMES.items()]
+        "key": row.category_key, "name": row.name, "description": row.description,
+        "workflow": row.workflow, "shared_engines": row.shared_engines or [],
+        "availability": "configured" if capability_map.get(row.category_key) else "not_configured",
+        "configured_capabilities": list(capability_names.get(row.category_key, {}).values()),
+    } for row in categories]
 
 
 @router.get("/registration-options")
@@ -121,28 +154,40 @@ def get_registration_options(solution_categories: str = Query(default="", max_le
         products.setdefault(product.product_key, {"product_key": product.product_key, "name": product.name,
             "description": product.description, "modules": []})["modules"].append(item)
     selected_categories = [value.strip() for value in solution_categories.split(",") if value.strip()]
-    pricing_config = db.query(PlatformGlobalConfig).filter_by(
-        config_key="solution_category_pricing", is_current=True
-    ).first()
-    settings_config = db.query(PlatformGlobalConfig).filter_by(
-        config_key="solution_category_settings", is_current=True
-    ).first()
-    category_pricing = pricing_config.value if pricing_config and isinstance(pricing_config.value, dict) else {}
-    category_settings = settings_config.value if settings_config and isinstance(settings_config.value, dict) else {}
+    (categories, capability_map, capability_names, category_pricing, category_settings,
+     starter_categories, enterprise_categories, package_discounts) = _commercial_catalogue(db)
+    category_names = {row.category_key: row.name for row in categories}
+    # The persisted package catalogue is authoritative for package availability
+    # and category composition. The builder applies the persisted enterprise
+    # discount rather than carrying a second hard-coded commercial rule.
+    enterprise_discount = package_discounts.get("enterprise", 10)
     try:
         packages = build_bos_packages(
             eligible, selected_categories=selected_categories,
             category_pricing=category_pricing, category_settings=category_settings,
+            category_capabilities=capability_map, category_names=category_names,
+            starter_categories=starter_categories, enterprise_categories=enterprise_categories,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    for package in packages:
+        if package["code"] == "enterprise":
+            package["discount_percent"] = enterprise_discount
+            factor = Decimal("1") - Decimal(str(enterprise_discount)) / Decimal("100")
+            # The package builder's existing default discount is replaced by
+            # the authoritative persisted discount in the public quote.
+            raw_monthly = Decimal(package["monthly_amount"]) / Decimal("0.90") if enterprise_discount != 10 else Decimal(package["monthly_amount"])
+            raw_annual = Decimal(package["annual_amount"]) / Decimal("0.90") if enterprise_discount != 10 else Decimal(package["annual_amount"])
+            package["monthly_amount"] = str((raw_monthly * factor).quantize(Decimal("1")))
+            package["annual_amount"] = str((raw_annual * factor).quantize(Decimal("1")))
     category_rows = []
-    for key, name in BOS_CATEGORY_NAMES.items():
-        category_modules = [row for row in eligible if _bos_category(row[0]) == key]
+    for category in categories:
+        key = category.category_key
+        category_modules = [row for row in eligible if row[0].module_key in capability_map.get(key, set())]
         category_rows.append({
-            "key": key, "name": name, "available": bool(category_modules),
+            "key": key, "name": category.name, "available": bool(category_modules),
             "pricing": category_pricing.get(key, {}),
-            "settings": category_settings.get(key, {"enabled": True, "starter_included": key in {"finance-accounting", "sales-customer-operations"}, "enterprise_included": True}),
+            "settings": category_settings.get(key, {}),
             "modules": [{"module_key": row[0].module_key, "name": row[0].name,
                          "monthly_amount": str(row[2]), "annual_amount": str(row[3])}
                         for row in category_modules],
