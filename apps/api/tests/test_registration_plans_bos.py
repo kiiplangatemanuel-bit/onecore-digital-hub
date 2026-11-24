@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services.registration_plans import BOS_CATEGORY_NAMES, build_bos_packages
+from app.services.registration_plans import BOS_CATEGORY_NAMES, BOS_REQUIRED_CAPABILITIES, build_bos_packages
 
 
 def _eligible(module_key, name, monthly, annual):
@@ -192,3 +192,30 @@ def test_bos_packages_never_use_legacy_heuristic_prices_when_superadmin_price_is
         starter_categories=(), enterprise_categories=(),
     )
     assert not any(item["code"] == "custom" for item in packages)
+
+
+def test_dynamic_active_capability_map_cannot_weaken_integrated_category_requirements():
+    eligible = [
+        _eligible("hr", "People & Workforce", 100, 1000),
+        _eligible("inventory", "Inventory", 200, 2000),
+    ]
+    capability_map = {
+        "people-workforce": {"hr"},
+        "inventory-supply-chain": {"inventory"},
+    }
+    complete_people = build_bos_packages(
+        eligible, selected_categories=["people-workforce"],
+        category_capabilities=capability_map,
+        category_names={"people-workforce": "People & Workforce", "inventory-supply-chain": "Inventory & Supply Chain"},
+        starter_categories=(), enterprise_categories=(),
+        category_required_capabilities=BOS_REQUIRED_CAPABILITIES,
+    )
+    assert any(item["code"] == "custom" for item in complete_people)
+    incomplete_inventory = build_bos_packages(
+        eligible, selected_categories=["inventory-supply-chain"],
+        category_capabilities=capability_map,
+        category_names={"people-workforce": "People & Workforce", "inventory-supply-chain": "Inventory & Supply Chain"},
+        starter_categories=(), enterprise_categories=(),
+        category_required_capabilities=BOS_REQUIRED_CAPABILITIES,
+    )
+    assert not any(item["code"] == "custom" for item in incomplete_inventory)

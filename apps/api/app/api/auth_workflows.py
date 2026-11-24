@@ -20,7 +20,7 @@ from app.core.platform_commerce_models import OrganizationRegistrationOrder, Org
 from app.core.schemas import ApplicantRegistrationIn, EmailVerificationIn, OrganizationRegistrationIn, PasswordResetRequestIn, PasswordResetConfirmIn
 from app.core.security import hash_password, set_verified_user_context
 from app.services.identity_email import queue_password_reset_email, queue_verification_email, queue_organization_registration_email
-from app.services.registration_plans import _price, build_registration_plans, build_bos_packages
+from app.services.registration_plans import _price, _bos_explicit_price, BOS_REQUIRED_CAPABILITIES, build_registration_plans, build_bos_packages
 from app.api.public_catalog import _commercial_catalogue
 
 router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
@@ -264,6 +264,7 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
                     category_capabilities=capability_map, category_names=category_names,
                     starter_categories=starter_categories, enterprise_categories=enterprise_categories,
                     enterprise_discount_percent=package_discounts.get("enterprise", 10),
+                    category_required_capabilities=BOS_REQUIRED_CAPABILITIES,
                 )
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
@@ -304,16 +305,6 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
         if isinstance(configured_pricing, dict) and configured_pricing.get("enabled") is False:
             raise HTTPException(422, f"{module.name} is not currently available for online registration.")
         pricing = configured_pricing if isinstance(configured_pricing, dict) else {}
-        try:
-            amount = _price(module, pricing, payload.billing_interval)
-            currency = str(pricing.get("currency") or "KES").upper()
-            if amount is None or not amount.is_finite() or amount <= 0 or currency != "KES":
-                raise ValueError()
-        except Exception:
-            raise HTTPException(422, f"Pricing for {module.name} is incomplete. Contact OneCore.")
-        if amount != amount.quantize(Decimal("1")):
-            raise HTTPException(422, f"Pricing for {module.name} must be a whole KES amount for M-Pesa.")
-        total += amount
         module_category = next(
             (category for category, keys in capability_map.items() if key in keys),
             None,
@@ -323,11 +314,29 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
             and isinstance(category_pricing.get(module_category), dict)
             and category_pricing[module_category].get("enabled") is True
         ) if selected_plan and payload.plan_code in {"starter", "custom", "enterprise"} else False
+        try:
+            amount = Decimal("0") if category_priced else (
+                _bos_explicit_price(pricing, payload.billing_interval)
+                if selected_plan and payload.plan_code in {"starter", "custom", "enterprise"}
+                else _price(module, pricing, payload.billing_interval)
+            )
+            currency = str(
+                category_pricing.get(module_category, {}).get("currency")
+                if category_priced else pricing.get("currency") or "KES"
+            ).upper()
+            if currency != "KES" or (not category_priced and (
+                amount is None or not amount.is_finite() or amount <= 0
+                or amount != amount.quantize(Decimal("1"))
+            )):
+                raise ValueError()
+        except Exception:
+            raise HTTPException(422, f"Pricing for {module.name} is incomplete. Contact OneCore.")
+        total += amount
         pricing_snapshot[key] = {
             "module_name": module.name, "product_key": product.product_key,
             "product_name": product.name,
             "amount": "0" if category_priced else str(amount),
-            "reference_amount": str(amount),
+            "reference_amount": "0" if category_priced else str(amount),
             "pricing_basis": "included_in_solution_category" if category_priced else "capability",
             "solution_category": module_category,
             "currency": currency,
