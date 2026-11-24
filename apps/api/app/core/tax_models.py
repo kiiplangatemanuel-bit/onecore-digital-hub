@@ -84,6 +84,7 @@ class TaxInvoiceSnapshot(Base):
     source_type: Mapped[str] = mapped_column(String(24), nullable=False)
     source_id: Mapped[int] = mapped_column(nullable=False)
     source_revision: Mapped[int] = mapped_column(nullable=False, default=1)
+    tax_direction: Mapped[str] = mapped_column(String(8), nullable=False, default="output")
     invoice_reference: Mapped[str] = mapped_column(String(80), nullable=False)
     issue_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="KES")
@@ -102,6 +103,7 @@ class TaxInvoiceSnapshot(Base):
     __table_args__ = (
         UniqueConstraint("organization_id", "source_type", "source_id", "source_revision", name="uq_tax_invoice_source_revision"),
         CheckConstraint("source_type IN ('accounting_invoice','pos_sale')", name="ck_tax_invoice_source_type"),
+        CheckConstraint("tax_direction IN ('output','input')", name="ck_tax_invoice_direction"),
         CheckConstraint("etims_status IN ('not_submitted','queued','unknown','accepted','rejected')", name="ck_tax_invoice_etims_status"),
         CheckConstraint("subtotal >= 0 AND tax_total >= 0 AND total >= 0 AND total = subtotal + tax_total", name="ck_tax_invoice_totals"),
     )
