@@ -28,7 +28,7 @@ def subscription_term_state(subscription, now=None):
     return "in_term"
 
 
-def resolve_organization_access(db: Session, organization_id: int, now=None) -> dict:
+def resolve_organization_access(db: Session, organization_id: int, now=None, allow_suspended: bool = False) -> dict:
     """Resolve tenant lifecycle eligibility independently from role permissions."""
     now = now or datetime.now(timezone.utc)
     organization = db.query(Organization).filter_by(id=organization_id).first()
