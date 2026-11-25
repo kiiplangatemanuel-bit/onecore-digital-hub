@@ -81,10 +81,10 @@ function DocumentCentre() {
     const url=URL.createObjectURL(await response.blob());
     const anchor=window.document.createElement("a");anchor.href=url;anchor.download=document.title.replace(/[^A-Za-z0-9_-]+/g,"-")+"-signed.pdf";anchor.click();URL.revokeObjectURL(url);
   };
-  const fetchDocumentPdf=async(document:DocumentRecord,previewMode=false)=>{
+  const fetchDocumentPdf=async(document:DocumentRecord,previewMode=false,purpose:"preview"|"print"="preview")=>{
     const base=getApiBaseUrl();if(!base)throw new Error("OneCore API is not configured");
     const headers:Record<string,string>={Accept:"application/pdf"};if(token)headers.Authorization="Bearer "+token;if(orgId)headers["X-Organization-ID"]=orgId;const branchId=getActiveBranchId();if(branchId)headers["X-Branch-ID"]=branchId;
-    const suffix=previewMode?"/preview":"/pdf";
+    const suffix=previewMode?"/preview?purpose="+purpose:"/download";
     const response=await fetch(base+"/api/v1/workspace/documents/"+document.id+suffix,{headers,cache:"no-store"});
     if(!response.ok)throw new Error("PDF "+(previewMode?"preview":"download")+" failed ("+response.status+")");
     return await response.blob();
@@ -95,7 +95,7 @@ function DocumentCentre() {
     setPreview(current=>{if(current)URL.revokeObjectURL(current.url);return {title:document.title,url};});
   };
   const printPdf=async(document:DocumentRecord)=>{
-    const blob=await fetchDocumentPdf(document,true);
+    const blob=await fetchDocumentPdf(document,true,"print");
     const url=URL.createObjectURL(blob);
     const printWindow=window.open(url,"_blank","noopener,noreferrer");
     if(!printWindow){URL.revokeObjectURL(url);throw new Error("Allow pop-ups to print this document");}
