@@ -71,6 +71,8 @@ def upgrade():
           AND u.is_active = true AND u.platform_role IN ('root_superadmin','platform_admin')))
           WITH CHECK (EXISTS (SELECT 1 FROM users u WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
           AND u.is_active = true AND u.platform_role IN ('root_superadmin','platform_admin')))""")
+        op.execute("""CREATE POLICY platform_integration_credentials_worker ON platform_integration_credentials
+          FOR SELECT USING (current_setting('app.integration_worker', true) = 'true')""")
         for table in ("organization_integration_secrets", "organization_brand_profiles", "organization_message_templates"):
             op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
             op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
@@ -104,6 +106,7 @@ def upgrade():
 def downgrade():
     bind = op.get_bind()
     if bind.dialect.name == "postgresql":
+        op.execute("DROP POLICY IF EXISTS platform_integration_credentials_worker ON platform_integration_credentials")
         op.execute("DROP POLICY IF EXISTS platform_integration_credentials_admin ON platform_integration_credentials")
         for table in ("organization_message_templates", "organization_brand_profiles", "organization_integration_secrets"):
             op.execute(f"DROP POLICY IF EXISTS {table}_tenant_access ON {table}")
