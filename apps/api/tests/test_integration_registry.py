@@ -129,6 +129,8 @@ def test_workspace_integration_routes_are_org_admin_gated_and_never_claim_verifi
     source = open(integration_registry.__file__, encoding="utf-8").read()
     assert 'raise HTTPException(403, "Organization administrator role required")' in source
     assert '"connection_verified": False' in source
+    assert '"credentials_configured": bool(config and config.credentials_ciphertext)' in source
+    assert '"credential_entry_available": bool(settings.integration_credentials_encryption_key.strip())' in source
     assert 'status="configured"' in source
     assert 'Production configuration requires a separate certification and approval workflow' in source
 
@@ -171,6 +173,7 @@ def test_registry_health_does_not_claim_live_connectivity_without_provider_probe
     from pathlib import Path
     source = (Path(__file__).parents[1] / "app" / "api" / "integration_registry.py").read_text()
     assert '"live_connectivity": "not_asserted"' in source
+    assert '"credential_values_returned": False' in source
     assert "does not imply a live provider probe" in source
 
 
