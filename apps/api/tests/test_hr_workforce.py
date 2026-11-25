@@ -1,7 +1,7 @@
 import pytest
 
 from app.main import app
-from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, OfferCreateIn, OfferAcceptanceIn, OfferContractIn, EmployeeOnboardingProfileIn, HireFromAcceptedOfferIn, issue_candidate_offer, accept_candidate_offer, hire_candidate, OffboardingRequestIn, OffboardingDecisionIn, OffboardingCompletionIn, EmployeeResignationIn
+from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, OfferCreateIn, OfferAcceptanceIn, OfferContractIn, EmployeeOnboardingProfileIn, HireFromAcceptedOfferIn, issue_candidate_offer, attach_offer_contract, accept_candidate_offer, hire_candidate, OffboardingRequestIn, OffboardingDecisionIn, OffboardingCompletionIn, EmployeeResignationIn
 from app.core.hr_workforce_models import HRWorkforceRecord, HROffer, HROnboardingTask, HREmployeeOnboardingDocument
 from app.core.models import Organization, User, Membership, AuditEvent
 
@@ -575,11 +575,11 @@ def test_offer_schema_requires_valid_compensation_and_expiry():
 
 def test_offer_acceptance_payload_requires_traceable_reference():
     from pydantic import ValidationError
-    accepted=OfferAcceptanceIn(acceptance_note="I accept the employment terms",
-        acceptance_reference="SIGNED-OFFER-2026-001")
+    accepted=OfferAcceptanceIn(terms_accepted=True,terms_version="employment-v1",
+        acceptance_note="I accept the employment terms",acceptance_reference="SIGNED-OFFER-2026-001")
     assert accepted.acceptance_reference=="SIGNED-OFFER-2026-001"
     with pytest.raises(ValidationError):
-        OfferAcceptanceIn(acceptance_note="ok",acceptance_reference="x")
+        OfferAcceptanceIn(terms_accepted=True,terms_version="employment-v1",acceptance_note="ok",acceptance_reference="x")
 
 
 def test_employment_offers_use_typed_tenant_branch_model():
@@ -636,7 +636,16 @@ def test_recruitment_offer_acceptance_creates_employee_from_accepted_terms(monke
                 hr_membership,hr_user,db)
             assert offer["status"]=="pending_acceptance"
             assert db.query(HROffer).filter_by(candidate_record_id=candidate.id).count()==1
+            from app.core.platform_commerce_models import ManagedFile
+            contract=ManagedFile(organization_id=org.id,uploaded_by=hr_user.id,name="employment-contract.pdf",
+                object_key="organizations/test/hr-contract.pdf",content_type="application/pdf",
+                size_bytes=1024,sha256="a"*64,classification="confidential",scan_status="clean",is_folder=False)
+            db.add(contract);db.commit();db.refresh(contract)
+            attach_offer_contract(offer["id"],OfferContractIn(contract_file_id=contract.id,
+                terms_version="employment-v1",terms_text="Employment terms and conditions for this role. "*4),
+                hr_membership,hr_user,db)
             accepted=accept_candidate_offer(offer["id"],OfferAcceptanceIn(
+                terms_accepted=True,terms_version="employment-v1",
                 acceptance_note="I accept the offer terms",
                 acceptance_reference="SIGNED-OFFER-REF-001"),applicant_membership,applicant,db)
             assert accepted["status"]=="accepted"
