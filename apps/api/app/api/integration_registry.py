@@ -653,7 +653,7 @@ class MessageTemplateIn(BaseModel):
 
 
 def _template_variables(body: str, subject: str):
-    return sorted(set(re.findall(r"{{\\s*([a-z][a-z0-9_]*)\\s*}}", body + " " + subject)))
+    return sorted(set(re.findall(r"{{\s*([a-z][a-z0-9_]*)\s*}}", body + " " + subject)))
 
 
 @router.get("/api/v1/workspace/communication/templates")
