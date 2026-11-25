@@ -58,9 +58,18 @@ def _validate_delivery_configuration(db=None) -> None:
         bind = getattr(db, "bind", None)
         if bind is not None and bind.dialect.name == "postgresql":
             db.execute(text("SELECT set_config('app.integration_worker', 'true', true)"))
-        shared_ready = db.query(PlatformIntegrationCredential).filter_by(
+        shared_row = db.query(PlatformIntegrationCredential).filter_by(
             provider_key="email_provider", enabled=True
-        ).first() is not None
+        ).first()
+        if shared_row is not None:
+            from cryptography.fernet import Fernet
+            try:
+                shared_values = json.loads(Fernet(settings.integration_credentials_encryption_key.encode("ascii")).decrypt(
+                    shared_row.encrypted_payload.encode("ascii")
+                ).decode("utf-8"))
+                shared_ready = bool(shared_values.get("api_key", "").strip() and shared_values.get("from_email", "").strip())
+            except Exception:
+                shared_ready = False
     legacy_ready = bool(settings.integration_email_enabled and settings.resend_api_key.strip() and settings.email_from.strip())
     if not ((shared_ready or legacy_ready) and settings.public_site_url.strip()):
         raise RuntimeError("Transactional email delivery is not configured for a shared or legacy provider")
