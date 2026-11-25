@@ -17,7 +17,7 @@ from app.core.database import SessionLocal, engine
 from app.core.models import AuditEvent, Organization, Record
 from app.core.platform_commerce_models import ManagedFile, ManagedFileVersion
 from app.core.security import set_verified_organization_context, set_verified_branch_scope
-from app.services.document_retention import file_is_under_legal_hold, referenced_file_ids, resolve_referenced_file_ids
+from app.services.document_retention import document_has_active_legal_hold, effective_retention_days, resolve_referenced_file_ids
 
 logger = logging.getLogger("onecore.document_retention")
 LOCK_KEY = 0x4F4E45524554454E
@@ -124,12 +124,10 @@ def _file_manifest(db, organization_id, document_data):
 
 
 def _has_any_hold(db, organization_id, document, manifest):
-    if (document.data or {}).get("retention_hold") is True:
-        return True
-    for item in manifest:
-        if file_is_under_legal_hold(db, organization_id, item["file_id"]):
-            return True
-    return False
+    return document_has_active_legal_hold(
+        db, organization_id, document.data or {}, document.branch_id,
+        {int(item["file_id"]) for item in manifest},
+    )
 
 
 def run_document_archival(limit_per_organization=250):
@@ -173,7 +171,11 @@ def run_document_archival(limit_per_organization=250):
                                 continue
                             if created.tzinfo is None:
                                 created = created.replace(tzinfo=timezone.utc)
-                            if (_utc() - created).days < int(policy.get("retention_days", 36500)):
+                            retention_days = effective_retention_days(
+                                db, organization_id, data.get("category"), document.branch_id,
+                                int(policy.get("retention_days", 36500)),
+                            )
+                            if (_utc() - created).days < retention_days:
                                 continue
                             try:
                                 manifest = _file_manifest(db, organization_id, data)
@@ -383,7 +385,10 @@ def run_approved_document_disposals(limit=100):
                     policy = ((policy_row.data or {}).get("policies") or {}).get(
                         (document.data or {}).get("category"), {}
                     ) if policy_row else {}
-                    retention_days = int(policy.get("retention_days", 36500))
+                    retention_days = effective_retention_days(
+                        db, organization_id, (document.data or {}).get("category"),
+                        document.branch_id, int(policy.get("retention_days", 36500)),
+                    )
                     created_at = document.created_at or _utc()
                     if created_at.tzinfo is None:
                         created_at = created_at.replace(tzinfo=timezone.utc)
