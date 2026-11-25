@@ -80,7 +80,7 @@ def test_bos_registration_uses_normalized_capabilities_and_versioned_category_pr
             db.add(PlatformSolutionCategoryPrice(
                 category_id=category.id, version=3,
                 monthly_amount=Decimal("2500"), annual_amount=Decimal("25000"),
-                currency="KES", is_current=True,
+                currency="KES", is_current=True, approval_status="approved", approved_by_user_id=actor.id, approved_at=datetime.now(timezone.utc), approval_reason="Independent approval",
                 effective_from=datetime(2025, 1, 1, tzinfo=timezone.utc),
                 change_reason="Approved catalogue price", created_by_user_id=actor.id,
             ))

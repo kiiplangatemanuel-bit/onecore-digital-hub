@@ -338,6 +338,7 @@ PLATFORM_ROLE_PERMISSIONS = {
         "subscriptions.read", "subscriptions.manage", "payments.read", "payments.review",
         "notices.read", "notices.create", "notices.publish", "audit.read",
         "integrations.read", "integrations.manage", "operations.read", "analytics.read", "feature_flags.read", "feature_flags.manage", "maintenance.read", "maintenance.manage", "incidents.read", "incidents.manage", "products.read", "products.create", "products.edit", "products.publish", "modules.read", "modules.create", "modules.edit", "modules.publish", "global_config.read", "global_config.manage", "tenant_entitlements.read", "tenant_entitlements.manage",
+        "catalog.prices.read", "catalog.prices.manage", "catalog.prices.approve",
     },
     "security_admin": {
         "dashboard.read", "identity.users.read", "identity.roles.read",
@@ -358,7 +359,7 @@ PLATFORM_ROLE_PERMISSIONS = {
         "dashboard.read", "incidents.read", "incidents.manage", "status.read",
     },
     "release_manager": {
-        "dashboard.read", "releases.read", "releases.manage", "services.read", "feature_flags.read", "feature_flags.manage", "products.read", "modules.read", "products.approve", "modules.approve",
+        "dashboard.read", "releases.read", "releases.manage", "services.read", "feature_flags.read", "feature_flags.manage", "products.read", "modules.read", "catalog.prices.read", "products.approve", "modules.approve", "catalog.prices.approve",
     },
     "analytics_admin": {"dashboard.read", "analytics.read", "audit.read"},
     "recruitment_admin": {"dashboard.read", "careers.read", "careers.manage"},

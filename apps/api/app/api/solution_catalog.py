@@ -124,7 +124,7 @@ def list_solution_categories(db: Session):
         PlatformSolutionCategoryPrice,
         PlatformSolutionCategoryPrice.category_id == PlatformSolutionCategory.id,
     ).filter(
-        PlatformSolutionCategoryPrice.is_current.is_(True),
+        PlatformSolutionCategoryPrice.approval_status == "approved",
         PlatformSolutionCategoryPrice.effective_from <= now,
         or_(PlatformSolutionCategoryPrice.effective_to.is_(None), PlatformSolutionCategoryPrice.effective_to > now),
     ).all()
@@ -169,9 +169,7 @@ def list_solution_categories(db: Session):
         configured_core = {item["key"] for item in configured} & required
         missing_required = sorted(required - configured_core)
         category_price = category_prices.get(category["key"])
-        missing_pricing = [] if category_price else sorted(
-            item["key"] for item in configured if not item["pricing_ready"]
-        )
+        missing_pricing = [] if category_price else ["approved_category_price"]
         result.append({
             "key": category["key"],
             "name": category["name"],

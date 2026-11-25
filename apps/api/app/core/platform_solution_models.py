@@ -90,6 +90,10 @@ class PlatformSolutionCategoryPrice(Base):
     effective_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     effective_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     change_reason: Mapped[str] = mapped_column(String(500), default="")
+    approval_status: Mapped[str] = mapped_column(String(24), default="draft", nullable=False)
+    approved_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approval_reason: Mapped[str] = mapped_column(String(500), default="")
     created_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (

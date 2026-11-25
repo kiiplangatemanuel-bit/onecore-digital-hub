@@ -79,7 +79,7 @@ def test_global_configuration_versions_are_append_only_records():
             first = PlatformGlobalConfig(config_key="regional.defaults", version=1, value={"currency": "KES"},
                                          reason="Initial defaults", is_current=False, created_by_user_id=actor.id)
             second = PlatformGlobalConfig(config_key="regional.defaults", version=2, value={"currency": "KES", "timezone": "Africa/Nairobi"},
-                                          reason="Approved update", is_current=True, created_by_user_id=actor.id)
+                                          reason="Approved update", is_current=True, approval_status="approved", approved_by_user_id=actor.id, approved_at=datetime.now(timezone.utc), approval_reason="Independent approval", created_by_user_id=actor.id)
             db.add_all([first, second]); db.commit()
             assert db.query(PlatformGlobalConfig).filter_by(config_key="regional.defaults").count() == 2
             assert db.query(PlatformGlobalConfig).filter_by(config_key="regional.defaults", is_current=True).one().version == 2
@@ -185,7 +185,7 @@ def test_category_level_price_is_a_valid_publication_price_for_every_mapped_capa
             db.add(PlatformSolutionCapability(category_id=category.id, module_key="finance", is_required=True))
             db.add(PlatformSolutionCategoryPrice(
                 category_id=category.id, version=1, monthly_amount=300, annual_amount=3000,
-                currency="KES", is_current=True, effective_from=datetime.now(timezone.utc)-timedelta(days=1),
+                currency="KES", is_current=True, approval_status="approved", approved_by_user_id=actor.id, approved_at=datetime.now(timezone.utc), approval_reason="Independent approval", effective_from=datetime.now(timezone.utc)-timedelta(days=1),
                 created_by_user_id=actor.id, change_reason="Approved category package price",
             ))
             db.flush()
@@ -193,5 +193,82 @@ def test_category_level_price_is_a_valid_publication_price_for_every_mapped_capa
             assert priced == {"finance"}
             assert _module_publication_blocker(module, set(), priced) is None
             assert _module_publication_blocker(module, set(), set()) == "Customer registration pricing is not enabled"
+    finally:
+        engine.dispose()
+
+
+def test_bos_category_price_requires_independent_checker_before_publication():
+    from fastapi import HTTPException
+    from app.api.platform_admin import (
+        CategoryPriceDraftIn, CategoryPriceEditIn, PublicationDecisionIn,
+        create_solution_category_price, edit_solution_category_price, approve_solution_category_price,
+        _category_priced_module_keys,
+    )
+    from app.api.solution_catalog import list_solution_categories
+    from app.core.models import AuditEvent
+    from app.core.platform_solution_models import (
+        PlatformSolutionCategory, PlatformSolutionCapability, PlatformSolutionCategoryPrice,
+    )
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, AuditEvent.__table__, PlatformProduct.__table__, PlatformModule.__table__,
+        PlatformSolutionCategory.__table__, PlatformSolutionCapability.__table__,
+        PlatformSolutionCategoryPrice.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            maker = User(email="price-maker@example.test", full_name="Price Maker",
+                         password_hash="x", platform_role="platform_admin")
+            checker = User(email="price-checker@example.test", full_name="Price Checker",
+                           password_hash="x", platform_role="release_manager")
+            product = PlatformProduct(product_key="bos-price-test", name="BOS", status="active")
+            db.add_all([maker, checker, product])
+            db.flush()
+            category = PlatformSolutionCategory(category_key="finance-accounting",
+                name="Finance & Accounting", status="active")
+            db.add(category)
+            db.flush()
+            for key in ("finance", "billing"):
+                module = PlatformModule(product_id=product.id, module_key=key, name=key.title(), status="active")
+                db.add(module)
+                db.flush()
+                db.add(PlatformSolutionCapability(category_id=category.id, module_key=key, is_required=True))
+            db.commit()
+
+            starts = datetime.now(timezone.utc) - timedelta(minutes=1)
+            created = create_solution_category_price(CategoryPriceDraftIn(
+                category_key="finance-accounting", monthly_amount=3500, annual_amount=35000,
+                effective_from=starts, reason="Owner-approved Finance & Accounting price"),
+                maker, db)
+            price_id = created["id"]
+            assert created["version"] == 1
+            assert created["approval_status"] == "pending_approval"
+            edited = edit_solution_category_price(price_id, CategoryPriceEditIn(
+                monthly_amount=3500, annual_amount=35000, effective_from=starts,
+                reason="Confirmed monthly and annual amounts"), maker, db)
+            assert edited["version"] == 1
+            assert edited["change_reason"] == "Confirmed monthly and annual amounts"
+            assert _category_priced_module_keys(db) == set()
+            public_before = {row["key"]: row for row in list_solution_categories(db)}
+            assert public_before["finance-accounting"]["category_price"] is None
+
+            with pytest.raises(HTTPException) as self_approval:
+                approve_solution_category_price(price_id, PublicationDecisionIn(reason="Attempted self approval"), maker, db)
+            assert self_approval.value.status_code == 403
+
+            approved = approve_solution_category_price(
+                price_id, PublicationDecisionIn(reason="Verified pricing and effective date"), checker, db)
+            assert approved["approval_status"] == "approved"
+            assert approved["approved_by_user_id"] == checker.id
+            assert approved["approved_at"] is not None
+            assert approved["approval_reason"] == "Verified pricing and effective date"
+            assert approved["version"] == 1
+            assert _category_priced_module_keys(db) == {"finance", "billing"}
+            public_after = {row["key"]: row for row in list_solution_categories(db)}
+            assert public_after["finance-accounting"]["category_price"]["monthly_amount"] == "3500.00"
+            assert db.query(AuditEvent).filter(
+                AuditEvent.action == "platform.solution_category_price.approved"
+            ).count() == 1
     finally:
         engine.dispose()

@@ -20,7 +20,7 @@ from app.core.identity_models import PlatformPermissionOverride
 from app.core.platform_control_models import PlatformFeatureFlag
 from app.core.platform_operations_models import PlatformMaintenanceWindow, PlatformIncident
 from app.core.platform_catalog_models import PlatformProduct, PlatformModule, PlatformGlobalConfig, TenantEntitlement
-from app.core.platform_solution_models import PlatformSolutionCapability, PlatformSolutionCategoryPrice
+from app.core.platform_solution_models import PlatformSolutionCapability, PlatformSolutionCategory, PlatformSolutionCategoryPrice
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan, SubscriptionChangeRequest, OrganizationRegistrationOrder
 from app.core.models import EmailVerification
 from app.core.security import (current_user, require_root_superadmin, require_platform_permission, require_any_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
@@ -2645,11 +2645,219 @@ def _entitlement(row):
             "starts_at": row.starts_at.isoformat() if row.starts_at else None,
             "expires_at": row.expires_at.isoformat() if row.expires_at else None}
 
+
+class CategoryPriceDraftIn(BaseModel):
+    category_key: str = Field(min_length=2, max_length=80, pattern=r"^[a-z0-9][a-z0-9-]*$")
+    monthly_amount: Decimal = Field(gt=0)
+    annual_amount: Decimal = Field(gt=0)
+    effective_from: datetime
+    effective_to: datetime | None = None
+    reason: str = Field(min_length=5, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_price_window(self):
+        if self.effective_from.tzinfo is None or (self.effective_to and self.effective_to.tzinfo is None):
+            raise ValueError("Price effective dates must include a timezone offset")
+        if self.effective_to and self.effective_to <= self.effective_from:
+            raise ValueError("effective_to must be later than effective_from")
+        if self.monthly_amount != self.monthly_amount.quantize(Decimal("1")) or self.annual_amount != self.annual_amount.quantize(Decimal("1")):
+            raise ValueError("KES amounts must be whole shillings")
+        if self.annual_amount != self.monthly_amount * Decimal("10"):
+            raise ValueError("Annual price must equal ten monthly instalments")
+        return self
+
+
+class CategoryPriceEditIn(BaseModel):
+    monthly_amount: Decimal = Field(gt=0)
+    annual_amount: Decimal = Field(gt=0)
+    effective_from: datetime
+    effective_to: datetime | None = None
+    reason: str = Field(min_length=5, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_price_window(self):
+        if self.effective_from.tzinfo is None or (self.effective_to and self.effective_to.tzinfo is None):
+            raise ValueError("Price effective dates must include a timezone offset")
+        if self.effective_to and self.effective_to <= self.effective_from:
+            raise ValueError("effective_to must be later than effective_from")
+        if self.monthly_amount != self.monthly_amount.quantize(Decimal("1")) or self.annual_amount != self.annual_amount.quantize(Decimal("1")):
+            raise ValueError("KES amounts must be whole shillings")
+        if self.annual_amount != self.monthly_amount * Decimal("10"):
+            raise ValueError("Annual price must equal ten monthly instalments")
+        return self
+
+
+def _category_price_payload(row):
+    return {
+        "id": row.id, "category_id": row.category_id, "version": row.version,
+        "monthly_amount": str(row.monthly_amount), "annual_amount": str(row.annual_amount),
+        "currency": row.currency, "approval_status": row.approval_status,
+        "effective_from": row.effective_from.isoformat(),
+        "effective_to": row.effective_to.isoformat() if row.effective_to else None,
+        "change_reason": row.change_reason, "created_by_user_id": row.created_by_user_id,
+        "created_at": row.created_at.isoformat(), "approved_by_user_id": row.approved_by_user_id,
+        "approved_at": row.approved_at.isoformat() if row.approved_at else None,
+        "approval_reason": row.approval_reason,
+    }
+
+
+@router.get("/solution-category-prices")
+def list_solution_category_prices(
+    status: str = Query(default="all", pattern="^(all|draft|pending_approval|approved|rejected)$"),
+    user: User = Depends(require_platform_permission("catalog.prices.read")),
+    db: Session = Depends(get_db),
+):
+    query = db.query(PlatformSolutionCategoryPrice)
+    if status != "all":
+        query = query.filter(PlatformSolutionCategoryPrice.approval_status == status)
+    return [_category_price_payload(row) for row in query.order_by(
+        PlatformSolutionCategoryPrice.category_id, PlatformSolutionCategoryPrice.version.desc()
+    ).limit(1000).all()]
+
+
+@router.post("/solution-category-prices", status_code=201)
+def create_solution_category_price(
+    payload: CategoryPriceDraftIn,
+    user: User = Depends(require_platform_permission("catalog.prices.manage")),
+    db: Session = Depends(get_db),
+):
+    category = db.query(PlatformSolutionCategory).filter_by(category_key=payload.category_key).with_for_update().first()
+    if not category:
+        raise HTTPException(404, "Solution category not found")
+    version = (db.query(func.max(PlatformSolutionCategoryPrice.version))
+               .filter_by(category_id=category.id).scalar() or 0) + 1
+    row = PlatformSolutionCategoryPrice(
+        category_id=category.id, version=version, monthly_amount=payload.monthly_amount,
+        annual_amount=payload.annual_amount, currency="KES", is_current=False,
+        effective_from=payload.effective_from, effective_to=payload.effective_to,
+        change_reason=payload.reason.strip(), created_by_user_id=user.id,
+        approval_status="pending_approval",
+    )
+    db.add(row)
+    db.flush()
+    _audit(db, user, None, "platform.solution_category_price.created", "solution_category_price",
+           row.id, f"category={category.category_key};version={version};status=pending_approval;reason={payload.reason.strip()}")
+    db.commit()
+    db.refresh(row)
+    return _category_price_payload(row)
+
+
+@router.patch("/solution-category-prices/{price_id}")
+def edit_solution_category_price(
+    price_id: int,
+    payload: CategoryPriceEditIn,
+    user: User = Depends(require_platform_permission("catalog.prices.manage")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(PlatformSolutionCategoryPrice).filter_by(id=price_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Category price version not found")
+    if row.approval_status != "pending_approval" or row.created_by_user_id != user.id:
+        raise HTTPException(409, "Only the original maker may edit their pending version; create a new version after rejection or approval")
+    row.monthly_amount, row.annual_amount = payload.monthly_amount, payload.annual_amount
+    row.effective_from, row.effective_to = payload.effective_from, payload.effective_to
+    row.change_reason = payload.reason.strip()
+    _audit(db, user, None, "platform.solution_category_price.edited", "solution_category_price",
+           row.id, f"version={row.version};status=pending_approval;reason={payload.reason.strip()}")
+    db.commit()
+    db.refresh(row)
+    return _category_price_payload(row)
+
+
+@router.post("/solution-category-prices/{price_id}/approve")
+def approve_solution_category_price(
+    price_id: int,
+    payload: PublicationDecisionIn,
+    user: User = Depends(require_platform_permission("catalog.prices.approve")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(PlatformSolutionCategoryPrice).filter_by(id=price_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Category price version not found")
+    # Serialize approvals per category so concurrent checkers cannot create
+    # overlapping effective windows or race the current-version marker.
+    db.query(PlatformSolutionCategory).filter_by(id=row.category_id).with_for_update().first()
+    if row.approval_status != "pending_approval":
+        raise HTTPException(409, "Only a pending category price version can be approved")
+    if row.created_by_user_id == user.id:
+        raise HTTPException(403, "The price maker cannot approve their own version")
+    now = datetime.now(timezone.utc)
+    if row.effective_to and row.effective_to <= now:
+        raise HTTPException(422, "An expired price version cannot be approved")
+    same_date = db.query(PlatformSolutionCategoryPrice).filter(
+        PlatformSolutionCategoryPrice.category_id == row.category_id,
+        PlatformSolutionCategoryPrice.approval_status == "approved",
+        PlatformSolutionCategoryPrice.effective_from == row.effective_from,
+    ).first()
+    if same_date:
+        raise HTTPException(409, "A price version is already approved for this effective date")
+    later_approved = db.query(PlatformSolutionCategoryPrice).filter(
+        PlatformSolutionCategoryPrice.category_id == row.category_id,
+        PlatformSolutionCategoryPrice.approval_status == "approved",
+        PlatformSolutionCategoryPrice.effective_from > row.effective_from,
+    ).first()
+    if later_approved:
+        raise HTTPException(409, "Approve scheduled price versions in effective-date order")
+    previous = db.query(PlatformSolutionCategoryPrice).filter(
+        PlatformSolutionCategoryPrice.category_id == row.category_id,
+        PlatformSolutionCategoryPrice.approval_status == "approved",
+        PlatformSolutionCategoryPrice.effective_from < row.effective_from,
+        or_(PlatformSolutionCategoryPrice.effective_to.is_(None),
+            PlatformSolutionCategoryPrice.effective_to > row.effective_from),
+    ).with_for_update().all()
+    for old in previous:
+        old.effective_to = row.effective_from
+    if row.effective_from <= now:
+        # Clear any legacy current marker too: pre-migration rows are drafts
+        # and must not block a newly approved current version's unique index.
+        current_rows = db.query(PlatformSolutionCategoryPrice).filter(
+            PlatformSolutionCategoryPrice.category_id == row.category_id,
+            PlatformSolutionCategoryPrice.is_current.is_(True),
+        ).with_for_update().all()
+        for current_row in current_rows:
+            current_row.is_current = False
+    row.approval_status = "approved"
+    row.approved_by_user_id = user.id
+    row.approved_at = now
+    row.approval_reason = payload.reason.strip()
+    row.is_current = row.effective_from <= now
+    _audit(db, user, None, "platform.solution_category_price.approved", "solution_category_price",
+           row.id, f"version={row.version};maker={row.created_by_user_id};checker={user.id};approved_at={now.isoformat()};reason={payload.reason.strip()}")
+    db.commit()
+    db.refresh(row)
+    return _category_price_payload(row)
+
+
+@router.post("/solution-category-prices/{price_id}/reject")
+def reject_solution_category_price(
+    price_id: int,
+    payload: PublicationDecisionIn,
+    user: User = Depends(require_platform_permission("catalog.prices.approve")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(PlatformSolutionCategoryPrice).filter_by(id=price_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Category price version not found")
+    if row.approval_status != "pending_approval":
+        raise HTTPException(409, "Only a pending category price version can be rejected")
+    if row.created_by_user_id == user.id:
+        raise HTTPException(403, "The price maker cannot reject their own version")
+    row.approval_status = "rejected"
+    row.approved_by_user_id = user.id
+    row.approved_at = datetime.now(timezone.utc)
+    row.approval_reason = payload.reason.strip()
+    _audit(db, user, None, "platform.solution_category_price.rejected", "solution_category_price",
+           row.id, f"version={row.version};maker={row.created_by_user_id};checker={user.id};reason={payload.reason.strip()}")
+    db.commit()
+    db.refresh(row)
+    return _category_price_payload(row)
+
+
 def _category_priced_module_keys(db: Session) -> set[str]:
     """Return capabilities covered by a current, valid KES solution-category price."""
     now = datetime.now(timezone.utc)
     prices = db.query(PlatformSolutionCategoryPrice).filter(
-        PlatformSolutionCategoryPrice.is_current.is_(True),
+        PlatformSolutionCategoryPrice.approval_status == "approved",
         PlatformSolutionCategoryPrice.effective_from <= now,
         or_(PlatformSolutionCategoryPrice.effective_to.is_(None), PlatformSolutionCategoryPrice.effective_to > now),
     ).all()
