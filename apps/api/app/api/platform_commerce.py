@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.models import AuditEvent, Organization, User
+from app.core.models import AuditEvent, Organization, Record, User
 from app.core.integration_registry_models import OrganizationBrandProfile
 from app.core.platform_commerce_models import (
     ManagedFile, ManagedFileShare, ManagedFileVersion, OrganizationSubscription, SubscriptionPayment, SubscriptionPlan, SubscriptionChangeRequest,
@@ -596,6 +596,18 @@ def delete_file(file_id: int, membership=Depends(active_membership), user: User 
             parent_id=row.id, deleted_at=None).first():
         raise HTTPException(409, "Move or delete folder contents before deleting this folder")
     if not row.is_folder:
+        brand = db.query(OrganizationBrandProfile).filter_by(
+            organization_id=membership.organization_id, logo_url=f"managed-file:{row.id}",
+        ).first()
+        if brand is not None:
+            raise HTTPException(409, "The active organisation logo cannot be deleted; replace the logo first")
+        linked_documents = db.query(Record).filter_by(
+            organization_id=membership.organization_id, module_key="document_center",
+            record_type="document",
+        ).all()
+        if any((item.data or {}).get("signed_file_id") == row.id
+               and (item.data or {}).get("signed_file_version_id") for item in linked_documents):
+            raise HTTPException(409, "A signed document file is immutable and cannot be deleted")
         try:
             client = _s3()
             versions = db.query(ManagedFileVersion).filter_by(file_id=row.id, organization_id=membership.organization_id).all()
