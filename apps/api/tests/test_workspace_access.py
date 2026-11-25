@@ -278,3 +278,63 @@ def test_organization_administration_module_is_not_granted_to_branch_admins():
     assert _role_administration_modules("manager") == set()
     assert "platform-admin" not in ROLE_MODULES["org_admin"]
     assert "platform-admin" not in ROLE_MODULES["branch_admin"]
+
+
+
+def test_workspace_catalog_groups_configured_capabilities_into_nine_solutions(monkeypatch):
+    from types import SimpleNamespace
+    from app.api import workspace_access
+    from app.core.authorization import ALL_TENANT_MODULES
+    from app.core.models import Record
+    from app.core.platform_catalog_models import PlatformModule
+
+    class Query:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def filter_by(self, **_kwargs):
+            return self
+
+        def filter(self, *_args, **_kwargs):
+            return self
+
+        def first(self):
+            return None
+
+        def all(self):
+            return self.rows
+
+    class DB:
+        def query(self, model):
+            if model is Record:
+                return Query([])
+            if model is PlatformModule:
+                return Query([
+                    SimpleNamespace(module_key=key, status="active")
+                    for key in ALL_TENANT_MODULES
+                ])
+            raise AssertionError(f"Unexpected catalogue query: {model}")
+
+    monkeypatch.setattr(workspace_access, "_has_active_module_entitlement", lambda _db, _org, _key: True)
+    monkeypatch.setattr(workspace_access, "has_effective_permission", lambda _db, _membership, _key, _action: True)
+    result = workspace_access.get_organization_module_catalog(
+        membership=SimpleNamespace(organization_id=71, role="org_admin"),
+        db=DB(),
+    )
+
+    assert len(result["solutions"]) == 9
+    assert {solution["key"] for solution in result["solutions"]} == {
+        "finance-accounting", "people-workforce", "inventory-supply-chain",
+        "sales-customer-operations", "education-management", "healthcare-management",
+        "hospitality-property", "financial-institutions", "platform-intelligence",
+    }
+    capabilities = [
+        capability
+        for solution in result["solutions"]
+        for capability in solution["capabilities"]
+    ]
+    assert capabilities
+    assert all(item["available"] for item in capabilities)
+    assert all(item["workspace_path"] == f"/app/{item['key']}" for item in capabilities)
+    for item in capabilities:
+        assert module_for_request_path(item["api_prefix"]) == item["key"]
