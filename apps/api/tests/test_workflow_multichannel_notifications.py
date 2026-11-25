@@ -804,22 +804,30 @@ def test_unpublished_company_template_is_never_selected():
 
 
 def test_shared_email_provider_allows_queue_without_legacy_env(monkeypatch):
+    import json
+    from cryptography.fernet import Fernet
+    from types import SimpleNamespace
     from app.services import identity_email
     from app.core.config import settings
+    key = Fernet.generate_key().decode("ascii")
+    encrypted = Fernet(key.encode()).encrypt(json.dumps({
+        "api_key": "shared-key", "from_email": "notifications@example.test"
+    }).encode()).decode("ascii")
     class Query:
         def filter_by(self, **kwargs):
             assert kwargs == {"provider_key": "email_provider", "enabled": True}
             return self
-        def first(self): return object()
+        def first(self): return SimpleNamespace(encrypted_payload=encrypted)
     class DB:
         def execute(self, statement): assert "app.integration_worker" in str(statement)
         def query(self, model): return Query()
+        bind = None
+    monkeypatch.setattr(settings, "integration_credentials_encryption_key", key)
     monkeypatch.setattr(settings, "integration_email_enabled", False)
     monkeypatch.setattr(settings, "resend_api_key", "")
     monkeypatch.setattr(settings, "email_from", "")
     monkeypatch.setattr(settings, "public_site_url", "https://onecore.test")
     identity_email._validate_delivery_configuration(DB())
-
 
 def test_shared_email_worker_applies_company_sender_name(monkeypatch):
     from app.workers import identity_email_delivery as worker
