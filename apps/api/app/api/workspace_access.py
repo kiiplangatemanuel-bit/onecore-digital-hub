@@ -8,7 +8,7 @@ import re
 import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
@@ -346,6 +346,7 @@ def get_organization_audit(
 
 @router.get("/modules/catalog")
 def get_organization_module_catalog(
+    request: Request,
     membership=Depends(active_membership),
     db: Session = Depends(get_db),
 ):
@@ -372,18 +373,24 @@ def get_organization_module_catalog(
     # Each BOS solution is the customer-facing workspace boundary. Legacy
     # module keys remain internal capability routes and keep their own API
     # entitlement/permission checks.
-    api_prefixes = {
-        "finance": "/api/v1/accounting", "billing": "/api/v1/billing",
-        "crm": "/api/v1/crm", "pos": "/api/v1/pos", "hr": "/api/v1/hr",
-        "inventory": "/api/v1/inventory", "procurement": "/api/v1/procurement",
-        "school": "/api/v1/school", "hospital": "/api/v1/hospital",
-        "pharmacy": "/api/v1/pharmacy", "laboratory": "/api/v1/lab",
-        "sacco": "/api/v1/sacco", "property": "/api/v1/property",
-        "hotel": "/api/v1/hotel", "restaurant": "/api/v1/restaurant",
-        "industry": "/api/v1/industry", "developer": "/api/v1/developer",
-        "documents": "/api/v1/documents", "reports": "/api/v1/reports",
-        "workflows": "/api/v1/workflows",
-    }
+    api_operations_by_module = {}
+    for route in request.app.routes:
+        route_path = getattr(route, "path", "")
+        if not route_path.startswith("/api/v1/"):
+            continue
+        route_module = module_for_request_path(route_path)
+        if route_module not in ALL_TENANT_MODULES:
+            continue
+        methods = sorted(method for method in (getattr(route, "methods", None) or set())
+                         if method not in {"HEAD", "OPTIONS"})
+        if methods:
+            api_operations_by_module.setdefault(route_module, []).append({
+                "path": route_path,
+                "methods": methods,
+            })
+    for operations in api_operations_by_module.values():
+        operations.sort(key=lambda item: (item["path"], item["methods"]))
+
     solution_categories = db.query(PlatformSolutionCategory).filter(
         PlatformSolutionCategory.status == "active"
     ).order_by(PlatformSolutionCategory.sort_order, PlatformSolutionCategory.category_key).all()
@@ -403,21 +410,19 @@ def get_organization_module_catalog(
         capabilities = []
         for capability_key in sorted(set(capabilities_by_category.get(category.id, []))):
             module = modules_by_key.get(capability_key)
-            api_prefix = api_prefixes.get(capability_key)
-            if (not module or not api_prefix
+            api_operations = api_operations_by_module.get(capability_key, [])
+            if (not module or not api_operations
                     or module["platform_status"] not in {"active", "beta", "deprecated"}):
                 continue
             # Only advertise persisted capability ownership when the existing
             # server entitlement resolver maps its real API prefix to the same
             # canonical capability key.
-            if module_for_request_path(api_prefix) != capability_key:
-                continue
             capabilities.append({
                 "key": capability_key,
                 "name": module["name"],
                 "description": module["description"],
                 "workspace_path": f"/app/{capability_key}",
-                "api_prefix": api_prefix,
+                "api_operations": api_operations,
                 "entitled": module["entitled"],
                 "organization_enabled": module["organization_enabled"],
                 "user_can_read": module["user_can_read"],
