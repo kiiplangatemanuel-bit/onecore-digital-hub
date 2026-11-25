@@ -27,6 +27,14 @@ class BulkExportIn(BaseModel):
     document_ids: list[int] = Field(min_length=1, max_length=25)
 
 
+MAX_BULK_EXPORT_BYTES = 50 * 1024 * 1024
+
+
+def _check_bulk_export_size(total_bytes: int) -> None:
+    if total_bytes > MAX_BULK_EXPORT_BYTES:
+        raise HTTPException(413, "Bulk PDF export exceeds the 50 MB safety limit")
+
+
 def _visible_document(db, membership, user, document_id):
     row = core._record(db, membership, document_id, core.DOCUMENT_TYPE)
     core._require_document_access(membership, user, row)
@@ -182,8 +190,7 @@ async def bulk_export_documents(
                 chunks.append(chunk if isinstance(chunk, bytes) else str(chunk).encode())
             pdf_bytes = b"".join(chunks)
             total_pdf_bytes += len(pdf_bytes)
-            if total_pdf_bytes > 50 * 1024 * 1024:
-                raise HTTPException(413, "Bulk PDF export exceeds the 50 MB safety limit")
+            _check_bulk_export_size(total_pdf_bytes)
             data = row.data or {}
             stem = re.sub(r"[^A-Za-z0-9_-]+", "-", str(data.get("title", "document"))).strip("-")[:60] or "document"
             base_name = f"{stem}-v{data.get('version', 1)}.pdf"
