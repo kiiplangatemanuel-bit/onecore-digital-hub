@@ -84,17 +84,39 @@ def run_document_source_generation(limit_per_organization=500):
                             if set(field_map) != set(template_data.get("placeholders") or []):
                                 logger.error("Document automation placeholder map mismatch template=%s", template.id)
                                 continue
-                            sources = db.query(Record).filter_by(
+                            source_candidates = []
+                            direct_records = db.query(Record).filter_by(
                                 organization_id=organization_id, module_key=module_key,
                             ).order_by(Record.id.asc()).limit(
                                 max(1, min(int(limit_per_organization), 2000))
                             ).all()
-                            for source in sources:
-                                if source.record_type not in record_types or not source_is_allowed(
-                                    category, source.module_key, source.record_type
+                            source_candidates.extend(
+                                (item, item.record_type, item.data or {}, item.module_key)
+                                for item in direct_records
+                            )
+                            event_records = db.query(Record).filter_by(
+                                organization_id=organization_id,
+                                module_key="document_source_events", record_type="source_event",
+                            ).order_by(Record.id.asc()).limit(
+                                max(1, min(int(limit_per_organization), 2000))
+                            ).all()
+                            for event_record in event_records:
+                                event_data = event_record.data or {}
+                                if event_data.get("source_module_key") != module_key:
+                                    continue
+                                event_type = str(event_data.get("source_record_type") or "")
+                                if event_type not in record_types:
+                                    continue
+                                snapshot = dict(event_data.get("source_snapshot") or {})
+                                snapshot["source_model_id"] = event_data.get("source_model_id")
+                                snapshot["source_model"] = event_data.get("source_model")
+                                snapshot["source_hash"] = event_data.get("source_hash")
+                                source_candidates.append((event_record, event_type, snapshot, module_key))
+                            for source, source_type, source_data, source_module_key in source_candidates:
+                                if source_type not in record_types or not source_is_allowed(
+                                    category, source_module_key, source_type
                                 ):
                                     continue
-                                source_data = source.data or {}
                                 allowed_statuses = set(automation.get("allowed_statuses") or [])
                                 if allowed_statuses and str(source_data.get("status", "")) not in allowed_statuses:
                                     continue
@@ -142,8 +164,8 @@ def run_document_source_generation(limit_per_organization=500):
                                     "created_at": _utc().isoformat(),
                                     "auto_generated": True,
                                     "source_category": category,
-                                    "source_module_key": source.module_key,
-                                    "source_record_type": source.record_type,
+                                    "source_module_key": source_module_key,
+                                    "source_record_type": source_type,
                                     "source_record_id": source.id,
                                     "source_record_updated_at": source_updated.isoformat(),
                                     "source_record_hash": digest,
