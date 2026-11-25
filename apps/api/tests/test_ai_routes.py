@@ -148,6 +148,7 @@ def test_public_ai_visitor_tokens_are_signed_and_tamper_resistant():
 def test_shared_platform_ai_credentials_override_legacy_primary_settings(monkeypatch):
     from app.api import ai_routes
     from app.services import platform_provider_runtime
+    from app.core.config import settings
     monkeypatch.setattr(platform_provider_runtime, "get_platform_shared_credentials", lambda key: {
         "provider": "openai-compatible", "base_url": "https://ai.example.test/v1",
         "api_key": "platform-managed-key", "model": "shared-model",
