@@ -6,12 +6,11 @@ def test_ai_worker_execution_is_embedded_in_the_existing_api_service():
     main = (root / "apps" / "api" / "app" / "main.py").read_text(encoding="utf-8")
     blueprint = (root / "render.yaml").read_text(encoding="utf-8")
     assert 'asyncio.create_task(_ai_agent_execution_loop())' in main
-    assert 'ONECORE_AI_WORKER_MODE' in main
-    assert 'unified API runtime requires embedded processing' in main
     assert 'name: onecore-digital-hub' in blueprint
     assert 'name: onecore-ai-agent-worker' not in blueprint
-    assert 'ONECORE_AI_WORKER_MODE' in blueprint
-    assert 'value: embedded' in blueprint
+    assert 'ONECORE_AI_WORKER_MODE' not in blueprint
+    assert not (root / "apps" / "api" / "app" / "workers" / "ai_agent_worker.py").exists()
+    assert not (root / "apps" / "api" / "app" / "workers" / "onecore_ai_agent_worker.py").exists()
 
 
 def test_ai_internal_tick_requires_server_token_and_execution_flag():
