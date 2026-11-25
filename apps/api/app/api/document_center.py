@@ -447,9 +447,13 @@ def search_documents(
         if status and data.get("status") != status:
             continue
         created = row.created_at
-        if created_from and created and created < created_from:
+        if created and created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        lower_bound = created_from.replace(tzinfo=timezone.utc) if created_from and created_from.tzinfo is None else created_from
+        upper_bound = created_to.replace(tzinfo=timezone.utc) if created_to and created_to.tzinfo is None else created_to
+        if lower_bound and created and created < lower_bound:
             continue
-        if created_to and created and created > created_to:
+        if upper_bound and created and created > upper_bound:
             continue
         if needle and needle not in " ".join(str(data.get(key, "")) for key in ("title", "category", "document_key")).casefold():
             continue
@@ -465,6 +469,7 @@ def search_documents(
         "items": [_document_view(row) for row in selected],
         "page": page, "page_size": page_size, "total": total,
         "has_more": start + page_size < total,
+        "truncated": len(rows) == 2000,
     }
 
 
@@ -783,7 +788,6 @@ def _pdf_response(row, output, safe_name, inline: bool):
         "Cache-Control": "private, no-store",
         "Pragma": "no-cache",
         "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "sandbox",
     })
 
 
@@ -872,7 +876,10 @@ def bulk_export_documents(
                 candidate = f"{safe_name}-{suffix}.pdf"
                 suffix += 1
             used_names.add(candidate.casefold())
-            archive.writestr(candidate, pdf_buffer.getvalue())
+            pdf_bytes = pdf_buffer.getvalue()
+            if output.tell() + len(pdf_bytes) > 50 * 1024 * 1024:
+                raise HTTPException(413, "Bulk PDF export exceeds the 50 MB safety limit")
+            archive.writestr(candidate, pdf_bytes)
             _audit(db, user, membership.organization_id, "document.bulk_exported", "document",
                    row.id, f"version={data.get('version', 1)}")
     output.seek(0)
