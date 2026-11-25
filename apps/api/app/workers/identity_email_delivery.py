@@ -1,4 +1,4 @@
-"""Dedicated least-privilege worker for encrypted identity email delivery."""
+"""API-hosted dispatcher for encrypted identity email outbox delivery."""
 import logging
 from datetime import datetime, timedelta, timezone
 
