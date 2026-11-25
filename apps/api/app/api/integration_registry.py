@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.config import settings
 from app.core.integration_registry_models import (
     IntegrationProvider, OrganizationIntegrationAssignment,
     OrganizationIntegration, IntegrationVerificationEvent,
@@ -226,6 +227,7 @@ def workspace_integrations(
         "config": config.config if config else {},
         "secret_manager_ref_configured": bool(config and config.secret_manager_ref),
         "credentials_configured": bool(config and config.credentials_ciphertext),
+        "credential_entry_available": bool(settings.integration_credentials_encryption_key.strip()),
     } for _, provider, config in rows]
 
 
@@ -304,6 +306,7 @@ def configure_workspace_integration(
         "status": "configured", "connection_verified": False,
         "secret_manager_ref_configured": bool(payload.secret_manager_ref),
         "credentials_configured": bool(row.credentials_ciphertext),
+        "credential_entry_available": bool(settings.integration_credentials_encryption_key.strip()),
         "credential_values_returned": False,
     }
 
