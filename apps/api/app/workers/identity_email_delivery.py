@@ -14,6 +14,7 @@ from app.core.config import settings
 from app.core.database import create_worker_engine
 from app.core.identity_models import IdentityEmailDelivery
 from app.services.identity_email import decrypt_identity_email_payload
+from app.services.platform_provider_runtime import get_shared_provider_credentials
 
 logger = logging.getLogger("onecore.identity_email_delivery")
 _shutdown_requested = False
