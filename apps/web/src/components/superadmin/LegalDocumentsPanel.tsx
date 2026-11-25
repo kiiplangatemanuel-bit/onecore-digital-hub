@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileClock, FilePlus2, Eye, Pencil, CheckCircle2, Globe, GlobeLock, History, Save, X } from "lucide-react";
+import { FileClock, FilePlus2, Eye, Pencil, CheckCircle2, Globe, GlobeLock, History, Save, X, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { apiRequest, describeApiError } from "@/lib/api";
+import { apiRequest, describeApiError, getAccessToken, getApiBaseUrl } from "@/lib/api";
 import { toast } from "sonner";
 
 type LegalDocument = {
@@ -111,6 +111,24 @@ export function LegalDocumentsPanel() {
     }
   }
 
+  async function downloadPdf(document: LegalDocument) {
+    const base = getApiBaseUrl();
+    if (!base) throw new Error("OneCore API is not configured");
+    const token = getAccessToken();
+    const headers: Record<string, string> = { Accept: "application/pdf" };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const response = await fetch(`${base}/api/v1/admin/legal-documents/${document.id}/pdf`, {
+      headers, cache: "no-store",
+    });
+    if (!response.ok) throw new Error(`PDF download failed (${response.status})`);
+    const url = URL.createObjectURL(await response.blob());
+    const anchor = window.document.createElement("a");
+    anchor.href = url;
+    anchor.download = `onecore-${document.slug}-v${document.version}.pdf`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }
+
   function startNew() {
     setEditing(null);
     setForm(emptyForm);
@@ -151,6 +169,7 @@ export function LegalDocumentsPanel() {
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" onClick={() => startEdit(document)}><Pencil className="mr-1 size-3.5"/>Edit</Button>
             <Button size="sm" variant="outline" onClick={() => setHistoryFor(document)}><History className="mr-1 size-3.5"/>History</Button>
+            <Button size="sm" variant="outline" onClick={() => void downloadPdf(document).catch((error) => toast.error(describeApiError(error)))}><Download className="mr-1 size-3.5"/>PDF</Button>
             {document.status === "draft" && <Button size="sm" onClick={() => void action(document, "approve")} disabled={busyAction === `${document.id}:approve`}><CheckCircle2 className="mr-1 size-3.5"/>Approve</Button>}
             {document.status === "approved" && <Button size="sm" onClick={() => void action(document, "publish")} disabled={busyAction === `${document.id}:publish`}><Globe className="mr-1 size-3.5"/>Publish</Button>}
             {document.status === "published" && <Button size="sm" variant="destructive" onClick={() => void action(document, "unpublish")} disabled={busyAction === `${document.id}:unpublish`}><GlobeLock className="mr-1 size-3.5"/>Unpublish</Button>}

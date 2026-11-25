@@ -90,6 +90,8 @@ from app.api.hotel_accounting import router as hotel_accounting_router
 from app.api.property_accounting import router as property_accounting_router
 from app.api.services_billing import router as services_billing_router
 from app.api.workflow_engine import router as workflow_engine_router
+from app.api.document_center import router as document_center_router
+from app.api.document_center_exports import router as document_center_exports_router
 from app.api.department_operations import router as department_operations_router
 from app.api.workflow_notification_receipts import router as workflow_notification_receipts_router
 from app.api.workspace_access import router as workspace_access_router
@@ -394,6 +396,8 @@ app.include_router(hotel_accounting_router)
 app.include_router(property_accounting_router)
 app.include_router(services_billing_router)
 app.include_router(workflow_engine_router)
+app.include_router(document_center_router)
+app.include_router(document_center_exports_router, prefix="/api/v1/workspace/documents")
 app.include_router(department_operations_router)
 app.include_router(workflow_notification_receipts_router)
 app.include_router(workspace_access_router)

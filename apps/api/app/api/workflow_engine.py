@@ -568,14 +568,17 @@ def migrate_workflow_instance(
 def start_workflow(payload: dict[str, Any] = Body(...),
                    membership=Depends(active_membership), user: User = Depends(current_user),
                    db: Session = Depends(get_db)):
-    require_permission(membership, "create")
+    module_key = str(payload.get("module_key", "")).strip()
+    if module_key == "document_center" and (membership.role or "").lower() in {"hr_admin", "hr_manager"}:
+        require_permission(membership, "update")
+    else:
+        require_permission(membership, "create")
     definition_id = payload.get("definition_id")
     if not isinstance(definition_id, int) or definition_id <= 0:
         raise HTTPException(422, "definition_id is required")
     definition = _visible_query(db, membership, DEFINITION_TYPE, include_org_wide=True).filter_by(id=definition_id).first()
     if not definition or definition.data.get("status") != "active":
         raise HTTPException(404, "Workflow definition not found")
-    module_key = str(payload.get("module_key", "")).strip()
     if definition.data.get("module_keys") and module_key not in definition.data["module_keys"]:
         raise HTTPException(403, "Workflow is not enabled for this module")
     branch_id = _validated_branch_id(db, membership, payload.get("branch_id"))

@@ -6,8 +6,11 @@ Only published versions are exposed through the public read endpoint.
 from datetime import datetime, timezone
 import uuid
 from typing import Literal
+from io import BytesIO
+from xml.sax.saxutils import escape
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -46,6 +49,11 @@ class LegalDocumentPatch(BaseModel):
     summary: str | None = Field(default=None, max_length=1000)
     body: str | None = Field(default=None, min_length=1, max_length=MAX_BODY_LENGTH)
     effective_at: datetime | None = None
+
+
+def _pdf_escape(value):
+    safe = str(value or "").encode("latin-1", "replace").decode("latin-1")
+    return escape(safe)
 
 
 def _query(db: Session):
@@ -278,6 +286,70 @@ def unpublish_legal_document(
     db.commit()
     db.refresh(row)
     return _out(row)
+
+
+@router.get("/api/v1/admin/legal-documents/{document_id}/pdf")
+def download_legal_document_pdf(
+    document_id: int,
+    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    db: Session = Depends(get_db),
+):
+    """Download a Superadmin legal document with OneCore-only platform branding."""
+    row = _query(db).filter_by(id=document_id).first()
+    if not row:
+        raise HTTPException(404, "Legal document version not found")
+    payload = _payload(row)
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.units import mm
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
+    from app.core.pdf_branding import draw_platform_pdf_header
+
+    output = BytesIO()
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle("OneCoreLegalTitle", parent=styles["Title"], fontSize=16, leading=20)
+    meta_style = ParagraphStyle("OneCoreLegalMeta", parent=styles["Normal"], fontSize=8, leading=10)
+    story = [
+        Paragraph(_pdf_escape(payload.get("title") or "OneCore Legal Document"), title_style),
+        Paragraph(
+            _pdf_escape(f"{payload.get('document_type', '').upper()} · Version {payload.get('version', 1)} · {row.status.upper()}"),
+            meta_style,
+        ),
+    ]
+    if payload.get("effective_at"):
+        story.append(Paragraph(_pdf_escape(f"Effective: {payload['effective_at']}"), meta_style))
+    if payload.get("summary"):
+        story.extend([Spacer(1, 4 * mm), Paragraph(_pdf_escape(payload["summary"]), styles["BodyText"])])
+    story.append(Spacer(1, 6 * mm))
+    for line in str(payload.get("body") or "").splitlines():
+        if not line.strip():
+            story.append(Spacer(1, 3 * mm))
+        elif line.startswith("# "):
+            story.append(Paragraph(_pdf_escape(line[2:].strip()), styles["Heading1"]))
+        elif line.startswith("## "):
+            story.append(Paragraph(_pdf_escape(line[3:].strip()), styles["Heading2"]))
+        else:
+            story.append(Paragraph(_pdf_escape(line), styles["BodyText"]))
+            story.append(Spacer(1, 1.5 * mm))
+    document = SimpleDocTemplate(
+        output, pagesize=A4, rightMargin=20 * mm, leftMargin=20 * mm,
+        topMargin=28 * mm, bottomMargin=18 * mm,
+        title=str(payload.get("title") or "OneCore Legal Document"),
+        author="OneCore Technologies Ltd",
+    )
+    document.build(story, onFirstPage=draw_platform_pdf_header, onLaterPages=draw_platform_pdf_header)
+    output.seek(0)
+    safe_slug = str(payload.get("slug") or "legal-document")
+    _audit(db, user, row, "legal_document.pdf_exported", "Platform-branded PDF export")
+    db.commit()
+    return StreamingResponse(
+        output, media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="onecore-{safe_slug}-v{payload.get("version", 1)}.pdf"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/api/v1/legal-documents/{slug}")
