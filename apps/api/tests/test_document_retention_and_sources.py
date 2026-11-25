@@ -99,3 +99,22 @@ def test_document_source_adapter_categories_match_all_nine_workflows():
     assert source_is_allowed("hospitality_property", "industry_operations", "hotel.bookings")
     assert source_is_allowed("financial_institutions", "sacco_loans", "loan_application")
     assert source_is_allowed("platform_intelligence", "customer-admin", "company_verification")
+
+
+def test_healthcare_retention_policy_fails_closed_when_not_configured():
+    from app.services.document_retention import healthcare_branch_retention_policy
+
+    class Query:
+        def filter_by(self, **kwargs):
+            return self
+
+        def first(self):
+            return None
+
+    class FakeDB:
+        def query(self, model):
+            return Query()
+
+    policy = healthcare_branch_retention_policy(FakeDB(), 77, "branch-1")
+    assert policy["legal_hold"] is True
+    assert policy["clinical_record_years"] == 100
