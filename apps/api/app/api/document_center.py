@@ -292,6 +292,7 @@ def _template_view(row):
         "body": data.get("body", ""), "placeholders": data.get("placeholders", []),
         "status": data.get("status", "draft"), "previous_version_id": data.get("previous_version_id"),
         "approval_workflow_id": data.get("approval_workflow_id"),
+        "automation": data.get("automation"),
         "created_at": row.created_at.isoformat() if row.created_at else None,
     }
 
