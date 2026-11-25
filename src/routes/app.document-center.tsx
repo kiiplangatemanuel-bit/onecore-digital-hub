@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileText, FilePlus2, ShieldCheck, Download, Upload } from "lucide-react";
+import { FileText, FilePlus2, ShieldCheck, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section } from "@/components/site/blocks";
@@ -12,7 +12,7 @@ import { toast } from "sonner";
 type Template = {id:number;template_key:string;version:number;name:string;category:string;description:string;body:string;placeholders:string[];status:string;approval_workflow_id?:number|null};
 type DocumentRecord = {id:number;document_key:string;version:number;template_id:number;title:string;category:string;status:string;values:Record<string,string|number|boolean>;approval_workflow_id?:number|null;signed_file_id?:number|null;signer_name?:string|null;signed_at?:string|null};
 type WorkflowDefinition = {id:number;name:string;module_keys:string[];status:string;maker_checker:boolean};
-type FileUpload = {file_id:number;name:string;content_type:string;scan_status:string};
+type FileUpload = {id:number;name:string;content_type:string;scan_status:string};
 const CATEGORIES = [
   ["employment_contract","Employment contract"],["offer_letter","Offer / appointment letter"],["nda","Confidentiality / NDA"],
   ["service_agreement","Service agreement"],["partnership_agreement","Partnership agreement"],["supplier_agreement","Supplier agreement"],
@@ -61,7 +61,7 @@ function DocumentCentre() {
   const uploadSigned=useMutation({mutationFn:async(input:{document:DocumentRecord;file:File})=>{
     const uploaded=await apiUpload<FileUpload>("/files/upload",input.file,{classification:"restricted"});
     if(uploaded.scan_status!=="clean")throw new Error("Signed PDF has not passed the security scan");
-    return apiRequest("/workspace/documents/"+input.document.id+"/signed-file",{method:"POST",body:{file_id:uploaded.file_id,signer_name:signerName.trim(),signature_reference:signatureReference.trim()}});
+    return apiRequest("/workspace/documents/"+input.document.id+"/signed-file",{method:"POST",body:{file_id:uploaded.id,signer_name:signerName.trim(),signature_reference:signatureReference.trim()}});
   },onSuccess:()=>{toast.success("Signed PDF attached to the document record");setSelectedDocument(null);setSignerName("");setSignatureReference("");refresh();},onError:e=>toast.error(describeApiError(e))});
   const downloadPdf=async(document:DocumentRecord)=>{
     const base=getApiBaseUrl();if(!base)throw new Error("OneCore API is not configured");
