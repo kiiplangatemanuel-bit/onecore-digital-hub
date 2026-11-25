@@ -109,7 +109,7 @@ def test_valid_category_price_covers_all_active_capabilities_for_publication_rea
             db.flush()
             db.add(PlatformSolutionCategoryPrice(
                 category_id=category.id, version=1, monthly_amount=300, annual_amount=3000,
-                currency="KES", is_current=True,
+                currency="KES", is_current=True, approval_status="approved", approved_by_user_id=actor.id, approved_at=datetime.now(timezone.utc), approval_reason="Independent approval",
                 effective_from=datetime.now(timezone.utc) - timedelta(days=1),
                 created_by_user_id=actor.id, change_reason="Approved category subscription price",
             ))
