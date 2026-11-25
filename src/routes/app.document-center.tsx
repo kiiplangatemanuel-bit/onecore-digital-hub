@@ -5,7 +5,7 @@ import { FileText, FilePlus2, ShieldCheck, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section } from "@/components/site/blocks";
-import { apiRequest, apiUpload, describeApiError, getAccessToken, getActiveOrganizationId, getApiBaseUrl } from "@/lib/api";
+import { apiRequest, apiUpload, describeApiError, getAccessToken, getActiveOrganizationId, getActiveBranchId, getApiBaseUrl } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
@@ -69,7 +69,7 @@ function DocumentCentre() {
   };
   const downloadPdf=async(document:DocumentRecord)=>{
     const base=getApiBaseUrl();if(!base)throw new Error("OneCore API is not configured");
-    const headers:Record<string,string>={Accept:"application/pdf"};if(token)headers.Authorization="Bearer "+token;if(orgId)headers["X-Organization-ID"]=orgId;
+    const headers:Record<string,string>={Accept:"application/pdf"};if(token)headers.Authorization="Bearer "+token;if(orgId)headers["X-Organization-ID"]=orgId;const branchId=getActiveBranchId();if(branchId)headers["X-Branch-ID"]=branchId;
     const response=await fetch(base+"/api/v1/workspace/documents/"+document.id+"/pdf",{headers,cache:"no-store"});
     if(!response.ok)throw new Error("PDF download failed ("+response.status+")");
     const blob=await response.blob();const url=URL.createObjectURL(blob);const anchor=window.document.createElement("a");anchor.href=url;anchor.download=document.title.replace(/[^A-Za-z0-9_-]+/g,"-")+"-v"+document.version+".pdf";anchor.click();URL.revokeObjectURL(url);
