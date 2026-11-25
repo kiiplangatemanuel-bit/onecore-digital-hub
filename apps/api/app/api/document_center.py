@@ -108,6 +108,26 @@ def _workflow_approved(db, membership, workflow_id, resource_type, resource_id):
         raise HTTPException(409, "The independent approval workflow is not approved for this document")
     return workflow
 
+def _start_or_reuse_review(db, membership, user, definition_id, resource_type,
+                           resource_id, title, description, branch_id):
+    existing_rows = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key="workflow_engine",
+        record_type=INSTANCE_TYPE,
+    ).order_by(Record.id.desc()).limit(500).all()
+    for existing in existing_rows:
+        data = existing.data or {}
+        if (data.get("module_key") == DOCUMENT_MODULE
+                and data.get("resource_type") == resource_type
+                and str(data.get("resource_id")) == str(resource_id)
+                and data.get("definition_id") == definition_id
+                and data.get("status") in {"pending", "approved"}):
+            return {"id": existing.id}
+    return start_workflow({
+        "definition_id": definition_id, "module_key": DOCUMENT_MODULE,
+        "resource_type": resource_type, "resource_id": str(resource_id),
+        "title": title, "description": description, "branch_id": branch_id,
+    }, membership=membership, user=user, db=db)
+
 
 class TemplateIn(BaseModel):
     name: str = Field(min_length=2, max_length=180)
@@ -256,13 +276,12 @@ def submit_template_for_review(template_id: int, payload: ReviewIn,
     data = dict(row.data or {})
     if data.get("status") != "draft":
         raise HTTPException(409, "Only draft templates can be submitted for review")
-    workflow = start_workflow({
-        "definition_id": payload.workflow_definition_id, "module_key": DOCUMENT_MODULE,
-        "resource_type": "document_template", "resource_id": str(row.id),
-        "title": f"Approve document template: {data['name']}",
-        "description": payload.description or f"Review template version {data.get('version', 1)}",
-        "branch_id": getattr(membership, "_active_branch_id", None),
-    }, membership=membership, user=user, db=db)
+    workflow = _start_or_reuse_review(
+        db, membership, user, payload.workflow_definition_id, "document_template", row.id,
+        f"Approve document template: {data['name']}",
+        payload.description or f"Review template version {data.get('version', 1)}",
+        getattr(membership, "_active_branch_id", None),
+    )
     data["status"] = "in_review"
     data["approval_workflow_id"] = workflow["id"]
     row.data = data
@@ -390,13 +409,12 @@ def submit_document_for_review(document_id: int, payload: ReviewIn,
     data = dict(row.data or {})
     if data.get("status") != "draft":
         raise HTTPException(409, "Only draft documents can be submitted for review")
-    workflow = start_workflow({
-        "definition_id": payload.workflow_definition_id, "module_key": DOCUMENT_MODULE,
-        "resource_type": "document", "resource_id": str(row.id),
-        "title": f"Approve document: {data['title']}",
-        "description": payload.description or f"Review {data.get('category')} document version {data.get('version', 1)}",
-        "branch_id": row.branch_id,
-    }, membership=membership, user=user, db=db)
+    workflow = _start_or_reuse_review(
+        db, membership, user, payload.workflow_definition_id, "document", row.id,
+        f"Approve document: {data['title']}",
+        payload.description or f"Review {data.get('category')} document version {data.get('version', 1)}",
+        row.branch_id,
+    )
     data["status"] = "in_review"
     data["approval_workflow_id"] = workflow["id"]
     row.data = data
