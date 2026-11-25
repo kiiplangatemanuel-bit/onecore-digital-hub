@@ -101,6 +101,7 @@ def nested_value(data: dict, path: str):
 
 TEMPLATE_CATEGORY_SOLUTION = {
     "invoice": "finance_accounting", "receipt": "finance_accounting",
+    "service_agreement": "sales_customer_operations", "partnership_agreement": "platform_intelligence",
     "credit_note": "finance_accounting", "payment_voucher": "finance_accounting",
     "purchase_order": "inventory_supply_chain", "supplier_agreement": "inventory_supply_chain",
     "employment_contract": "people_workforce", "offer_letter": "people_workforce",
