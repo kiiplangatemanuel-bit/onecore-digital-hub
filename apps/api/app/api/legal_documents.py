@@ -150,11 +150,12 @@ def edit_legal_document(
     user: User = Depends(require_platform_permission("legal_documents.manage")),
     db: Session = Depends(get_db),
 ):
-    current = _query(db).filter(PortalWorkflowRecord.payload["document_key"].as_string() == document_key).order_by(
-        PortalWorkflowRecord.updated_at.desc()
-    ).with_for_update().first()
-    if not current:
+    versions = _query(db).filter(
+        PortalWorkflowRecord.payload["document_key"].as_string() == document_key
+    ).with_for_update().all()
+    if not versions:
         raise HTTPException(404, "Legal document not found")
+    current = max(versions, key=lambda item: int(_payload(item).get("version", 0)))
     current_payload = _payload(current)
     if current.status == "draft":
         # Draft edits stay in the draft version; approved/published history is immutable.
