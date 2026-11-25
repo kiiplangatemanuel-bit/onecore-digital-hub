@@ -81,7 +81,6 @@ from app.api.catalogue_price_approvals import router as catalogue_price_approval
 from app.api.integration_registry import router as integration_registry_router
 from app.api.qa_tenants import router as qa_tenants_router
 from app.api.public_catalog import router as public_catalog_router
-from app.api.solution_catalog import router as solution_catalog_router
 from app.api.website import router as website_router
 from app.api.public_homepage_media import router as public_homepage_media_router
 from app.api.industry_workflows import router as industry_workflows_router
@@ -385,7 +384,6 @@ app.include_router(catalogue_price_approvals_router)
 app.include_router(integration_registry_router)
 app.include_router(qa_tenants_router)
 app.include_router(public_catalog_router)
-app.include_router(solution_catalog_router)
 app.include_router(website_router)
 app.include_router(public_homepage_media_router)
 app.include_router(industry_workflows_router)

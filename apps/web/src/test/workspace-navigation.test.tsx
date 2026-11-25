@@ -31,6 +31,17 @@ const testModuleCatalog: WorkspaceModuleCatalog = {
       { key: "school", name: "School Management", group: "industry", description: "", order: 10, dependencies: [], platform_status: "active", entitled: true, organization_enabled: true, user_can_read: true, available: true },
     ] },
   ],
+  solutions: [
+    { key: "finance-accounting", name: "Finance & Accounting", available_capabilities: 1, capabilities: [
+      { key: "finance", name: "Finance & Accounting", description: "Ledger and finance operations", workspace_path: "/app/finance", api_operations: [{ path: "/api/v1/accounting/journals", methods: ["GET", "POST"] }], entitled: true, organization_enabled: true, user_can_read: true, available: true },
+    ] },
+    { key: "people-workforce", name: "People & Workforce", available_capabilities: 1, capabilities: [
+      { key: "hr", name: "HR & Payroll", description: "Employee operations", workspace_path: "/app/hr", api_operations: [{ path: "/api/v1/hr/employees", methods: ["GET", "POST"] }], entitled: true, organization_enabled: true, user_can_read: true, available: true },
+    ] },
+    { key: "education-management", name: "Education Management", available_capabilities: 1, capabilities: [
+      { key: "school", name: "School Management", description: "School operations", workspace_path: "/app/school", api_operations: [{ path: "/api/v1/school/learners", methods: ["GET", "POST"] }], entitled: true, organization_enabled: true, user_can_read: true, available: true },
+    ] },
+  ],
   access_model: { entitlement: "platform_subscription_or_superadmin_grant", organization_activation: "organization_admin_configuration", user_permission: "membership_role_and_individual_override", module_activation_grants_user_access: false },
 };
 
@@ -96,6 +107,10 @@ describe("workspace navigation", () => {
     expect(screen.getByRole("link", { name: "School Management" })).toHaveAttribute("href", "/app/school");
     expect(screen.getByRole("link", { name: "Custom Operations" })).toHaveAttribute("href", "/app/custom-operations");
     expect(screen.queryByRole("link", { name: "Inventory" })).not.toBeInTheDocument();
+    expect(screen.getByText("Finance & Accounting", { selector: "summary span" })).toBeInTheDocument();
+    expect(screen.getByText("People & Workforce", { selector: "summary span" })).toBeInTheDocument();
+    expect(screen.getByText("Education Management", { selector: "summary span" })).toBeInTheDocument();
+    expect(screen.queryByText("Business Core")).not.toBeInTheDocument();
   });
 
   it("keeps the deployed workspace sidebar limited to the workspace overview", () => {

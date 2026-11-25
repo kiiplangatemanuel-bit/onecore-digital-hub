@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import hashlib
 from decimal import Decimal
 
 from cryptography.fernet import Fernet
@@ -7,14 +8,14 @@ from sqlalchemy.orm import Session
 
 from app.core.database import Base
 from app.core.identity_models import IdentityEmailDelivery
-from app.core.models import AuditEvent, EmailVerification, Membership, Organization, Record, User
-from app.core.platform_catalog_models import PlatformProduct, PlatformModule
+from app.core.models import AuditEvent, EmailVerification, Membership, Organization, Record, User, MpesaPaymentIntent
+from app.core.platform_catalog_models import PlatformProduct, PlatformModule, TenantEntitlement
 from app.core.platform_solution_models import (
     PlatformSolutionCategory, PlatformSolutionCapability, PlatformSolutionCategoryPrice,
     PlatformCommercialPackage, PlatformPackageCategory,
 )
 from app.core.platform_commerce_models import (
-    OrganizationRegistrationOrder, OrganizationSubscription, SubscriptionPlan,
+    OrganizationRegistrationOrder, OrganizationSubscription, SubscriptionPlan, SubscriptionPayment,
 )
 from app.core.schemas import OrganizationRegistrationIn
 from app.api.auth_workflows import register_organization
@@ -33,7 +34,7 @@ def test_bos_registration_uses_normalized_capabilities_and_versioned_category_pr
     tables = [
         User.__table__, Organization.__table__, Membership.__table__,
         EmailVerification.__table__, IdentityEmailDelivery.__table__, AuditEvent.__table__, Record.__table__,
-        PlatformProduct.__table__, PlatformModule.__table__,
+        PlatformProduct.__table__, PlatformModule.__table__, TenantEntitlement.__table__, MpesaPaymentIntent.__table__, SubscriptionPayment.__table__,
         PlatformSolutionCategory.__table__, PlatformSolutionCapability.__table__,
         PlatformSolutionCategoryPrice.__table__, PlatformCommercialPackage.__table__,
         PlatformPackageCategory.__table__, SubscriptionPlan.__table__,
@@ -112,6 +113,7 @@ def test_bos_registration_uses_normalized_capabilities_and_versioned_category_pr
             result = register_organization(payload, db)
             organization = db.query(Organization).filter_by(slug="example-limited").one()
             order = db.query(OrganizationRegistrationOrder).filter_by(organization_id=organization.id).one()
+            subscription = db.get(OrganizationSubscription, order.subscription_id)
             snapshot = order.pricing_snapshot["_commercial_snapshot"]
 
             assert result["amount"] == "2500"
@@ -128,5 +130,74 @@ def test_bos_registration_uses_normalized_capabilities_and_versioned_category_pr
             assert db.query(Membership).filter_by(
                 organization_id=organization.id, role="org_admin"
             ).count() == 1
+
+            # Complete the same registration through a provider-confirmed
+            # callback, after independently completing email and company review.
+            owner = db.query(User).filter_by(email="jane@example.test").one()
+            membership = db.query(Membership).filter_by(
+                organization_id=organization.id, user_id=owner.id, role="org_admin"
+            ).one()
+            verification = db.query(EmailVerification).filter_by(user_id=owner.id).one()
+            verification.consumed_at = datetime.now(timezone.utc)
+            company_review = db.query(Record).filter_by(
+                organization_id=organization.id, module_key="customer-admin",
+                record_type="company_verification", branch_id=None,
+            ).one()
+            company_review.data = {**company_review.data, "status": "verified"}
+            callback_token = "test-registration-callback-token"
+            order.callback_token_hash = hashlib.sha256(callback_token.encode()).hexdigest()
+            order.checkout_request_id = "ws_CO_TEST_REGISTRATION"
+            order.merchant_request_id = "test-merchant-registration"
+            order.phone_number = "254700000000"
+            db.commit()
+
+            from app.api.organization_registration import _settle_registration_callback
+            callback_body = {"Body": {"stkCallback": {
+                "CheckoutRequestID": order.checkout_request_id,
+                "MerchantRequestID": order.merchant_request_id,
+                "ResultCode": 0,
+                "ResultDesc": "The service request is processed successfully.",
+                "CallbackMetadata": {"Item": [
+                    {"Name": "Amount", "Value": 2500},
+                    {"Name": "PhoneNumber", "Value": 254700000000},
+                    {"Name": "MpesaReceiptNumber", "Value": "OCREG12345"},
+                ]},
+            }}}
+            assert _settle_registration_callback(db, callback_token, callback_body) is True
+            db.refresh(order)
+            db.refresh(organization)
+            db.refresh(owner)
+            db.refresh(subscription)
+            assert order.payment_status == "paid"
+            assert subscription.status == "active"
+            assert organization.is_active is True
+            assert owner.is_active is True
+            assert db.query(SubscriptionPayment).filter_by(
+                subscription_id=subscription.id, status="verified"
+            ).count() == 1
+
+            # Callback replay is idempotent: it must not create a second payment.
+            assert _settle_registration_callback(db, callback_token, callback_body) is True
+            assert db.query(SubscriptionPayment).filter_by(
+                subscription_id=subscription.id, status="verified"
+            ).count() == 1
+
+            from app.api import workspace_access
+            from app.main import app
+            from types import SimpleNamespace
+            monkeypatch.setattr(workspace_access, "has_effective_permission", lambda *_args: True)
+            workspace = workspace_access.get_organization_module_catalog(
+                request=SimpleNamespace(app=app), membership=membership, db=db,
+            )
+            finance = next(
+                capability
+                for solution in workspace["solutions"]
+                for capability in solution["capabilities"]
+                if capability["key"] == "finance"
+            )
+            assert finance["available"] is True
+            assert finance["workspace_path"] == "/app/finance"
+            assert any(operation["path"].startswith("/api/v1/accounting/")
+                       for operation in finance["api_operations"])
     finally:
         engine.dispose()

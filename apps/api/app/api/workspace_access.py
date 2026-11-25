@@ -8,7 +8,7 @@ import re
 import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
@@ -16,7 +16,9 @@ from app.core.database import get_db
 from app.core.models import AuditEvent, Branch, Organization, Record, User
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
 from app.core.platform_catalog_models import PlatformModule
+from app.core.platform_solution_models import PlatformSolutionCategory, PlatformSolutionCapability
 from app.core.module_registry import grouped_module_catalog, missing_module_dependencies
+from app.core.authorization import module_for_request_path
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import ALL_TENANT_MODULES, ROLE_PERMISSIONS, branch_scope_ids, has_effective_permission
@@ -344,6 +346,7 @@ def get_organization_audit(
 
 @router.get("/modules/catalog")
 def get_organization_module_catalog(
+    request: Request,
     membership=Depends(active_membership),
     db: Session = Depends(get_db),
 ):
@@ -361,8 +364,78 @@ def get_organization_module_catalog(
         PlatformModule.module_key.in_(list(ALL_TENANT_MODULES))
     ).all()
     platform_status = {row.module_key: row.status for row in platform_rows}
+    groups = grouped_module_catalog(entitled, enabled, readable, platform_status)
+    modules_by_key = {
+        module["key"]: module
+        for group in groups
+        for module in group["modules"]
+    }
+    # Each BOS solution is the customer-facing workspace boundary. Legacy
+    # module keys remain internal capability routes and keep their own API
+    # entitlement/permission checks.
+    api_operations_by_module = {}
+    for route in request.app.routes:
+        route_path = getattr(route, "path", "")
+        if not route_path.startswith("/api/v1/"):
+            continue
+        route_module = module_for_request_path(route_path)
+        if route_module not in ALL_TENANT_MODULES:
+            continue
+        methods = sorted(method for method in (getattr(route, "methods", None) or set())
+                         if method not in {"HEAD", "OPTIONS"})
+        if methods:
+            api_operations_by_module.setdefault(route_module, []).append({
+                "path": route_path,
+                "methods": methods,
+            })
+    for operations in api_operations_by_module.values():
+        operations.sort(key=lambda item: (item["path"], item["methods"]))
+
+    solution_categories = db.query(PlatformSolutionCategory).filter(
+        PlatformSolutionCategory.status == "active"
+    ).order_by(PlatformSolutionCategory.sort_order, PlatformSolutionCategory.category_key).all()
+    category_ids = {category.id for category in solution_categories}
+    configured_capabilities = (
+        db.query(PlatformSolutionCapability)
+        .filter(PlatformSolutionCapability.category_id.in_(category_ids))
+        .all()
+        if category_ids else []
+    )
+    capabilities_by_category = {}
+    for capability in configured_capabilities:
+        capabilities_by_category.setdefault(capability.category_id, []).append(capability.module_key)
+
+    solutions = []
+    for category in solution_categories:
+        capabilities = []
+        for capability_key in sorted(set(capabilities_by_category.get(category.id, []))):
+            module = modules_by_key.get(capability_key)
+            api_operations = api_operations_by_module.get(capability_key, [])
+            if (not module or not api_operations
+                    or module["platform_status"] not in {"active", "beta", "deprecated"}):
+                continue
+            # A capability is exposed only when its persisted ownership has
+            # at least one registered API operation classified to that key.
+            capabilities.append({
+                "key": capability_key,
+                "name": module["name"],
+                "description": module["description"],
+                "workspace_path": f"/app/{capability_key}",
+                "api_operations": api_operations,
+                "entitled": module["entitled"],
+                "organization_enabled": module["organization_enabled"],
+                "user_can_read": module["user_can_read"],
+                "available": module["available"],
+            })
+        solutions.append({
+            "key": category.category_key,
+            "name": category.name,
+            "capabilities": capabilities,
+            "available_capabilities": sum(1 for item in capabilities if item["available"]),
+        })
     return {
-        "groups": grouped_module_catalog(entitled, enabled, readable, platform_status),
+        "groups": groups,
+        "solutions": solutions,
         "access_model": {
             "entitlement": "platform_subscription_or_superadmin_grant",
             "organization_activation": "organization_admin_configuration",
