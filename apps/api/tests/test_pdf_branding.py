@@ -57,12 +57,14 @@ def test_organization_pdf_page_uses_the_organization_identity_and_footer(monkeyp
         support_phone="+254700000000", website_url="https://example.test",
     )
     organization = SimpleNamespace(name="Acme Kenya")
+    identity = SimpleNamespace(data={"legal_name":"Acme Kenya Limited","trading_name":"Acme Kenya","address_line1":"Westlands Road","city":"Nairobi","country":"Kenya","contact_email":"legal@example.test","contact_phone":"+254700000000","website_url":"https://example.test"})
     class Query:
         def __init__(self, model): self.model = model
         def filter_by(self, **kwargs): return self
         def first(self):
             if self.model.__name__ == "OrganizationBrandProfile": return brand
             if self.model.__name__ == "Organization": return organization
+            if self.model.__name__ == "Record": return identity
             return None
     class FakeDB:
         def query(self, model): return Query(model)
@@ -73,6 +75,6 @@ def test_organization_pdf_page_uses_the_organization_identity_and_footer(monkeyp
     callback(canvas, None)
 
     visible_text = [call[-1] for call in canvas.calls if call[0] in {"drawString", "drawCentredString"}]
-    assert "Acme Kenya Ltd" in visible_text
-    assert "office@example.test | +254700000000 | https://example.test" in visible_text
+    assert "Acme Kenya" in visible_text
+    assert "Westlands Road | Nairobi | Kenya | legal@example.test | +254700000000 | https://example.test" in visible_text
     assert ORGANIZATION_PDF_FOOTER in visible_text
