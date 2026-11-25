@@ -275,6 +275,19 @@ def verify_document_archive_recovery(limit=500):
                     data["recovery_verification_status"] = "passed" if ok else "failed"
                     data["status"] = "verified" if ok else "recovery_failed"
                     archive.data = data
+                    document = db.query(Record).filter_by(
+                        id=data.get("document_id"), organization_id=organization_id,
+                        module_key=MODULE, record_type=DOC_TYPE,
+                    ).with_for_update().first()
+                    if document:
+                        document_data = dict(document.data or {})
+                        document_data["retention_recovery_verification_status"] = (
+                            "passed" if ok else "failed"
+                        )
+                        document_data["retention_recovery_verified_at"] = (
+                            data["recovery_verified_at"] if ok else None
+                        )
+                        document.data = document_data
                     db.add(AuditEvent(
                         actor_user_id=None, organization_id=organization_id,
                         action="document.archive_recovery_verified" if ok else "document.archive_recovery_failed",
