@@ -1514,7 +1514,7 @@ def send_payroll_payslips(
     user: User=Depends(current_user),
     db: Session=Depends(get_db),
 ):
-    """Queue one encrypted PDF email per linked employee after independent payroll approval."""
+    """Queue encrypted payslips only after reconciled bank payment and employee opt-in."""
     require_payroll_action(membership, "prepare")
     run = db.query(PayrollRun).filter_by(id=run_id, organization_id=membership.organization_id).first()
     if not run or not can_access_branch(membership, run.branch_id):
