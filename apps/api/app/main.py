@@ -114,6 +114,7 @@ from app.api.sacco_loans import router as sacco_loans_router
 from app.workers.workflow_escalation_delivery import run_due_workflow_escalations
 from app.workers.document_lifecycle import run_document_lifecycle_reminders
 from app.workers.document_retention import run_document_archival, verify_document_archive_recovery, run_approved_document_disposals
+from app.workers.document_source_generation import run_document_source_generation
 from app.workers.identity_email_delivery import run_identity_email_worker
 from app.workers.support_sla_alerts import run_support_sla_alerts
 from app.workers.support_email_outbox import run_support_email_outbox
@@ -255,6 +256,21 @@ async def _document_retention_maintenance_loop():
             logger.exception("Document retention maintenance cycle failed")
         await asyncio.sleep(21600)
 
+
+async def _document_source_generation_loop():
+    """Poll configured category adapters and generate draft documents from source events."""
+    await asyncio.sleep(90)
+    while True:
+        try:
+            generated = await asyncio.to_thread(run_document_source_generation)
+            if generated:
+                logger.info("Generated %s draft documents from BOS source workflows", generated)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Document source generation iteration failed")
+        await asyncio.sleep(120)
+
 def _bootstrap_root_superadmin(db):
     """Repair the explicitly designated Root identity without changing credentials.
 
@@ -319,6 +335,7 @@ async def lifespan(app: FastAPI):
     escalation_task = asyncio.create_task(_workflow_escalation_loop())
     document_lifecycle_task = asyncio.create_task(_document_lifecycle_reminder_loop())
     document_retention_task = asyncio.create_task(_document_retention_maintenance_loop())
+    document_source_generation_task = asyncio.create_task(_document_source_generation_loop())
     public_site_publication_task = asyncio.create_task(_public_site_publication_loop())
     support_sla_task = asyncio.create_task(_support_sla_alert_loop())
     support_email_task = asyncio.create_task(_support_email_outbox_loop())
@@ -335,7 +352,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        tasks = [task for task in (escalation_task, public_site_publication_task, support_sla_task, support_email_task, email_task, ai_agent_task, document_lifecycle_task, document_retention_task) if task is not None]
+        tasks = [task for task in (escalation_task, public_site_publication_task, support_sla_task, support_email_task, email_task, ai_agent_task, document_lifecycle_task, document_retention_task, document_source_generation_task) if task is not None]
         for task in tasks:
             task.cancel()
         for task in tasks:
