@@ -56,6 +56,8 @@
 **Stage 2 exit gate:** End-to-end registration and commercial lifecycle pass with idempotency, permissions, audit and failure recovery.
 
 ## Stage 3 — Shared platform services and governance
+- [x] Integrate identity email outbox delivery into the existing API FastAPI lifespan; provider and encryption secrets remain on the API service.
+- [x] Use the dedicated least-privilege email-outbox database login from the API service environment (not a separate Render worker service).
 - [ ] Unified identity, sessions and MFA lifecycle.
 - [ ] Organization, branch and membership context.
 - [ ] Server-side RBAC, granular permissions and entitlement enforcement.
@@ -124,10 +126,10 @@ Each solution category is one integrated business system, not a collection of in
 - [ ] Run AI approved-job execution inside the existing `onecore-digital-hub` API service/runtime; do not create a separate Render worker service or public API.
 - [ ] Implement internal authenticated execution through the API's application/service layer; avoid a separately deployed worker calling a second API.
 - [ ] Enforce approval-before-execution and approved-job-only processing.
-- [ ] Ensure worker has no direct production database credentials.
-- [ ] Implement retries, idempotency, timeouts and failure recovery.
-- [ ] Persist job state and execution outcomes through the API.
-- [ ] Record tenant, actor, approval and execution audit context.
+- [x] Ensure no separate AI worker has direct production database credentials; the embedded poller uses the API-owned database access layer.
+- [x] Implement bounded retries, job idempotency/locking, timeouts and stale-lease recovery for approved AI jobs.
+- [x] Persist job state and execution outcomes through the API.
+- [x] Record tenant, actor, approval and execution audit context.
 - [ ] Test authorization, tenant isolation and end-to-end job execution.
 **Stage 6 exit gate:** An approved test job executes through the existing API, records an auditable result, and recovers safely from failure without worker database access.
 
@@ -171,6 +173,8 @@ Each solution category is one integrated business system, not a collection of in
 | Date | Stage | Action/evidence | Result |
 |---|---|---|---|
 | 2026-11-25 | Register | Confirmed repository README architecture, Render service listing and production Supabase project status/migration listing | Baseline observations recorded; Stage 1 investigation started |
+| 2026-11-25 | Stage 3/6 | Started API-hosted AI and email consolidation on `feat/unified-api-ai-email-runtime`; API lifespan already contained email delivery and AI polling loops; updated AI mode so a stale `external` value cannot silently disable embedded processing | Code and documentation changes committed on feature branch; tests authored/updated but not executed in this environment |
+| 2026-11-25 | Stage 3/6 | Removed standalone AI worker Render Blueprint; converted AI staging Blueprint to a single staging API with embedded AI mode; documented API-only environment secrets and queue safety | No production Render service or production database changed; legacy live email service still requires post-acceptance decommission |
 | 2026-11-25 | Architecture decision | User confirmed OneCore AI and email delivery must run through `https://onecore-digital-hub.onrender.com`, not separate Render services | Governing deployment architecture updated; existing standalone email service is migration/decommission candidate only after API-hosted delivery passes acceptance |
 
 ## Completion record
