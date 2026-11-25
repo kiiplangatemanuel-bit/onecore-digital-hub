@@ -1488,7 +1488,6 @@ def list_my_candidate_offers(membership=Depends(active_membership),user: User=De
         if offer.valid_until>=date.today()]
 
 
-@router.post("/workforce/offers/{offer_id}/accept")
 @router.get("/self-service/offers/{offer_id}/contract")
 def download_my_offer_contract(offer_id: int, membership=Depends(active_membership),
     user: User=Depends(current_user), db: Session=Depends(get_db)):
@@ -1518,6 +1517,7 @@ def download_my_offer_contract(offer_id: int, membership=Depends(active_membersh
     return {"url":url,"expires_in":300,"terms_version":offer.terms_version}
 
 
+@router.post("/workforce/offers/{offer_id}/accept")
 @router.post("/self-service/offers/{offer_id}/accept")
 def accept_candidate_offer(offer_id: int,payload: OfferAcceptanceIn,
     membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
