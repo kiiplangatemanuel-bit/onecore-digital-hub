@@ -157,7 +157,6 @@ export interface FileRoutesByFullPath {
   '/app/organization-admin': typeof AppOrganizationAdminRoute
   '/app/document-center': typeof AppDocumentCenterRoute
   '/app/workflows': typeof AppWorkflowsRoute
-  '/app/document-center': typeof AppDocumentCenterRoute
   '/careers/login': typeof CareersLoginRoute
   '/careers/register': typeof CareersRegisterRoute
   '/developers/login': typeof DevelopersLoginRoute
@@ -191,6 +190,7 @@ export interface FileRoutesByTo {
   '/accept-invitation': typeof AcceptInvitationRoute
   '/app/organization-admin': typeof AppOrganizationAdminRoute
   '/app/document-center': typeof AppDocumentCenterRoute
+  '/app/workflows': typeof AppWorkflowsRoute
   '/careers/login': typeof CareersLoginRoute
   '/careers/register': typeof CareersRegisterRoute
   '/developers/login': typeof DevelopersLoginRoute
@@ -258,7 +258,6 @@ export interface FileRouteTypes {
     | '/app'
     | '/app/organization-admin'
     | '/app/document-center'
-    | '/app/workflows'
     | '/app/workflows'
     | '/careers/login'
     | '/careers/register'
