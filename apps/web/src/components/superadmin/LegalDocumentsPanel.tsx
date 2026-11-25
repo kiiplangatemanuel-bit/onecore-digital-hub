@@ -21,6 +21,7 @@ type LegalDocument = {
   approved_by_user_id?: number | null;
   approved_at?: string | null;
   published_at?: string | null;
+  published_version?: LegalDocument | null;
 };
 
 const TYPES = [
@@ -146,13 +147,14 @@ export function LegalDocumentsPanel() {
       <div className="flex items-center justify-between"><h3 className="font-semibold">Document register</h3><Button size="sm" variant="outline" onClick={() => void documents.refetch()}>Refresh</Button></div>
       {documents.isPending ? <p className="rounded-lg border p-4 text-sm text-muted-foreground">Loading legal documents…</p> : documents.isError ? <div role="alert" className="rounded-lg border border-destructive/30 p-4 text-sm text-destructive">{describeApiError(documents.error)}</div> : ordered.length === 0 ? <div className="rounded-lg border border-dashed p-6 text-center"><FilePlus2 className="mx-auto size-8 text-muted-foreground"/><p className="mt-2 font-medium">No legal documents yet</p><p className="mt-1 text-sm text-muted-foreground">Create the first Terms & Conditions or Privacy Policy draft.</p><Button className="mt-3" onClick={startNew}>Create first document</Button></div> : ordered.map((document) => <article key={document.document_key} className="rounded-xl border bg-card p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h4 className="font-semibold">{document.title}</h4><span className={`rounded-full border px-2 py-0.5 text-xs capitalize ${statusClass(document.status)}`}>{document.status}</span><span className="rounded-full bg-muted px-2 py-0.5 text-xs">v{document.version}</span></div><p className="mt-1 text-sm text-muted-foreground">{document.summary || document.slug} · /{document.slug}</p><p className="mt-1 text-xs text-muted-foreground">Updated {new Date(document.updated_at).toLocaleString()} {document.approved_at ? `· Approved ${new Date(document.approved_at).toLocaleString()}` : ""}</p></div>
+          <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h4 className="font-semibold">{document.title}</h4><span className={`rounded-full border px-2 py-0.5 text-xs capitalize ${statusClass(document.status)}`}>{document.status}</span><span className="rounded-full bg-muted px-2 py-0.5 text-xs">v{document.version}</span></div><p className="mt-1 text-sm text-muted-foreground">{document.summary || document.slug} · /{document.slug}</p><p className="mt-1 text-xs text-muted-foreground">Updated {new Date(document.updated_at).toLocaleString()} {document.approved_at ? `· Approved ${new Date(document.approved_at).toLocaleString()}` : ""} {document.published_version && document.status !== "published" ? `· Live version ${document.published_version.version}` : ""}</p></div>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" onClick={() => startEdit(document)}><Pencil className="mr-1 size-3.5"/>Edit</Button>
             <Button size="sm" variant="outline" onClick={() => setHistoryFor(document)}><History className="mr-1 size-3.5"/>History</Button>
             {document.status === "draft" && <Button size="sm" onClick={() => void action(document, "approve")} disabled={busyAction === `${document.id}:approve`}><CheckCircle2 className="mr-1 size-3.5"/>Approve</Button>}
             {document.status === "approved" && <Button size="sm" onClick={() => void action(document, "publish")} disabled={busyAction === `${document.id}:publish`}><Globe className="mr-1 size-3.5"/>Publish</Button>}
             {document.status === "published" && <Button size="sm" variant="destructive" onClick={() => void action(document, "unpublish")} disabled={busyAction === `${document.id}:unpublish`}><GlobeLock className="mr-1 size-3.5"/>Unpublish</Button>}
+            {document.published_version && document.status !== "published" && <Button size="sm" variant="destructive" onClick={() => void action(document.published_version!, "unpublish")} disabled={busyAction === `${document.published_version.id}:unpublish`}><GlobeLock className="mr-1 size-3.5"/>Unpublish live v{document.published_version.version}</Button>}
           </div>
         </div>
       </article>)}
