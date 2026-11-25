@@ -119,11 +119,11 @@ def upgrade():
         _tenant_branch_rls("hr_leave_ledger_entries")
         op.execute("""
           CREATE OR REPLACE FUNCTION public.reject_hr_leave_ledger_mutation()
-          RETURNS trigger LANGUAGE plpgsql AS $
+          RETURNS trigger LANGUAGE plpgsql AS $$
           BEGIN
             RAISE EXCEPTION 'HR leave ledger is append-only; post a compensating entry instead';
           END;
-          $
+          $$
         """)
         op.execute("""
           CREATE TRIGGER trg_hr_leave_ledger_append_only
