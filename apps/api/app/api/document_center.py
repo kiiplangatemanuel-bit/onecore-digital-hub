@@ -172,6 +172,8 @@ def _document_view(row):
         "previous_version_id": data.get("previous_version_id"),
         "approval_workflow_id": data.get("approval_workflow_id"),
         "signed_file_id": data.get("signed_file_id"),
+        "signed_file_version_id": data.get("signed_file_version_id"),
+        "signed_file_version_number": data.get("signed_file_version_number"),
         "signer_name": data.get("signer_name"), "signed_at": data.get("signed_at"),
         "signature_reference": data.get("signature_reference"),
         "created_at": row.created_at.isoformat() if row.created_at else None,
