@@ -47,8 +47,17 @@ function DocumentCentre() {
   const [versionValues,setVersionValues] = useState<Record<string,string>>({});
   const [signerName,setSignerName] = useState("");
   const [signatureReference,setSignatureReference] = useState("");
+  const [searchText,setSearchText] = useState("");
+  const [filterCategory,setFilterCategory] = useState("");
+  const [filterStatus,setFilterStatus] = useState("");
+  const [documentPage,setDocumentPage] = useState(1);
+  const [selectedExportIds,setSelectedExportIds] = useState<number[]>([]);
+  const [preview,setPreview] = useState<{title:string;url:string}|null>(null);
   const templates = useQuery({queryKey:["document-templates",orgId],queryFn:()=>apiRequest<Template[]>("/workspace/documents/templates"),enabled:!!token&&!!orgId,retry:false});
-  const documents = useQuery({queryKey:["documents",orgId],queryFn:()=>apiRequest<DocumentRecord[]>("/workspace/documents"),enabled:!!token&&!!orgId,retry:false});
+  const documentSearchParams = new URLSearchParams({q:searchText, page:String(documentPage), page_size:"50"});
+  if(filterCategory)documentSearchParams.set("category",filterCategory);
+  if(filterStatus)documentSearchParams.set("status",filterStatus);
+  const documents = useQuery({queryKey:["documents",orgId,searchText,filterCategory,filterStatus,documentPage],queryFn:()=>apiRequest<{items:DocumentRecord[];page:number;page_size:number;total:number;has_more:boolean}>("/workspace/documents/search?"+documentSearchParams.toString()),enabled:!!token&&!!orgId,retry:false});
   const workflows = useQuery({queryKey:["document-workflows",orgId],queryFn:()=>apiRequest<WorkflowDefinition[]>("/workflows/definitions"),enabled:!!token&&!!orgId,retry:false});
   const selected = templates.data?.find(item=>String(item.id)===selectedTemplate);
   const placeholders = useMemo(()=>selected?.placeholders??[],[selected]);
@@ -72,12 +81,36 @@ function DocumentCentre() {
     const url=URL.createObjectURL(await response.blob());
     const anchor=window.document.createElement("a");anchor.href=url;anchor.download=document.title.replace(/[^A-Za-z0-9_-]+/g,"-")+"-signed.pdf";anchor.click();URL.revokeObjectURL(url);
   };
-  const downloadPdf=async(document:DocumentRecord)=>{
+  const fetchDocumentPdf=async(document:DocumentRecord,previewMode=false)=>{
     const base=getApiBaseUrl();if(!base)throw new Error("OneCore API is not configured");
     const headers:Record<string,string>={Accept:"application/pdf"};if(token)headers.Authorization="Bearer "+token;if(orgId)headers["X-Organization-ID"]=orgId;const branchId=getActiveBranchId();if(branchId)headers["X-Branch-ID"]=branchId;
-    const response=await fetch(base+"/api/v1/workspace/documents/"+document.id+"/pdf",{headers,cache:"no-store"});
-    if(!response.ok)throw new Error("PDF download failed ("+response.status+")");
-    const blob=await response.blob();const url=URL.createObjectURL(blob);const anchor=window.document.createElement("a");anchor.href=url;anchor.download=document.title.replace(/[^A-Za-z0-9_-]+/g,"-")+"-v"+document.version+".pdf";anchor.click();URL.revokeObjectURL(url);
+    const suffix=previewMode?"/preview":"/pdf";
+    const response=await fetch(base+"/api/v1/workspace/documents/"+document.id+suffix,{headers,cache:"no-store"});
+    if(!response.ok)throw new Error("PDF "+(previewMode?"preview":"download")+" failed ("+response.status+")");
+    return await response.blob();
+  };
+  const openPreview=async(document:DocumentRecord)=>{
+    const blob=await fetchDocumentPdf(document,true);
+    const url=URL.createObjectURL(blob);
+    setPreview(current=>{if(current)URL.revokeObjectURL(current.url);return {title:document.title,url};});
+  };
+  const printPdf=async(document:DocumentRecord)=>{
+    const blob=await fetchDocumentPdf(document,true);
+    const url=URL.createObjectURL(blob);
+    const printWindow=window.open(url,"_blank","noopener,noreferrer");
+    if(!printWindow){URL.revokeObjectURL(url);throw new Error("Allow pop-ups to print this document");}
+    window.setTimeout(()=>{try{printWindow.focus();printWindow.print();}catch{}URL.revokeObjectURL(url);},700);
+  };
+  const downloadBulk=async()=>{
+    if(!selectedExportIds.length)return;
+    const base=getApiBaseUrl();if(!base)throw new Error("OneCore API is not configured");
+    const headers:Record<string,string>={"Content-Type":"application/json","Accept":"application/zip"};if(token)headers.Authorization="Bearer "+token;if(orgId)headers["X-Organization-ID"]=orgId;const branchId=getActiveBranchId();if(branchId)headers["X-Branch-ID"]=branchId;
+    const response=await fetch(base+"/api/v1/workspace/documents/bulk-export",{method:"POST",headers,body:JSON.stringify({document_ids:selectedExportIds}),cache:"no-store"});
+    if(!response.ok)throw new Error("Bulk export failed ("+response.status+")");
+    const url=URL.createObjectURL(await response.blob());const anchor=window.document.createElement("a");anchor.href=url;anchor.download="onecore-documents.zip";anchor.click();URL.revokeObjectURL(url);setSelectedExportIds([]);
+  };
+  const downloadPdf=async(document:DocumentRecord)=>{
+    const blob=await fetchDocumentPdf(document,false);const url=URL.createObjectURL(blob);const anchor=window.document.createElement("a");anchor.href=url;anchor.download=document.title.replace(/[^A-Za-z0-9_-]+/g,"-")+"-v"+document.version+".pdf";anchor.click();URL.revokeObjectURL(url);
   };
   if(!token)return <SiteLayout><Section><p className="text-sm text-muted-foreground">Sign in to access your organisation's Document Centre.</p><Link to="/login" className="mt-3 inline-block text-primary underline">Sign in</Link></Section></SiteLayout>;
   return <SiteLayout>
@@ -117,10 +150,20 @@ function DocumentCentre() {
       </section>
       <section className="mt-6 rounded-xl border bg-card p-5">
         <h2 className="flex items-center gap-2 text-lg font-semibold"><FileText className="size-5 text-primary"/> Document register</h2>
-        {documents.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(documents.error)}</p>:!documents.data?.length?<p className="mt-2 text-sm text-muted-foreground">No official documents have been created yet.</p>:<div className="mt-3 space-y-3">{documents.data.map(item=><div key={item.id} className="rounded-lg border p-3"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-medium">{item.title} · v{item.version}</p><p className="text-xs text-muted-foreground">{item.category.replaceAll("_"," ")} · {item.status}{item.signer_name?" · signed by "+item.signer_name:""}</p></div><div className="flex flex-wrap gap-2">{["published","in_review"].includes(item.status)?<Button size="sm" variant="outline" onClick={()=>void downloadPdf(item).catch(e=>toast.error(String(e)))}><Download className="mr-1 size-4"/> PDF</Button>:null}{item.status==="draft"?<Button size="sm" disabled={!workflowId||submitDocument.isPending} onClick={()=>submitDocument.mutate(item)}>Submit review</Button>:null}{item.status==="in_review"?<Button size="sm" variant="outline" disabled={publishDocument.isPending} onClick={()=>publishDocument.mutate(item)}>Publish after approval</Button>:null}{item.signed_file_id?<Button size="sm" variant="outline" onClick={()=>void downloadSignedPdf(item).catch(e=>toast.error(describeApiError(e)))}>Signed PDF</Button>:null}{item.status==="published"&&!item.signed_file_id?<Button size="sm" variant="outline" onClick={()=>setSelectedDocument(item.id)}>Attach signed PDF</Button>:null}{item.status!=="in_review"?<Button size="sm" variant="ghost" onClick={()=>{setEditingVersion(item);setVersionTitle(item.title);setVersionValues(Object.fromEntries(Object.entries(item.values??{}).map(([key,value])=>[key,String(value)])));}}>New version</Button>:null}</div></div>
+        <div className="mt-3 grid gap-2 md:grid-cols-3">
+          <label className="text-sm">Search<input value={searchText} onChange={e=>{setSearchText(e.target.value);setDocumentPage(1);}} placeholder="Title or document reference" className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+          <label className="text-sm">Category<select value={filterCategory} onChange={e=>{setFilterCategory(e.target.value);setDocumentPage(1);}} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="">All categories</option>{CATEGORIES.map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
+          <label className="text-sm">Status<select value={filterStatus} onChange={e=>{setFilterStatus(e.target.value);setDocumentPage(1);}} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="">All statuses</option>{["draft","in_review","published","rejected"].map(value=><option key={value} value={value}>{value.replaceAll("_"," ")}</option>)}</select></label>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-muted-foreground">{documents.data?.total??0} accessible document(s) · select up to 25 reviewed documents for a ZIP export</p>
+          <Button size="sm" variant="outline" disabled={!selectedExportIds.length} onClick={()=>void downloadBulk().catch(e=>toast.error(String(e)))}>Download selected ({selectedExportIds.length})</Button>
+        </div>
+        {preview?<div className="mt-4 rounded-lg border p-3"><div className="mb-2 flex items-center justify-between gap-2"><p className="font-medium">Preview: {preview.title}</p><div className="flex gap-2"><Button size="sm" variant="outline" onClick={()=>{const frame=window.document.getElementById("document-preview-frame") as HTMLIFrameElement|null;frame?.contentWindow?.print();}}>Print</Button><Button size="sm" variant="ghost" onClick={()=>{URL.revokeObjectURL(preview.url);setPreview(null);}}>Close preview</Button></div></div><iframe id="document-preview-frame" title={"Preview "+preview.title} src={preview.url} className="h-[70vh] w-full rounded-md border"/></div>:null}
+        {documents.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(documents.error)}</p>:!documents.data?.items?.length?<p className="mt-2 text-sm text-muted-foreground">No matching official documents found.</p>:<div className="mt-3 space-y-3">{documents.data.items.map(item=><div key={item.id} className="rounded-lg border p-3"><div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-start gap-2"><input aria-label={"Select "+item.title+" for bulk export"} type="checkbox" checked={selectedExportIds.includes(item.id)} disabled={!["published","in_review"].includes(item.status)||(!selectedExportIds.includes(item.id)&&selectedExportIds.length>=25)} onChange={e=>setSelectedExportIds(current=>e.target.checked?[...current,item.id]:current.filter(id=>id!==item.id))} className="mt-1"/><div><p className="font-medium">{item.title} · v{item.version}</p><p className="text-xs text-muted-foreground">{item.category.replaceAll("_"," ")} · {item.status}{item.signer_name?" · signed by "+item.signer_name:""}</p></div><div className="flex flex-wrap gap-2">{["published","in_review"].includes(item.status)?<><Button size="sm" variant="ghost" onClick={()=>void openPreview(item).catch(e=>toast.error(String(e))}>Preview</Button><Button size="sm" variant="outline" onClick={()=>void printPdf(item).catch(e=>toast.error(String(e))}>Print</Button><Button size="sm" variant="outline" onClick={()=>void downloadPdf(item).catch(e=>toast.error(String(e)))}><Download className="mr-1 size-4"/> PDF</Button></>:null}{item.status==="draft"?<Button size="sm" disabled={!workflowId||submitDocument.isPending} onClick={()=>submitDocument.mutate(item)}>Submit review</Button>:null}{item.status==="in_review"?<Button size="sm" variant="outline" disabled={publishDocument.isPending} onClick={()=>publishDocument.mutate(item)}>Publish after approval</Button>:null}{item.signed_file_id?<Button size="sm" variant="outline" onClick={()=>void downloadSignedPdf(item).catch(e=>toast.error(describeApiError(e)))}>Signed PDF</Button>:null}{item.status==="published"&&!item.signed_file_id?<Button size="sm" variant="outline" onClick={()=>setSelectedDocument(item.id)}>Attach signed PDF</Button>:null}{item.status!=="in_review"?<Button size="sm" variant="ghost" onClick={()=>{setEditingVersion(item);setVersionTitle(item.title);setVersionValues(Object.fromEntries(Object.entries(item.values??{}).map(([key,value])=>[key,String(value)])));}}>New version</Button>:null}</div></div>
           {editingVersion?.id===item.id?<div className="mt-3 rounded-lg bg-muted/30 p-3"><p className="text-sm font-semibold">Create version {item.version+1}</p><label className="mt-2 block text-sm">Document title<input value={versionTitle} onChange={e=>setVersionTitle(e.target.value)} className="mt-1 h-9 w-full rounded-md border bg-background px-2"/></label><div className="mt-2 grid gap-2 sm:grid-cols-2">{Object.keys(versionValues).map(key=><label key={key} className="text-sm">{key.replaceAll("_"," ")}<input value={versionValues[key]??""} onChange={e=>setVersionValues(current=>({...current,[key]:e.target.value}))} className="mt-1 h-9 w-full rounded-md border bg-background px-2"/></label>)}</div><div className="mt-3 flex gap-2"><Button size="sm" disabled={createDocumentVersion.isPending||versionTitle.trim().length<2} onClick={()=>createDocumentVersion.mutate()}>Save new draft version</Button><Button size="sm" variant="ghost" onClick={()=>setEditingVersion(null)}>Cancel</Button></div></div>:null}
           {selectedDocument===item.id?<div className="mt-3 grid gap-2 sm:grid-cols-2"><label className="text-sm">Signer name<input value={signerName} onChange={e=>setSignerName(e.target.value)} className="mt-1 h-9 w-full rounded-md border bg-background px-2"/></label><label className="text-sm">Signature reference (optional)<input value={signatureReference} onChange={e=>setSignatureReference(e.target.value)} className="mt-1 h-9 w-full rounded-md border bg-background px-2"/></label><label className="text-sm sm:col-span-2">Signed PDF<input type="file" accept="application/pdf,.pdf" className="mt-1 block w-full text-xs" onChange={e=>{const file=e.target.files?.[0];if(file&&file.type==="application/pdf")uploadSigned.mutate({document:item,file});else if(file)toast.error("Choose a PDF file");e.currentTarget.value="";}}/></label><p className="text-xs text-muted-foreground">Selecting a PDF starts the secure upload and scan automatically.</p><Button size="sm" variant="ghost" onClick={()=>setSelectedDocument(null)}>Cancel</Button></div>:null}
-        </div>)}</div>}
+        </div>)}</div>}{documents.data?.total&&documents.data.total>50?<div className="mt-4 flex items-center justify-between"><Button size="sm" variant="outline" disabled={documentPage<=1} onClick={()=>setDocumentPage(page=>Math.max(1,page-1))}>Previous</Button><span className="text-xs text-muted-foreground">Page {documentPage}</span><Button size="sm" variant="outline" disabled={!documents.data.has_more} onClick={()=>setDocumentPage(page=>page+1)}>Next</Button></div>:null}
       </section>
       <p className="mt-4 text-xs text-muted-foreground">Legal and employment templates are configurable drafts, not legal advice. Have the final clauses reviewed for the applicable jurisdiction before publishing. Signed PDFs are retained in private restricted file storage.</p>
     </Section>
