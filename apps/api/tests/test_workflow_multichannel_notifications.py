@@ -801,3 +801,43 @@ def test_unpublished_company_template_is_never_selected():
         {"recipient_name":"Amina"}, "Hello {{recipient_name}}", "")
     assert body == "Hello Amina\n\nAcme"
     assert sender == "Acme"
+
+
+def test_shared_email_provider_allows_queue_without_legacy_env(monkeypatch):
+    from app.services import identity_email
+    from app.core.config import settings
+    class Query:
+        def filter_by(self, **kwargs):
+            assert kwargs == {"provider_key": "email_provider", "enabled": True}
+            return self
+        def first(self): return object()
+    class DB:
+        def execute(self, statement): assert "app.integration_worker" in str(statement)
+        def query(self, model): return Query()
+    monkeypatch.setattr(settings, "integration_email_enabled", False)
+    monkeypatch.setattr(settings, "resend_api_key", "")
+    monkeypatch.setattr(settings, "email_from", "")
+    monkeypatch.setattr(settings, "public_site_url", "https://onecore.test")
+    identity_email._validate_delivery_configuration(DB())
+
+
+def test_shared_email_worker_applies_company_sender_name(monkeypatch):
+    from app.workers import identity_email_delivery as worker
+    from app.core.config import settings
+    monkeypatch.setattr(worker, "get_shared_provider_credentials", lambda key: {
+        "api_key": "shared-test-key", "from_email": "notices@onecore.test",
+    })
+    captured = {}
+    class Response:
+        is_error = False
+        def json(self): return {"id": "re_delivery_123"}
+    def post(url, **kwargs):
+        captured.update(url=url, **kwargs)
+        return Response()
+    monkeypatch.setattr(worker.httpx, "post", post)
+    result = worker._send_email({
+        "recipient_email": "user@example.test", "subject": "Hello",
+        "body": "Company branded", "sender_name": "Acme Kenya",
+    }, 88)
+    assert result == "re_delivery_123"
+    assert captured["json"]["from"] == "Acme Kenya <notices@onecore.test>"
