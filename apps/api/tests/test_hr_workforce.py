@@ -508,6 +508,7 @@ def test_offer_acceptance_is_required_before_hiring_and_not_a_generic_transition
     assert "/api/v1/hr/workforce/offers/{offer_id}/accept" in paths
     assert "/api/v1/hr/self-service/offers" in paths
     assert "/api/v1/hr/self-service/offers/{offer_id}/accept" in paths
+    assert "/api/v1/hr/self-service/offers/{offer_id}/contract" in paths
     assert "/api/v1/hr/self-service/offers/{offer_id}/decline" in paths
     assert "/api/v1/hr/workforce/offers/{offer_id}/withdraw" in paths
     assert "/api/v1/hr/workforce/candidates/{record_id}/hire" in paths
