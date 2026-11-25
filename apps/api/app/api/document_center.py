@@ -602,11 +602,12 @@ def assign_contract_document(
         raise HTTPException(409, "Only independently approved and published documents can be assigned")
     if data.get("recipient_assignment"):
         raise HTTPException(409, "This document version already has a recipient assignment; create a new version to reissue it")
-    recipient = db.query(Membership).filter_by(
-        organization_id=membership.organization_id, user_id=payload.recipient_user_id,
-        is_active=True,
+    recipient = db.query(Membership).join(User, User.id == Membership.user_id).filter(
+        Membership.organization_id == membership.organization_id,
+        Membership.user_id == payload.recipient_user_id,
+        Membership.is_active.is_(True), User.is_active.is_(True),
     ).first()
-    if not recipient or not can_access_branch(recipient, row.branch_id):
+    if not recipient or (row.branch_id and not can_access_branch(recipient, row.branch_id)):
         raise HTTPException(404, "Active recipient membership not found for this organisation and branch")
     if (payload.contract_start_date and payload.contract_end_date
             and payload.contract_end_date < payload.contract_start_date):
@@ -655,10 +656,23 @@ def list_my_document_assignments(
         assignment = (row.data or {}).get("recipient_assignment") or {}
         if assignment.get("recipient_user_id") != user.id:
             continue
-        if not can_access_branch(membership, row.branch_id):
+        if row.branch_id and not can_access_branch(membership, row.branch_id):
             continue
         assigned.append(_document_view(row))
     return assigned
+
+
+def _assigned_document(db, membership, user, document_id):
+    row = db.query(Record).filter_by(
+        id=document_id, organization_id=membership.organization_id,
+        module_key=DOCUMENT_MODULE, record_type=DOCUMENT_TYPE,
+    ).first()
+    if not row or (row.branch_id and not can_access_branch(membership, row.branch_id)):
+        raise HTTPException(404, "Assigned document not found")
+    assignment = (row.data or {}).get("recipient_assignment") or {}
+    if assignment.get("recipient_user_id") != user.id:
+        raise HTTPException(404, "Assigned document not found")
+    return row
 
 
 @router.post("/{document_id}/mark-viewed")
@@ -669,11 +683,9 @@ def mark_assigned_document_viewed(
     db: Session = Depends(get_db),
 ):
     require_permission(membership, "read")
-    row = _record(db, membership, document_id, DOCUMENT_TYPE)
+    row = _assigned_document(db, membership, user, document_id)
     data = dict(row.data or {})
     assignment = dict(data.get("recipient_assignment") or {})
-    if assignment.get("recipient_user_id") != user.id:
-        raise HTTPException(404, "Assigned document not found")
     if assignment.get("status") == "acknowledged":
         return _document_view(row)
     if assignment.get("status") not in {"assigned", "viewed"}:
@@ -702,11 +714,9 @@ def acknowledge_contract_document(
     require_permission(membership, "read")
     if payload.accepted is not True:
         raise HTTPException(422, "Explicit acceptance is required")
-    row = _record(db, membership, document_id, DOCUMENT_TYPE)
+    row = _assigned_document(db, membership, user, document_id)
     data = dict(row.data or {})
     assignment = dict(data.get("recipient_assignment") or {})
-    if assignment.get("recipient_user_id") != user.id:
-        raise HTTPException(404, "Assigned document not found")
     content_hash = _contract_content_hash(data)
     expected_version = int(data.get("version", 1))
     if assignment.get("document_version") != expected_version or assignment.get("content_hash") != content_hash:
