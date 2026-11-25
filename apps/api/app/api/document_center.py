@@ -26,7 +26,7 @@ from app.core.models import AuditEvent, Membership, Record, User
 from app.core.identity_models import IdentityEmailDelivery
 from app.core.platform_commerce_models import ManagedFile, ManagedFileVersion
 from app.services.document_retention import file_is_under_legal_hold
-from app.services.document_source_registry import CATEGORY_SOURCES, source_is_allowed
+from app.services.document_source_registry import CATEGORY_SOURCES, source_is_allowed, solution_category_for_template
 from app.core.security import current_user, set_verified_user_context
 from app.core.tenancy import active_membership
 from app.api.workflow_engine import start_workflow, INSTANCE_TYPE, DEFINITION_TYPE
@@ -43,7 +43,13 @@ ALLOWED_CATEGORIES = {
     "termination_letter", "clearance_form", "policy", "procedure",
     "invoice", "receipt", "credit_note", "payment_voucher", "purchase_order",
     "goods_receipt", "official_letter", "meeting_minutes", "privacy_notice",
-    "terms_and_conditions", "data_processing_agreement", "other",
+    "terms_and_conditions", "data_processing_agreement", "other", "payroll_payslip", "attendance_report", "stocktake_report",
+    "stock_movement", "sales_order", "sales_receipt", "quotation", "customer_statement",
+    "student_report_card", "student_transcript", "fee_statement", "admissions_letter",
+    "patient_discharge_summary", "clinical_note", "lab_report", "prescription",
+    "insurance_claim", "hotel_booking_confirmation", "guest_invoice", "lease_agreement",
+    "maintenance_work_order", "sacco_member_statement", "loan_agreement", "loan_statement",
+    "platform_audit_report", "integration_report",
 }
 PLACEHOLDER = re.compile(r"{{\s*([a-zA-Z][a-zA-Z0-9_]*)\s*}}")
 
@@ -1218,7 +1224,8 @@ def configure_document_automation(template_id: int, payload: DocumentAutomationI
     data = dict(template.data or {})
     if data.get("status") != "published":
         raise HTTPException(409, "Publish the template before enabling automatic generation")
-    category = data.get("category")
+    template_category = data.get("category")
+    category = solution_category_for_template(template_category)
     if category not in CATEGORY_SOURCES:
         raise HTTPException(422, "This template category has no registered source adapter")
     if not set(data.get("placeholders") or []) == set(payload.field_map):
@@ -1237,7 +1244,7 @@ def configure_document_automation(template_id: int, payload: DocumentAutomationI
         "source_record_types": sorted(set(payload.source_record_types)),
         "field_map": payload.field_map, "title_template": payload.title_template,
         "allowed_statuses": sorted(set(payload.allowed_statuses)),
-        "category": category, "configured_by_user_id": user.id,
+        "category": template_category, "solution_category": category, "configured_by_user_id": user.id,
         "configured_at": _now().isoformat(),
     }
     template.data = data
@@ -1245,7 +1252,7 @@ def configure_document_automation(template_id: int, payload: DocumentAutomationI
            "document_template", template.id,
            f"category={category};module={payload.source_module_key};enabled={payload.enabled}")
     db.commit()
-    return {"template_id": template.id, "category": category, "automation": data["automation"]}
+    return {"template_id": template.id, "template_category": template_category, "solution_category": category, "automation": data["automation"]}
 
 
 @router.get("/source-adapters")
