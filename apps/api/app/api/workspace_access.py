@@ -414,9 +414,8 @@ def get_organization_module_catalog(
             if (not module or not api_operations
                     or module["platform_status"] not in {"active", "beta", "deprecated"}):
                 continue
-            # Only advertise persisted capability ownership when the existing
-            # server entitlement resolver maps its real API prefix to the same
-            # canonical capability key.
+            # A capability is exposed only when its persisted ownership has
+            # at least one registered API operation classified to that key.
             capabilities.append({
                 "key": capability_key,
                 "name": module["name"],
