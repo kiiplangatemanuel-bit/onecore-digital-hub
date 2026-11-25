@@ -111,6 +111,8 @@ class Settings(BaseSettings):
     healthcare_phi_encryption_key: str = ""
     mfa_encryption_key: str = ""
     integration_credentials_encryption_key: str = ""
+    integration_worker_token: str = ""
+    integration_worker_api_base_url: str = ""
 
     integration_ai_enabled: bool = False
     ai_provider: str = Field(default="openai", validation_alias=AliasChoices("AI_PROVIDER", "ONECORE_AI_PROVIDER"))
