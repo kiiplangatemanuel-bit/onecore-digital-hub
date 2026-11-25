@@ -5,6 +5,7 @@ PostgreSQL models plus private S3-compatible object storage.
 """
 import hashlib
 import logging
+import uuid
 from datetime import datetime, timezone
 
 from botocore.exceptions import ClientError
@@ -240,7 +241,9 @@ def verify_document_archive_recovery(limit=500):
                 set_verified_branch_scope(db, "*")
                 archives = db.query(Record).filter_by(
                     organization_id=organization_id, module_key=MODULE, record_type=ARCHIVE_TYPE,
-                ).order_by(Record.id.asc()).limit(max(1, min(int(limit), 2000))).all()
+                ).order_by(Record.id.asc()).with_for_update(skip_locked=True).limit(
+                    max(1, min(int(limit), 2000))
+                ).all()
                 client = _s3()
                 for archive in archives:
                     data = dict(archive.data or {})
@@ -250,9 +253,22 @@ def verify_document_archive_recovery(limit=500):
                     for file_item in data.get("manifest", []):
                         for version in file_item.get("versions", []):
                             try:
-                                digest, size = _sha256_object(client, version["archive_key"])
-                                if digest != version["sha256"] or size != version["size_bytes"]:
-                                    ok = False
+                                restore_key = (
+                                    f"organizations/{organization_id}/document-restore-check/"
+                                    f"{archive.id}/{uuid.uuid4().hex}"
+                                )
+                                try:
+                                    client.copy_object(
+                                        Bucket=settings.s3_bucket, Key=restore_key,
+                                        CopySource={"Bucket": settings.s3_bucket, "Key": version["archive_key"]},
+                                        MetadataDirective="REPLACE",
+                                        Metadata={"sha256": version["sha256"], "restore_check": "true"},
+                                    )
+                                    digest, size = _sha256_object(client, restore_key)
+                                    if digest != version["sha256"] or size != version["size_bytes"]:
+                                        ok = False
+                                finally:
+                                    client.delete_object(Bucket=settings.s3_bucket, Key=restore_key)
                             except Exception:
                                 ok = False
                     data["recovery_verified_at"] = _utc().isoformat() if ok else None
