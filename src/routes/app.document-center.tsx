@@ -50,6 +50,8 @@ function DocumentCentre() {
   const [searchText,setSearchText] = useState("");
   const [filterCategory,setFilterCategory] = useState("");
   const [filterStatus,setFilterStatus] = useState("");
+  const [createdFrom,setCreatedFrom] = useState("");
+  const [createdTo,setCreatedTo] = useState("");
   const [documentPage,setDocumentPage] = useState(1);
   const [selectedExportIds,setSelectedExportIds] = useState<number[]>([]);
   const [preview,setPreview] = useState<{title:string;url:string}|null>(null);
@@ -57,7 +59,9 @@ function DocumentCentre() {
   const documentSearchParams = new URLSearchParams({q:searchText, page:String(documentPage), page_size:"50"});
   if(filterCategory)documentSearchParams.set("category",filterCategory);
   if(filterStatus)documentSearchParams.set("status",filterStatus);
-  const documents = useQuery({queryKey:["documents",orgId,searchText,filterCategory,filterStatus,documentPage],queryFn:()=>apiRequest<{items:DocumentRecord[];page:number;page_size:number;total:number;has_more:boolean}>("/workspace/documents/search?"+documentSearchParams.toString()),enabled:!!token&&!!orgId,retry:false});
+  if(createdFrom)documentSearchParams.set("created_from",new Date(createdFrom+"T00:00:00").toISOString());
+  if(createdTo)documentSearchParams.set("created_to",new Date(createdTo+"T23:59:59").toISOString());
+  const documents = useQuery({queryKey:["documents",orgId,searchText,filterCategory,filterStatus,createdFrom,createdTo,documentPage],queryFn:()=>apiRequest<{items:DocumentRecord[];page:number;page_size:number;total:number;has_more:boolean}>("/workspace/documents/search?"+documentSearchParams.toString()),enabled:!!token&&!!orgId,retry:false});
   const workflows = useQuery({queryKey:["document-workflows",orgId],queryFn:()=>apiRequest<WorkflowDefinition[]>("/workflows/definitions"),enabled:!!token&&!!orgId,retry:false});
   const selected = templates.data?.find(item=>String(item.id)===selectedTemplate);
   const placeholders = useMemo(()=>selected?.placeholders??[],[selected]);
@@ -155,6 +159,8 @@ function DocumentCentre() {
           <label className="text-sm">Search<input value={searchText} onChange={e=>{setSearchText(e.target.value);setDocumentPage(1);}} placeholder="Title or document reference" className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
           <label className="text-sm">Category<select value={filterCategory} onChange={e=>{setFilterCategory(e.target.value);setDocumentPage(1);}} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="">All categories</option>{CATEGORIES.map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
           <label className="text-sm">Status<select value={filterStatus} onChange={e=>{setFilterStatus(e.target.value);setDocumentPage(1);}} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="">All statuses</option>{["draft","in_review","published","rejected"].map(value=><option key={value} value={value}>{value.replaceAll("_"," ")}</option>)}</select></label>
+          <label className="text-sm">Created from<input type="date" value={createdFrom} onChange={e=>{setCreatedFrom(e.target.value);setDocumentPage(1);}} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+          <label className="text-sm">Created to<input type="date" value={createdTo} onChange={e=>{setCreatedTo(e.target.value);setDocumentPage(1);}} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
         </div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-muted-foreground">{documents.data?.total??0} accessible document(s) · select up to 25 reviewed documents for a ZIP export</p>
