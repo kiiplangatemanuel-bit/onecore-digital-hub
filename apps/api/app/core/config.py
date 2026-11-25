@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     bootstrap_admin_email: str = ""
     bootstrap_admin_password: str = ""
 
+    integration_credentials_encryption_key: str = ""  # 32-byte hex AES-256 key for tenant provider secrets.
     integration_mpesa_enabled: bool = False
     mpesa_base_url: str = ""
     # Production Daraja calls stay blocked until sandbox/UAT and business go-live approval.
