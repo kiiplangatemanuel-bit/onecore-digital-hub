@@ -227,7 +227,7 @@ def request_module_action(path: str, method: str) -> tuple[str, str] | None:
                 or (path.startswith("/api/v1/workspace/documents/") and
                     (path.endswith("/versions") or path.endswith("/signed-file") or path.endswith("/signed-file/upload")))):
             action = "update"
-        if path.startswith("/api/v1/workflows/") and tail == "migrate":
+        elif path.startswith("/api/v1/workflows/") and tail == "migrate":
             action = "manage"
         elif path.rstrip("/") == "/api/v1/workflows/department-tasks":
             action = "update"  # Task assignment is a manager operation, not an employee create grant.
