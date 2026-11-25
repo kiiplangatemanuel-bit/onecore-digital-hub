@@ -590,7 +590,12 @@ def assign_contract_document(
     db: Session = Depends(get_db),
 ):
     require_permission(membership, "update")
-    row = _record(db, membership, document_id, DOCUMENT_TYPE)
+    row = db.query(Record).filter_by(
+        id=document_id, organization_id=membership.organization_id,
+        module_key=DOCUMENT_MODULE, record_type=DOCUMENT_TYPE,
+    ).with_for_update().first()
+    if row is None or not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Document record not found")
     _require_document_access(membership, user, row)
     _require_document_manager(membership, row)
     data = dict(row.data or {})
@@ -666,7 +671,7 @@ def _assigned_document(db, membership, user, document_id):
     row = db.query(Record).filter_by(
         id=document_id, organization_id=membership.organization_id,
         module_key=DOCUMENT_MODULE, record_type=DOCUMENT_TYPE,
-    ).first()
+    ).with_for_update().first()
     if not row or (row.branch_id and not can_access_branch(membership, row.branch_id)):
         raise HTTPException(404, "Assigned document not found")
     assignment = (row.data or {}).get("recipient_assignment") or {}
