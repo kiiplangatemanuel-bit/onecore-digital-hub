@@ -151,10 +151,12 @@ def _adapter(obj, session):
 
 def _event_record_exists(session, organization_id, module_key, record_type, source_model, source_id, digest):
     rows = session.query(Record).filter_by(
-        organization_id=organization_id, module_key=module_key, record_type=record_type,
-    ).order_by(Record.id.desc()).limit(100).all()
+        organization_id=organization_id, module_key="document_source_events", record_type="source_event",
+    ).order_by(Record.id.desc()).limit(1000).all()
     return any(
-        (row.data or {}).get("source_model") == source_model
+        (row.data or {}).get("source_module_key") == module_key
+        and (row.data or {}).get("source_record_type") == record_type
+        and (row.data or {}).get("source_model") == source_model
         and str((row.data or {}).get("source_model_id")) == str(source_id)
         and (row.data or {}).get("source_hash") == digest
         for row in rows
@@ -206,13 +208,15 @@ def _emit_document_source_events(session, flush_context):
                 if _event_record_exists(session, organization_id, module_key, record_type,
                                         source_model, source_id, digest):
                     continue
-            values.update({
-                "source_event": True, "source_model": source_model,
+            event_data = {
+                "source_event": True, "source_module_key": module_key,
+                "source_record_type": record_type, "source_model": source_model,
                 "source_model_id": int(source_id), "source_hash": digest,
-            })
+                "source_snapshot": values,
+            }
             session.add(Record(
-                organization_id=organization_id, module_key=module_key,
-                record_type=record_type, data=values,
+                organization_id=organization_id, module_key="document_source_events",
+                record_type="source_event", data=event_data,
                 branch_id=str(branch_id) if branch_id else None, created_by=actor_id,
             ))
     finally:
