@@ -1045,5 +1045,54 @@ def test_employee_bank_submission_and_independent_hr_verification_end_to_end(mon
             assert state["bank_verification_by"] == reviewer.id
             assert state["bank_verification_status"] == "verified"
             assert workforce._decrypt_hr_onboarding_profile(state["bank_details_encrypted"])["account_number"] == "0123456789"
+
+            from app.core.platform_commerce_models import ManagedFile
+            from fastapi import HTTPException
+            managed = ManagedFile(
+                organization_id=org.id, parent_id=None, uploaded_by=employee_user.id,
+                name="national-id.pdf", object_key="organizations/1/hr/national-id.pdf",
+                content_type="application/pdf", size_bytes=100, sha256="a" * 64,
+                classification="restricted", scan_status="clean", is_folder=False,
+            )
+            db.add(managed)
+            db.flush()
+            evidence = HREmployeeOnboardingDocument(
+                organization_id=org.id, branch_id="branch-a", employee_id=employee.id,
+                file_id=managed.id, document_type="national_id", status="pending_review",
+                uploaded_by=employee_user.id,
+            )
+            db.add(evidence)
+            db.commit()
+            reviewed = workforce.review_employee_onboarding_document(
+                employee.id, evidence.id,
+                OnboardingDocumentReviewIn(decision="approved", note="Identity evidence reviewed and matched"),
+                membership, reviewer, db,
+            )
+            assert reviewed["status"] == "approved"
+            db.refresh(evidence)
+            assert evidence.reviewed_by == reviewer.id
+
+            second_file = ManagedFile(
+                organization_id=org.id, parent_id=None, uploaded_by=reviewer.id,
+                name="kra-pin.pdf", object_key="organizations/1/hr/kra-pin.pdf",
+                content_type="application/pdf", size_bytes=100, sha256="b" * 64,
+                classification="restricted", scan_status="clean", is_folder=False,
+            )
+            db.add(second_file)
+            db.flush()
+            self_uploaded = HREmployeeOnboardingDocument(
+                organization_id=org.id, branch_id="branch-a", employee_id=employee.id,
+                file_id=second_file.id, document_type="kra_pin_certificate",
+                status="pending_review", uploaded_by=reviewer.id,
+            )
+            db.add(self_uploaded)
+            db.commit()
+            with pytest.raises(HTTPException) as self_review:
+                workforce.review_employee_onboarding_document(
+                    employee.id, self_uploaded.id,
+                    OnboardingDocumentReviewIn(decision="approved", note="Cannot self-review"),
+                    membership, reviewer, db,
+                )
+            assert self_review.value.status_code == 409
     finally:
         engine.dispose()
