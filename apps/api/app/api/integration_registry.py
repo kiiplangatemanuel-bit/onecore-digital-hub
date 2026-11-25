@@ -670,7 +670,8 @@ def save_brand(payload: BrandProfileIn, membership=Depends(active_membership),
                 deleted_at=None, scan_status="clean", classification="restricted",
                 content_type="image/png",
             ).first()
-            if not logo or logo.size_bytes > 2 * 1024 * 1024:
+            if (not logo or logo.size_bytes > 2 * 1024 * 1024
+                    or not logo.object_key.startswith(f"organizations/{membership.organization_id}/brand/")):
                 raise HTTPException(422, "Logo must be an approved private PNG belonging to this organisation")
         elif value and not value.startswith("https://"):
             raise HTTPException(422, f"{field} must use HTTPS")
