@@ -625,6 +625,152 @@ def record_contract_signature(
     return _out(contract)
 
 
+def _pending_onboarding_employee_for_user(db, membership, user):
+    """Resolve only the pending employee whose verified login email matches this account."""
+    email=(user.email or "").strip().casefold()
+    if not email:
+        raise HTTPException(404, "No pending onboarding profile is linked to this account")
+    query=db.query(HREmployee).filter(
+        HREmployee.organization_id==membership.organization_id,
+        HREmployee.employment_status=="pending_onboarding",
+        func.lower(HREmployee.email)==email,
+    )
+    allowed=branch_scope_ids(membership)
+    if allowed is not None:
+        query=query.filter(or_(HREmployee.branch_id.is_(None), HREmployee.branch_id.in_(allowed)))
+    rows=query.limit(2).all()
+    if not rows:
+        raise HTTPException(404, "No pending onboarding profile is linked to this account")
+    if len(rows)>1:
+        raise HTTPException(409, "More than one pending employee profile uses this account email; contact HR")
+    return rows[0]
+
+
+@router.get("/self-service/onboarding")
+def get_employee_self_service_onboarding(membership=Depends(active_membership),
+    user: User=Depends(current_user), db: Session=Depends(get_db)):
+    require_permission(membership, "read")
+    employee=_pending_onboarding_employee_for_user(db,membership,user)
+    record=db.query(HRWorkforceRecord).filter_by(
+        organization_id=membership.organization_id,employee_id=employee.id,record_type="onboarding"
+    ).first()
+    profile=(record.payload or {}).get("employee_profile",{}) if record else {}
+    docs=db.query(HREmployeeOnboardingDocument).filter_by(
+        organization_id=membership.organization_id,employee_id=employee.id
+    ).order_by(HREmployeeOnboardingDocument.created_at.desc()).all()
+    latest={}
+    for doc in docs:
+        latest.setdefault(doc.document_type,doc)
+    return {
+        "employee":{"id":employee.id,"employee_number":employee.employee_number,
+            "first_name":employee.first_name,"last_name":employee.last_name,"email":employee.email,
+            "phone":employee.phone,"employment_status":employee.employment_status},
+        "profile":profile,
+        "required_documents":["national_id","kra_pin_certificate","sha_certificate","nssf_certificate"],
+        "documents":[{"document_type":key,"status":row.status,"uploaded_at":row.created_at.isoformat(),
+            "review_note":row.review_note} for key,row in latest.items()],
+    }
+
+
+@router.put("/self-service/onboarding")
+def save_employee_self_service_onboarding(payload: EmployeeOnboardingProfileIn,
+    membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
+    require_permission(membership,"read")
+    employee=_pending_onboarding_employee_for_user(db,membership,user)
+    record=db.query(HRWorkforceRecord).filter_by(
+        organization_id=membership.organization_id,employee_id=employee.id,record_type="onboarding"
+    ).with_for_update().first()
+    if not record:
+        raise HTTPException(409,"The employee onboarding workflow has not been initialized by HR")
+    profile={
+        "phone":payload.phone,"date_of_birth":payload.date_of_birth.isoformat(),
+        "residential_address":payload.residential_address,
+        "emergency_contact_name":payload.emergency_contact_name,
+        "emergency_contact_phone":payload.emergency_contact_phone,
+        "submitted_at":datetime.now(timezone.utc).isoformat(),
+    }
+    data=dict(record.payload or {})
+    data["employee_profile"]=profile
+    record.payload=data
+    record.updated_by=user.id
+    record.updated_at=datetime.now(timezone.utc)
+    employee.phone=payload.phone
+    employee.updated_at=datetime.now(timezone.utc)
+    _audit(db,user,membership.organization_id,"hr.employee.onboarding_profile_submitted","hr_employee",employee.id,
+        "personal_details_updated=true")
+    db.commit()
+    return {"employee_id":employee.id,"profile":profile,"status":"saved"}
+
+
+@router.post("/self-service/onboarding/documents/{document_type}",status_code=201)
+async def upload_employee_onboarding_document(document_type: str,file: UploadFile=File(...),
+    membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
+    require_permission(membership,"read")
+    allowed_types={"national_id","kra_pin_certificate","sha_certificate","nssf_certificate"}
+    if document_type not in allowed_types:
+        raise HTTPException(422,"Unsupported onboarding document type")
+    employee=_pending_onboarding_employee_for_user(db,membership,user)
+    filename=(file.filename or "onboarding-document").replace("\\","/").split("/")[-1].strip()
+    if not filename or len(filename)>180:
+        raise HTTPException(422,"Invalid document filename")
+    data=await file.read(10*1024*1024+1)
+    if not data or len(data)>10*1024*1024:
+        raise HTTPException(413,"Onboarding documents must be between 1 byte and 10 MB")
+    if data.startswith(b"%PDF-"):
+        content_type="application/pdf";extension=".pdf"
+    elif data.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+        content_type="image/png";extension=".png"
+    elif data.startswith(b"\\xff\\xd8\\xff"):
+        content_type="image/jpeg";extension=".jpg"
+    else:
+        raise HTTPException(422,"Upload a valid PDF, PNG or JPEG document")
+    _scan_private_upload(data)
+    import hashlib
+    import uuid
+    digest=hashlib.sha256(data).hexdigest()
+    object_key=f"organizations/{membership.organization_id}/hr-onboarding/{employee.id}/{uuid.uuid4().hex}{extension}"
+    client=_private_storage_client()
+    try:
+        client.put_object(Bucket=settings.s3_bucket,Key=object_key,Body=data,ContentType=content_type,
+            Metadata={"sha256":digest,"organization_id":str(membership.organization_id),
+                "employee_id":str(employee.id),"document_type":document_type})
+    except Exception:
+        raise HTTPException(502,"Private document storage rejected the upload")
+    managed=ManagedFile(organization_id=membership.organization_id,parent_id=None,uploaded_by=user.id,
+        name=f"{document_type}-{filename}",object_key=object_key,content_type=content_type,
+        size_bytes=len(data),sha256=digest,classification="restricted",scan_status="clean",is_folder=False)
+    db.add(managed)
+    try:
+        db.flush()
+        version=ManagedFileVersion(organization_id=membership.organization_id,file_id=managed.id,
+            version_number=1,uploaded_by=user.id,object_key=object_key,content_type=content_type,
+            size_bytes=len(data),sha256=digest,scan_status="clean")
+        db.add(version)
+        previous=db.query(HREmployeeOnboardingDocument).filter_by(
+            organization_id=membership.organization_id,employee_id=employee.id,
+            document_type=document_type).order_by(HREmployeeOnboardingDocument.created_at.desc()).first()
+        if previous and previous.status=="approved":
+            raise HTTPException(409,"This document has already been approved; contact HR before replacing it")
+        if previous and previous.status=="pending_review":
+            previous.status="superseded"
+        evidence=HREmployeeOnboardingDocument(organization_id=membership.organization_id,
+            branch_id=employee.branch_id,employee_id=employee.id,file_id=managed.id,
+            document_type=document_type,status="pending_review",uploaded_by=user.id,
+            supersedes_id=previous.id if previous else None)
+        db.add(evidence)
+        _audit(db,user,membership.organization_id,"hr.employee.onboarding_document_uploaded",
+            "hr_employee_onboarding_document",evidence.id,
+            f"employee_id={employee.id};document_type={document_type};sha256={digest}")
+        db.commit()
+    except Exception:
+        db.rollback()
+        try: client.delete_object(Bucket=settings.s3_bucket,Key=object_key)
+        except Exception: pass
+        raise
+    return {"document_type":document_type,"status":"pending_review","file_name":managed.name,
+        "sha256":digest,"message":"Document uploaded securely and is awaiting HR review"}
+
+
 @router.get("/self-service/me")
 def self_service_profile(membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
     require_permission(membership,"read")
