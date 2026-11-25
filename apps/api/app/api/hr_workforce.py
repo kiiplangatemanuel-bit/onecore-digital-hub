@@ -171,6 +171,9 @@ class InterviewEvaluationIn(BaseModel):
 
 
 class OfferCreateIn(BaseModel):
+    contract_file_id: int | None = Field(default=None, ge=1)
+    terms_version: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
+    terms_text: str | None = Field(default=None, min_length=50, max_length=12000)
     position: str = Field(min_length=2, max_length=180)
     department: str = Field(min_length=2, max_length=120)
     salary: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
@@ -180,6 +183,13 @@ class OfferCreateIn(BaseModel):
     benefits: dict[str, str] = Field(default_factory=dict)
     branch_id: str | None = None
     reporting_manager_employee_id: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def contract_snapshot_complete(self):
+        supplied=(self.contract_file_id is not None,self.terms_version is not None,self.terms_text is not None)
+        if any(supplied) and not all(supplied):
+            raise ValueError("Contract PDF, terms version and exact terms text must be supplied together")
+        return self
 
     @model_validator(mode="after")
     def future_expiry(self):
@@ -1418,11 +1428,20 @@ def issue_candidate_offer(candidate_id: int, payload: OfferCreateIn,
         candidate_record_id=candidate.id,status="pending_acceptance").first()
     if pending:
         raise HTTPException(409,"Candidate already has an outstanding offer")
+    contract=None
+    if payload.contract_file_id is not None:
+        contract=db.query(ManagedFile).filter_by(id=payload.contract_file_id,
+            organization_id=membership.organization_id,deleted_at=None,is_folder=False,scan_status="clean").first()
+        if not contract or contract.classification not in {"confidential","restricted"} or contract.content_type!="application/pdf":
+            raise HTTPException(422,"Attach a tenant-owned, malware-cleared confidential or restricted PDF contract")
     row=HROffer(organization_id=membership.organization_id,branch_id=branch_id,
         candidate_record_id=candidate.id,position=payload.position,department=payload.department,
         salary=payload.salary,currency=payload.currency,employment_type=payload.employment_type,
         valid_until=payload.valid_until,benefits=payload.benefits,
         reporting_manager_employee_id=payload.reporting_manager_employee_id,
+        contract_file_id=contract.id if contract else None,
+        contract_sha256=contract.sha256 if contract else "",
+        terms_version=payload.terms_version or "",terms_text=payload.terms_text or "",
         status="pending_acceptance",issued_by=user.id)
     db.add(row);db.flush();candidate.status="offered";candidate.updated_by=user.id;candidate.updated_at=datetime.now(timezone.utc)
     _audit(db,user,membership.organization_id,"hr.candidate.offer_issued","hr_job_offer",row.id,
