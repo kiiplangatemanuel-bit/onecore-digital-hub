@@ -718,9 +718,9 @@ async def upload_employee_onboarding_document(document_type: str,file: UploadFil
         raise HTTPException(413,"Onboarding documents must be between 1 byte and 10 MB")
     if data.startswith(b"%PDF-"):
         content_type="application/pdf";extension=".pdf"
-    elif data.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+    elif data.startswith(b"\x89PNG\r\n\x1a\n"):
         content_type="image/png";extension=".png"
-    elif data.startswith(b"\\xff\\xd8\\xff"):
+    elif data.startswith(b"\xff\xd8\xff"):
         content_type="image/jpeg";extension=".jpg"
     else:
         raise HTTPException(422,"Upload a valid PDF, PNG or JPEG document")
