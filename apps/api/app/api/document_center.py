@@ -558,6 +558,29 @@ def _contract_content_hash(data: dict) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+@router.get("/recipients")
+def list_contract_recipients(
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    require_permission(membership, "read")
+    if (membership.role or "").lower() not in {"org_admin", "hr_admin", "hr_manager"}:
+        raise HTTPException(403, "HR or organisation administrator role required")
+    pairs = db.query(Membership, User).join(User, User.id == Membership.user_id).filter(
+        Membership.organization_id == membership.organization_id,
+        Membership.is_active.is_(True), User.is_active.is_(True),
+    ).order_by(User.full_name.asc()).limit(500).all()
+    result = []
+    for member, account in pairs:
+        if not can_access_branch(member, getattr(membership, "_active_branch_id", None)):
+            continue
+        result.append({
+            "id": account.id, "full_name": account.full_name,
+            "email": account.email, "role": member.role,
+        })
+    return result
+
+
 @router.post("/{document_id}/assign")
 def assign_contract_document(
     document_id: int,
@@ -695,8 +718,8 @@ def acknowledge_contract_document(
                 and existing.get("document_version") == expected_version):
             return _document_view(row)
         raise HTTPException(409, "An acknowledgement already exists for this document version")
-    if data.get("status") != "published" or assignment.get("status") not in {"assigned", "viewed"}:
-        raise HTTPException(409, "This document is not available for acknowledgement")
+    if data.get("status") != "published" or assignment.get("status") != "viewed":
+        raise HTTPException(409, "Review the assigned document before acknowledging it")
     accepted_at = _now()
     evidence = {
         "recipient_user_id": user.id,
