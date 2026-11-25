@@ -162,8 +162,7 @@ def test_retention_disposal_and_source_adapter_routes_are_registered():
     assert "put" in paths["/api/v1/workspace/documents/templates/{template_id}/automation"]
 
 
-def test_retention_scheduler_and_generation_scheduler_are_registered_in_lifespan_source():
-    from pathlib import Path
-    main_source = Path("app/main.py").read_text()
-    assert "_document_retention_maintenance_loop" in main_source
-    assert "_document_source_generation_loop" in main_source
+def test_retention_and_generation_scheduler_loops_are_importable():
+    from app import main
+    assert callable(main._document_retention_maintenance_loop)
+    assert callable(main._document_source_generation_loop)
