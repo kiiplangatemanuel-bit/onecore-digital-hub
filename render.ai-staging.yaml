@@ -27,8 +27,6 @@ services:
         value: onecore_api
       - key: ONECORE_AI_WORKER_TOKEN
         generateValue: true
-      - key: ONECORE_AI_WORKER_MODE
-        value: embedded
       - key: ONECORE_AI_WORKER_API_URL
         value: https://onecore-staging-api.onrender.com
       - key: ONECORE_AI_AGENT_EXECUTION_ENABLED
