@@ -2774,6 +2774,9 @@ def approve_solution_category_price(
     row = db.query(PlatformSolutionCategoryPrice).filter_by(id=price_id).with_for_update().first()
     if not row:
         raise HTTPException(404, "Category price version not found")
+    # Serialize approvals per category so concurrent checkers cannot create
+    # overlapping effective windows or race the current-version marker.
+    db.query(PlatformSolutionCategory).filter_by(id=row.category_id).with_for_update().first()
     if row.approval_status != "pending_approval":
         raise HTTPException(409, "Only a pending category price version can be approved")
     if row.created_by_user_id == user.id:
