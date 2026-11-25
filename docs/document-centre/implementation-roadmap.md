@@ -147,3 +147,28 @@ Still required before this can be called complete:
 - Implement and verify source-record adapters for all nine solution categories. This PR does not yet claim those integrations are complete.
 - Add legal-hold enforcement to every linked-file deletion/archive/restore path and implement scheduled retention archival/disposal only after approved retention rules and legal review.
 - Add provider-backed qualified electronic-signature support where legally required; authenticated acknowledgement and uploaded signed PDFs remain the supported evidence paths today.
+
+
+## Follow-up implementation — delivery observability and lifecycle hardening
+
+A further follow-up branch, `feat/document-centre-completion-lifecycle`, adds the following code-level changes:
+
+- Adds an Alembic migration and SQLAlchemy constraint update permitting `document_lifecycle_reminder` in the existing encrypted identity-email outbox. This closes a mismatch between the enqueue service and the database check constraint.
+- Changes reminder idempotency markers to be per recipient, so a successful enqueue for one member does not suppress retries for another member. Expired-contract events remain eligible after the contract end date until queued.
+- Adds tenant- and branch-scoped Document Centre delivery-history and failed-reminder retry endpoints. The response contains delivery metadata only, never encrypted message content.
+- Adds a Document Centre delivery-history panel with status, attempt count, provider status/message reference, delivered timestamp, last error and manual retry action.
+- Extends the existing signed Resend webhook purpose allow-list to accept document lifecycle reminders, reusing the existing signature verification and provider-receipt handling.
+- Extends managed-file deletion checks to reject deletion when a known linked Document Centre file reference is under legal hold. Signed PDF attachments remain immutable.
+
+These are code changes only. They do not prove provider delivery or legal qualification, and they do not complete the retention or nine-category workstreams.
+
+### Still open before this workstream can be accepted
+
+- Scheduled archival with category-specific retention start rules and a controlled, independently approved disposal process.
+- Recovery verification against actual private object-storage versions/backups, including restore drills and checksum validation.
+- Universal legal-hold propagation across every source-record and file-linking route, not only references currently represented in Document Centre records.
+- Source-record adapters and automatic document-generation hooks for all nine BOS solution categories, with special healthcare clinical access checks and platform-only branding.
+- Provider-backed qualified electronic signatures, signer identity verification, validated certificate/receipt evidence and jurisdiction-specific legal review. A provider must be selected and its qualified status verified for the applicable jurisdiction.
+- Frontend/API/backend automated tests, two-tenant/multi-branch PostgreSQL acceptance, object-storage tests and live staging provider receipt verification.
+
+No production migration, deployment, archival, disposal or live provider delivery is claimed by this branch.
