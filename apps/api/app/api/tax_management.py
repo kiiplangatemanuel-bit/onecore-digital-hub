@@ -31,6 +31,7 @@ from app.core.tax_models import (
 )
 from app.services.tax_calculation import calculate_tax_line, money
 from app.services.etims_crypto import decrypt_cmc_key, encrypt_cmc_key
+from app.services.organization_provider_runtime import require_organization_provider
 from app.services.etims_oscu import build_oscu_sales_request
 from app.services.etims_outbox import mark_unknown_outcome, normalize_oscu_sales_response, record_provider_result
 
@@ -186,17 +187,23 @@ class TaxPeriodIn(BaseModel):
 
 
 
-def _etims_base_url():
-    base_url = settings.etims_base_url.strip().rstrip("/")
-    expected_host = "etims-api-sbx.kra.go.ke" if settings.etims_environment == "sandbox" else "etims-api.kra.go.ke"
+def _etims_base_url(runtime):
+    if not settings.integration_etims_enabled:
+        raise HTTPException(503, "eTIMS operations are disabled by the platform safety control")
+    config = runtime.config
+    environment = str(config.get("environment") or "sandbox").lower()
+    if environment not in {"sandbox", "production"}:
+        raise HTTPException(503, "Company eTIMS environment must be sandbox or production")
+    default_base = "https://etims-api-sbx.kra.go.ke/etims-api" if environment == "sandbox" else "https://etims-api.kra.go.ke/etims-api"
+    base_url = str(config.get("base_url") or default_base).strip().rstrip("/")
+    expected_host = "etims-api-sbx.kra.go.ke" if environment == "sandbox" else "etims-api.kra.go.ke"
     parsed = urlparse(base_url)
     if (parsed.scheme != "https" or parsed.hostname != expected_host
             or parsed.path.rstrip("/") != "/etims-api"):
-        raise HTTPException(503, f"ETIMS_BASE_URL must use the official KRA {settings.etims_environment} OSCU /etims-api endpoint")
-    if settings.etims_environment == "production" and not settings.etims_allow_production:
-        raise HTTPException(503, "Production eTIMS is disabled until explicit release approval")
-    return base_url
-
+        raise HTTPException(503, f"Company eTIMS base URL must use the official KRA {environment} OSCU /etims-api endpoint")
+    if environment == "production":
+        raise HTTPException(503, "Production eTIMS dispatch remains disabled pending staging acceptance and explicit release approval")
+    return base_url, environment
 
 def _tax_codes(db, org_id, at):
     return db.query(TaxCode).filter(
@@ -336,11 +343,15 @@ def initialize_oscu_device(registration_id: int, membership=Depends(active_membe
                            user=Depends(current_user), db: Session = Depends(get_db)):
     """Initialize an approved OSCU device against the taxpayer's configured KRA environment."""
     _admin(membership)
+    provider_runtime = require_organization_provider(db, membership.organization_id, "kra_etims")
+    base_url, etims_environment = _etims_base_url(provider_runtime)
     taxpayer = db.query(TaxRegistration).filter_by(
         organization_id=membership.organization_id, status="approved_internal"
     ).first()
     if not taxpayer:
         raise HTTPException(409, "Taxpayer registration must be internally approved first")
+    if str(provider_runtime.credentials.get("taxpayer_pin", "")).strip().upper() != str(taxpayer.kra_pin).strip().upper():
+        raise HTTPException(409, "Company eTIMS taxpayer PIN does not match the approved organization taxpayer registration")
     if taxpayer.integration_mode != "oscu":
         raise HTTPException(409, "This organization selected VSCU; OSCU device initialization is not applicable")
     branch = db.query(TaxBranchRegistration).filter_by(
@@ -353,13 +364,8 @@ def initialize_oscu_device(registration_id: int, membership=Depends(active_membe
         raise HTTPException(409, "Branch/till/device registration must be internally approved first")
     if not branch.device_serial.strip():
         raise HTTPException(422, "KRA-issued OSCU device serial is required")
-    if not settings.integration_etims_enabled:
-        raise HTTPException(503, "ETIMS integration is disabled in this environment")
-    if settings.etims_environment not in {"sandbox", "production"}:
-        raise HTTPException(503, "ETIMS_ENVIRONMENT must be sandbox or production")
-    if settings.etims_environment == "production" and not settings.etims_allow_production:
-        raise HTTPException(503, "Production eTIMS initialization is disabled until explicit release approval")
-    base_url = _etims_base_url()
+    if str(provider_runtime.credentials.get("device_serial", "")).strip() != branch.device_serial.strip():
+        raise HTTPException(409, "Company eTIMS device serial does not match the selected approved branch device")
     try:
         # Validate the encryption key before making a provider request.
         encrypt_cmc_key("preflight-key-validation")
@@ -402,7 +408,7 @@ def initialize_oscu_device(registration_id: int, membership=Depends(active_membe
     branch.cmc_key_ciphertext = encrypted_key
     branch.device_initialized_at = datetime.now(timezone.utc)
     _audit(db, user, membership, "tax.oscu.device_initialized", "tax_branch_registration",
-           branch.id, f"mode=oscu; environment={settings.etims_environment}; device={branch.kra_device_id}; scu={branch.kra_scu_id}")
+           branch.id, f"mode=oscu; environment={etims_environment}; device={branch.kra_device_id}; scu={branch.kra_scu_id}")
     db.commit()
     return {"id": branch.id, "device_initialized": True, "kra_device_id": branch.kra_device_id,
             "kra_scu_id": branch.kra_scu_id, "kra_mrc_number": branch.kra_mrc_number,
@@ -870,15 +876,16 @@ def dispatch_etims_transmission(transmission_id: int, membership=Depends(active_
         if (previous is None or previous.outcome != "unknown"
                 or not row.last_error.startswith("Provider lookup confirmed the prior request was not received")):
             raise HTTPException(409, "A previous dispatch exists; only provider-confirmed non-receipt can authorize another attempt")
-    if not settings.integration_etims_enabled:
-        raise HTTPException(503, "ETIMS integration is disabled in this environment")
-    base_url = _etims_base_url()
+    provider_runtime = require_organization_provider(db, membership.organization_id, "kra_etims")
+    base_url, etims_environment = _etims_base_url(provider_runtime)
     taxpayer = db.query(TaxRegistration).filter_by(
         organization_id=membership.organization_id, status="approved_internal",
         integration_mode="oscu"
     ).first()
     if not taxpayer:
         raise HTTPException(409, "An internally approved OSCU taxpayer registration is required")
+    if str(provider_runtime.credentials.get("taxpayer_pin", "")).strip().upper() != str(taxpayer.kra_pin).strip().upper():
+        raise HTTPException(409, "Company eTIMS taxpayer PIN does not match the approved organization taxpayer registration")
     invoice = db.query(TaxInvoiceSnapshot).filter_by(
         id=row.invoice_snapshot_id, organization_id=membership.organization_id
     ).with_for_update().first()
@@ -893,6 +900,8 @@ def dispatch_etims_transmission(transmission_id: int, membership=Depends(active_
     ).with_for_update().first()
     if not branch or not branch.device_initialized_at or not branch.cmc_key_ciphertext or not branch.kra_scu_id:
         raise HTTPException(409, "The KRA-approved OSCU device must be initialized before invoice transmission")
+    if str(provider_runtime.credentials.get("device_serial", "")).strip() != branch.device_serial.strip():
+        raise HTTPException(409, "Company eTIMS device serial does not match the invoice branch's approved device")
     try:
         cmc_key = decrypt_cmc_key(branch.cmc_key_ciphertext)
         payload = build_oscu_sales_request(
@@ -910,10 +919,10 @@ def dispatch_etims_transmission(transmission_id: int, membership=Depends(active_
     db.add(TaxTransmissionAttempt(
         organization_id=membership.organization_id, transmission_id=row.id,
         attempt_number=row.attempts, outcome="prepared", request_hash=request_hash,
-        detail=f"OSCU {settings.etims_environment} dispatch prepared",
+        detail=f"OSCU {etims_environment} dispatch prepared",
     ))
     _audit(db, user, membership, "tax.etims.dispatch_started", "tax_transmission", row.id,
-           f"environment={settings.etims_environment}; request_hash={request_hash}")
+           f"environment={etims_environment}; request_hash={request_hash}")
     db.commit()
     try:
         response = httpx.post(
