@@ -10,8 +10,11 @@ from datetime import datetime, timezone
 import base64, binascii, hashlib
 from decimal import Decimal, InvalidOperation
 from typing import Any
+from pydantic import BaseModel, Field
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+import httpx
+from urllib.parse import urlparse
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -26,11 +29,114 @@ from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import can_access_branch
 from app.services.datetime_utils import as_utc
+from app.services.organization_provider_runtime import require_organization_provider
 from app.api.healthcare_privacy import (
-    _require, _patient, _audit, _treatment_allowed, _has_access, encrypt, decrypt,
+    _require, _patient, _audit, _latest_consent, _treatment_allowed, _has_access, encrypt, decrypt,
 )
 
 router = APIRouter(prefix="/api/v1/healthcare", tags=["Healthcare hospital operations"])
+
+class SHAEligibilityRequest(BaseModel):
+    identification_number: str = Field(min_length=3, max_length=80)
+    identification_type: str = Field(min_length=2, max_length=40)
+    consent_reason: str = Field(min_length=5, max_length=500)
+
+
+def _sha_runtime_and_base_url(db, organization_id):
+    runtime = require_organization_provider(db, organization_id, "sha")
+    base_url = str(runtime.config.get("base_url") or "https://uat.dha.go.ke").rstrip("/")
+    parsed = urlparse(base_url)
+    if parsed.scheme != "https" or parsed.hostname != "uat.dha.go.ke" or parsed.path not in {"", "/"}:
+        raise HTTPException(503, "SHA verification is restricted to the official UAT host until production certification")
+    return runtime, base_url
+
+
+def _sha_access_token(runtime, base_url):
+    try:
+        response = httpx.post(
+            base_url + "/api/v1/tenants/token",
+            json={"client_id": runtime.credentials["client_id"],
+                  "client_secret": runtime.credentials["client_secret"]},
+            headers={"Accept": "application/json", "Content-Type": "application/json"},
+            timeout=httpx.Timeout(20.0, connect=5.0), follow_redirects=False,
+        )
+        response.raise_for_status()
+        payload = response.json()
+    except (httpx.TimeoutException, httpx.TransportError):
+        raise HTTPException(503, "SHA/AfyaLink UAT authentication transport failed") from None
+    except (httpx.HTTPStatusError, ValueError):
+        raise HTTPException(502, "SHA/AfyaLink UAT authentication was rejected or returned invalid JSON") from None
+    if not isinstance(payload, dict) or not payload.get("access_token"):
+        raise HTTPException(502, "SHA/AfyaLink token response did not contain an access token")
+    return str(payload["access_token"])
+
+
+@router.post("/integrations/sha/verify-connection")
+def verify_sha_afyalink_connection(
+    membership=Depends(active_membership), user: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    """Probe the SHA/AfyaLink UAT token endpoint without sending patient data."""
+    _require(db, membership, user, "insurance.manage", allow_unscoped=True)
+    runtime, base_url = _sha_runtime_and_base_url(db, membership.organization_id)
+    _sha_access_token(runtime, base_url)
+    db.add(AuditEvent(
+        organization_id=membership.organization_id, actor_user_id=user.id,
+        action="integration.sha.connection_verified", resource_type="integration_provider",
+        resource_id="sha", detail="AfyaLink UAT client-credentials token probe succeeded; no patient data transmitted.",
+    ))
+    db.commit()
+    return {
+        "provider": "sha", "environment": "uat", "connectivity_status": "verified",
+        "verification_method": "AfyaLink tenant token endpoint", "patient_data_transmitted": False,
+        "access_token_returned": False,
+    }
+
+
+@router.post("/patients/{patient_id}/sha-eligibility")
+def check_sha_patient_eligibility(
+    patient_id: int, payload: SHAEligibilityRequest,
+    membership=Depends(active_membership), user: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    """Perform an explicit, consent-gated SHA eligibility lookup for a tenant patient."""
+    patient = _patient(db, patient_id, membership)
+    _require(db, membership, user, "insurance.manage", patient.branch_id, patient.id)
+    consent = _latest_consent(db, membership.organization_id, patient.id, "sha_data_sharing")
+    if not consent or consent.decision != "granted" or (
+        consent.expires_at and as_utc(consent.expires_at) <= NOW()
+    ):
+        raise HTTPException(403, "Current patient consent for SHA data sharing is required")
+    runtime, base_url = _sha_runtime_and_base_url(db, membership.organization_id)
+    token = _sha_access_token(runtime, base_url)
+    try:
+        response = httpx.get(
+            base_url + "/api/v1/patients/eligibility",
+            params={
+                "identification_number": payload.identification_number.strip(),
+                "identification_type": payload.identification_type.strip(),
+            },
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+            timeout=httpx.Timeout(20.0, connect=5.0), follow_redirects=False,
+        )
+        response.raise_for_status()
+        eligibility = response.json()
+    except (httpx.TimeoutException, httpx.TransportError):
+        raise HTTPException(503, "SHA/AfyaLink eligibility lookup transport failed") from None
+    except (httpx.HTTPStatusError, ValueError):
+        raise HTTPException(502, "SHA/AfyaLink eligibility lookup was rejected or returned invalid JSON") from None
+    if not isinstance(eligibility, (dict, list)):
+        raise HTTPException(502, "SHA/AfyaLink returned an invalid eligibility response")
+    _audit(db, membership, user, patient, "sha.eligibility.requested", payload.consent_reason)
+    db.add(AuditEvent(
+        organization_id=membership.organization_id, actor_user_id=user.id,
+        action="integration.sha.eligibility_checked", resource_type="healthcare_patient",
+        resource_id=str(patient.id), detail="Consent-gated AfyaLink eligibility lookup completed; identifiers and provider token omitted.",
+    ))
+    db.commit()
+    return {"patient_id": patient.id, "provider": "sha", "environment": "uat", "eligibility": eligibility}
+
+
 NOW = lambda: datetime.now(timezone.utc)
 RESOURCE_TYPES = {
     "ward", "room", "bed", "admission", "vital_observation", "nursing_task", "care_plan",
