@@ -1,0 +1,175 @@
+# OneCore BOS — Official Outstanding-Work Register
+
+**Register date:** 2026-11-25  
+**Repository:** kiiplangatemanuel-bit/onecore-digital-hub  
+**Governing status:** Active; implementation proceeds stage by stage.  
+**Rule:** No item is COMPLETE until its implementation and required acceptance evidence are verified.
+
+## Non-negotiable architecture
+- Preserve the existing onecore-digital-hub monorepo and modular-monolith boundaries.
+- Use the existing Render onecore-digital-hub API service and existing production Supabase project.
+- Keep OneCore AI inside the same OneCore Render project. AI execution is an internal worker process, not a second public API or separate product.
+- AI workers execute approved jobs through authenticated API endpoints. They receive no direct production database credentials.
+- Do not create a second API, production database, identity store, tenant, portal, or deployment to implement this register.
+- Preserve working frontend, backend, database and migration contracts. Do not hand-edit generated/mirrored frontend output where repository guidance says it is generated.
+- Production data is protected. Validate schema changes and migrations against isolated/staging PostgreSQL first. Never use production as a migration test environment.
+- Complete work in small, reviewable changes. Run relevant tests and record evidence before moving to the next stage.
+- No production-impacting deployment, migration, destructive operation, or data mutation without an explicit, reviewed release step.
+
+## Status vocabulary
+- NOT STARTED — no implementation or verification recorded.
+- IN PROGRESS — currently being investigated or implemented.
+- BLOCKED — requires a dependency, credential, external provider or decision.
+- IMPLEMENTED — UNVERIFIED — code exists, but required acceptance evidence is missing.
+- VERIFIED — acceptance criteria passed with recorded evidence.
+- DEFERRED — intentionally postponed with a recorded reason.
+- Do not infer completion from a screen, endpoint, database table, successful deployment, or prior status summary alone.
+
+## Stage 1 — Platform stability, connectivity and release safety
+**Stage status:** IN PROGRESS.
+- [ ] Inspect repository layout, branch state, CI workflows, API health/readiness and frontend API configuration.
+- [ ] Verify existing Render API deployment, /health and /ready, logs and recent deploy state.
+- [ ] Identify all Render services and confirm the intended AI worker process/service arrangement within the existing OneCore project.
+- [ ] Investigate GitHub Actions runner-startup failures and failing workflows.
+- [ ] Inspect migration files, migration history and current schema baseline. Reconcile repository migrations against production migration history without changing production.
+- [ ] Establish isolated/staging PostgreSQL for migration-chain and restoration tests.
+- [ ] Verify frontend lint, typecheck, tests and production build.
+- [ ] Verify backend pytest, API integration tests and readiness checks.
+- [ ] Verify customer sign-in, privileged sign-in, MFA and organization login paths.
+- [ ] Verify administrator route is not exposed in public navigation and remains server-authorized.
+- [ ] Document baseline failures, blockers and exact test evidence.
+**Stage 1 exit gate:** CI/build/tests are green or each remaining failure has a reproducible issue; API health/readiness is confirmed; migration chain is reconciled in isolated PostgreSQL; production has not been used as a test target; authentication paths have evidence.
+
+## Stage 2 — Commercial foundation, catalogue, pricing and onboarding
+- [ ] Complete company registration and verification.
+- [ ] Implement Starter, Custom and Enterprise packages.
+- [ ] Complete the central Solution Catalogue and nine integrated solution categories.
+- [ ] Separate catalogue publication, subscription, entitlement and permission controls.
+- [ ] Complete subscription lifecycle: trials, activation, renewal, upgrade, downgrade, cancellation, expiry and failed-payment recovery.
+- [ ] Complete idempotent organization provisioning after confirmed payment.
+- [ ] Create initial organization administrator, workspace, branch and onboarding flow.
+- [ ] Prevent duplicate registration, payment and provisioning operations.
+- [ ] Complete versioned price approval: immutable price versions; authorized Superadmin creation/edit; review and approval; delegated authority only when explicitly assigned; approver, timestamp, reason and version audit; no self-approval; only approved and effective prices visible in catalogue and checkout.
+- [ ] Verify catalogue activation/publication and checkout price consistency.
+- [ ] Test registration → payment confirmation → provisioning → first workspace → first permitted operation.
+**Stage 2 exit gate:** End-to-end registration and commercial lifecycle pass with idempotency, permissions, audit and failure recovery.
+
+## Stage 3 — Shared platform services and governance
+- [ ] Unified identity, sessions and MFA lifecycle.
+- [ ] Organization, branch and membership context.
+- [ ] Server-side RBAC, granular permissions and entitlement enforcement.
+- [ ] Platform roles, delegated administrator authority and organization-defined roles.
+- [ ] Maker-checker controls and approval delegation.
+- [ ] Sequential, parallel and quorum approval workflows.
+- [ ] Workflow versioning and migration.
+- [ ] In-app, email and configured multi-channel notifications.
+- [ ] Delivery receipts, retries, dead-letter/failure recovery.
+- [ ] Shared audit events and immutable/append-only records for sensitive operations.
+- [ ] Document storage, access control and versioning.
+- [ ] Webhook registration, signing, delivery logs, retries and receipts.
+- [ ] Shared reporting and analytics foundations.
+**Stage 3 exit gate:** Shared services are exercised by multiple solution categories with tenant-safe access, audit and failure recovery.
+
+## Stage 4 — Core business operations
+### Finance and accounting
+- [ ] Chart of accounts, journals, posting and reversals.
+- [ ] Customer/supplier invoices, receivables and payables.
+- [ ] Receipts, supplier payments and payment batches.
+- [ ] Budget lines, approval and budget-versus-actual reporting.
+- [ ] Bank statement import, matching and reconciliation.
+- [ ] FX revaluation and settlement.
+- [ ] Financial statements and source-to-GL reconciliation.
+- [ ] Cross-module posting, audit and balance verification.
+### Workforce and payroll
+- [ ] Employee lifecycle, departments and positions.
+- [ ] Attendance, leave and approvals.
+- [ ] Payroll calculations against approved statutory rules.
+- [ ] Payroll approval and payment batches.
+- [ ] Server-generated PDF payslips, download and print validation.
+- [ ] Statutory remittances and payroll-to-ledger reconciliation.
+### Inventory and procurement
+- [ ] Products, warehouses and stock controls.
+- [ ] Receiving, issues, transfers, reservations, returns and stocktakes.
+- [ ] Inventory valuation and stock ledger.
+- [ ] Requisitions, RFQs, supplier quotes and approvals.
+- [ ] Purchase orders, goods receipt and invoice matching.
+- [ ] Supplier payment and inventory-to-accounting reconciliation.
+### Sales, POS and payments
+- [ ] Checkout, invoices, receipts, discounts and returns.
+- [ ] Refunds, cash controls, cashier shifts and shift reconciliation.
+- [ ] Provider-confirmed payment transactions and payment reconciliation.
+- [ ] Configurable card-terminal provider adapters.
+- [ ] POS local hardware bridge and standalone device polling.
+- [ ] USB, Bluetooth and network printer workflows.
+- [ ] Idempotency, reversals, failed-payment recovery and audit.
+**Stage 4 exit gate:** Each transaction is tested from initiation through approval, provider confirmation where applicable, ledger/stock effects, reconciliation and reporting.
+
+## Stage 5 — Nine integrated industry solutions
+Each solution category is one integrated business system, not a collection of independently managed applications.
+- [ ] School: admissions, student lifecycle, classes, attendance, assessments, fees, receipts and accounting.
+- [ ] Hospital/healthcare: patient lifecycle, encounters, admissions, clinical workflows, billing and privacy controls.
+- [ ] Pharmacy: procurement, batches, stock, prescriptions, dispensing, expiry and sales reconciliation.
+- [ ] Laboratory: orders, samples, custody, results, validation, billing and accounting.
+- [ ] SACCO: members/KYC, savings, contributions, credit, loans, repayments, dividends and ledger reconciliation.
+- [ ] Property: properties, units, tenants, leases, rent, maintenance and accounting.
+- [ ] Hotel: reservations, rooms, guest folios, housekeeping, checkout and settlement.
+- [ ] Restaurant: menu, orders, kitchen tickets, POS, stock consumption and settlement.
+- [ ] Services: bookings, assignments, service delivery, invoicing, payments and accounting.
+**Stage 5 exit gate:** Each industry completes its representative lifecycle and reconciles operational records to shared finance, audit and reporting services.
+
+## Stage 6 — OneCore AI
+- [ ] Confirm AI API/assistant is part of the existing OneCore API.
+- [ ] Locate and register the internal AI worker execution entry point.
+- [ ] Run the worker within the existing OneCore Render project; do not create a separate public API.
+- [ ] Implement authenticated worker-to-API calls.
+- [ ] Enforce approval-before-execution and approved-job-only processing.
+- [ ] Ensure worker has no direct production database credentials.
+- [ ] Implement retries, idempotency, timeouts and failure recovery.
+- [ ] Persist job state and execution outcomes through the API.
+- [ ] Record tenant, actor, approval and execution audit context.
+- [ ] Test authorization, tenant isolation and end-to-end job execution.
+**Stage 6 exit gate:** An approved test job executes through the existing API, records an auditable result, and recovers safely from failure without worker database access.
+
+## Stage 7 — Security, tenant isolation, resilience and acceptance
+- [ ] Real two-tenant acceptance tests across reads, writes, exports, files, jobs and reports.
+- [ ] Branch isolation tests.
+- [ ] RLS policy coverage and negative-access tests.
+- [ ] API-wide permission matrix tests.
+- [ ] Superadmin, delegated admin and organization administrator authorization tests.
+- [ ] MFA, session, token revocation and recovery tests.
+- [ ] Maker-checker and approval bypass tests.
+- [ ] Audit completeness and tamper-resistance checks.
+- [ ] Backup verification and database restoration drills.
+- [ ] Disaster recovery and incident response exercises.
+- [ ] Dependency, secret and API security checks.
+- [ ] Staging UAT and evidence review.
+**Stage 7 exit gate:** Security and recovery acceptance evidence passes in isolated/staging environments before any production release.
+
+## Stage 8 — Production release and operations
+- [ ] Controlled release plan and rollback criteria.
+- [ ] Production deployment verification for the existing API and frontend.
+- [ ] Worker health, queue depth, retry and failure monitoring.
+- [ ] API, frontend and database monitoring/alerts.
+- [ ] Payment, webhook, notification and AI failure alerts.
+- [ ] Operational runbooks and incident response.
+- [ ] Superadmin, organization admin, end-user and developer documentation.
+- [ ] Provider credential/certification dependencies clearly recorded.
+- [ ] Final release acceptance and sign-off.
+**Stage 8 exit gate:** Production rollout is controlled, observable, recoverable and supported by documentation.
+
+## Current infrastructure observations (2026-11-25)
+- GitHub repository default branch observed: main.
+- Render service observed: onecore-digital-hub, Docker context apps/api, readiness path /ready.
+- Render service observed: onecore-identity-email-worker, Docker context apps/api, command python -m app.workers.identity_email_delivery.
+- No separately identifiable AI worker was returned in the current Render service listing; investigate intended worker registration and process model before making changes.
+- Supabase project onecore-production observed as ACTIVE_HEALTHY, region eu-west-1, PostgreSQL 17.
+- Supabase migration listing returned versions 20261119193359, 20261119193608, 20261120221646. This is only the connected migration-history result; reconcile against repository migration files and deployment history before drawing conclusions.
+- Production database was inspected for project status and migration history only. No schema/data mutation was performed as part of this register setup.
+
+## Work log
+| Date | Stage | Action/evidence | Result |
+|---|---|---|---|
+| 2026-11-25 | Register | Confirmed repository README architecture, Render service listing and production Supabase project status/migration listing | Baseline observations recorded; Stage 1 investigation started |
+
+## Completion record
+For every completed item, add: commit/PR, changed paths, test commands, test results, environment, evidence links, migration impact, security review and rollback plan. Update the checkbox only when the relevant acceptance gate has passed.
