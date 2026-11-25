@@ -1,6 +1,6 @@
 """Tenant-scoped HR lifecycle records for recruiting, contracts and workforce operations."""
 from datetime import date, datetime, timezone
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, JSON, String, Text, Integer
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
