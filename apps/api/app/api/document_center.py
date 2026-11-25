@@ -1293,6 +1293,36 @@ class DocumentDisposalRequestIn(BaseModel):
     reason: str = Field(min_length=10, max_length=1200)
 
 
+
+@router.get("/disposal-requests")
+def list_document_disposal_requests(membership=Depends(active_membership),
+                                    db: Session = Depends(get_db)):
+    _org_admin(membership)
+    rows = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+        record_type="retention_disposal_request",
+    ).order_by(Record.id.desc()).limit(200).all()
+    result = []
+    for row in rows:
+        data = row.data or {}
+        document = db.query(Record).filter_by(
+            id=data.get("document_id"), organization_id=membership.organization_id,
+            module_key=DOCUMENT_MODULE, record_type=DOCUMENT_TYPE,
+        ).first()
+        result.append({
+            "id": row.id, "document_id": data.get("document_id"),
+            "document_title": (document.data or {}).get("title") if document else "Disposed document",
+            "status": data.get("status"), "reason": data.get("reason"),
+            "requested_by_user_id": data.get("requested_by_user_id"),
+            "requested_at": data.get("requested_at"),
+            "approved_by_user_id": data.get("approved_by_user_id"),
+            "approved_at": data.get("approved_at"),
+            "failure_reason": data.get("failure_reason"),
+            "completed_at": data.get("completed_at"),
+        })
+    return result
+
+
 @router.post("/{document_id}/disposal-request", status_code=201)
 def request_document_disposal(document_id: int, payload: DocumentDisposalRequestIn,
                               membership=Depends(active_membership), user: User = Depends(current_user),
