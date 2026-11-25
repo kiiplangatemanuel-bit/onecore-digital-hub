@@ -143,3 +143,22 @@ def test_public_ai_visitor_tokens_are_signed_and_tamper_resistant():
     assert _verified_public_visitor_id(token) == visitor_id
     assert _verified_public_visitor_id(token + 'x') is None
     assert _verified_public_visitor_id('not-a-token') is None
+
+def test_shared_platform_ai_credentials_override_legacy_primary_settings(monkeypatch):
+    from app.api import ai_routes
+    from app.services import platform_provider_runtime
+    from app.core.config import settings
+    monkeypatch.setattr(platform_provider_runtime, "get_platform_shared_credentials", lambda key: {
+        "provider": "openai-compatible", "base_url": "https://ai.example.test/v1",
+        "api_key": "platform-managed-key", "model": "shared-model",
+    })
+    monkeypatch.setattr(settings, "integration_ai_enabled", True)
+    monkeypatch.setattr(settings, "ai_base_url", "https://legacy.example.test/v1")
+    monkeypatch.setattr(settings, "ai_api_key", "legacy-key")
+    monkeypatch.setattr(settings, "ai_model", "legacy-model")
+    providers = ai_routes._configured_providers()
+    assert providers[0] == {
+        "name": "openai-compatible", "base_url": "https://ai.example.test/v1",
+        "api_key": "platform-managed-key", "model": "shared-model",
+    }
+    assert all(item["api_key"] != "legacy-key" for item in providers)
