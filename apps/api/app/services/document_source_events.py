@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.models import (
     AccountingInvoice, HealthcareEncounter, POSSale, ProcurementPurchaseOrder,
-    CRMSalesOrder, SchoolAttendance, SchoolAssessment,
+    CRMSalesOrder, SchoolAttendance, SchoolAssessment, SchoolClass,
 )
 from app.core.hr_payroll_models import PayrollRun, PayrollPayslip, HREmployee, HRLeaveRequest
 from app.core.inventory_models import InventoryWarehouse, InventoryTransfer, InventoryStocktake, InventoryReservation
@@ -142,8 +142,10 @@ def _adapter(obj, session):
     if isinstance(obj, SchoolAssessment):
         if obj.status not in {"published", "moderated"}:
             return None
+        school_class = session.get(SchoolClass, obj.class_id)
         return ("school_advanced", "assessment", ["title", "academic_year", "term",
-            "maximum_score", "weight", "status", "published_at"], _actor(obj), None)
+            "maximum_score", "weight", "status", "published_at"], _actor(obj),
+            school_class.branch_id if school_class else None)
     if isinstance(obj, HealthcareEncounter):
         if obj.status not in {"closed", "discharged", "completed"}:
             return None
