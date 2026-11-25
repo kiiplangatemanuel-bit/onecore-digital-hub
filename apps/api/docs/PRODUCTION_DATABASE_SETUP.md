@@ -1,11 +1,11 @@
 # Production PostgreSQL and tenant-runtime setup
 
-OneCore uses separate credentials for the API, schema migrations, and identity-email delivery:
+OneCore uses separate credentials for the API, schema migrations, and narrowly scoped identity-email outbox access. Email processing runs inside the API process; the email database login is not a separate worker service:
 
 - `DATABASE_URL`: non-superuser login URL for `onecore_login`.
 - `ONECORE_DATABASE_RUNTIME_ROLE=onecore_api`: each API ORM transaction switches locally to this pre-provisioned `NOLOGIN NOBYPASSRLS` role.
 - `ALEMBIC_DATABASE_URL`: migration-owner URL with DDL privileges. It is used only by Alembic at container startup.
-- `IDENTITY_EMAIL_WORKER_DATABASE_URL`: dedicated login URL for `onecore_identity_email_worker`, used by the email dispatcher running inside the existing API service. It is not a separate Render worker service.
+- `IDENTITY_EMAIL_WORKER_DATABASE_URL`: dedicated login URL for `onecore_identity_email_worker`, used by the email dispatcher running inside the existing API service. It is not a separate process or Render service.
 
 ## Provision roles before the first production migration
 
@@ -24,7 +24,7 @@ ALTER ROLE onecore_identity_email_worker WITH PASSWORD 'REPLACE_WITH_A_DIFFERENT
 
 Do not commit either password or paste it into GitHub. Store them only in Render's encrypted environment settings.
 
-**Important:** the provisioning script intentionally does not grant broad table privileges. The Alembic migrations apply the API's narrow grants, including column-level update permissions for SACCO approvals and immutable ledgers, and the separate worker's outbox permissions. Do not add general UPDATE or DELETE grants to `onecore_api`.
+**Important:** the provisioning script intentionally does not grant broad table privileges. The Alembic migrations apply the API's narrow grants, including column-level update permissions for SACCO approvals and immutable ledgers, and the email dispatcher's outbox permissions. Do not add general UPDATE or DELETE grants to `onecore_api`.
 
 ## Render environment values
 
