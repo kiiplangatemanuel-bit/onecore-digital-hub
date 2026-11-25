@@ -80,7 +80,7 @@ def organization_pdf_page(db, organization_id: int):
     ) if x)
     def draw(pdf_canvas, document):
         pdf_canvas.saveState()
-        page_width, page_height = A4
+        page_width, page_height = getattr(document, 'pagesize', A4) if document is not None else A4
         if logo_bytes:
             try:
                 pdf_canvas.drawImage(
@@ -111,7 +111,7 @@ def organization_pdf_page(db, organization_id: int):
 def draw_platform_pdf_header(pdf_canvas, document) -> None:
     """OneCore-only platform document identity; deliberately no tenant footer."""
     pdf_canvas.saveState()
-    _, page_height = A4
+    _, page_height = getattr(document, 'pagesize', A4) if document is not None else A4
     pdf_canvas.setFillColor(colors.HexColor("#1F2937"))
     pdf_canvas.setFont("Helvetica-Bold", 10)
     pdf_canvas.drawString(18 * mm, page_height - 13 * mm, PLATFORM_PDF_BRAND)
@@ -121,7 +121,7 @@ def draw_platform_pdf_header(pdf_canvas, document) -> None:
 def draw_organization_pdf_footer(pdf_canvas, document) -> None:
     """Compatibility callback for tenant PDFs without an organisation context."""
     pdf_canvas.saveState()
-    page_width, _ = A4
+    page_width, _ = getattr(document, 'pagesize', A4) if document is not None else A4
     pdf_canvas.setStrokeColor(colors.HexColor("#D7DEE8"))
     pdf_canvas.setLineWidth(0.5)
     pdf_canvas.line(18 * mm, 14 * mm, page_width - 18 * mm, 14 * mm)
