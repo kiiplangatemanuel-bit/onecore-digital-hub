@@ -315,6 +315,10 @@ def create_document(payload: DocumentCreateIn, membership=Depends(active_members
     branch_id = payload.branch_id or getattr(membership, "_active_branch_id", None)
     if not can_access_branch(membership, branch_id):
         raise HTTPException(404, "Branch not found")
+    category = template_data["category"]
+    role = (membership.role or "").lower()
+    if category in SENSITIVE_CATEGORIES and role not in {"org_admin", "hr_admin", "hr_manager", "payroll_manager"}:
+        raise HTTPException(403, "HR-authorised role required for this document category")
     data = {
         "document_key": str(uuid.uuid4()), "version": 1, "template_id": template.id,
         "template_version": template_data.get("version", 1), "title": payload.title.strip(),
@@ -337,6 +341,7 @@ def create_document_version(document_id: int, payload: DocumentVersionIn,
                             db: Session = Depends(get_db)):
     require_permission(membership, "create")
     previous = _record(db, membership, document_id, DOCUMENT_TYPE)
+    _require_document_access(membership, user, previous)
     old = dict(previous.data or {})
     if old.get("status") not in {"published", "rejected", "draft"}:
         raise HTTPException(409, "This document cannot be revised while it is in review")
@@ -454,10 +459,10 @@ def attach_signed_document(document_id: int, payload: SignedFileIn,
 
 @router.get("/{document_id}/pdf")
 def download_document_pdf(document_id: int, membership=Depends(active_membership),
-                          db: Session = Depends(get_db)):
+                          user: User = Depends(current_user), db: Session = Depends(get_db)):
     require_permission(membership, "read")
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
-    _require_document_access(membership, None, row)
+    _require_document_access(membership, user, row)
     data = row.data or {}
     if data.get("status") not in {"published", "in_review"}:
         raise HTTPException(409, "Only reviewed or published documents can be rendered")
