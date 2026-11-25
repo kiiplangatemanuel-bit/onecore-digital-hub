@@ -972,6 +972,49 @@ def list_payroll_runs(membership=Depends(active_membership),db:Session=Depends(g
 
 
 @router.post("/payroll/runs",status_code=201)
+def _assert_employee_payroll_readiness(db, organization_id: int, employee):
+    """Gate payroll for employees whose OneCore onboarding workflow is present."""
+    from app.core.hr_workforce_models import HRWorkforceRecord, HREmployeeOnboardingDocument, HROnboardingTask
+    if employee.employment_status not in {"active", "on_probation", "on_leave"}:
+        return
+    onboarding = db.query(HRWorkforceRecord).filter_by(
+        organization_id=organization_id, employee_id=employee.id, record_type="onboarding"
+    ).first()
+    # Existing legacy employees without an onboarding workflow retain their
+    # established payroll path; every employee onboarded through this workflow
+    # must satisfy the complete readiness contract.
+    if not onboarding:
+        return
+    state = onboarding.payload or {}
+    required_types = {"national_id", "kra_pin_certificate", "sha_certificate", "nssf_certificate"}
+    rows = db.query(HREmployeeOnboardingDocument).filter_by(
+        organization_id=organization_id, employee_id=employee.id
+    ).order_by(HREmployeeOnboardingDocument.created_at.desc(), HREmployeeOnboardingDocument.id.desc()).all()
+    latest = {}
+    for row in rows:
+        latest.setdefault(row.document_type, row)
+    missing_documents = sorted(kind for kind in required_types
+                               if not latest.get(kind) or latest[kind].status != "approved")
+    tasks = db.query(HROnboardingTask).filter_by(
+        organization_id=organization_id, employee_id=employee.id, required=True
+    ).all()
+    blockers = []
+    if not state.get("employee_profile_encrypted"):
+        blockers.append("personal_profile")
+    if missing_documents:
+        blockers.append("approved_documents:" + ",".join(missing_documents))
+    if state.get("bank_verification_status") != "verified":
+        blockers.append("verified_bank_details")
+    if not tasks or any(task.status != "completed" for task in tasks):
+        blockers.append("required_onboarding_tasks")
+    if blockers:
+        raise HTTPException(409, {
+            "message": "Payroll cannot be prepared until employee onboarding is payroll-ready",
+            "employee_id": employee.id, "employee_number": employee.employee_number,
+            "blockers": blockers,
+        })
+
+
 def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership),
                        user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_payroll_action(membership,"prepare")
@@ -1027,6 +1070,8 @@ def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership
     if not payload.all_eligible and len(employees)!=len(payload.employee_ids):
         raise HTTPException(404,"One or more active employees were not found in this tenant, branch or currency")
     if any(not can_access_branch(membership,x.branch_id) for x in employees): raise HTTPException(404,"Employee not found")
+    for employee in employees:
+        _assert_employee_payroll_readiness(db, membership.organization_id, employee)
     snapshots=[]
     adjustments_by_employee = {}
     for employee in employees:
