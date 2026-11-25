@@ -25,7 +25,7 @@ from app.core.integration_registry_models import OrganizationBrandProfile
 from app.core.models import AuditEvent, Membership, Record, User
 from app.core.identity_models import IdentityEmailDelivery
 from app.core.platform_commerce_models import ManagedFile, ManagedFileVersion
-from app.services.document_retention import file_is_under_legal_hold
+from app.services.document_retention import file_is_under_legal_hold, resolve_referenced_file_ids
 from app.services.document_source_registry import CATEGORY_SOURCES, source_is_allowed, solution_category_for_template
 from app.core.security import current_user, set_verified_user_context
 from app.core.tenancy import active_membership
@@ -1348,8 +1348,7 @@ def request_document_disposal(document_id: int, payload: DocumentDisposalRequest
         raise HTTPException(409, "A successful archive recovery verification is required before disposal")
     if data.get("retention_hold") is True:
         raise HTTPException(409, "An active legal hold prevents disposal")
-    from app.services.document_retention import referenced_file_ids
-    for file_id in referenced_file_ids(data):
+    for file_id in resolve_referenced_file_ids(db, membership.organization_id, data):
         if file_is_under_legal_hold(db, membership.organization_id, file_id):
             raise HTTPException(409, "A linked source record is under legal hold; disposal is blocked")
     policy_row = db.query(Record).filter_by(
@@ -1417,10 +1416,9 @@ def approve_document_disposal(document_id: int, request_id: int,
         raise HTTPException(409, "The source document or verified archive is unavailable")
     if (archive.data or {}).get("recovery_verification_status") != "passed":
         raise HTTPException(409, "Archive recovery verification must pass before approval")
-    from app.services.document_retention import referenced_file_ids
     if (document.data or {}).get("retention_hold") is True:
         raise HTTPException(409, "An active legal hold prevents disposal")
-    for file_id in referenced_file_ids(document.data or {}):
+    for file_id in resolve_referenced_file_ids(db, membership.organization_id, document.data or {}):
         if file_is_under_legal_hold(db, membership.organization_id, file_id):
             raise HTTPException(409, "A linked source record is under legal hold; disposal is blocked")
     request_data.update({
