@@ -18,6 +18,11 @@ export function PlatformSharedCredentialsPanel() {
   const [enabled, setEnabled] = useState(false);
   const [credentials, setCredentials] = useState('{\n  "api_key": ""\n}');
   const rows = useQuery({ queryKey: ["platform-shared-provider-credentials"], queryFn: () => apiRequest<CredentialStatus[]>("/admin/platform/integrations/credentials"), retry: false });
+  const testConnection = useMutation({
+    mutationFn: () => apiRequest<{connection:string;http_status:number}>("/admin/platform/integrations/credentials/" + encodeURIComponent(provider) + "/test", { method: "POST" }),
+    onSuccess: r => toast.success("Provider connection succeeded (HTTP " + r.http_status + ")"),
+    onError: e => toast.error("Provider connection failed: " + describeApiError(e)),
+  });
   const save = useMutation({
     mutationFn: () => {
       let parsed: Record<string, string>;
@@ -37,7 +42,7 @@ export function PlatformSharedCredentialsPanel() {
     <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} /> Enable provider</label>
     <label className="block text-sm">Provider credentials (JSON)<textarea className={boxClass} value={credentials} onChange={e => setCredentials(e.target.value)} spellCheck={false} /></label>
     <p className="text-xs text-muted-foreground">Enter the provider's credential fields, such as api_key, account_id, access_token, sender_id or base_url. Never enter the encryption root key here.</p>
-    <Button disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Saving securely…" : "Save encrypted credentials"}</Button>
+    <div className="flex flex-wrap gap-2"><Button disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Saving securely…" : "Save encrypted credentials"}</Button><Button variant="outline" disabled={testConnection.isPending || rows.data?.every(x => x.provider_key !== provider)} onClick={() => testConnection.mutate()}>{testConnection.isPending ? "Testing provider…" : "Test connection"}</Button></div>
     <div className="border-t pt-3"><h3 className="font-medium">Configured providers</h3>{rows.isPending ? <p className="mt-2 text-sm text-muted-foreground">Loading…</p> : <div className="mt-2 grid gap-2 sm:grid-cols-2">{(rows.data ?? []).map(r => <div key={r.provider_key} className="rounded-lg border p-3 text-sm"><p className="font-medium">{r.provider_key}</p><p className="text-xs text-muted-foreground">{r.environment} · {r.enabled ? "Enabled" : "Disabled"} · {r.configured ? "Credentials stored" : "Not configured"}</p></div>)}</div>}</div>
   </section>;
 }
