@@ -21,10 +21,13 @@ from app.core.integration_registry_models import (
     OrganizationIntegration, IntegrationVerificationEvent, PlatformIntegrationCredential,
     OrganizationIntegrationSecret, OrganizationBrandProfile, OrganizationMessageTemplate,
 )
-from app.core.models import AuditEvent, User
+from app.core.models import AuditEvent, User, AccountingAccount
 from app.core.security import current_user, require_platform_permission
 from app.core.tenancy import active_membership
+from app.core.authorization import require_permission, can_access_branch, branch_scope_ids
 from app.services.integration_credentials import encrypt_integration_credentials, validate_integration_credentials
+from app.services.organization_provider_runtime import resolve_organization_provider, require_organization_provider
+from app.services.bank_adapters import BankAdapterError, get_bank_adapter
 from app.services.provider_http import safe_provider_get, check_provider_response, ProviderDeliveryError
 
 router = APIRouter(tags=["integration registry"])
@@ -35,7 +38,7 @@ def _reject_secrets(value, path="config"):
     if isinstance(value, dict):
         for key, child in value.items():
             normalized = str(key).strip().lower().replace("-", "_")
-            if any(part in normalized for part in _SECRET_KEYS):
+            if normalized != "token_url" and any(part in normalized for part in _SECRET_KEYS):
                 raise ValueError(f"{path}.{key} must not contain credentials; use secret_manager_ref")
             _reject_secrets(child, f"{path}.{key}")
     elif isinstance(value, list):
@@ -227,17 +230,23 @@ def workspace_integrations(
         IntegrationProvider.is_available.is_(True),
         IntegrationProvider.status.in_(("sandbox", "certified", "active")),
     ).order_by(IntegrationProvider.category, IntegrationProvider.name).all()
-    return [{
-        "id": config.id if config else None,
-        "provider_key": provider.provider_key, "name": provider.name,
-        "category": provider.category, "capabilities": provider.capabilities or [],
-        "environment": config.environment if config else None,
-        "status": config.status if config else "not_configured",
-        "config": config.config if config else {},
-        "secret_manager_ref_configured": bool(config and config.secret_manager_ref),
-        "credentials_configured": bool(config and config.credentials_ciphertext),
-        "credential_entry_available": bool(settings.integration_credentials_encryption_key.strip()),
-    } for _, provider, config in rows]
+    result = []
+    for _, provider, config in rows:
+        runtime = resolve_organization_provider(db, membership.organization_id, provider.provider_key)
+        result.append({
+            "id": config.id if config else None,
+            "provider_key": provider.provider_key, "name": provider.name,
+            "category": provider.category, "capabilities": provider.capabilities or [],
+            "environment": config.environment if config else None,
+            "status": "configured" if runtime.ready else runtime.status,
+            "config": config.config if config else {},
+            "missing_credentials": list(runtime.missing_credentials),
+            "secret_manager_ref_configured": bool(config and config.secret_manager_ref),
+            "credentials_configured": bool(config and config.credentials_ciphertext),
+            "credential_entry_available": bool(settings.integration_credentials_encryption_key.strip()),
+            "credential_values_returned": False,
+        })
+    return result
 
 
 @router.post("/api/v1/workspace/integrations")
@@ -259,8 +268,8 @@ def configure_workspace_integration(
         connection_mode = str(payload.config.get("connection_mode", "statement_file")).lower()
         if not bank_name or len(bank_name) > 180:
             raise HTTPException(422, "Generic bank integration requires a bank_name")
-        if statement_format not in {"camt053", "mt940", "csv"}:
-            raise HTTPException(422, "statement_format must be camt053, mt940 or csv")
+        if statement_format not in {"camt052", "camt053", "camt054", "mt940", "csv", "json"}:
+            raise HTTPException(422, "statement_format must be camt052, camt053, camt054, mt940, csv or json")
         if connection_mode not in {"statement_file", "api"}:
             raise HTTPException(422, "connection_mode must be statement_file or api")
         if connection_mode == "api":
@@ -310,9 +319,13 @@ def configure_workspace_integration(
         detail="Sandbox configuration metadata saved; no provider connectivity is implied.",
     ))
     db.commit()
+    runtime = resolve_organization_provider(db, membership.organization_id, provider.provider_key)
+    row.status = "configured" if runtime.ready else "awaiting_configuration"
+    db.commit()
     return {
         "provider_key": provider.provider_key, "environment": "sandbox",
-        "status": "configured", "connection_verified": False,
+        "status": row.status, "missing_credentials": list(runtime.missing_credentials),
+        "connection_verified": False,
         "secret_manager_ref_configured": bool(payload.secret_manager_ref),
         "credentials_configured": bool(row.credentials_ciphertext),
         "credential_entry_available": bool(settings.integration_credentials_encryption_key.strip()),
@@ -340,6 +353,81 @@ def workspace_integration_events(
         "environment": event.environment, "outcome": event.outcome,
         "summary": event.summary, "created_at": event.created_at.isoformat(),
     } for event in events]
+
+class BankStatementPreviewIn(BaseModel):
+    bank_account_id: int = Field(gt=0)
+    branch_id: str | None = Field(default=None, max_length=100)
+
+
+@router.post("/api/v1/workspace/integrations/bank-statement-preview")
+def preview_bank_statement_sync(
+    payload: BankStatementPreviewIn,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Fetch a tenant's bank transactions from its registered sandbox adapter.
+
+    This is a read-only provider probe. It does not create accounting evidence or
+    post journals; reviewed transactions continue through the existing statement
+    import, matching and reconciliation lifecycle.
+    """
+    require_permission(membership, "manage")
+    account = db.query(AccountingAccount).filter_by(
+        id=payload.bank_account_id, organization_id=membership.organization_id,
+    ).first()
+    if account is None or account.account_type != "asset":
+        raise HTTPException(404, "Bank account not found")
+    account_branch = getattr(account, "branch_id", None)
+    if account_branch and not can_access_branch(membership, account_branch):
+        raise HTTPException(404, "Bank account not found")
+    if account_branch and payload.branch_id not in (None, account_branch):
+        raise HTTPException(422, "Requested branch does not match the bank account branch")
+    allowed_branches = branch_scope_ids(membership)
+    if allowed_branches is not None and (not payload.branch_id or payload.branch_id not in allowed_branches):
+        raise HTTPException(403, "A permitted branch must be selected for bank statement preview")
+    if payload.branch_id and not can_access_branch(membership, payload.branch_id):
+        raise HTTPException(404, "Bank account not found")
+    runtime = require_organization_provider(db, membership.organization_id, "bank_statement_api")
+    if str(runtime.config.get("connection_mode", "statement_file")).lower() != "api":
+        raise HTTPException(409, "This bank connection is configured for statement-file import")
+    adapter = get_bank_adapter(str(runtime.config.get("adapter_key", "")))
+    if adapter is None:
+        raise HTTPException(503, "No verified adapter is registered for this bank contract")
+    try:
+        transactions = adapter.fetch_transactions(runtime.credentials, runtime.config)
+    except BankAdapterError as exc:
+        db.add(AuditEvent(
+            actor_user_id=user.id, organization_id=membership.organization_id,
+            action="accounting.bank_statement.provider_sync_failed",
+            resource_type="accounting_account", resource_id=str(account.id),
+            detail=f"adapter={runtime.config.get('adapter_key')}; failure={str(exc)[:180]}",
+        ))
+        db.commit()
+        raise HTTPException(502, "The bank sandbox request failed; review the connection configuration and provider status") from exc
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.bank_statement.provider_sync_previewed",
+        resource_type="accounting_account", resource_id=str(account.id),
+        detail=f"adapter={runtime.config.get('adapter_key')}; transactions={len(transactions)}; no ledger import performed",
+    ))
+    db.commit()
+    return {
+        "provider_key": "bank_statement_api",
+        "adapter_key": runtime.config.get("adapter_key"),
+        "bank_name": runtime.config.get("bank_name"),
+        "environment": "sandbox",
+        "status": "sandbox_fetch_succeeded",
+        "ledger_imported": False,
+        "transactions": [{
+            "transaction_date": row.transaction_date.isoformat(),
+            "description": row.description,
+            "reference": row.reference,
+            "amount": str(row.amount),
+        } for row in transactions],
+        "next_step": "Review the fetched transactions, then import an approved statement using the existing accounting bank-statement workflow.",
+    }
+
 
 class SandboxVerificationIn(BaseModel):
     outcome: str

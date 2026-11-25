@@ -5,8 +5,10 @@ name: OneCore Hosted Runner Smoke Test
 # from application code, dependency installation, and PostgreSQL services.
 on:
   workflow_dispatch:
+  push:
+    branches: ["feat/**"]
   pull_request:
-    branches: [main]
+    branches: [main, "feat/**"]
     paths:
       - ".github/workflows/runner-smoke.yml"
       - ".github/workflows/backend-ci.yml"

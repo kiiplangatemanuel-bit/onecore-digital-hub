@@ -178,7 +178,7 @@ def test_generic_bank_provider_configuration_requires_bank_and_standard_statemen
     from pathlib import Path
     source = (Path(__file__).parents[1] / "app" / "api" / "integration_registry.py").read_text()
     assert 'provider.provider_key == "bank_statement_api"' in source
-    assert 'statement_format not in {"camt053", "mt940", "csv"}' in source
+    assert 'statement_format not in {"camt052", "camt053", "camt054", "mt940", "csv", "json"}' in source
     assert 'connection_mode not in {"statement_file", "api"}' in source
 
 
@@ -192,6 +192,7 @@ def test_provider_catalogue_and_production_approval_routes_are_mounted():
     assert "/api/v1/admin/platform/integrations/instances/{integration_id}/production-approval" in paths
     assert "/api/v1/workspace/integrations/{integration_id}/production-request" in paths
     assert "/api/v1/workspace/integrations/{integration_id}/events" in paths
+    assert "/api/v1/workspace/integrations/bank-statement-preview" in paths
 
 
 def test_tenant_integration_credentials_are_authenticated_and_bound_to_org_and_provider(monkeypatch):
@@ -230,6 +231,55 @@ def test_integration_credentials_migration_is_additive_and_preserves_existing_ro
     assert 'down_revision = "0158_merge_sacco_workforce_healthcare_heads"' in migration
     assert 'sa.Column("credentials_ciphertext", sa.Text(), nullable=True)' in migration
     assert "op.drop_column" in migration
+
+
+def test_mpesa_execution_uses_resolved_tenant_credentials_not_platform_environment():
+    from pathlib import Path
+    source = (Path(__file__).parents[1] / "app" / "api" / "mpesa.py").read_text()
+    assert 'require_organization_provider(db, organization_id, "mpesa_daraja")' in source
+    assert 'runtime.credentials["consumer_key"]' in source
+    assert 'runtime.credentials["consumer_secret"]' in source
+    assert 'runtime.credentials["shortcode"]' in source
+    assert 'settings.mpesa_consumer_key' not in source
+    assert 'settings.mpesa_consumer_secret' not in source
+    assert 'settings.mpesa_shortcode' not in source
+
+
+def test_etims_execution_uses_resolved_tenant_provider_configuration():
+    from pathlib import Path
+    source = (Path(__file__).parents[1] / "app" / "api" / "tax_management.py").read_text()
+    assert 'require_organization_provider(db, membership.organization_id, "kra_etims")' in source
+    assert 'def _etims_base_url(runtime):' in source
+    assert 'settings.etims_base_url' not in source
+    assert 'settings.etims_client_id' not in source
+
+
+def test_company_bank_and_sha_provider_contracts_require_tenant_credentials():
+    from app.services.organization_provider_runtime import required_credentials
+    assert required_credentials("sha") == ("facility_code", "client_id", "client_secret")
+    assert required_credentials("cooperative_bank") == ()
+    assert required_credentials("bank_statement_api", {"connection_mode": "api"}) == ("client_id", "client_secret")
+    assert required_credentials("bank_statement_api", {"connection_mode": "statement_file"}) == ()
+
+
+def test_sha_connection_probe_uses_tenant_runtime_and_does_not_return_tokens():
+    from pathlib import Path
+    source = (Path(__file__).parents[1] / "app" / "api" / "healthcare_hospital.py").read_text()
+    assert 'require_organization_provider(db, membership.organization_id, "sha")' in source
+    assert '"/api/v1/tenants/token"' in source
+    assert '"access_token_returned": False' in source
+    assert 'patient_data_transmitted": False' in source
+
+
+def test_sha_eligibility_is_tenant_scoped_and_requires_explicit_patient_consent():
+    from pathlib import Path
+    source = (Path(__file__).parents[1] / "app" / "api" / "healthcare_hospital.py").read_text()
+    assert '@router.post("/patients/{patient_id}/sha-eligibility")' in source
+    assert '_patient(db, patient_id, membership)' in source
+    assert '_latest_consent(db, membership.organization_id, patient.id, "sha_data_sharing")' in source
+    assert '"/api/v1/patients/eligibility"' in source
+    assert 'Authorization": f"Bearer {token}"' in source
+    assert 'identifiers and provider token omitted' in source
 
 def test_platform_and_tenant_credentials_are_encrypted(monkeypatch):
     from cryptography.fernet import Fernet

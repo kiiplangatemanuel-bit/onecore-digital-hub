@@ -33,6 +33,7 @@ from app.core.sacco_models import SaccoFinancialTransaction, SaccoLedgerEntry, S
 from app.core.security import current_user, set_provider_callback_token_context, set_verified_organization_context, set_verified_branch_scope
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
+from app.services.organization_provider_runtime import require_organization_provider
 
 router = APIRouter(prefix="/api/v1/integrations/mpesa", tags=["M-Pesa"])
 CENT = Decimal("0.01")
@@ -88,34 +89,35 @@ def _timestamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
 
 
-def _enabled():
-    required = (
-        settings.mpesa_base_url, settings.mpesa_consumer_key,
-        settings.mpesa_consumer_secret, settings.mpesa_shortcode,
-        settings.mpesa_passkey, settings.mpesa_callback_url,
-    )
-    if not settings.integration_mpesa_enabled or not all(required):
-        raise HTTPException(503, "M-Pesa integration is not enabled or its Daraja configuration is incomplete")
-    provider = urlparse(settings.mpesa_base_url)
-    if provider.scheme != "https" or provider.hostname not in {
-        "sandbox.safaricom.co.ke", "api.safaricom.co.ke"
-    }:
-        raise HTTPException(503, "Daraja base URL must be the official HTTPS sandbox or production host")
-    if provider.hostname == "api.safaricom.co.ke" and not settings.mpesa_allow_live_transactions:
-        raise HTTPException(503, "Live M-Pesa transactions are disabled until sandbox UAT and explicit go-live approval are complete")
-    if not settings.mpesa_callback_url.startswith("https://"):
+def _enabled(db: Session, organization_id: int):
+    if not settings.integration_mpesa_enabled:
+        raise HTTPException(503, "M-Pesa merchant operations are disabled by the platform safety control")
+    runtime = require_organization_provider(db, organization_id, "mpesa_daraja")
+    config = runtime.config
+    base_url = str(config.get("base_url") or "").strip().rstrip("/")
+    callback_url = str(config.get("callback_url") or "").strip()
+    transaction_type = str(config.get("transaction_type") or "CustomerPayBillOnline")
+    if not base_url or not callback_url:
+        raise HTTPException(503, "M-Pesa is awaiting company callback and endpoint configuration")
+    provider = urlparse(base_url)
+    if provider.scheme != "https" or provider.hostname not in {"sandbox.safaricom.co.ke", "api.safaricom.co.ke"}:
+        raise HTTPException(503, "Daraja base URL must use the official HTTPS sandbox or production host")
+    if provider.hostname == "api.safaricom.co.ke":
+        raise HTTPException(503, "Live company M-Pesa transactions remain disabled pending certification and release approval")
+    if not callback_url.startswith("https://"):
         raise HTTPException(503, "M-Pesa callback base URL must use public HTTPS")
-    if settings.mpesa_transaction_type not in {"CustomerPayBillOnline", "CustomerBuyGoodsOnline"}:
+    if transaction_type not in {"CustomerPayBillOnline", "CustomerBuyGoodsOnline"}:
         raise HTTPException(503, "M-Pesa transaction type must be CustomerPayBillOnline or CustomerBuyGoodsOnline")
-    if settings.mpesa_transaction_type == "CustomerBuyGoodsOnline" and not settings.mpesa_till_number.strip():
-        raise HTTPException(503, "MPESA_TILL_NUMBER is required for CustomerBuyGoodsOnline collections")
+    if transaction_type == "CustomerBuyGoodsOnline" and not str(config.get("till_number") or "").strip():
+        raise HTTPException(503, "Company till_number is required for CustomerBuyGoodsOnline collections")
+    return runtime
 
-
-def _token(client: httpx.Client) -> str:
+def _token(client: httpx.Client, runtime) -> str:
+    credentials = runtime.credentials
+    base_url = str(runtime.config["base_url"]).rstrip("/") + "/"
     response = client.get(
-        urljoin(settings.mpesa_base_url.rstrip("/") + "/", "oauth/v1/generate?grant_type=client_credentials"),
-        auth=(settings.mpesa_consumer_key, settings.mpesa_consumer_secret),
-        timeout=20,
+        urljoin(base_url, "oauth/v1/generate?grant_type=client_credentials"),
+        auth=(credentials["consumer_key"], credentials["consumer_secret"]), timeout=20,
     )
     response.raise_for_status()
     token = response.json().get("access_token")
@@ -124,15 +126,13 @@ def _token(client: httpx.Client) -> str:
     return token
 
 
-def _post(path: str, payload: dict) -> dict:
-    _enabled()
+def _post(path: str, payload: dict, runtime) -> dict:
     try:
         with httpx.Client() as client:
-            token = _token(client)
+            token = _token(client, runtime)
             response = client.post(
-                urljoin(settings.mpesa_base_url.rstrip("/") + "/", path.lstrip("/")),
-                json=payload, headers={"Authorization": f"Bearer {token}"},
-                timeout=30,
+                urljoin(str(runtime.config["base_url"]).rstrip("/") + "/", path.lstrip("/")),
+                json=payload, headers={"Authorization": f"Bearer {token}"}, timeout=30,
             )
             response.raise_for_status()
             data = response.json()
@@ -151,9 +151,8 @@ def _post(path: str, payload: dict) -> dict:
     except httpx.RequestError as exc:
         raise HTTPException(503, "Could not reach Safaricom Daraja; retry after checking provider status") from exc
 
-
-def _callback_url(path: str, token: str) -> str:
-    base = settings.mpesa_callback_url.rstrip("/") + "/"
+def _callback_url(runtime, path: str, token: str) -> str:
+    base = str(runtime.config["callback_url"]).rstrip("/") + "/"
     return urljoin(base, f"{path.strip('/')}/{token}")
 
 
@@ -165,15 +164,15 @@ def verify_daraja_connection(
 ):
     """Verify Daraja OAuth connectivity without initiating a payment."""
     require_permission(membership, "manage")
-    _enabled()
+    runtime = _enabled(db, membership.organization_id)
     try:
         with httpx.Client(timeout=20) as client:
-            _token(client)
+            _token(client, runtime)
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(503, "Daraja connectivity verification failed") from exc
-    host = urlparse(settings.mpesa_base_url).hostname or ""
+    host = urlparse(str(runtime.config["base_url"])).hostname or ""
     environment = "sandbox" if host == "sandbox.safaricom.co.ke" else "production"
     _audit(db, membership.organization_id, user.id, "integration.mpesa.connection_verified",
            "integration_provider", "mpesa", f"environment={environment};method=daraja_oauth")
@@ -223,7 +222,7 @@ def initiate_stk_push(sale_id: int, payment_id: int, payload: STKPushIn,
                       membership=Depends(active_membership), user=Depends(current_user),
                       db: Session = Depends(get_db)):
     require_permission(membership, "create")
-    _enabled()
+    runtime = _enabled(db, membership.organization_id)
     sale = db.query(POSSale).filter_by(
         id=sale_id, organization_id=membership.organization_id, status="posted"
     ).first()
@@ -277,17 +276,17 @@ def initiate_stk_push(sale_id: int, payment_id: int, payload: STKPushIn,
     db.flush()
     # Persist before the network call to avoid duplicate charges after a timeout.
     db.commit()
-    shortcode = settings.mpesa_shortcode
+    shortcode = runtime.credentials["shortcode"]
     try:
         response = _post("mpesa/stkpush/v1/processrequest", {
         "BusinessShortCode": shortcode,
-        "Password": stk_password(shortcode, settings.mpesa_passkey, timestamp),
-        "Timestamp": timestamp, "TransactionType": settings.mpesa_transaction_type,
+        "Password": stk_password(shortcode, runtime.credentials["passkey"], timestamp),
+        "Timestamp": timestamp, "TransactionType": str(runtime.config.get("transaction_type") or "CustomerPayBillOnline"),
         "Amount": int(amount), "PartyA": phone, "PartyB": shortcode,
-        "PhoneNumber": phone, "CallBackURL": _callback_url("stk", callback_token),
+        "PhoneNumber": phone, "CallBackURL": _callback_url(runtime, "stk", callback_token),
         "AccountReference": f"OC-{sale.id}"[:12],
         "TransactionDesc": f"OneCore POS sale {sale.id}"[:13],
-        })
+        }, runtime)
     except HTTPException as exc:
         if intent.status not in {"success", "failed", "exception"}:
             intent.status = "unknown" if exc.status_code == 503 else "failed"
@@ -342,7 +341,7 @@ def initiate_healthcare_invoice_stk_push(
     """Request a provider-confirmed partial or full payment against an open hospital invoice."""
     from app.api.healthcare_hospital import _need, _payload
     require_permission(membership, "create")
-    _enabled()
+    runtime = _enabled(db, membership.organization_id)
     invoice = db.query(HealthcareResource).filter(
         HealthcareResource.id == invoice_id,
         HealthcareResource.organization_id == membership.organization_id,
@@ -392,18 +391,18 @@ def initiate_healthcare_invoice_stk_push(
     db.flush()
     db.commit()
 
-    shortcode = settings.mpesa_shortcode
+    shortcode = runtime.credentials["shortcode"]
     timestamp = _timestamp()
     try:
         response = _post("mpesa/stkpush/v1/processrequest", {
             "BusinessShortCode": shortcode,
-            "Password": stk_password(shortcode, settings.mpesa_passkey, timestamp),
-            "Timestamp": timestamp, "TransactionType": settings.mpesa_transaction_type,
+            "Password": stk_password(shortcode, runtime.credentials["passkey"], timestamp),
+            "Timestamp": timestamp, "TransactionType": str(runtime.config.get("transaction_type") or "CustomerPayBillOnline"),
             "Amount": int(amount), "PartyA": phone, "PartyB": shortcode,
-            "PhoneNumber": phone, "CallBackURL": _callback_url("stk", callback_token),
+            "PhoneNumber": phone, "CallBackURL": _callback_url(runtime, "stk", callback_token),
             "AccountReference": f"OC-H{invoice.id}"[:12],
             "TransactionDesc": f"Hospital invoice {invoice.id}"[:13],
-        })
+        }, runtime)
     except HTTPException as exc:
         if intent.status not in {"success", "failed", "exception"}:
             intent.status = "unknown" if exc.status_code == 503 else "failed"
@@ -460,7 +459,7 @@ def initiate_sacco_savings_stk_push(
     """Collect a savings deposit; only the validated Daraja callback posts the member ledger."""
     from app.api.sacco import _require_sacco_permission, _member_for_membership
     _require_sacco_permission(membership, "deposit")
-    _enabled()
+    runtime = _enabled(db, membership.organization_id)
     member = _member_for_membership(db, membership, member_id, for_update=True)
     if member.status != "active" or not member.branch_id:
         raise HTTPException(409, "An active member assigned to an active branch is required")
@@ -522,17 +521,17 @@ def initiate_sacco_savings_stk_push(
         raise HTTPException(409, "A duplicate M-Pesa savings request was detected; reconcile before retrying")
 
     timestamp = _timestamp()
-    shortcode = settings.mpesa_shortcode
+    shortcode = runtime.credentials["shortcode"]
     try:
         response = _post("mpesa/stkpush/v1/processrequest", {
             "BusinessShortCode": shortcode,
-            "Password": stk_password(shortcode, settings.mpesa_passkey, timestamp),
-            "Timestamp": timestamp, "TransactionType": settings.mpesa_transaction_type,
+            "Password": stk_password(shortcode, runtime.credentials["passkey"], timestamp),
+            "Timestamp": timestamp, "TransactionType": str(runtime.config.get("transaction_type") or "CustomerPayBillOnline"),
             "Amount": int(amount), "PartyA": phone, "PartyB": shortcode,
-            "PhoneNumber": phone, "CallBackURL": _callback_url("stk", callback_token),
+            "PhoneNumber": phone, "CallBackURL": _callback_url(runtime, "stk", callback_token),
             "AccountReference": f"OC-SV{member.id}"[:12],
             "TransactionDesc": f"SACCO savings {member.id}"[:13],
-        })
+        }, runtime)
     except HTTPException as exc:
         if intent.status not in {"success", "failed", "exception"}:
             intent.status = "unknown" if exc.status_code == 503 else "failed"
@@ -587,7 +586,7 @@ def initiate_sacco_loan_stk_push(
         _require_permission, _application_for_membership, _product_for_application,
     )
     _require_permission(membership, "request_repayment")
-    _enabled()
+    runtime = _enabled(db, membership.organization_id)
     application = _application_for_membership(db, membership, application_id, for_update=True)
     if application.status != "active":
         raise HTTPException(409, "Only active loans can receive repayments")
@@ -663,18 +662,18 @@ def initiate_sacco_loan_stk_push(
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "Another M-Pesa repayment request is already active for this loan")
-    shortcode = settings.mpesa_shortcode
+    shortcode = runtime.credentials["shortcode"]
     timestamp = _timestamp()
     try:
         response = _post("mpesa/stkpush/v1/processrequest", {
             "BusinessShortCode": shortcode,
-            "Password": stk_password(shortcode, settings.mpesa_passkey, timestamp),
-            "Timestamp": timestamp, "TransactionType": settings.mpesa_transaction_type,
+            "Password": stk_password(shortcode, runtime.credentials["passkey"], timestamp),
+            "Timestamp": timestamp, "TransactionType": str(runtime.config.get("transaction_type") or "CustomerPayBillOnline"),
             "Amount": int(amount), "PartyA": phone, "PartyB": shortcode,
-            "PhoneNumber": phone, "CallBackURL": _callback_url("stk", callback_token),
+            "PhoneNumber": phone, "CallBackURL": _callback_url(runtime, "stk", callback_token),
             "AccountReference": f"OC-S{application.id}"[:12],
             "TransactionDesc": f"SACCO loan {application.id}"[:13],
-        })
+        }, runtime)
     except HTTPException as exc:
         if intent.status not in {"success", "failed", "exception"}:
             intent.status = "unknown" if exc.status_code == 503 else "failed"
@@ -1107,11 +1106,11 @@ def initiate_b2c_refund(return_id: int, refund_id: int, payload: B2CRefundIn,
                         membership=Depends(active_membership), user=Depends(current_user),
                         db: Session = Depends(get_db)):
     require_permission(membership, "manage")
-    _enabled()
-    if not all((settings.mpesa_initiator_name, settings.mpesa_security_credential,
-                settings.mpesa_b2c_result_url, settings.mpesa_b2c_timeout_url)):
+    runtime = _enabled(db, membership.organization_id)
+    if not all((runtime.credentials.get("initiator_name"), runtime.credentials.get("security_credential"),
+                runtime.config.get("b2c_result_url"), runtime.config.get("b2c_timeout_url"))):
         raise HTTPException(503, "M-Pesa B2C initiator, encrypted security credential and result/timeout URLs are required")
-    if not settings.mpesa_b2c_result_url.startswith("https://") or not settings.mpesa_b2c_timeout_url.startswith("https://"):
+    if not str(runtime.config.get("b2c_result_url") or "").startswith("https://") or not str(runtime.config.get("b2c_timeout_url") or "").startswith("https://"):
         raise HTTPException(503, "M-Pesa B2C result and timeout callback URLs must use public HTTPS")
     result = db.query(POSReturn).filter_by(
         id=return_id, organization_id=membership.organization_id
@@ -1172,15 +1171,15 @@ def initiate_b2c_refund(return_id: int, refund_id: int, payload: B2CRefundIn,
     db.commit()
     try:
         response = _post("mpesa/b2c/v1/paymentrequest", {
-        "InitiatorName": settings.mpesa_initiator_name,
-        "SecurityCredential": settings.mpesa_security_credential,
+        "InitiatorName": runtime.credentials.get("initiator_name"),
+        "SecurityCredential": runtime.credentials.get("security_credential"),
         "CommandID": "BusinessPayment", "Amount": int(amount),
-        "PartyA": settings.mpesa_shortcode, "PartyB": phone,
+        "PartyA": runtime.credentials["shortcode"], "PartyB": phone,
         "Remarks": f"OneCore POS refund {result.id}"[:100],
-        "QueueTimeOutURL": urljoin(settings.mpesa_b2c_timeout_url.rstrip("/") + "/", callback_token),
-        "ResultURL": urljoin(settings.mpesa_b2c_result_url.rstrip("/") + "/", callback_token),
+        "QueueTimeOutURL": urljoin(str(runtime.config["b2c_timeout_url"]).rstrip("/") + "/", callback_token),
+        "ResultURL": urljoin(str(runtime.config["b2c_result_url"]).rstrip("/") + "/", callback_token),
         "Occasion": f"POS-{result.id}"[:20],
-        })
+        }, runtime)
     except HTTPException as exc:
         if intent.status not in {"success", "failed", "exception"}:
             intent.status = "unknown" if exc.status_code == 503 else "failed"

@@ -188,3 +188,19 @@ For every completed item, add: commit/PR, changed paths, test commands, test res
 - Retained the approved AI queue execution, identity email outbox delivery, row locks, idempotency, retries, expiry and recovery as API-lifespan-managed processing. These are processing functions, not independently deployed services.
 - Remaining cutover gate: inspect the live Render inventory and safely retire the legacy `onecore-identity-email-worker` service only after API-hosted delivery has been verified. Render workspace confirmation is still required; no live Render service or production secret was changed.
 - Verification status: source-level tests were updated, but test execution and live provider acceptance have not yet been completed.
+
+
+## 2026-11-25 — Tenant-owned provider execution follow-up
+
+**Status:** IN PROGRESS; not staging-verified.
+
+- M-Pesa merchant STK, healthcare invoice, SACCO savings/loan and B2C refund routes now resolve company-owned encrypted Daraja credentials. Platform subscription collection remains a separate platform integration.
+- KRA eTIMS OSCU device initialization and sales transmission now resolve the tenant's eTIMS configuration and check its taxpayer PIN/device serial against approved tenant/branch records. Sandbox endpoint is default; production dispatch is blocked.
+- SHA/AfyaLink UAT token verification and consent-gated patient eligibility lookup are implemented through the tenant credential resolver. Preauthorization, claims, status, remittance and source-to-GL reconciliation remain outstanding.
+- Co-operative Bank and generic bank API mode remain awaiting_adapter pending each bank's exact API contract, account authorization, request/response schema and sandbox credentials. Bank statement file import remains independent and usable.
+- Provider-specific UI endpoint settings are added in canonical src and synchronized to apps/web.
+- New tests cover provider runtime readiness, tenant assignment, M-Pesa/eTIMS wiring contracts, SHA token probe/consent-gated eligibility and bank adapter fail-closed behaviour. Tests are not yet verified as passing. Backend, frontend, disposable-PostgreSQL and hosted-runner smoke jobs all fail with steps=null before execution.
+- No full nine-solution staging suite has been executed. The two-tenant, branch permission, maker/checker and source-to-GL reconciliation suites remain release gates.
+- No production service, production database, production secrets or live provider endpoint has been changed or contacted.
+
+**Next gate:** obtain Co-operative Bank's official API onboarding pack and SHA sandbox account/API collection; complete the missing SHA claims lifecycle and bank adapter; run all backend suites on isolated PostgreSQL with the repository's disposable-PostgreSQL CI workflow; then run browser/API acceptance with two test organizations and multiple branches. Production remains blocked until the evidence is recorded and explicitly approved.
