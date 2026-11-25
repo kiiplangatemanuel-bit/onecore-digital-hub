@@ -22,6 +22,7 @@ from app.core.integration_registry_models import (
     OrganizationIntegrationSecret, OrganizationBrandProfile, OrganizationMessageTemplate,
 )
 from app.core.models import AuditEvent, User, AccountingAccount
+from app.core.platform_commerce_models import ManagedFile
 from app.core.security import current_user, require_platform_permission
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch, branch_scope_ids
@@ -727,8 +728,17 @@ def get_brand(membership=Depends(active_membership), user: User = Depends(curren
     row = db.query(OrganizationBrandProfile).filter_by(organization_id=membership.organization_id).first()
     if row is None:
         return {"organization_id": membership.organization_id, "configured": False}
-    return {"organization_id": row.organization_id, "configured": True, **{
-        key: getattr(row, key) for key in ("display_name", "logo_url", "primary_color", "support_email",
+    logo_file_id = None
+    logo_url = row.logo_url or ""
+    if logo_url.startswith("managed-file:"):
+        try:
+            logo_file_id = int(logo_url.partition(":")[2])
+        except (TypeError, ValueError):
+            logo_file_id = None
+        logo_url = ""
+    return {"organization_id": row.organization_id, "configured": True,
+        "logo_file_id": logo_file_id, "logo_url": logo_url, **{
+        key: getattr(row, key) for key in ("display_name", "primary_color", "support_email",
             "support_phone", "sender_name", "sender_email", "website_url")}}
 
 
@@ -738,7 +748,20 @@ def save_brand(payload: BrandProfileIn, membership=Depends(active_membership),
     _org_admin(membership)
     for field in ("logo_url", "website_url"):
         value = getattr(payload, field).strip()
-        if value and not value.startswith("https://"):
+        if field == "logo_url" and value.startswith("managed-file:"):
+            try:
+                file_id = int(value.partition(":")[2])
+            except (TypeError, ValueError):
+                raise HTTPException(422, "Invalid organisation logo reference")
+            logo = db.query(ManagedFile).filter_by(
+                id=file_id, organization_id=membership.organization_id, is_folder=False,
+                deleted_at=None, scan_status="clean", classification="restricted",
+                content_type="image/png",
+            ).first()
+            if (not logo or logo.size_bytes > 2 * 1024 * 1024
+                    or not logo.object_key.startswith(f"organizations/{membership.organization_id}/brand/")):
+                raise HTTPException(422, "Logo must be an approved private PNG belonging to this organisation")
+        elif value and not value.startswith("https://"):
             raise HTTPException(422, f"{field} must use HTTPS")
     row = db.query(OrganizationBrandProfile).filter_by(organization_id=membership.organization_id).with_for_update().first()
     values = payload.model_dump()
