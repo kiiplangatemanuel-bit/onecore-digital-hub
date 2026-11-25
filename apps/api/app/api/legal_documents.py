@@ -36,6 +36,10 @@ class LegalDocumentIn(BaseModel):
     effective_at: datetime | None = None
 
 
+class LegalDocumentAction(BaseModel):
+    reason: str = Field(default="Approved by authorised OneCore Superadmin", min_length=3, max_length=500)
+
+
 class LegalDocumentPatch(BaseModel):
     title: str | None = Field(default=None, min_length=3, max_length=200)
     slug: str | None = Field(default=None, min_length=2, max_length=100, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -190,7 +194,7 @@ def legal_document_versions(
 @router.post("/api/v1/admin/legal-documents/{document_id}/approve")
 def approve_legal_document(
     document_id: int,
-    reason: str = Field(default="Approved by Superadmin", max_length=500),
+    data: LegalDocumentAction,
     user: User = Depends(require_platform_permission("legal_documents.manage")),
     db: Session = Depends(get_db),
 ):
@@ -203,7 +207,7 @@ def approve_legal_document(
     row.status = "approved"
     row.payload = {**p, "approved_by_user_id": user.id, "approved_at": datetime.now(timezone.utc).isoformat(),
                    "approval_reason": reason}
-    _audit(db, user, row, "legal_document.approved", reason)
+    _audit(db, user, row, "legal_document.approved", data.reason)
     db.commit()
     db.refresh(row)
     return _out(row)
@@ -212,7 +216,7 @@ def approve_legal_document(
 @router.post("/api/v1/admin/legal-documents/{document_id}/publish")
 def publish_legal_document(
     document_id: int,
-    reason: str = "Published by Superadmin",
+    data: LegalDocumentAction,
     user: User = Depends(require_platform_permission("legal_documents.manage")),
     db: Session = Depends(get_db),
 ):
@@ -232,11 +236,11 @@ def publish_legal_document(
         old.status = "superseded"
         old.visibility = "private"
         old.updated_at = datetime.now(timezone.utc)
-        _audit(db, user, old, "legal_document.superseded", reason)
+        _audit(db, user, old, "legal_document.superseded", data.reason)
     row.status = "published"
     row.visibility = "public"
     row.payload = {**p, "published_by_user_id": user.id, "published_at": datetime.now(timezone.utc).isoformat()}
-    _audit(db, user, row, "legal_document.published", reason)
+    _audit(db, user, row, "legal_document.published", data.reason)
     db.commit()
     db.refresh(row)
     return _out(row)
@@ -245,7 +249,7 @@ def publish_legal_document(
 @router.post("/api/v1/admin/legal-documents/{document_id}/unpublish")
 def unpublish_legal_document(
     document_id: int,
-    reason: str = "Unpublished by Superadmin",
+    data: LegalDocumentAction,
     user: User = Depends(require_platform_permission("legal_documents.manage")),
     db: Session = Depends(get_db),
 ):
@@ -258,7 +262,7 @@ def unpublish_legal_document(
     row.visibility = "private"
     row.payload = {**_payload(row), "unpublished_at": datetime.now(timezone.utc).isoformat(),
                    "unpublished_by_user_id": user.id}
-    _audit(db, user, row, "legal_document.unpublished", reason)
+    _audit(db, user, row, "legal_document.unpublished", data.reason)
     db.commit()
     db.refresh(row)
     return _out(row)
