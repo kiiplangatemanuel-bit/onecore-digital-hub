@@ -17,7 +17,7 @@ from app.core.database import SessionLocal, engine
 from app.core.models import AuditEvent, Organization, Record
 from app.core.platform_commerce_models import ManagedFile, ManagedFileVersion
 from app.core.security import set_verified_organization_context, set_verified_branch_scope
-from app.services.document_retention import file_is_under_legal_hold, referenced_file_ids
+from app.services.document_retention import file_is_under_legal_hold, referenced_file_ids, resolve_referenced_file_ids
 
 logger = logging.getLogger("onecore.document_retention")
 LOCK_KEY = 0x4F4E45524554454E
@@ -81,7 +81,7 @@ def _copy_and_verify(client, source_key, target_key, expected_sha, organization_
 
 
 def _file_manifest(db, organization_id, document_data):
-    file_ids = referenced_file_ids(document_data)
+    file_ids = resolve_referenced_file_ids(db, organization_id, document_data)
     manifest = []
     files = db.query(ManagedFile).filter(
         ManagedFile.organization_id == organization_id,
@@ -412,7 +412,7 @@ def run_approved_document_disposals(limit=100):
                         request.data = request_data
                         db.commit()
                         continue
-                    for file_id in referenced_file_ids(document.data or {}):
+                    for file_id in resolve_referenced_file_ids(db, organization_id, document.data or {}):
                         file_row = db.query(ManagedFile).filter_by(
                             id=file_id, organization_id=organization_id
                         ).first()
