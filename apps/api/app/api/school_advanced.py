@@ -2154,22 +2154,25 @@ def school_bank_reconciliation(m=Depends(active_membership),db:Session=Depends(g
         "unmatched_statement_lines":unmatched_lines,"matched":matched}
 
 
-def _school_pdf(title: str, lines: list[str]) -> bytes:
-    from app.core.pdf_branding import draw_organization_pdf_footer
+def _school_pdf(title: str, lines: list[str], db=None, organization_id=None) -> bytes:
+    from app.core.pdf_branding import organization_pdf_page
     output=BytesIO()
     pdf=canvas.Canvas(output,pagesize=A4)
     width,height=A4
     y=height-55
+    page_brand = organization_pdf_page(db, organization_id) if db is not None and organization_id is not None else None
     pdf.setTitle(title)
     pdf.setFont("Helvetica-Bold",16);pdf.drawString(48,y,title);y-=32
     pdf.setFont("Helvetica",10)
     for line in lines:
         text_line=str(line).encode("latin-1","replace").decode("latin-1")
         if y<55:
-            draw_organization_pdf_footer(pdf, None)
+            if page_brand:
+                page_brand(pdf, None)
             pdf.showPage();y=height-55;pdf.setFont("Helvetica",10)
         pdf.drawString(48,y,text_line[:115]);y-=17
-    draw_organization_pdf_footer(pdf, None)
+    if page_brand:
+        page_brand(pdf, None)
     pdf.save()
     return output.getvalue()
 
@@ -2198,7 +2201,7 @@ def school_report_card_pdf(report_card_id: int,m=Depends(active_membership),u:Us
     lines += [f"Teacher comment: {card.data.get('teacher_comment','')}",
         f"Published at: {card.data.get('published_at','')}",
         f"Published by user ID: {card.data.get('published_by','')}"]
-    content=_school_pdf("OneCore School Report Card",lines)
+    content=_school_pdf("School Report Card",lines,db,m.organization_id)
     digest=hashlib.sha256(content).hexdigest()
     safe_admission_number="".join(ch if ch.isalnum() or ch in "-_." else "-" for ch in learner.admission_number)
     return StreamingResponse(iter([content]),media_type="application/pdf",
@@ -2227,7 +2230,7 @@ def school_transcript_pdf(learner_id: int,m=Depends(active_membership),u:User=De
                     lines.append(f"  {item.get('subject') or item.get('name') or item.get('subject_name')}: {item.get('grade') or item.get('score') or item.get('marks')}")
         if card.data.get("summary"): lines.append(f"  Summary: {card.data['summary']}")
     if not cards: lines.append("No published results are available.")
-    content=_school_pdf("OneCore Academic Transcript",lines)
+    content=_school_pdf("Academic Transcript",lines,db,m.organization_id)
     digest=hashlib.sha256(content).hexdigest()
     safe_admission_number="".join(ch if ch.isalnum() or ch in "-_." else "-" for ch in learner.admission_number)
     return StreamingResponse(iter([content]),media_type="application/pdf",
