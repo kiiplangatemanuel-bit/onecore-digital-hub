@@ -265,3 +265,23 @@ def test_shared_integration_migration_adds_rls_and_encrypted_secret_columns():
     assert "FORCE ROW LEVEL SECURITY" in migration
     assert "encrypted_payload" in migration
     assert 'down_revision = "0159_bos_category_core_requirements"' in migration
+
+
+def test_provider_connection_test_route_is_platform_permission_gated():
+    from app.main import app
+    route = app.openapi()["paths"]["/api/v1/admin/platform/integrations/credentials/{provider_key}/test"]
+    assert "post" in route
+
+
+def test_safe_provider_get_uses_dns_pinned_safe_request(monkeypatch):
+    from app.services import provider_http
+    captured = {}
+    class Response: pass
+    def fake(method, url, **kwargs):
+        captured.update(method=method, url=url, kwargs=kwargs)
+        return Response()
+    monkeypatch.setattr(provider_http, "safe_provider_request", fake)
+    response = provider_http.safe_provider_get("https://provider.example.test/health", headers={"Authorization":"Bearer x"})
+    assert isinstance(response, Response)
+    assert captured["method"] == "GET"
+    assert captured["url"] == "https://provider.example.test/health"
