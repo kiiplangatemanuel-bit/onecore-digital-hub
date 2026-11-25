@@ -456,7 +456,7 @@ async def upload_organization_logo(
     data = await file.read(2 * 1024 * 1024 + 1)
     if not data or len(data) > 2 * 1024 * 1024:
         raise HTTPException(413, "Organisation logo must be between 1 byte and 2 MB")
-    if not data.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
         raise HTTPException(415, "Organisation logo must be a PNG image")
     _scan(data)
     client = _s3()
