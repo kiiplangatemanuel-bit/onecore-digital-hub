@@ -2266,3 +2266,253 @@ def complete_offboarding(record_id: int, payload: OffboardingCompletionIn,
             "final_payroll_run_id": run.id, "employee_access_deactivated": deactivated_memberships > 0, "deactivated_membership_count": deactivated_memberships}
 
 
+
+
+# --- Employee bank details, document review and payroll-readiness lifecycle ---
+
+class EmployeeBankDetailsIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    bank_name: str = Field(min_length=2, max_length=120)
+    branch_name: str = Field(min_length=2, max_length=120)
+    account_number: str = Field(min_length=4, max_length=40, pattern=r"^[A-Za-z0-9 -]+$")
+    account_holder_name: str = Field(min_length=2, max_length=160)
+    bank_email: str = Field(min_length=5, max_length=254)
+    payslip_email_enabled: bool = False
+    payslip_email: str = Field(min_length=5, max_length=254)
+
+    @field_validator("bank_email", "payslip_email")
+    @classmethod
+    def valid_email(cls, value):
+        value = value.strip().lower()
+        if "@" not in value or value.startswith("@") or value.endswith("@") or len(value) > 254:
+            raise ValueError("Enter a valid email address")
+        return value
+
+
+class OnboardingDocumentReviewIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    decision: Literal["approved", "rejected"]
+    note: str = Field(min_length=5, max_length=1000)
+
+
+class BankDetailsVerificationIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    decision: Literal["verified", "rejected"]
+    evidence_reference: str = Field(min_length=5, max_length=500)
+    note: str = Field(min_length=5, max_length=1000)
+
+
+def _onboarding_record_for_employee(db, organization_id: int, employee_id: int, *, lock=False):
+    query = db.query(HRWorkforceRecord).filter_by(
+        organization_id=organization_id, employee_id=employee_id, record_type="onboarding"
+    )
+    return (query.with_for_update() if lock else query).first()
+
+
+def _latest_onboarding_documents(db, organization_id: int, employee_id: int):
+    rows = db.query(HREmployeeOnboardingDocument).filter_by(
+        organization_id=organization_id, employee_id=employee_id
+    ).order_by(HREmployeeOnboardingDocument.created_at.desc(), HREmployeeOnboardingDocument.id.desc()).all()
+    latest = {}
+    for row in rows:
+        latest.setdefault(row.document_type, row)
+    return latest
+
+
+@router.get("/self-service/onboarding/bank-details")
+def get_employee_onboarding_bank_details(membership=Depends(active_membership),
+        user: User=Depends(current_user), db: Session=Depends(get_db)):
+    require_permission(membership, "read")
+    employee = _pending_onboarding_employee_for_user(db, membership, user)
+    record = _onboarding_record_for_employee(db, membership.organization_id, employee.id)
+    payload = record.payload or {} if record else {}
+    encrypted = payload.get("bank_details_encrypted", "")
+    details = _decrypt_hr_onboarding_profile(encrypted) if encrypted else {}
+    # The account number is shown only to the authenticated employee who submitted it.
+    return {"details": details, "verification_status": payload.get("bank_verification_status", "not_submitted"),
+            "verification_note": payload.get("bank_verification_note", ""),
+            "payslip_email_enabled": bool(details.get("payslip_email_enabled", False))}
+
+
+@router.put("/self-service/onboarding/bank-details")
+def save_employee_onboarding_bank_details(payload: EmployeeBankDetailsIn,
+        membership=Depends(active_membership), user: User=Depends(current_user),
+        db: Session=Depends(get_db)):
+    require_permission(membership, "read")
+    employee = _pending_onboarding_employee_for_user(db, membership, user)
+    # Payslip delivery is restricted to the verified OneCore account email. The bank's
+    # contact email is stored separately and is never treated as a payslip recipient.
+    account_email = (user.email or "").strip().lower()
+    if payload.payslip_email != account_email:
+        raise HTTPException(422, "Payslip email must match the signed-in verified OneCore account email")
+    record = _onboarding_record_for_employee(db, membership.organization_id, employee.id, lock=True)
+    if not record:
+        raise HTTPException(409, "The employee onboarding workflow has not been initialized by HR")
+    details = payload.model_dump()
+    previous = record.payload or {}
+    record.payload = {
+        **previous,
+        "bank_details_encrypted": _encrypt_hr_onboarding_profile(details),
+        "bank_details_submitted_by": user.id,
+        "bank_details_submitted_at": datetime.now(timezone.utc).isoformat(),
+        "bank_verification_status": "pending_review",
+        "bank_verification_note": "",
+        "bank_verification_evidence": "",
+        "bank_verification_by": None,
+        "bank_verification_at": None,
+    }
+    record.updated_by = user.id
+    record.updated_at = datetime.now(timezone.utc)
+    _audit(db, user, membership.organization_id, "hr.employee.bank_details_submitted",
+           "employee", employee.id, "Encrypted bank details submitted; verification pending")
+    db.commit()
+    return {"employee_id": employee.id, "status": "pending_review",
+            "payslip_email_enabled": payload.payslip_email_enabled}
+
+
+@router.get("/employees/onboarding/documents")
+def list_onboarding_documents_for_review(status: str = Query(default="pending_review"),
+        membership=Depends(active_membership), user: User=Depends(current_user),
+        db: Session=Depends(get_db)):
+    require_hr_read(membership)
+    require_permission(membership, "read")
+    if status not in {"pending_review", "approved", "rejected"}:
+        raise HTTPException(422, "Unsupported document review status")
+    query = db.query(HREmployeeOnboardingDocument).filter_by(
+        organization_id=membership.organization_id, status=status
+    )
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        query = query.filter(HREmployeeOnboardingDocument.branch_id.in_(allowed))
+    rows = query.order_by(HREmployeeOnboardingDocument.created_at.asc()).limit(500).all()
+    return [{"id": row.id, "employee_id": row.employee_id, "branch_id": row.branch_id,
+             "document_type": row.document_type, "status": row.status,
+             "uploaded_by": row.uploaded_by, "uploaded_at": row.created_at.isoformat(),
+             "review_note": row.review_note} for row in rows]
+
+
+@router.get("/employees/{employee_id}/onboarding/documents/{document_id}/private-download")
+def get_onboarding_document_review_download(employee_id: int, document_id: int,
+        membership=Depends(active_membership), user: User=Depends(current_user),
+        db: Session=Depends(get_db)):
+    require_hr_read(membership)
+    require_permission(membership, "read")
+    employee = db.query(HREmployee).filter_by(
+        id=employee_id, organization_id=membership.organization_id
+    ).first()
+    if not employee or not can_access_branch(membership, employee.branch_id):
+        raise HTTPException(404, "Employee not found")
+    evidence = db.query(HREmployeeOnboardingDocument).filter_by(
+        id=document_id, organization_id=membership.organization_id,
+        employee_id=employee.id, branch_id=employee.branch_id
+    ).first()
+    if not evidence:
+        raise HTTPException(404, "Onboarding document not found")
+    managed = db.query(ManagedFile).filter_by(
+        id=evidence.file_id, organization_id=membership.organization_id,
+        classification="restricted", scan_status="clean", is_folder=False
+    ).first()
+    if not managed:
+        raise HTTPException(404, "Private document not found")
+    try:
+        url = _private_storage_client().generate_presigned_url(
+            "get_object", Params={"Bucket": settings.s3_bucket, "Key": managed.object_key},
+            ExpiresIn=120
+        )
+    except Exception as exc:
+        raise HTTPException(502, "Private document download could not be prepared") from exc
+    _audit(db, user, membership.organization_id, "hr.employee.onboarding_document_accessed",
+           "employee_onboarding_document", evidence.id, "Authorized HR review; private URL expires in 120 seconds")
+    db.commit()
+    return {"url": url, "expires_in_seconds": 120, "document_type": evidence.document_type}
+
+
+@router.post("/employees/{employee_id}/onboarding/documents/{document_id}/review")
+def review_employee_onboarding_document(employee_id: int, document_id: int,
+        payload: OnboardingDocumentReviewIn, membership=Depends(active_membership),
+        user: User=Depends(current_user), db: Session=Depends(get_db)):
+    require_hr_write(membership)
+    employee = db.query(HREmployee).filter_by(
+        id=employee_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not employee or not can_access_branch(membership, employee.branch_id):
+        raise HTTPException(404, "Employee not found")
+    evidence = db.query(HREmployeeOnboardingDocument).filter_by(
+        id=document_id, organization_id=membership.organization_id,
+        employee_id=employee.id, branch_id=employee.branch_id
+    ).with_for_update().first()
+    if not evidence or evidence.status != "pending_review":
+        raise HTTPException(404, "Pending onboarding document not found")
+    if evidence.uploaded_by == user.id:
+        raise HTTPException(409, "The document uploader cannot review their own evidence")
+    evidence.status = payload.decision
+    evidence.reviewed_by = user.id
+    evidence.reviewed_at = datetime.now(timezone.utc)
+    evidence.review_note = payload.note.strip()
+    _audit(db, user, membership.organization_id, "hr.employee.onboarding_document_reviewed",
+           "employee_onboarding_document", evidence.id,
+           f"employee_id={employee.id};document_type={evidence.document_type};decision={payload.decision}")
+    db.commit()
+    return {"document_id": evidence.id, "status": evidence.status,
+            "reviewed_by": evidence.reviewed_by, "reviewed_at": evidence.reviewed_at.isoformat()}
+
+
+@router.post("/employees/{employee_id}/onboarding/bank-details/verify")
+def verify_employee_bank_details(employee_id: int, payload: BankDetailsVerificationIn,
+        membership=Depends(active_membership), user: User=Depends(current_user),
+        db: Session=Depends(get_db)):
+    require_hr_write(membership)
+    employee = db.query(HREmployee).filter_by(
+        id=employee_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not employee or not can_access_branch(membership, employee.branch_id):
+        raise HTTPException(404, "Employee not found")
+    record = _onboarding_record_for_employee(db, membership.organization_id, employee.id, lock=True)
+    if not record:
+        raise HTTPException(409, "Employee onboarding record not found")
+    state = dict(record.payload or {})
+    if not state.get("bank_details_encrypted"):
+        raise HTTPException(409, "Employee has not submitted bank details")
+    if state.get("bank_details_submitted_by") == user.id:
+        raise HTTPException(409, "The bank-details submitter cannot verify their own submission")
+    state["bank_verification_status"] = payload.decision
+    state["bank_verification_note"] = payload.note.strip()
+    state["bank_verification_evidence"] = payload.evidence_reference.strip()
+    state["bank_verification_by"] = user.id
+    state["bank_verification_at"] = datetime.now(timezone.utc).isoformat()
+    record.payload = state
+    record.updated_by = user.id
+    record.updated_at = datetime.now(timezone.utc)
+    _audit(db, user, membership.organization_id, "hr.employee.bank_details_reviewed",
+           "employee", employee.id, f"decision={payload.decision};evidence={payload.evidence_reference.strip()}")
+    db.commit()
+    return {"employee_id": employee.id, "verification_status": payload.decision}
+
+
+@router.get("/employees/{employee_id}/onboarding/readiness")
+def get_employee_payroll_readiness(employee_id: int, membership=Depends(active_membership),
+        user: User=Depends(current_user), db: Session=Depends(get_db)):
+    require_hr_read(membership)
+    require_permission(membership, "read")
+    employee = db.query(HREmployee).filter_by(
+        id=employee_id, organization_id=membership.organization_id
+    ).first()
+    if not employee or not can_access_branch(membership, employee.branch_id):
+        raise HTTPException(404, "Employee not found")
+    record = _onboarding_record_for_employee(db, membership.organization_id, employee.id)
+    state = record.payload or {} if record else {}
+    latest = _latest_onboarding_documents(db, membership.organization_id, employee.id)
+    required = ("national_id", "kra_pin_certificate", "sha_certificate", "nssf_certificate")
+    document_checks = {kind: bool(latest.get(kind) and latest[kind].status == "approved") for kind in required}
+    tasks = db.query(HROnboardingTask).filter_by(
+        organization_id=membership.organization_id, employee_id=employee.id, required=True
+    ).all()
+    bank_ready = state.get("bank_verification_status") == "verified"
+    profile_ready = bool(state.get("employee_profile_encrypted"))
+    checks = {"personal_profile": profile_ready, "documents": document_checks,
+              "bank_details_verified": bank_ready,
+              "required_tasks": bool(tasks) and all(task.status == "completed" for task in tasks)}
+    ready = all([checks["personal_profile"], all(document_checks.values()), bank_ready, checks["required_tasks"]])
+    return {"employee_id": employee.id, "organization_id": membership.organization_id,
+            "branch_id": employee.branch_id, "ready_for_activation_and_payroll": ready,
+            "checks": checks, "bank_verification_note": state.get("bank_verification_note", "")}
