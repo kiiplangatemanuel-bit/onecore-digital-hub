@@ -15,7 +15,7 @@ from reportlab.lib.utils import ImageReader
 
 from app.core.config import settings
 from app.core.integration_registry_models import OrganizationBrandProfile
-from app.core.models import Organization
+from app.core.models import Organization, Record
 from app.core.platform_commerce_models import ManagedFile
 
 ORGANIZATION_PDF_FOOTER = "Powered by OneCore Technologies Ltd"
@@ -47,8 +47,14 @@ def organization_pdf_page(db, organization_id: int):
     """
     organization = db.query(Organization).filter_by(id=organization_id, is_active=True).first()
     profile = db.query(OrganizationBrandProfile).filter_by(organization_id=organization_id).first()
-    display_name = (profile.display_name.strip() if profile and profile.display_name else
-                    organization.name if organization else "Organisation")
+    identity_row = db.query(Record).filter_by(
+        organization_id=organization_id, module_key="document_center",
+        record_type="company_identity",
+    ).first()
+    identity = identity_row.data if identity_row and isinstance(identity_row.data, dict) else {}
+    display_name = (identity.get("trading_name") or identity.get("legal_name")
+                    or (profile.display_name.strip() if profile and profile.display_name else "")
+                    or (organization.name if organization else "Organisation"))
     logo_bytes = None
     logo_ref = profile.logo_url if profile else ""
     if isinstance(logo_ref, str) and logo_ref.startswith("managed-file:"):
@@ -75,9 +81,14 @@ def organization_pdf_page(db, organization_id: int):
                 logo_bytes = None
 
     contact = " | ".join(x for x in (
-        _clean_text(profile.support_email, 90) if profile else "",
-        _clean_text(profile.support_phone, 40) if profile else "",
-        _clean_text(profile.website_url, 90) if profile else "",
+        _clean_text(identity.get("address_line1"), 90),
+        _clean_text(identity.get("address_line2"), 90),
+        _clean_text(identity.get("city"), 60),
+        _clean_text(identity.get("postal_code"), 24),
+        _clean_text(identity.get("country"), 40),
+        _clean_text(identity.get("contact_email") or (profile.support_email if profile else ""), 90),
+        _clean_text(identity.get("contact_phone") or (profile.support_phone if profile else ""), 40),
+        _clean_text(identity.get("website_url") or (profile.website_url if profile else ""), 90),
     ) if x)
     def draw(pdf_canvas, document):
         pdf_canvas.saveState()
