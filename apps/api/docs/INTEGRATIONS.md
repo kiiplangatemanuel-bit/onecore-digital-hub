@@ -1,6 +1,6 @@
 # External integration setup
 
-All provider integrations are disabled by default. `.env.example` lists supported configuration keys. Environment variables are not a substitute for provider onboarding, legal authority, certification or UAT.
+All provider integrations are disabled by default. `.env.example` lists supported platform-level configuration keys. Organization-owned bank, eTIMS, SHA and other provider variables are entered in the organization Integrations workspace and encrypted by the API using `INTEGRATION_CREDENTIALS_ENCRYPTION_KEY` (64 hex characters representing 32 random bytes). The key is configured only on the existing API service. Company credentials are never returned to the browser, included in audit details or stored in ordinary JSON configuration. Environment variables and saved credentials are not a substitute for provider onboarding, legal authority, certification or UAT.
 
 | Provider | Environment prefix | Notes |
 |---|---|---|
