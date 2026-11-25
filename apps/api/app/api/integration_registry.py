@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.config import settings
 from app.core.integration_registry_models import (
     IntegrationProvider, OrganizationIntegrationAssignment,
     OrganizationIntegration, IntegrationVerificationEvent,
@@ -15,6 +16,7 @@ from app.core.integration_registry_models import (
 from app.core.models import AuditEvent, User
 from app.core.security import current_user, require_platform_permission
 from app.core.tenancy import active_membership
+from app.services.integration_credentials import encrypt_integration_credentials, validate_integration_credentials
 
 router = APIRouter(tags=["integration registry"])
 _SECRET_KEYS = {"secret", "password", "token", "api_key", "apikey", "private_key", "client_secret", "passkey"}
@@ -49,6 +51,7 @@ class IntegrationConfigIn(BaseModel):
     environment: str = "sandbox"
     config: dict = Field(default_factory=dict)
     secret_manager_ref: str = Field(default="", max_length=500)
+    credentials: dict[str, str] | None = None
 
     @field_validator("environment")
     @classmethod
@@ -62,6 +65,13 @@ class IntegrationConfigIn(BaseModel):
     def safe_config(cls, value):
         _reject_secrets(value)
         return value
+
+    @field_validator("credentials")
+    @classmethod
+    def valid_credentials(cls, value):
+        if value is None:
+            return None
+        return validate_integration_credentials(value)
 
     @field_validator("secret_manager_ref")
     @classmethod
@@ -216,6 +226,8 @@ def workspace_integrations(
         "status": config.status if config else "not_configured",
         "config": config.config if config else {},
         "secret_manager_ref_configured": bool(config and config.secret_manager_ref),
+        "credentials_configured": bool(config and config.credentials_ciphertext),
+        "credential_entry_available": bool(settings.integration_credentials_encryption_key.strip()),
     } for _, provider, config in rows]
 
 
@@ -257,11 +269,21 @@ def configure_workspace_integration(
     ).with_for_update().first()
     if payload.environment == "production":
         raise HTTPException(409, "Production configuration requires a separate certification and approval workflow")
+    encrypted_credentials = None
+    if payload.credentials is not None and payload.credentials:
+        try:
+            encrypted_credentials = encrypt_integration_credentials(
+                payload.credentials, membership.organization_id, provider.provider_key
+            )
+        except RuntimeError as exc:
+            raise HTTPException(503, "Integration credential encryption is not configured on the API service") from exc
     if row is None:
         row = OrganizationIntegration(
             organization_id=membership.organization_id, provider_id=provider.id,
             environment="sandbox", status="configured", config=payload.config,
-            secret_manager_ref=payload.secret_manager_ref, configured_by_user_id=user.id,
+            secret_manager_ref=payload.secret_manager_ref,
+            credentials_ciphertext=encrypted_credentials,
+            configured_by_user_id=user.id,
         )
         db.add(row)
     else:
@@ -269,6 +291,8 @@ def configure_workspace_integration(
         row.status = "configured"
         row.config = payload.config
         row.secret_manager_ref = payload.secret_manager_ref
+        if payload.credentials is not None:
+            row.credentials_ciphertext = encrypted_credentials
         row.configured_by_user_id = user.id
     db.add(AuditEvent(
         actor_user_id=user.id, organization_id=membership.organization_id,
@@ -281,6 +305,9 @@ def configure_workspace_integration(
         "provider_key": provider.provider_key, "environment": "sandbox",
         "status": "configured", "connection_verified": False,
         "secret_manager_ref_configured": bool(payload.secret_manager_ref),
+        "credentials_configured": bool(row.credentials_ciphertext),
+        "credential_entry_available": bool(settings.integration_credentials_encryption_key.strip()),
+        "credential_values_returned": False,
     }
 
 

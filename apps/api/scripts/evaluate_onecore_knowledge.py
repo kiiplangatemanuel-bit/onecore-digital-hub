@@ -10,7 +10,7 @@ from app.services.onecore_knowledge import retrieve_repository_knowledge
 
 CASES = [
     ("API router registration", "include_router FastAPI api routes", ("apps/api/app/main.py",)),
-    ("AI worker boundary", "AI worker HTTP API no database credentials", ("onecore_ai_agent_worker.py", "AI_AGENT_WORKER.md")),
+    ("API-owned AI execution", "approved AI jobs processed inside FastAPI without standalone worker", ("apps/api/app/main.py", "ai_platform_routes.py", "AI_AGENT_WORKER.md")),
     ("Tenant isolation", "RLS organization tenant isolation permissions", ("tenancy", "authorization", "SECURITY")),
     ("Payroll", "payroll payslip employee statutory payroll", ("payroll", "hr_payroll")),
     ("Finance", "journal posting accounting reconciliation", ("accounting", "finance")),

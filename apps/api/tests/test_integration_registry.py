@@ -4,6 +4,16 @@ from pydantic import ValidationError
 from app.api.integration_registry import IntegrationConfigIn, AssignmentIn
 
 
+def test_integration_config_accepts_company_supplied_provider_credentials_for_encrypted_storage():
+    payload = IntegrationConfigIn(
+        provider_key="kra_etims",
+        environment="sandbox",
+        config={"device_serial": "DEVICE-1"},
+        credentials={"client_id": "test-client", "client_secret": "test-secret"},
+    )
+    assert payload.credentials == {"client_id": "test-client", "client_secret": "test-secret"}
+
+
 def test_integration_config_accepts_sandbox_secret_reference_without_secret_values():
     payload = IntegrationConfigIn(
         provider_key="mpesa_daraja",
@@ -182,3 +192,41 @@ def test_provider_catalogue_and_production_approval_routes_are_mounted():
     assert "/api/v1/admin/platform/integrations/instances/{integration_id}/production-approval" in paths
     assert "/api/v1/workspace/integrations/{integration_id}/production-request" in paths
     assert "/api/v1/workspace/integrations/{integration_id}/events" in paths
+
+
+def test_tenant_integration_credentials_are_authenticated_and_bound_to_org_and_provider(monkeypatch):
+    import secrets
+    from app.core.config import settings
+    from app.services.integration_credentials import (
+        encrypt_integration_credentials, decrypt_integration_credentials,
+    )
+    monkeypatch.setattr(settings, "integration_credentials_encryption_key", secrets.token_hex(32))
+    ciphertext = encrypt_integration_credentials(
+        {"client_id": "tenant-client", "client_secret": "sensitive-value"},
+        organization_id=42, provider_key="kra_etims",
+    )
+    assert ciphertext and not ciphertext.endswith("sensitive-value")
+    assert decrypt_integration_credentials(ciphertext, 42, "kra_etims") == {
+        "client_id": "tenant-client", "client_secret": "sensitive-value",
+    }
+    with pytest.raises(RuntimeError):
+        decrypt_integration_credentials(ciphertext, 43, "kra_etims")
+    with pytest.raises(RuntimeError):
+        decrypt_integration_credentials(ciphertext, 42, "sha")
+
+
+def test_tenant_integration_credentials_fail_closed_without_valid_encryption_key(monkeypatch):
+    from app.core.config import settings
+    from app.services.integration_credentials import encrypt_integration_credentials
+    monkeypatch.setattr(settings, "integration_credentials_encryption_key", "")
+    with pytest.raises(RuntimeError):
+        encrypt_integration_credentials({"api_key": "secret"}, 1, "sha")
+
+
+def test_integration_credentials_migration_is_additive_and_preserves_existing_rows():
+    from pathlib import Path
+    migration = (Path(__file__).parents[1] / "migrations" / "versions" / "0159_org_integration_credentials_ciphertext.py").read_text()
+    assert 'revision = "0159_org_integration_credentials_ciphertext"' in migration
+    assert 'down_revision = "0158_merge_sacco_workforce_healthcare_heads"' in migration
+    assert 'sa.Column("credentials_ciphertext", sa.Text(), nullable=True)' in migration
+    assert "op.drop_column" in migration

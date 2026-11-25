@@ -5,7 +5,7 @@
 - Frontend: Vercel project connected to the canonical OneCore frontend repository/branch.
 - API: one FastAPI service on Render.
 - Database: PostgreSQL/Supabase with Alembic-managed schema.
-- Background processing: the existing restricted email/notification worker handles its narrowly scoped outbox access. The OneCore AI worker is a separate internal HTTP polling process in the same Render project; it runs `python -m app.workers.onecore_ai_agent_worker` and calls the existing API's authenticated worker-tick endpoint over HTTPS. It receives only `ONECORE_AI_WORKER_TOKEN` (linked from the API) and `ONECORE_AI_WORKER_API_URL`—never database, migration, provider or user-signing credentials. The API sets `ONECORE_AI_WORKER_MODE=external`; do not run both embedded and external consumers.
+- Background processing: the existing `onecore-digital-hub` FastAPI service starts both email outbox delivery and AI approved-job polling from its application lifespan. AI polling calls the authenticated internal tick endpoint on `https://onecore-digital-hub.onrender.com`; the API owns all database operations and provider credentials. No separate AI or email Render service is part of the target topology. The API sets `ONECORE_AI_WORKER_MODE=external`; do not run both embedded and external consumers.
 - Files: private S3-compatible object storage with malware scanning configured before uploads are enabled.
 - Email: verified provider sender/domain and server-side API credentials.
 - Payments: sandbox credentials first; live credentials only after provider approval, callback verification and UAT.
@@ -18,7 +18,7 @@ Configure secrets in the hosting provider's environment manager, not source cont
 
 - API: database URL, signing/encryption keys, allowed CORS origins, public application origin, trusted proxy configuration and environment name.
 - Frontend: the public API origin and public, non-secret feature settings only.
-- Email/notification worker: its dedicated least-privilege outbox database login, encryption key and provider settings only. OneCore AI worker: API URL, shared worker token and non-secret process settings only; no database or AI provider credentials.
+- API service: email provider key, Resend webhook secret, email encryption key, AI provider credentials/model settings, AI worker token, and the dedicated least-privilege email-outbox database URL. These remain only in the existing API service environment; the AI loop uses the API's own database access layer.
 - Email: API key, verified sender, callback/webhook secret and public application URL.
 - Payments: provider base URL, merchant identifiers, callback URL, consumer credentials and webhook verification secret.
 - Storage: endpoint, bucket, access key, secret key, encryption and malware scanner configuration.
@@ -29,14 +29,14 @@ Use the exact variable names in the relevant service code and deployment bluepri
 
 1. Confirm repository, production branch, build command, root directory and Node/Python versions.
 2. Confirm the frontend is built from `src/` and the synchronized deployment copy is generated as intended.
-3. Configure Render API and worker services from the reviewed blueprint; verify the deployed branch and start commands.
+3. Configure the single existing Render API service from the reviewed blueprint; verify its deployed branch, start command and lifespan-managed AI/email loops.
 4. Provision a production database and a separate staging/test database.
 5. Take and verify a pre-migration backup.
 6. Apply Alembic migrations once using the designated migration process; record the resulting head revision.
 7. Verify forced RLS, tenant/branch policies, least-privilege service roles and required indexes.
 8. Configure CORS for exact trusted origins and verify HTTPS, cookies, proxy headers and health checks.
 9. Configure email, object storage, malware scanning and payment sandbox integrations.
-10. Deploy API and workers; verify `/health`, `/ready`, worker heartbeat and queue processing.
+10. Deploy the existing API service; verify `/health`, `/ready`, AI approved-job polling, email outbox processing and provider webhook receipts through the same origin.
 11. Deploy the frontend; verify login, organization selection, navigation and live API calls.
 12. Run smoke tests with two separate test organizations and at least two roles per organization.
 13. Verify logs, alerts, backups, restore procedure and rollback instructions.
@@ -44,7 +44,7 @@ Use the exact variable names in the relevant service code and deployment bluepri
 
 ## Operational monitoring
 
-Monitor frontend build status, API health/readiness, database connection pool, migration head, worker heartbeat, queue age/retries/dead letters, email delivery, payment callback failures, device leases, failed peripheral commands, audit events, storage capacity and backup age. Alerts must not include secrets or sensitive payroll/health data.
+Monitor frontend build status, API health/readiness, database connection pool, migration head, embedded AI/email loop heartbeats, queue age/retries/dead letters, provider delivery receipts, payment callback failures, device leases, failed peripheral commands, audit events, storage capacity and backup age. Alerts must not include secrets or sensitive payroll/health data.
 
 ## Backups and recovery
 
@@ -58,7 +58,7 @@ Do not run schema-destructive migrations during an unreviewed release. Use expan
 
 - CI runner availability and successful frontend/backend test execution.
 - Vercel deployment quota/authorization and a deployment built from the intended commit.
-- Render service branch, worker availability, environment variables and health.
+- Render API service branch, environment variables and health.
 - Migration and RLS verification against a current backup.
 - Verified email sender and delivery to intended external recipients.
 - Payment sandbox UAT and separate approval before live processing.

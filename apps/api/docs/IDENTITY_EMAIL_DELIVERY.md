@@ -4,105 +4,94 @@
 
 Account verification and password-reset requests create a durable outbox row in the
 same database transaction as the corresponding one-time token and audit event. The
-API does not perform SMTP network I/O. The outbox contains only the account ID,
-purpose, token-digest-derived idempotency key, expiry, delivery state and an encrypted
-payload. Recipient address, subject, message body and the one-time URL are encrypted
-together with Fernet; plaintext tokens are not stored in the outbox or token tables.
+outbox stores account/purpose metadata and an encrypted payload; recipient address,
+subject, body and one-time URL are encrypted with Fernet. Plaintext tokens are not
+stored in the outbox or token tables.
 
-The outbox is account-owned and protected by PostgreSQL forced row-level security.
-The API may select/insert only rows for the transaction-local `app.user_id`. It
-may cancel only its own `pending`/`sending` rows using column-limited updates to
-`status`, `last_error` and `updated_at`; the RLS check permits only the `cancelled`
-state. It cannot mark a message delivered, change retry scheduling or delete rows.
-The dedicated
-`onecore_identity_email_worker` role can select and update the queue, but it is
-not a superuser, table owner or RLS bypass role.
+The FastAPI lifespan in the existing Render service
+`onecore-digital-hub` starts `_identity_email_delivery_loop`. The dispatcher is
+part of the API application lifecycle and uses the API service's environment. Do
+not deploy a separate email Render service for the target architecture.
 
-The worker uses row locks with `SKIP LOCKED`, an eight-attempt ceiling, bounded
-exponential retry delay, a ten-minute stale-send recovery window and an expiry
-check before SMTP. Superseded or expired pending password-reset deliveries are
-cancelled. SMTP delivery is at-least-once: a process crash after the SMTP server
-accepts a message but before the database records success can result in a duplicate.
-The stable `X-OneCore-Delivery-ID` header helps operators correlate duplicates.
+The API's ordinary database role may enqueue/cancel its own account-owned rows.
+The dispatcher uses the dedicated `onecore_identity_email_worker` NOBYPASSRLS
+login through `IDENTITY_EMAIL_WORKER_DATABASE_URL`, configured as a secret on
+the same API Render service. This is a narrowly scoped database credential for
+the email dispatcher, not a separate Render process. Do not grant it access to
+unrelated tenant/business tables.
 
-## Required configuration
+## Provider and API environment
+
+The implementation sends through the Resend HTTPS API. Configure these values
+only in the existing `onecore-digital-hub` Render service environment:
+
+- `INTEGRATION_EMAIL_ENABLED=true`
+- `RESEND_API_KEY`
+- `RESEND_WEBHOOK_SECRET` (for signed provider delivery events)
+- `EMAIL_FROM` (verified sender)
+- `IDENTITY_EMAIL_ENCRYPTION_KEY` (dedicated Fernet key)
+- `IDENTITY_EMAIL_WORKER_DATABASE_URL` (dedicated NOBYPASSRLS outbox login)
+- `PUBLIC_SITE_URL` (canonical public HTTPS site)
+
+The dispatcher uses the stable provider idempotency key
+`onecore-identity-email-{delivery_id}`. It does not log provider response bodies
+or recipient payloads. Configure SPF, DKIM and DMARC for the sender domain and
+configure the Resend webhook destination on the same API origin.
 
 Generate a dedicated Fernet key:
 
-    python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
 
-Store it as `IDENTITY_EMAIL_ENCRYPTION_KEY` in the secret manager. Do not commit it,
-reuse the MFA/healthcare keys, print it in logs, or rotate it without a planned
-re-encryption/drain procedure. Losing the key makes queued messages undecryptable.
+Never commit this key, reuse MFA/healthcare keys, print it in logs or rotate it
+without a planned re-encryption/drain procedure. Losing the key makes queued
+messages undecryptable.
 
-Configure the existing SMTP settings:
+## Concurrency, retries and recovery
 
-- `INTEGRATION_EMAIL_ENABLED=true`
-- `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_FROM`
-- `EMAIL_USERNAME` and `EMAIL_PASSWORD` when the provider requires authentication
-- `EMAIL_USE_STARTTLS=true`
-- `PUBLIC_SITE_URL` to the canonical public HTTPS site
+The dispatcher claims due rows with PostgreSQL `FOR UPDATE SKIP LOCKED`, marks
+them `sending`, and holds a row lock while the provider request is in progress.
+Concurrent API instances therefore cannot send the same active claim. A stable
+Resend idempotency key protects retries if the provider accepted a message but the
+process died before recording success.
 
-The API refuses registration queueing if encryption or delivery configuration is
-missing. Password-reset requests retain a non-enumerating response and do not create
-a token when queue encryption/configuration is unavailable.
+The dispatcher enforces an eight-attempt ceiling, bounded exponential retry
+delay, a ten-minute stale-send recovery window and an expiry check before send.
+Expired messages are cancelled. Provider/network failures return eligible rows
+to `pending` with a retry time; exhausted messages become `failed` for operator
+review.
 
-## Worker database role
+Provider HTTP acceptance is not proof of mailbox delivery. The payroll Resend
+webhook currently verifies Svix signatures and records delivered, bounced,
+complained, delayed or failed outcomes for payslip email rows. Do not claim
+account-verification/password-reset inbox delivery receipts until a generic
+identity-email webhook consumer is implemented and verified.
 
-Provision the roles before applying migration `0065_identity_email_outbox`, so the
-migration can apply the intended column-level grants:
+## Database role provisioning
+
+Provision the roles before applying migration `0065_identity_email_outbox`:
 
 ```bash
 psql "$ALEMBIC_DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/provision_runtime_roles.sql
 ```
 
-Set a strong, unique password for the worker login through the database provider's
-administrative tooling:
+Set a unique strong password for `onecore_identity_email_worker` using the
+database provider's administrative tooling, then configure its connection URL
+only on the existing API service. The migration grants the API limited enqueue
+and cancellation privileges and grants the dedicated email role its narrow
+outbox queue privileges. Never grant general UPDATE or DELETE on the outbox or
+SACCO financial tables.
 
-```sql
-ALTER ROLE onecore_identity_email_worker WITH PASSWORD 'REPLACE_WITH_A_NEW_RANDOM_PASSWORD';
-```
+## Verification
 
-Do not store the password in source control. Configure the worker service with:
+CI tests cover encrypted payload round-tripping, plaintext exclusion, invalid
+key fail-closed behavior, provider send success, retry scheduling, expiry
+cancellation and database role/RLS behavior. Payroll acceptance tests cover
+signed Resend webhook outcomes and provider message-ID matching.
 
-- `IDENTITY_EMAIL_WORKER_DATABASE_URL` using the dedicated `onecore_identity_email_worker` login
-- `ONECORE_DATABASE_RUNTIME_ROLE=onecore_identity_email_worker`
-- `APP_ENV=production`
-- The same `IDENTITY_EMAIL_ENCRYPTION_KEY` and SMTP settings as the API
-
-The API uses a separate `onecore_login` database login and switches to the
-`onecore_api` runtime role inside ORM transactions. The migration grants the API
-only SELECT/INSERT plus column-limited cancellation updates. The worker receives
-its separate outbox queue permissions. Never grant general UPDATE or DELETE on
-the outbox or SACCO financial tables.
-
-Start the optional Docker Compose worker profile:
-
-```bash
-docker compose --profile communications up -d identity-email-worker
-```
-
-The worker writes a local heartbeat at
-`/tmp/identity-email-worker-heartbeat`; Compose checks that heartbeat. Queue state
-can be inspected by an authorized operator with:
-
-```sql
-SELECT status, purpose, count(*), min(next_attempt_at) AS oldest_due
-FROM identity_email_deliveries
-GROUP BY status, purpose
-ORDER BY status, purpose;
-```
-
-Rows at `failed` require operator review. Do not manually edit ciphertext or mark
-a row delivered without provider evidence. Keep retention and key rotation aligned
-with account-token expiry and privacy requirements.
-
-## Verification and limitations
-
-CI exercises encrypted payload round-tripping, plaintext exclusion, missing/invalid
-key fail-closed behavior, worker success/retry/expiry handling, and PostgreSQL RLS
-under separate API and worker roles. These are disposable CI database tests only.
-Production SMTP delivery, sender-domain SPF/DKIM/DMARC, provider deliverability,
-bounce/complaint processing, queue dashboards, automated dead-letter replay and
-production role provisioning still require deployment configuration and operational
-acceptance. No live email provider or production delivery is claimed.
+Staging/production acceptance must additionally verify the real Resend sender,
+API service environment, same-origin webhook route, provider acceptance, delivered
+and bounced/complained events, duplicate webhook replay, retry after transient
+failure, stale-send recovery and API restart. No live provider deliverability is
+claimed until those checks have run against the configured provider.

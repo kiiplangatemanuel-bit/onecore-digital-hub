@@ -1,13 +1,30 @@
-"""HTTP-only client for the API-owned approved OneCore AI job queue.
+"""API-internal caller for the approved OneCore AI job tick.
 
-This process never opens a database session. The API owns queue claims,
-tenant authorization, action execution and audit records.
+The FastAPI lifespan invokes this helper; it is not a standalone process.
+The API owns queue claims, tenant authorization, action execution and audit records.
 """
 import os
 
 import httpx
 
-from app.workers.onecore_ai_agent_worker import _worker_configuration
+from urllib.parse import urlsplit
+
+
+def _worker_configuration():
+    token = os.getenv("ONECORE_AI_WORKER_TOKEN", "").strip()
+    api_url = os.getenv("ONECORE_AI_WORKER_API_URL", "").strip().rstrip("/")
+    try:
+        parsed = urlsplit(api_url)
+        port = parsed.port
+    except ValueError as exc:
+        raise RuntimeError("ONECORE_AI_WORKER_API_URL is invalid") from exc
+    if (not token or parsed.scheme != "https" or not parsed.hostname
+            or parsed.username or parsed.password or port not in (None, 443)
+            or parsed.query or parsed.fragment or parsed.path not in ("", "/")):
+        raise RuntimeError("AI API origin and internal token are required")
+    return api_url + "/api/v1/ai-platform/internal/agent-worker/tick", {
+        "x-onecore-ai-worker-token": token
+    }
 
 
 def run_one_ai_agent_job():

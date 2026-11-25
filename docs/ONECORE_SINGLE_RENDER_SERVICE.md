@@ -8,14 +8,14 @@ OneCore has one public Render application service:
 
 AI and email are capabilities hosted inside this API application. Do not provision separate Render web services, background workers, or public domains for either capability.
 
-The FastAPI lifespan starts the in-process email delivery loop and the API-mediated AI job polling loop. The AI poller calls the internal worker endpoint on the same canonical API origin; the API remains responsible for authentication, authorization, tenant/branch scope, approved-job claims, action execution, audit records, and database access.
+The FastAPI lifespan starts the email delivery loop and the API-internal approved AI job processing loop. No independent AI or email process is launched. The AI poller calls the internal worker endpoint on the same canonical API origin; the API remains responsible for authentication, authorization, tenant/branch scope, approved-job claims, action execution, audit records, and database access.
 
 ## Database and secrets
 
 - The API's normal database connection uses the existing restricted `onecore_api` runtime role.
 - Identity email delivery uses `IDENTITY_EMAIL_WORKER_DATABASE_URL` configured on the same API Render service. This must be a dedicated non-superuser, NOBYPASSRLS login allowed to assume `onecore_identity_email_worker`; keep its grants limited to the email delivery/outbox tables.
 - Keep the email provider key and encryption key on the API service only.
-- The AI job poller uses the API-owned worker token and API endpoint. It must not have a separate database URL, Supabase credentials, or direct database access.
+- The API's internal AI tick uses a server-only authentication token and the same API origin. It must not have a separate database URL, Supabase credentials, or direct database access.
 - Keep `ONECORE_AI_AGENT_EXECUTION_ENABLED=false` until staging verification and explicit release approval. AI chat/provider integration and AI job execution are separate controls; do not enable job execution just to make AI chat available.
 
 ## Render configuration
@@ -23,7 +23,6 @@ The FastAPI lifespan starts the in-process email delivery loop and the API-media
 `render.yaml` defines the API web service and unrelated scheduled tasks only. It must not define `onecore-identity-email-worker` or `onecore-ai-agent-worker`.
 
 Required API service settings:
-- `ONECORE_AI_WORKER_MODE=embedded`
 - `ONECORE_AI_WORKER_API_URL=https://onecore-digital-hub.onrender.com`
 - `ONECORE_AI_WORKER_TOKEN` generated as a secret on the API service
 - `IDENTITY_EMAIL_WORKER_DATABASE_URL` configured as a secret on the same API service

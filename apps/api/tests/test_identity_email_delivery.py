@@ -163,10 +163,3 @@ def test_production_identity_email_worker_requires_dedicated_role_url(monkeypatc
     monkeypatch.setattr(__import__("os"), "getenv", lambda *_args: "onecore_identity_email_worker")
     with pytest.raises(RuntimeError, match="IDENTITY_EMAIL_WORKER_DATABASE_URL"):
         worker._worker_engine()
-
-
-def test_identity_email_worker_sigterm_requests_graceful_shutdown(monkeypatch):
-    monkeypatch.setattr(worker, "_shutdown_requested", False)
-    worker._handle_shutdown(worker.signal.SIGTERM, None)
-    assert worker._shutdown_requested is True
-    assert worker.BATCH_SIZE <= 10

@@ -9,7 +9,7 @@
 - Keep the existing Render web service `onecore-digital-hub` (service ID `srv-dbrpmpei0phs73b431c0`) as the canonical API.
 - Keep the existing Vercel project `onecore-digital-hub` as the single frontend.
 - Keep the existing production Supabase database and its current connection configuration unchanged during stabilisation.
-- Keep OneCore AI as an internal worker in the same Render project, calling the existing API over authenticated HTTPS; do not create a second API service or a second production database.
+- Run OneCore API, AI approved-job polling and email delivery inside the single existing `onecore-digital-hub` Render web service at `https://onecore-digital-hub.onrender.com`. Do not create separate AI/email services, a second API or a second production database.
 - Do not copy production secrets into source control, CI output, preview deployments, or this document.
 
 ## 2. Current baseline evidence and blockers
@@ -28,8 +28,8 @@
 ### Release blockers requiring resolution
 
 1. **GitHub Actions runner allocation:** The latest inspected frontend and backend workflow jobs failed before recording executable steps. The current workflows already contain the failure-propagation diagnostic fix from merged PR #221. This remains an external Actions runner/availability issue, not a demonstrated application test failure. Do not weaken required checks or repeatedly retry without a changed runner condition.
-2. **AI worker not provisioned:** PR #161 is merged and `render.yaml` declares `onecore-ai-agent-worker`, but the live Render inventory contains only the API and identity-email services. The API log explicitly reports “Embedded AI worker disabled; dedicated worker service owns the queue”. Approved AI jobs therefore have no verified external consumer. The worker is configured for the same Render project, authenticated HTTPS API polling and no direct database credentials. Provisioning the declared Starter background worker incurs cost and requires approval.
-3. **Identity-email worker service mismatch:** The live `onecore-identity-email-worker` is a Free `web_service`, while `render.yaml` declares it as a paid background worker. Its logs show the process started at 19:46:14 UTC and shut down cleanly at 19:56:19 UTC. Continuous queue consumption is not established. Correcting the resource type/plan requires a controlled paid-worker change; do not create a duplicate worker or silently change the existing resource.
+2. **Unified AI runtime acceptance:** The API lifespan contains an embedded AI poller and the internal authenticated tick route. Verify `ONECORE_AI_WORKER_MODE=embedded`, the canonical same-origin URL, worker token, execution flag, queue claim concurrency and job recovery. Do not provision a separate AI Render service. Approved execution remains disabled until isolated staging acceptance.
+3. **API-hosted email dispatcher acceptance:** The API lifespan already starts identity email delivery when Resend, encryption and the dedicated least-privilege email-outbox database URL are configured on the API service. Verify continuous queue draining, idempotency, retry/expiry recovery and signed delivery webhooks. The existing standalone `onecore-identity-email-worker` is a legacy service to decommission only after the API-hosted dispatcher passes acceptance; do not create another email service.
 4. **API cold-start availability:** The canonical API is also on Render Free. This is a known availability risk for sign-in and other first requests after idle periods. An always-on API plan requires cost approval; no plan upgrade was made.
 5. **Isolated staging infrastructure absent:** No Render PostgreSQL instance and no Supabase development branch were present in the connected account inventory. Do not use production as a staging substitute. Provisioning an isolated database and backend may incur cost and requires approval.
 6. **Vercel preview quota:** Vercel explicitly rejected a recent preview deployment after the Free-plan limit of more than 100 deployments in 24 hours was reached. Avoid repeated preview triggers until the quota window resets or deployment capacity is increased. The existing production project and aliases were not changed.
@@ -71,8 +71,7 @@
 
 - Confirm the existing API remains the only API service and retains `/ready` health checks.
 - Upgrade the API to an always-on plan before treating it as production-available.
-- Provision/verify paid background workers in the same Render project; check API URL, token linkage, worker heartbeat, claim/ack/retry behaviour, graceful shutdown and approval-only execution.
-- Verify email worker and other required workers independently; worker failure must not crash the API process.
+- Verify the API-hosted AI and email loops through the same Render origin; check internal URL/token, lifespan startup/shutdown, queue claims, idempotency, retries, webhook receipts and approval-only execution. A background-loop failure must not crash the API process.
 - Check startup logs, crash/restart events, resource metrics and request error rates.
 
 ### Gate E — Vercel and end-to-end customer workflows

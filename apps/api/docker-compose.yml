@@ -50,17 +50,7 @@ services:
       timeout: 5s
       retries: 3
       start_period: 60s
-  identity-email-worker:
-    build: .
-    profiles: ["communications"]
-    env_file:
-      - .env
-    environment:
-      DATABASE_URL: ${ONECORE_DATABASE_URL:-${SUPABASE_DB_URL:-sqlite:////app/data/onecore.db}}
-      IDENTITY_EMAIL_WORKER_DATABASE_URL: ${IDENTITY_EMAIL_WORKER_DATABASE_URL:-}
-      ONECORE_DATABASE_RUNTIME_ROLE: onecore_identity_email_worker
-    command: ["python", "-m", "app.workers.identity_email_delivery"]
-    volumes:
+volumes:
       - onecore_data:/app/data
     depends_on:
       api:

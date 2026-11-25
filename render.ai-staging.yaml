@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: onecore-ai-staging-api
+    name: onecore-staging-api
     runtime: docker
     plan: free
     region: ohio
@@ -27,8 +27,8 @@ services:
         value: onecore_api
       - key: ONECORE_AI_WORKER_TOKEN
         generateValue: true
-      - key: ONECORE_AI_WORKER_MODE
-        value: external
+      - key: ONECORE_AI_WORKER_API_URL
+        value: https://onecore-staging-api.onrender.com
       - key: ONECORE_AI_AGENT_EXECUTION_ENABLED
         value: "false"
       - key: TRUSTED_HOSTS
@@ -72,31 +72,3 @@ services:
       - key: AI_TERTIARY_MODEL
         sync: false
 
-  - type: worker
-    name: onecore-ai-staging-worker
-    runtime: docker
-    plan: starter
-    region: ohio
-    dockerfilePath: ./apps/api/Dockerfile
-    dockerContext: ./apps/api
-    dockerCommand: python -m app.workers.onecore_ai_agent_worker
-    maxShutdownDelaySeconds: 300
-    buildFilter:
-      paths:
-        - apps/api/**
-        - render.ai-staging.yaml
-    autoDeployTrigger: checksPass
-    envVars:
-      - key: APP_ENV
-        value: staging
-      - key: DEBUG
-        value: "false"
-      - key: ONECORE_AI_WORKER_TOKEN
-        fromService:
-          type: web
-          name: onecore-ai-staging-api
-          envVarKey: ONECORE_AI_WORKER_TOKEN
-      - key: ONECORE_AI_WORKER_API_URL
-        value: https://onecore-ai-staging-api.onrender.com
-      - key: LOG_LEVEL
-        value: INFO

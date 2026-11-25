@@ -1,11 +1,11 @@
 # Production PostgreSQL and tenant-runtime setup
 
-OneCore uses separate credentials for the API, schema migrations, and identity-email delivery:
+OneCore uses separate credentials for the API, schema migrations, and narrowly scoped identity-email outbox access. Email processing runs inside the API process; the email database login is not a separate worker service:
 
 - `DATABASE_URL`: non-superuser login URL for `onecore_login`.
 - `ONECORE_DATABASE_RUNTIME_ROLE=onecore_api`: each API ORM transaction switches locally to this pre-provisioned `NOLOGIN NOBYPASSRLS` role.
 - `ALEMBIC_DATABASE_URL`: migration-owner URL with DDL privileges. It is used only by Alembic at container startup.
-- `IDENTITY_EMAIL_WORKER_DATABASE_URL`: dedicated login URL for `onecore_identity_email_worker`, when the optional email worker is deployed. Set `ONECORE_DATABASE_RUNTIME_ROLE=onecore_identity_email_worker` for that worker process.
+- `IDENTITY_EMAIL_WORKER_DATABASE_URL`: dedicated login URL for `onecore_identity_email_worker`, used by the email dispatcher running inside the existing API service. It is not a separate process or Render service.
 
 ## Provision roles before the first production migration
 
@@ -24,7 +24,7 @@ ALTER ROLE onecore_identity_email_worker WITH PASSWORD 'REPLACE_WITH_A_DIFFERENT
 
 Do not commit either password or paste it into GitHub. Store them only in Render's encrypted environment settings.
 
-**Important:** the provisioning script intentionally does not grant broad table privileges. The Alembic migrations apply the API's narrow grants, including column-level update permissions for SACCO approvals and immutable ledgers, and the separate worker's outbox permissions. Do not add general UPDATE or DELETE grants to `onecore_api`.
+**Important:** the provisioning script intentionally does not grant broad table privileges. The Alembic migrations apply the API's narrow grants, including column-level update permissions for SACCO approvals and immutable ledgers, and the email dispatcher's outbox permissions. Do not add general UPDATE or DELETE grants to `onecore_api`.
 
 ## Render environment values
 
@@ -34,7 +34,7 @@ Set these on the `onecore-api` service:
 - `ALEMBIC_DATABASE_URL`: separate migration-owner URI, e.g. `postgresql+psycopg://<migration-owner>:<password>@<host>:5432/<database>?sslmode=require`.
 - `ONECORE_DATABASE_RUNTIME_ROLE`: `onecore_api`.
 
-For a separately deployed identity-email worker, configure `IDENTITY_EMAIL_WORKER_DATABASE_URL` using `onecore_identity_email_worker` and set `ONECORE_DATABASE_RUNTIME_ROLE=onecore_identity_email_worker`. The worker also needs its SMTP and encryption settings; it is not started by the API web service.
+Configure `IDENTITY_EMAIL_WORKER_DATABASE_URL` as a secret on the existing `onecore-digital-hub` API service using the `onecore_identity_email_worker` login. The API lifespan starts the email dispatcher and reads the provider/encryption settings from that same service environment. Do not deploy a separate email Render service.
 
 The API login is `NOINHERIT), so it must explicitly switch to `onecore_api` within ORM transactions. The readiness endpoint checks that the login itself is not privileged, while runtime transactions check that the effective role is NOBYPASSRLS.
 

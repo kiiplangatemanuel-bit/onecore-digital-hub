@@ -1,54 +1,56 @@
 # OneCore AI deployment contract
 
-OneCore AI is a shared integration capability of the existing OneCore Digital Hub FastAPI modular monolith, embedded in eligible modules and OneCore Technologies Ltd operations. It is not a product, subscription item or assignable module.
+OneCore AI is a shared capability inside the existing OneCore Digital Hub FastAPI modular monolith. It is not a separate product, API, Render service or independently deployed worker.
 
-## Runtime topology
+## Single-service runtime
 
-- API: the existing Render web service `onecore-digital-hub`. It owns identity, organization membership, branch scope, permissions, subscription entitlements, provider credentials, approval state, database transactions and audit records.
-- Target worker: `onecore-ai-agent-worker`, an internal Render background worker in the same Render project. It polls the API's authenticated HTTPS `POST /api/v1/ai-platform/internal/agent-worker/tick` endpoint using `x-onecore-ai-worker-token`. The worker rejects non-HTTPS API URLs and has no database or provider credentials. **Current deployment note:** the existing Render project does not yet contain this worker service; the API therefore defaults to the embedded HTTP poller (`ONECORE_AI_WORKER_MODE=embedded`) until a dedicated worker is provisioned. Do not switch the API to `external` before the worker is live.
-- Database: only the API receives its production database connection. The AI worker must not receive `DATABASE_URL`, `ALEMBIC_DATABASE_URL`, database usernames/passwords, or Supabase credentials.
-- Provider: only the API receives AI provider credentials. The worker does not call the model provider directly; it asks the API to process an approved job.
+The only public Render application service for API, AI and email is:
 
-## API environment
+- Service: `onecore-digital-hub`
+- Origin: `https://onecore-digital-hub.onrender.com`
 
-Configure on the existing `onecore-digital-hub` Render service:
+The FastAPI application lifespan starts approved AI job processing inside the API process. It calls the internal authenticated tick handler through the same canonical API origin; there is no separately launchable AI process. The API itself owns database sessions, queue claims, tenant and branch context, authorization, action execution, provider credentials and audit records. No separate AI worker process/service is deployed.
+
+The same FastAPI lifespan starts identity email outbox delivery. Email dispatch uses the API service's environment and the narrowly scoped email-outbox database login configured on that same service. No separate email Render service is deployed.
+
+## API service environment
+
+Configure these values only on the existing `onecore-digital-hub` Render service:
 
 | Variable | Purpose |
 | --- | --- |
-| `ONECORE_AI_WORKER_TOKEN` | Generated high-entropy service token; never commit or expose it to browsers |
-| `ONECORE_AI_WORKER_MODE` | `embedded` until the dedicated worker is deployed; then switch to `external` |
-| `ONECORE_AI_AGENT_EXECUTION_ENABLED` | Keep `false` until all release gates pass |
-| `INTEGRATION_AI_ENABLED` | Enable the primary provider only after credentials are configured |
-| `AI_BASE_URL` | OpenAI-compatible API base URL |
-| `AI_API_KEY` or `OPENAI_API_KEY` | Server-side provider secret |
+| `ONECORE_AI_WORKER_TOKEN` | High-entropy internal token; never expose to browsers |
+| `ONECORE_AI_AGENT_EXECUTION_ENABLED=false` | Fail-closed until staging acceptance and release approval |
+| `INTEGRATION_AI_ENABLED` | Enable AI provider integration only when configured |
+| `AI_BASE_URL` | OpenAI-compatible provider endpoint |
+| `AI_API_KEY` or `OPENAI_API_KEY` | Server-side provider credential |
 | `AI_MODEL` | Provider model identifier |
+| `INTEGRATION_EMAIL_ENABLED` | Enable email outbox delivery |
+| `RESEND_API_KEY` | Server-side Resend API credential |
+| `RESEND_WEBHOOK_SECRET` | Verify provider delivery events |
+| `EMAIL_FROM` | Verified sender identity |
+| `IDENTITY_EMAIL_ENCRYPTION_KEY` | Fernet key for encrypted outbox payloads |
+| `IDENTITY_EMAIL_WORKER_DATABASE_URL` | Dedicated NOBYPASSRLS email-outbox login, used by the API-hosted dispatcher only |
 
-Optional fallback and tertiary providers use `INTEGRATION_AI_FALLBACK_ENABLED`, `AI_FALLBACK_BASE_URL`, `AI_FALLBACK_API_KEY`, `AI_FALLBACK_MODEL`, and corresponding `AI_TERTIARY_*` variables. Keep provider secrets only in Render secret environment variables.
+Optional fallback and tertiary AI providers remain server-side API environment variables. Never put AI, email, database, encryption or worker secrets in frontend variables, source control or CI logs.
 
-## Worker environment
+## Concurrency and duplicate prevention
 
-The worker receives only:
+- Email claims use PostgreSQL row locks with `FOR UPDATE SKIP LOCKED`; only one API instance can claim a given due row at a time.
+- Email sends use a stable provider idempotency key derived from the immutable delivery ID. A retry of the same delivery reuses the same key.
+- Stale `sending` rows are eligible for bounded recovery; expiry and maximum-attempt rules are checked before sending.
+- AI jobs use PostgreSQL `FOR UPDATE SKIP LOCKED`, durable queued/running/completed/failed states, execution leases and bounded retries.
+- AI action execution revalidates the approving administrator, active organisation membership, entitlement, module permission and approved run state before applying allow-listed actions.
+- AI action writes and completion state are committed in the same database transaction. The supported action set remains deliberately limited; financial, payroll, clinical, credit and access-control mutations are not enabled by this worker.
 
-- `ONECORE_AI_WORKER_TOKEN`, linked from the API service's generated token.
-- `ONECORE_AI_WORKER_API_URL`, the authenticated HTTPS URL of the existing API.
-- Non-secret process/runtime settings required to start the container.
+## Verification and rollout
 
-Do not add database credentials, provider API keys, user JWT signing secrets, or migration credentials to this worker. The worker has no public HTTP listener and is not a separate API.
+1. Run backend tests for email outbox encryption, provider idempotency, retries, expiry, delivery receipts and RLS.
+2. Run AI tests for maker-checker approval, internal tick authentication, approved-only execution, SKIP LOCKED concurrency, stale lease recovery, tenant/branch isolation and audit records.
+3. Verify the FastAPI lifespan starts both loops in the existing API process and cancels them on shutdown.
+4. Verify the API's Resend webhook signature and provider message-ID matching; provider acceptance is not the same as mailbox delivery.
+5. In isolated staging, verify `/health`, `/ready`, AI routes and email webhook through the same API origin.
+6. Keep `ONECORE_AI_AGENT_EXECUTION_ENABLED=false` in production until all staging evidence passes and the release is explicitly approved.
+7. Confirm no standalone AI or email worker process/service is configured in Render or Docker Compose. The legacy live email service must be retired only after the API-hosted dispatcher is verified and a safe cutover is approved.
 
-## Execution safety
-
-The API returns no work while `ONECORE_AI_AGENT_EXECUTION_ENABLED=false`. When enabled after acceptance, the API claims queued jobs and rechecks the approving user's active organization membership, organization status, existing module entitlement, organisation AI feature control, module permission and approved run state before executing allow-listed operations. Unsupported financial, payroll, clinical, credit, destructive and access-control operations remain out of scope.
-
-Approval and execution are distinct states. A job must be approved before it can enter the execution queue. Execution results and failures are persisted and audited by the API.
-
-## Release gates before enabling production execution
-
-1. CI runners execute real backend and frontend jobs and all required checks pass.
-2. Alembic has one head; migrations are tested against an isolated database representing the production revision. Do not manually edit production migration state.
-3. Tenant and branch isolation, including queue RLS and cross-tenant negative tests, passes.
-4. Authorization, maker-checker separation, audit records, idempotency, retries and failure recovery pass.
-5. A staging worker completes an approved job through the API and reports a verified result; an unapproved job is never executed.
-6. The worker environment is inspected to confirm there are no database or provider credentials.
-7. Production rollout is explicitly approved after staging evidence is reviewed.
-
-The Render Blueprint deliberately sets `ONECORE_AI_AGENT_EXECUTION_ENABLED=false`. Do not change it to true merely to make the worker appear active; a healthy worker may poll while execution remains safely disabled.
+A passing unit test or healthy API alone does not prove production provider deliverability. Verify the configured sender domain, Resend webhook destination, delivery event and failure/retry behavior before marking email operational.

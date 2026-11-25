@@ -8,7 +8,7 @@ Public tracking and replies require both the ticket reference and the private ac
 
 ## Email and SLA scheduling
 
-The existing `onecore-identity-email-worker` Render worker also schedules support email outbox delivery and SLA alert scans. No separate support API or worker service is introduced. Support maintenance runs in the existing worker process on a short polling interval, alongside the existing identity email and workflow notification consumers.
+The existing `onecore-digital-hub` FastAPI application lifespan schedules support email outbox delivery and SLA alert scans alongside identity email and workflow notification consumers. These loops run inside the same API Render service; do not deploy a separate email or support worker service.
 
 The support outbox stores encrypted payloads and retries provider failures with bounded backoff. A successful provider acceptance is recorded with the provider message ID; it is not represented as final mailbox delivery. SLA scans persist warning/breach events and in-app notifications and automatically escalate eligible overdue tickets.
 
@@ -19,11 +19,11 @@ Migration `0122_support_worker_permissions` grants the existing `onecore_identit
 - Read the encrypted email outbox and update delivery/retry fields.
 - Insert support ticket events and notifications for the ticket requester, assignee or active platform support staff.
 
-The worker continues to assume its configured non-superuser, NOBYPASSRLS runtime role. It must not use the migration-owner credential or a superuser connection.
+The API-hosted dispatcher continues to assume its configured non-superuser, NOBYPASSRLS email runtime role for outbox operations. This dedicated database login is configured on the API service only; it must not use the migration-owner credential or a superuser connection.
 
 ## Render configuration
 
-The existing Render worker configuration already declares the following non-secret settings or secret references. Populate secret values in the existing Render service environment settings, not in chat or repository files:
+The existing `onecore-digital-hub` API service environment must contain the following secret references and settings. Populate secret values in Render's environment manager, not in chat or repository files:
 
 - `IDENTITY_EMAIL_WORKER_DATABASE_URL`: dedicated worker login URL; the login must be a member of `onecore_identity_email_worker`.
 - `ONECORE_DATABASE_RUNTIME_ROLE=onecore_identity_email_worker`: existing restricted runtime role.
@@ -37,11 +37,11 @@ For attachments, the existing API service also needs private object-storage cred
 
 ## Acceptance evidence required
 
-Before declaring public support production-verified, run the public ticket submit, email verification, access-key tracking, public reply, staff reply, attachment authorization, feedback and reopening flows against staging. Verify token expiry/reuse, rate limits, tenant/branch isolation, private notes, notification read state, outbox retry and SLA escalation. Confirm the email provider accepts a real test message and that the worker can access support tables under its dedicated runtime role.
+Before declaring public support production-verified, run the public ticket submit, email verification, access-key tracking, public reply, staff reply, attachment authorization, feedback and reopening flows against staging. Verify token expiry/reuse, rate limits, tenant/branch isolation, private notes, notification read state, outbox retry and SLA escalation. Confirm the email provider accepts a real test message and that the API-hosted dispatcher can access support tables under its dedicated runtime role.
 
 A missing provider key or staging credential does not justify leaving code paths unimplemented. It does mean real provider delivery and staging execution must remain marked implemented-but-not-verified until the environment is configured.
 
 
 ## Support administrator access
 
-The `support_admin` platform role has `support.read` and `support.manage` API permissions. Migration `0122_support_worker_permissions` adds corresponding narrowly scoped RLS policies for ticket inbox/detail reads and updates, staff replies/internal notes, event history, verification resend, attachment handling, email outbox retry and support notifications. The normal API permission checks and `onecore_api` branch-scope restrictive policies still apply. The support worker role is separately granted only the operational columns needed for outbox delivery and SLA processing.
+The `support_admin` platform role has `support.read` and `support.manage` API permissions. Migration `0122_support_worker_permissions` adds corresponding narrowly scoped RLS policies for ticket inbox/detail reads and updates, staff replies/internal notes, event history, verification resend, attachment handling, email outbox retry and support notifications. The normal API permission checks and `onecore_api` branch-scope restrictive policies still apply. The email dispatcher role is separately granted only the operational columns needed for outbox delivery and SLA processing.

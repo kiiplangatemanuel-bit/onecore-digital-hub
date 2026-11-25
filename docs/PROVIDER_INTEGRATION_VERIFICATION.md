@@ -2,7 +2,7 @@
 
 ## Status semantics
 
-Environment configuration is not proof of provider connectivity. `public_provider_status()` reports `status=configured_unverified` when a provider is enabled and its required environment values are present. It reports `connectivity_status=not_verified` and `connectivity_verified=false` until a provider-specific probe or sandbox transaction has actually succeeded. A configured provider is never labelled `ready`.
+Environment configuration or encrypted company credentials are not proof of provider connectivity. Company credentials are stored per organization and provider using authenticated AES-256-GCM encryption. The API exposes only whether credentials are saved, never their values. Missing provider credentials leave only that provider connection in an awaiting-configuration state; core workflows must not claim provider success. `public_provider_status()` reports `status=configured_unverified` when a provider is enabled and its required environment values are present. It reports `connectivity_status=not_verified` and `connectivity_verified=false` until a provider-specific probe or sandbox transaction has actually succeeded. A configured provider is never labelled `ready`.
 
 ## Provider matrix
 

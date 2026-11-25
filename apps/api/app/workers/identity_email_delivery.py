@@ -1,10 +1,6 @@
-"""Dedicated least-privilege worker for encrypted identity email delivery."""
+"""API-hosted dispatcher for encrypted identity email outbox delivery."""
 import logging
-import os
-import threading
-import time
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import httpx
 from sqlalchemy import and_, or_, text
@@ -16,9 +12,6 @@ from app.core.identity_models import IdentityEmailDelivery
 from app.services.identity_email import decrypt_identity_email_payload
 
 logger = logging.getLogger("onecore.identity_email_delivery")
-_shutdown_requested = False
-
-
 MAX_ATTEMPTS = 8
 BATCH_SIZE = 10
 STALE_SENDING_AFTER = timedelta(minutes=10)
@@ -177,117 +170,8 @@ def run_identity_email_worker(limit: int = BATCH_SIZE) -> int:
 def _aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
-
-def _write_heartbeat() -> None:
-    try:
-        Path("/tmp/identity-email-worker-heartbeat").touch()
-    except OSError:
-        logger.warning("Could not write identity email worker heartbeat")
-
-
 def _run_support_maintenance() -> tuple[int, int]:
-    """Run support email delivery and SLA scans from the existing worker process."""
+    """Run support outbox and SLA batches from the API lifespan."""
     from app.workers.support_email_outbox import run_support_email_outbox
     from app.workers.support_sla_alerts import run_support_sla_alerts
-
-    delivered = run_support_email_outbox()
-    alerts = run_support_sla_alerts()
-    return delivered, alerts
-
-
-def _worker_loop() -> None:
-    global _shutdown_requested
-    from app.workers.workflow_escalation_scheduler import run_workflow_escalation_scheduler
-
-    last_escalation_scan = 0.0
-    last_support_scan = 0.0
-    while not _shutdown_requested:
-        if time.monotonic() - last_escalation_scan >= 60:
-            last_escalation_scan = time.monotonic()
-            try:
-                escalations = run_workflow_escalation_scheduler()
-                if escalations:
-                    logger.info("Queued %s overdue workflow notifications", escalations)
-            except Exception:
-                logger.exception("Workflow escalation scan failed")
-
-        if time.monotonic() - last_support_scan >= 30:
-            last_support_scan = time.monotonic()
-            try:
-                delivered, alerts = _run_support_maintenance()
-                if delivered:
-                    logger.info("Processed %s support email outbox messages", delivered)
-                if alerts:
-                    logger.info("Processed %s support SLA alert batches", alerts)
-            except Exception:
-                logger.exception("Support email/SLA maintenance iteration failed")
-
-        try:
-            processed = run_identity_email_worker()
-            if processed:
-                logger.info("Processed %s identity email deliveries", processed)
-        except Exception:
-            logger.exception("Identity email delivery iteration failed")
-        try:
-            from app.workers.workflow_notification_delivery import run_workflow_notification_delivery_worker
-            channel_processed = run_workflow_notification_delivery_worker()
-            if channel_processed:
-                logger.info("Processed %s workflow SMS/WhatsApp deliveries", channel_processed)
-        except Exception:
-            logger.exception("Workflow SMS/WhatsApp delivery iteration failed")
-        _write_heartbeat()
-        if not _shutdown_requested:
-            time.sleep(10)
-    logger.info("Identity email worker stopped cleanly")
-
-
-def main() -> None:
-    """Run the queue consumer with a tiny HTTP health endpoint for Render web services.
-
-    The existing Render resource is a web service, not a background worker. Binding
-    a health port keeps that service deployable while the actual queue consumer runs
-    in a managed thread. The endpoint exposes health only; no queue or delivery data.
-    """
-    global _shutdown_requested
-    import uvicorn
-    from contextlib import asynccontextmanager
-    from fastapi import FastAPI
-
-    logging.basicConfig(level=logging.INFO)
-
-    @asynccontextmanager
-    async def lifespan(_app):
-        global _shutdown_requested
-        _shutdown_requested = False
-        consumer = threading.Thread(
-            target=_worker_loop,
-            name="identity-email-consumer",
-            daemon=True,
-        )
-        consumer.start()
-        try:
-            yield
-        finally:
-            _shutdown_requested = True
-            consumer.join(timeout=45)
-            if consumer.is_alive():
-                logger.error("Identity email worker did not stop within the shutdown grace period")
-
-    app = FastAPI(title="OneCore identity email worker", lifespan=lifespan)
-
-    @app.get("/health")
-    @app.get("/ready")
-    def health():
-        return {"status": "ok", "service": "identity-email-worker"}
-
-    uvicorn.run(
-        app,
-        host="0.0.0.0",
-        port=int(os.getenv("PORT", "8000")),
-        log_level=os.getenv("LOG_LEVEL", "info").lower(),
-        access_log=False,
-    )
-
-
-if __name__ == "__main__":
-    main()
+    return run_support_email_outbox(), run_support_sla_alerts()

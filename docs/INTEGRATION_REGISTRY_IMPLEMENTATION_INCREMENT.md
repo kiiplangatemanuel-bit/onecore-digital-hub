@@ -13,7 +13,7 @@ The current Superadmin `GET /api/v1/admin/platform/integrations/overview` is an 
 ## Goals
 
 1. Give Superadmin a complete, searchable provider catalogue with provider metadata, supported capabilities, global enablement, sandbox/production policy, approval state, health evidence, organization assignments, webhook/callback status, and audit history.
-2. Give each Organization Admin an Integrations workspace listing only providers made available to that organization by Superadmin, with safe configuration references, environment selection, branch scope, connection-test requests, lifecycle requests, and scoped event/health history.
+2. Give each Organization Admin an Integrations workspace listing only providers made available to that organization by Superadmin, with safe non-secret configuration, company-supplied credential variables encrypted at rest, environment selection, branch scope, connection-test requests, lifecycle requests, and scoped event/health history.
 3. Keep configuration, credential references, provider verification, production certification, and actual provider execution as distinct states. Never label a provider connected merely because environment variables or a secret reference exist.
 4. Preserve current Superadmin login, MFA challenge/session enforcement, platform-role authorization, organization profile, memberships, branch scope, subscriptions, entitlements, and existing business records.
 5. Make changes additive and reversible. No production database migration, data rewrite, destructive backfill, or production rollout is authorized by this increment until review gates pass.
@@ -40,7 +40,7 @@ Each entry must declare category, display name, supported capabilities, supporte
 - Do not change Superadmin sign-in, MFA, session invalidation, platform role assignment, or MFA policy as part of this increment.
 - Organization routes use the authenticated active membership and organization context. Every read/write filters by that membership's organization ID; branch-scoped configuration additionally validates the selected branch against membership branch scope.
 - An organization may configure only provider entries assigned/enabled for it by Superadmin. Organization Admin cannot publish a provider globally, bypass certification, or mark production active.
-- Never return secret values, raw tokens, private keys, or credential-manager payloads. Persist only opaque secret-manager references and safe metadata. Reject secret-like keys recursively.
+- Never return secret values, raw tokens, private keys, ciphertext, or credential-manager payloads. Store company-supplied provider credentials only as AES-256-GCM authenticated ciphertext bound to the organization and provider, using `INTEGRATION_CREDENTIALS_ENCRYPTION_KEY`; retain optional opaque secret-manager references. Reject secret-like keys recursively from ordinary configuration.
 - Audit all catalogue changes, assignments, configuration changes, certification decisions, lifecycle transitions, test attempts/results, and credential-reference rotations. Audit records are append-only from these interfaces.
 - No cross-tenant list/query, client-supplied organization ID authority, or browser-side authorization is permitted.
 
@@ -50,7 +50,7 @@ Use normalized tables rather than overloading the generic `records` table:
 
 1. `integration_providers`: stable provider key, category, display metadata, capabilities, supported environments, adapter key, catalogue status, version and timestamps.
 2. `organization_integration_assignments`: provider ID, organization ID, permitted environments, branch scope policy, enabled state, approval metadata, unique organization/provider pair.
-3. `organization_integrations`: assignment ID, organization ID, display label, provider account reference, environment, opaque secret-manager reference, safe config, lifecycle status, version, created/updated actor and timestamps.
+3. `organization_integrations`: assignment ID, organization ID, display label, provider account reference, environment, opaque secret-manager reference, safe config, AES-GCM credential ciphertext, lifecycle status, version, created/updated actor and timestamps.
 4. `integration_verification_events`: organization/provider/integration references, test type, result, sanitized diagnostics, provider request/correlation ID, verified timestamp and actor. Never persist secrets or sensitive payloads.
 5. `integration_webhook_events` (only if existing webhook event storage cannot satisfy the requirements): provider, organization, signature-verification result, idempotency key, delivery/reconciliation state and timestamps. Payload retention and encryption require a separate review.
 
@@ -67,18 +67,18 @@ The migration must be additive, have explicit indexes/unique constraints/FKs, an
 
 ### Organization Admin
 - `GET /api/v1/workspace/integrations` — only the active organization’s assignments and configuration summaries
-- `POST /api/v1/workspace/integrations` — configure an assigned provider using a secret reference
+- `POST /api/v1/workspace/integrations` — configure an assigned provider using safe metadata, optional secret-manager reference and encrypted company credential variables
 - `PATCH /api/v1/workspace/integrations/{id}` — update safe config/reference under policy
 - `POST /api/v1/workspace/integrations/{id}/test` — enqueue or run a bounded provider-specific verification
 - `POST /api/v1/workspace/integrations/{id}/production-request` — request approval; never directly activate production
 - `GET /api/v1/workspace/integrations/{id}/events` — tenant-scoped sanitized history
 
-The first governance routes are now implemented in `apps/api/app/api/integration_registry.py`: catalogue GET/POST/PATCH, organization assignments GET/PUT, registry health, organization integration instance listing, reviewed sandbox evidence recording, and separate production request/approval. The Organization Admin UI can configure the generic bank provider, inspect tenant-scoped verification history and request production review; the Superadmin UI can create providers, manage lifecycle metadata, inspect instances, view health, record evidence and approve production. These are not yet provider connectivity tests. Existing generic programme resources were not destructively reinterpreted or migrated.
+The first governance routes are implemented in `apps/api/app/api/integration_registry.py`: catalogue GET/POST/PATCH, organization assignments GET/PUT, registry health, organization integration instance listing, reviewed sandbox evidence recording, and separate production request/approval. The Organization Admin UI can save provider-specific company variables; the API encrypts them with AES-256-GCM before database persistence and returns only a boolean indicating whether credentials are saved. Ciphertext is bound to the organization ID and provider key. The generated `INTEGRATION_CREDENTIALS_ENCRYPTION_KEY` must be configured on the existing API service before any company enters credentials. These are not yet provider connectivity tests, and the encrypted variables are not proof that provider adapters consume or validate them. Existing generic programme resources were not destructively reinterpreted or migrated.
 
 
 ## Evidence-based status for this increment
 
-- The normalized catalogue, organization assignment, organization configuration and verification-event tables already exist through the integration registry migration/model layer.
+- The normalized catalogue, organization assignment, organization configuration and verification-event tables already exist through the integration registry migration/model layer. Additive migration `0159_org_integration_credentials_ciphertext` adds nullable encrypted credential storage without rewriting existing rows.
 - Sandbox-enabled providers can be assigned so organizations can configure them before production certification.
 - Superadmin can create a provider in `draft`, enable it for sandbox, record a reviewed sandbox evidence reference, certify the provider with a certification reference, and separately approve an organization's production request.
 - The production approval endpoint requires a passed sandbox evidence event, provider-level certification, provider availability and an opaque secret-manager reference. It never returns the secret value.
