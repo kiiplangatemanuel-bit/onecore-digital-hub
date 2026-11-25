@@ -163,7 +163,7 @@ const request=useMutation({mutationFn:()=>apiRequest("/api/v1/hr/self-service/re
      </div>
      <Button disabled={saveEmployeeOnboarding.isPending} onClick={()=>saveEmployeeOnboarding.mutate()}>Save personal details</Button>
      <div className="space-y-3 border-t pt-3"><h4 className="font-semibold">Bank details and payslip email</h4>
-      <p className="text-xs text-muted-foreground">Bank details are encrypted. The bank contact email is separate from your payslip email. Payslip email can only be sent to your verified OneCore account email, and only after payroll payment is confirmed.</p>
+      <p className="text-xs text-muted-foreground">Bank details are encrypted. The bank contact email is separate from your payslip email. Payslip email can only be sent to your signed-in OneCore account email, and only after payroll payment is confirmed.</p>
       <div className="grid gap-3 sm:grid-cols-2">
        <label className="text-sm">Bank name<input className="mt-1 w-full rounded-md border bg-background p-2" value={bankForm.bank_name||employeeBankDetails.data?.details?.bank_name||""} onChange={e=>setBankForm(v=>({...v,bank_name:e.target.value}))}/></label>
        <label className="text-sm">Bank branch<input className="mt-1 w-full rounded-md border bg-background p-2" value={bankForm.branch_name||employeeBankDetails.data?.details?.branch_name||""} onChange={e=>setBankForm(v=>({...v,branch_name:e.target.value}))}/></label>
