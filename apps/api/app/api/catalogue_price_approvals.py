@@ -29,15 +29,17 @@ class PriceDraftIn(BaseModel):
     @classmethod
     def currency_upper(cls, value):
         value = value.strip().upper()
-        if not value.isalpha():
-            raise ValueError("Currency must be a three-letter ISO code")
+        if value != "KES":
+            raise ValueError("BOS catalogue checkout currently supports KES pricing only")
         return value
 
     @field_validator("monthly_amount", "annual_amount")
     @classmethod
     def positive_amount(cls, value):
-        if not value.is_finite() or value <= 0 or value > Decimal("9999999999999999.99"):
-            raise ValueError("Price must be a finite positive amount")
+        if (not value.is_finite() or value <= 0
+                or value > Decimal("9999999999999999.99")
+                or value != value.quantize(Decimal("1"))):
+            raise ValueError("KES price must be a finite positive whole amount")
         return value
 
     @field_validator("effective_from", "effective_to")
@@ -149,6 +151,14 @@ def approve_price_version(
     if row.version != latest:
         raise HTTPException(409, "A newer price version exists; approve the latest version only")
     now = datetime.now(timezone.utc)
+    if row.effective_from < now:
+        raise HTTPException(422, "A price cannot be approved with a past effective_from date")
+    latest_approved_start = db.query(func.max(PlatformSolutionCategoryPrice.effective_from)).filter(
+        PlatformSolutionCategoryPrice.category_id == row.category_id,
+        PlatformSolutionCategoryPrice.approval_status == "approved",
+    ).scalar()
+    if latest_approved_start is not None and latest_approved_start >= row.effective_from:
+        raise HTTPException(409, "The new price must start after the latest approved price version")
     if row.effective_to is not None and row.effective_to <= row.effective_from:
         raise HTTPException(422, "Invalid effective date window")
     row.approval_status = "approved"
