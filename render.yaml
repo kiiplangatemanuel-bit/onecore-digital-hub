@@ -122,8 +122,6 @@ services:
         generateValue: true
       - key: INVENTORY_EXPIRY_JOB_TOKEN
         generateValue: true
-      - key: ONECORE_AI_WORKER_MODE
-        value: embedded
       - key: ONECORE_AI_WORKER_API_URL
         value: https://onecore-digital-hub.onrender.com
       # Approved jobs remain disabled until staging acceptance and explicit rollout approval.
