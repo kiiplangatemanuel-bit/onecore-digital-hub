@@ -1,7 +1,9 @@
 import pytest
 from pydantic import ValidationError
 
-from app.api.document_center_exports import BulkExportIn
+from fastapi import HTTPException
+
+from app.api.document_center_exports import BulkExportIn, MAX_BULK_EXPORT_BYTES, _check_bulk_export_size
 
 
 def test_bulk_export_is_bounded_to_twenty_five_documents():
@@ -30,3 +32,10 @@ def test_document_search_route_uses_shared_documents_entitlement():
 
     assert module_for_request_path("/api/v1/workspace/documents/search") == "documents"
     assert request_module_action("/api/v1/workspace/documents/bulk-export", "POST") == ("documents", "read")
+
+
+def test_bulk_export_enforces_total_pdf_size_limit():
+    _check_bulk_export_size(MAX_BULK_EXPORT_BYTES)
+    with pytest.raises(HTTPException) as exc:
+        _check_bulk_export_size(MAX_BULK_EXPORT_BYTES + 1)
+    assert exc.value.status_code == 413
