@@ -406,3 +406,17 @@ Official provider references reviewed:
 - NSSF employer guide: https://www.selfservice.nssf.or.ke/wp-content/uploads/download-manager-files/NSSF%20Employer%20Self%20Service%20Guide.pdf
 - SHA employer portal: https://employers.sha.go.ke/registration/corporate
 - Co-operative Bank corporate and Co-op Connect information: https://www.co-opbank.co.ke/corporate/corporates/
+
+## Stage 1 — Versioned employment contract and consent
+
+Migration `0160_hr_versioned_offer_contracts` adds a versioned contract snapshot to each employment offer. HR attaches a tenant-owned, malware-cleared confidential/restricted PDF from the existing Documents service and supplies a version identifier plus the exact terms text presented to the applicant.
+
+- `POST /api/v1/hr/workforce/offers/{offer_id}/contract` attaches the PDF and records its SHA-256 digest and terms version. Only an authorized HR compensation role may attach or replace the contract while the offer is still pending.
+- The employee offer view returns the versioned terms text, contract file ID, and digest. The employee can download the PDF through the existing authenticated private-file route.
+- Acceptance requires an explicit checkbox, the exact current terms version, and the existing acceptance reference/note. The API rechecks that the file is still tenant-owned, private, malware-cleared and unchanged before accepting.
+- The acceptance record stores the accepted terms version and contract SHA-256 alongside the authenticated user, timestamp and existing audit event. A changed or unavailable document blocks acceptance; a new contract version must be reviewed and accepted again.
+- Legacy pending offers without an attached contract remain visible but cannot be accepted until HR attaches the actual contract. Existing employee, hiring, onboarding and payroll records are not rewritten.
+
+The HR workspace requires HR to upload the final contract PDF through Documents first, then provide its file ID, version and exact terms text when issuing the offer. This stage does not provide legal advice or generate a contract from a template; the organisation remains responsible for approving the legal wording.
+
+Verification status: source-level tests were updated for the route contract, required version, terms snapshot and Alembic head. CI and disposable-PostgreSQL migration/RLS acceptance have not yet been verified. Do not apply migration 0160 to production or deploy this change until those checks pass.
