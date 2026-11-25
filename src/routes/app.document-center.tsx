@@ -23,7 +23,13 @@ const CATEGORIES = [
   ["procedure","Standard operating procedure"],["invoice","Invoice"],["receipt","Receipt"],["credit_note","Credit note"],
   ["payment_voucher","Payment voucher"],["purchase_order","Purchase order"],["goods_receipt","Goods receipt"],
   ["official_letter","Official letter"],["meeting_minutes","Meeting minutes"],["privacy_notice","Privacy notice"],
-  ["terms_and_conditions","Terms and conditions"],["data_processing_agreement","Data processing agreement"],["other","Other"],
+  ["terms_and_conditions","Terms and conditions"],["data_processing_agreement","Data processing agreement"],
+  ["payroll_payslip","Payroll payslip"],["attendance_report","Attendance report"],["stocktake_report","Stocktake report"],["stock_movement","Stock movement"],
+  ["sales_order","Sales order"],["sales_receipt","Sales receipt"],["quotation","Quotation"],["customer_statement","Customer statement"],
+  ["student_report_card","Student report card"],["student_transcript","Student transcript"],["fee_statement","Fee statement"],["admissions_letter","Admissions letter"],
+  ["patient_discharge_summary","Patient discharge summary"],["clinical_note","Clinical note"],["lab_report","Laboratory report"],["prescription","Prescription"],["insurance_claim","Insurance claim"],
+  ["hotel_booking_confirmation","Hotel booking confirmation"],["guest_invoice","Guest invoice"],["lease_agreement","Lease agreement"],["maintenance_work_order","Maintenance work order"],
+  ["sacco_member_statement","SACCO member statement"],["loan_agreement","Loan agreement"],["loan_statement","Loan statement"],["platform_audit_report","Platform audit report"],["integration_report","Integration report"],["other","Other"],
 ] as const;
 
 export const Route = createFileRoute("/app/document-center")({
