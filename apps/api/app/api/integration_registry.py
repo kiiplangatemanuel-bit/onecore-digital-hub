@@ -9,6 +9,7 @@ from cryptography.fernet import Fernet
 import json
 import re
 from sqlalchemy.orm import Session
+from sqlalchemy import text
 
 from app.core.database import get_db
 from app.core.integration_registry_models import (
@@ -746,7 +747,7 @@ def decrypt_organization_credentials(db: Session, organization_id: int, provider
 
 
 @router.get("/api/v1/internal/integrations/runtime/{provider_key}")
-def internal_provider_runtime(provider_key: str, authorization: str = Header(default="")):
+def internal_provider_runtime(provider_key: str, authorization: str = Header(default=""), db: Session = Depends(get_db)):
     """Worker-only resolver. Credentials are returned only over authenticated HTTPS."""
     from hmac import compare_digest
     from app.core.config import settings
@@ -756,15 +757,13 @@ def internal_provider_runtime(provider_key: str, authorization: str = Header(def
         raise HTTPException(401, "Worker authentication required")
     if provider_key not in _PLATFORM_SHARED_PROVIDERS:
         raise HTTPException(404, "Shared provider not found")
-    # Worker resolver uses the API's database session so worker DB roles never
-    # receive SELECT privileges on credential or organisation tables.
-    from app.core.database import SessionLocal
-    with SessionLocal() as db:
-        row = db.query(PlatformIntegrationCredential).filter_by(provider_key=provider_key, enabled=True).first()
-        if row is None:
-            return {"configured": False, "provider_key": provider_key}
-        try:
-            credentials = json.loads(_credential_cipher().decrypt(row.encrypted_payload.encode("ascii")).decode("utf-8"))
-        except Exception as exc:
-            raise HTTPException(503, "Provider credentials cannot be decrypted") from exc
-        return {"configured": True, "provider_key": provider_key, "environment": row.environment, "credentials": credentials}
+    # This narrowly scoped RLS context is set only after worker-token validation.
+    db.execute(text("SELECT set_config('app.integration_worker', 'true', true)"))
+    row = db.query(PlatformIntegrationCredential).filter_by(provider_key=provider_key, enabled=True).first()
+    if row is None:
+        return {"configured": False, "provider_key": provider_key}
+    try:
+        credentials = json.loads(_credential_cipher().decrypt(row.encrypted_payload.encode("ascii")).decode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(503, "Provider credentials cannot be decrypted") from exc
+    return {"configured": True, "provider_key": provider_key, "environment": row.environment, "credentials": credentials}
