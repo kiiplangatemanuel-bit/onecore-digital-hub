@@ -2,7 +2,7 @@ import pytest
 
 from app.main import app
 from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, OfferCreateIn, OfferAcceptanceIn, OfferContractIn, EmployeeOnboardingProfileIn, EmployeeBankDetailsIn, OnboardingDocumentReviewIn, BankDetailsVerificationIn, _encrypt_hr_onboarding_profile, _decrypt_hr_onboarding_profile, HireFromAcceptedOfferIn, issue_candidate_offer, attach_offer_contract, accept_candidate_offer, hire_candidate, OffboardingRequestIn, OffboardingDecisionIn, OffboardingCompletionIn, EmployeeResignationIn
-from app.core.hr_workforce_models import HRWorkforceRecord, HROffer, HROnboardingTask, HREmployeeOnboardingDocument
+from app.core.hr_workforce_models import HRWorkforceRecord, HROffer, HROnboardingTask, HREmployeeOnboardingDocument\nfrom app.core.hr_payroll_models import HREmployee
 from app.core.models import Organization, User, Membership, AuditEvent
 
 
@@ -911,3 +911,69 @@ def test_active_employee_bank_preference_updates_use_authenticated_tenant_and_br
     assert "branch_scope_ids(membership)" in resolver
     assert "_self_service_onboarding_employee_for_user(db, membership, user)" in get_route
     assert "_self_service_onboarding_employee_for_user(db, membership, user)" in save_route
+
+
+def test_employee_self_service_onboarding_resolution_isolated_across_two_tenants_and_branches():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.core.database import Base
+    from app.api.hr_workforce import _self_service_onboarding_employee_for_user
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            org_a = Organization(name="Tenant A", slug="tenant-a")
+            org_b = Organization(name="Tenant B", slug="tenant-b")
+            user = User(email="staff@example.test", password_hash="unused")
+            db.add_all([org_a, org_b, user])
+            db.flush()
+            common = dict(
+                first_name="Test", last_name="Staff", email="staff@example.test",
+                employment_status="pending_onboarding",
+                hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                base_salary=Decimal("50000.00"), created_by=user.id,
+            )
+            a_branch_1 = HREmployee(
+                organization_id=org_a.id, branch_id="tenant-a-branch-1",
+                employee_number="A-001", **common,
+            )
+            a_branch_2 = HREmployee(
+                organization_id=org_a.id, branch_id="tenant-a-branch-2",
+                employee_number="A-002", **common,
+            )
+            b_branch_1 = HREmployee(
+                organization_id=org_b.id, branch_id="tenant-b-branch-1",
+                employee_number="B-001", **common,
+            )
+            db.add_all([a_branch_1, a_branch_2, b_branch_1])
+            db.commit()
+
+            tenant_a_branch_1 = SimpleNamespace(
+                organization_id=org_a.id, branch_scope="tenant-a-branch-1",
+                _active_branch_id="tenant-a-branch-1",
+            )
+            resolved = _self_service_onboarding_employee_for_user(db, tenant_a_branch_1, user)
+            assert resolved.id == a_branch_1.id
+            assert resolved.organization_id == org_a.id
+            assert resolved.branch_id == "tenant-a-branch-1"
+
+            tenant_a_branch_2 = SimpleNamespace(
+                organization_id=org_a.id, branch_scope="tenant-a-branch-2",
+                _active_branch_id="tenant-a-branch-2",
+            )
+            resolved_other_branch = _self_service_onboarding_employee_for_user(db, tenant_a_branch_2, user)
+            assert resolved_other_branch.id == a_branch_2.id
+            assert resolved_other_branch.organization_id == org_a.id
+
+            tenant_b_branch_1 = SimpleNamespace(
+                organization_id=org_b.id, branch_scope="tenant-b-branch-1",
+                _active_branch_id="tenant-b-branch-1",
+            )
+            resolved_other_tenant = _self_service_onboarding_employee_for_user(db, tenant_b_branch_1, user)
+            assert resolved_other_tenant.id == b_branch_1.id
+            assert resolved_other_tenant.organization_id == org_b.id
+    finally:
+        engine.dispose()
