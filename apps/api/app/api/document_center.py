@@ -84,6 +84,15 @@ def _require_document_access(membership, user, row):
                       "hr_manager", "payroll_manager"} and row.created_by != user.id:
         raise HTTPException(404, "Document not found")
 
+def _require_document_manager(membership, row):
+    role = (membership.role or "").lower()
+    if (row.data or {}).get("category") in SENSITIVE_CATEGORIES:
+        allowed = {"org_admin", "hr_admin", "hr_manager"}
+    else:
+        allowed = {"org_admin", "branch_admin", "manager", "accountant"}
+    if role not in allowed:
+        raise HTTPException(403, "Your organisation role cannot manage this document")
+
 
 def _workflow_approved(db, membership, workflow_id, resource_type, resource_id):
     workflow = db.query(Record).filter_by(
@@ -341,9 +350,9 @@ def create_document(payload: DocumentCreateIn, membership=Depends(active_members
 def create_document_version(document_id: int, payload: DocumentVersionIn,
                             membership=Depends(active_membership), user: User = Depends(current_user),
                             db: Session = Depends(get_db)):
-    require_permission(membership, "create")
     previous = _record(db, membership, document_id, DOCUMENT_TYPE)
     _require_document_access(membership, user, previous)
+    _require_document_manager(membership, previous)
     old = dict(previous.data or {})
     if old.get("status") not in {"published", "rejected", "draft"}:
         raise HTTPException(409, "This document cannot be revised while it is in review")
@@ -398,9 +407,9 @@ def submit_document_for_review(document_id: int, payload: ReviewIn,
 @router.post("/{document_id}/publish")
 def publish_document(document_id: int, membership=Depends(active_membership),
                      user: User = Depends(current_user), db: Session = Depends(get_db)):
-    require_permission(membership, "manage")
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
     _require_document_access(membership, user, row)
+    _require_document_manager(membership, row)
     data = dict(row.data or {})
     if data.get("status") != "in_review" or not data.get("approval_workflow_id"):
         raise HTTPException(409, "Document must complete independent review before publication")
@@ -426,11 +435,9 @@ async def upload_signed_document(
     db: Session = Depends(get_db),
 ):
     """Store a scanned, restricted signed PDF and pin the document to its immutable version."""
-    role = (membership.role or "").lower()
-    if role not in {"org_admin", "hr_admin", "hr_manager"}:
-        raise HTTPException(403, "HR or organisation administrator role required")
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
     _require_document_access(membership, user, row)
+    _require_document_manager(membership, row)
     data = dict(row.data or {})
     if data.get("status") != "published":
         raise HTTPException(409, "A signed copy can be attached only to a published document")
@@ -497,9 +504,9 @@ async def upload_signed_document(
 def attach_signed_document(document_id: int, payload: SignedFileIn,
                            membership=Depends(active_membership), user: User = Depends(current_user),
                            db: Session = Depends(get_db)):
-    require_permission(membership, "manage")
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
     _require_document_access(membership, user, row)
+    _require_document_manager(membership, row)
     data = dict(row.data or {})
     if data.get("status") != "published":
         raise HTTPException(409, "A signed copy can be attached only to a published document")
