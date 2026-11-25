@@ -174,18 +174,24 @@ async def bulk_export_documents(
     archive = BytesIO()
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
         used_names = set()
+        total_pdf_bytes = 0
         for row in rows:
             response = core.download_document_pdf(row.id, membership, user, db)
             chunks = []
             async for chunk in response.body_iterator:
                 chunks.append(chunk if isinstance(chunk, bytes) else str(chunk).encode())
+            pdf_bytes = b"".join(chunks)
+            total_pdf_bytes += len(pdf_bytes)
+            if total_pdf_bytes > 50 * 1024 * 1024:
+                raise HTTPException(413, "Bulk PDF export exceeds the 50 MB safety limit")
             data = row.data or {}
             stem = re.sub(r"[^A-Za-z0-9_-]+", "-", str(data.get("title", "document"))).strip("-")[:60] or "document"
-            name = f"{stem}-v{data.get('version', 1)}.pdf"
-            if name in used_names:
+            base_name = f"{stem}-v{data.get('version', 1)}.pdf"
+            name = base_name
+            if name.casefold() in used_names:
                 name = f"{stem}-{row.id}-v{data.get('version', 1)}.pdf"
-            used_names.add(name)
-            bundle.writestr(name, b"".join(chunks))
+            used_names.add(name.casefold())
+            bundle.writestr(name, pdf_bytes)
             _audit(db, membership, user, "document.bulk_exported", row.id, "PDF included in bounded bulk export")
     db.commit()
     archive.seek(0)
