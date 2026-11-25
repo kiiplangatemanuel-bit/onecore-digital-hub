@@ -3,12 +3,14 @@
 This module deliberately reuses the existing organisation membership, branch scope,
 Record/audit tables, ManagedFile storage and workflow engine.
 """
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+import hashlib
+import json
 import re
 import uuid
 from xml.sax.saxutils import escape
 
-from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from reportlab.lib.pagesizes import A4
@@ -20,7 +22,7 @@ from sqlalchemy.orm import Session
 from app.core.authorization import can_access_branch, require_permission
 from app.core.database import get_db
 from app.core.integration_registry_models import OrganizationBrandProfile
-from app.core.models import AuditEvent, Record, User
+from app.core.models import AuditEvent, Membership, Record, User
 from app.core.platform_commerce_models import ManagedFile, ManagedFileVersion
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -235,6 +237,19 @@ class SignedFileIn(BaseModel):
     signature_reference: str = Field(default="", max_length=180)
 
 
+class ContractAssignmentIn(BaseModel):
+    recipient_user_id: int = Field(gt=0)
+    due_at: datetime | None = None
+    contract_start_date: date | None = None
+    contract_end_date: date | None = None
+    renewal_terms: str = Field(default="", max_length=1200)
+    notice_period_days: int = Field(default=0, ge=0, le=365)
+
+
+class AcknowledgementIn(BaseModel):
+    accepted: bool
+
+
 def _template_placeholders(body):
     return sorted(set(PLACEHOLDER.findall(body)))
 
@@ -279,6 +294,15 @@ def _document_view(row):
         "signed_file_version_number": data.get("signed_file_version_number"),
         "signer_name": data.get("signer_name"), "signed_at": data.get("signed_at"),
         "signature_reference": data.get("signature_reference"),
+        "recipient_assignment": {
+            key: (data.get("recipient_assignment") or {}).get(key)
+            for key in ("recipient_user_id", "status", "assigned_at", "due_at", "viewed_at", "acknowledged_at")
+        } if data.get("recipient_assignment") else None,
+        "contract_terms": data.get("contract_terms"),
+        "acknowledgement": {
+            key: (data.get("acknowledgement") or {}).get(key)
+            for key in ("recipient_user_id", "recipient_name", "accepted_at", "document_version", "content_hash")
+        } if data.get("acknowledgement") else None,
         "created_at": row.created_at.isoformat() if row.created_at else None,
     }
 
@@ -463,6 +487,7 @@ def create_document_version(document_id: int, payload: DocumentVersionIn,
         "approval_workflow_id": None, "signed_file_id": None, "signed_file_version_id": None,
         "signed_file_version_number": None, "signer_name": None, "signed_at": None,
         "signature_reference": None, "signed_uploaded_by_user_id": None,
+        "recipient_assignment": None, "contract_terms": None, "acknowledgement": None,
         "created_by_user_id": user.id,
         "created_at": _now().isoformat(),
     }
@@ -517,6 +542,220 @@ def publish_document(document_id: int, membership=Depends(active_membership),
     _audit(db, user, membership.organization_id, "document.published", "document",
            row.id, f"version={data.get('version', 1)}")
     db.commit(); db.refresh(row)
+    return _document_view(row)
+
+
+def _contract_content_hash(data: dict) -> str:
+    canonical = {
+        "version": data.get("version", 1),
+        "title": data.get("title", ""),
+        "category": data.get("category", ""),
+        "template_version": data.get("template_version", 1),
+        "template_body": data.get("template_body", ""),
+        "values": data.get("values", {}),
+    }
+    encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+@router.get("/recipients")
+def list_contract_recipients(
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    require_permission(membership, "read")
+    if (membership.role or "").lower() not in {"org_admin", "hr_admin", "hr_manager"}:
+        raise HTTPException(403, "HR or organisation administrator role required")
+    pairs = db.query(Membership, User).join(User, User.id == Membership.user_id).filter(
+        Membership.organization_id == membership.organization_id,
+        Membership.is_active.is_(True), User.is_active.is_(True),
+    ).order_by(User.full_name.asc()).limit(500).all()
+    result = []
+    for member, account in pairs:
+        if not can_access_branch(member, getattr(membership, "_active_branch_id", None)):
+            continue
+        result.append({
+            "id": account.id, "full_name": account.full_name,
+            "email": account.email, "role": member.role,
+        })
+    return result
+
+
+@router.post("/{document_id}/assign")
+def assign_contract_document(
+    document_id: int,
+    payload: ContractAssignmentIn,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    require_permission(membership, "update")
+    row = db.query(Record).filter_by(
+        id=document_id, organization_id=membership.organization_id,
+        module_key=DOCUMENT_MODULE, record_type=DOCUMENT_TYPE,
+    ).with_for_update().first()
+    if row is None or not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Document record not found")
+    _require_document_access(membership, user, row)
+    _require_document_manager(membership, row)
+    data = dict(row.data or {})
+    if data.get("category") not in {"employment_contract", "offer_letter", "appointment_letter", "nda",
+                                    "service_agreement", "partnership_agreement", "supplier_agreement",
+                                    "customer_agreement"}:
+        raise HTTPException(422, "Only contract and agreement documents can be assigned for acknowledgement")
+    if data.get("status") != "published":
+        raise HTTPException(409, "Only independently approved and published documents can be assigned")
+    if data.get("recipient_assignment"):
+        raise HTTPException(409, "This document version already has a recipient assignment; create a new version to reissue it")
+    recipient = db.query(Membership).join(User, User.id == Membership.user_id).filter(
+        Membership.organization_id == membership.organization_id,
+        Membership.user_id == payload.recipient_user_id,
+        Membership.is_active.is_(True), User.is_active.is_(True),
+    ).first()
+    if not recipient or (row.branch_id and not can_access_branch(recipient, row.branch_id)):
+        raise HTTPException(404, "Active recipient membership not found for this organisation and branch")
+    if (payload.contract_start_date and payload.contract_end_date
+            and payload.contract_end_date < payload.contract_start_date):
+        raise HTTPException(422, "Contract end date cannot be earlier than its start date")
+    now = _now()
+    content_hash = _contract_content_hash(data)
+    terms = {
+        "start_date": payload.contract_start_date.isoformat() if payload.contract_start_date else None,
+        "end_date": payload.contract_end_date.isoformat() if payload.contract_end_date else None,
+        "renewal_terms": payload.renewal_terms.strip(),
+        "notice_period_days": payload.notice_period_days,
+    }
+    assignment = {
+        "assignment_id": str(uuid.uuid4()),
+        "recipient_user_id": payload.recipient_user_id,
+        "assigned_by_user_id": user.id,
+        "assigned_at": now.isoformat(),
+        "due_at": payload.due_at.isoformat() if payload.due_at else None,
+        "status": "assigned",
+        "document_version": int(data.get("version", 1)),
+        "content_hash": content_hash,
+    }
+    data["recipient_assignment"] = assignment
+    data["contract_terms"] = terms
+    row.data = data
+    _audit(db, user, membership.organization_id, "document.contract_assigned",
+           "document", row.id, f"recipient_user_id={payload.recipient_user_id};version={assignment['document_version']}")
+    db.commit()
+    db.refresh(row)
+    return _document_view(row)
+
+
+@router.get("/my-assignments")
+def list_my_document_assignments(
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    require_permission(membership, "read")
+    rows = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+        record_type=DOCUMENT_TYPE,
+    ).order_by(Record.id.desc()).limit(1000).all()
+    assigned = []
+    for row in rows:
+        assignment = (row.data or {}).get("recipient_assignment") or {}
+        if assignment.get("recipient_user_id") != user.id:
+            continue
+        if row.branch_id and not can_access_branch(membership, row.branch_id):
+            continue
+        assigned.append(_document_view(row))
+    return assigned
+
+
+def _assigned_document(db, membership, user, document_id):
+    row = db.query(Record).filter_by(
+        id=document_id, organization_id=membership.organization_id,
+        module_key=DOCUMENT_MODULE, record_type=DOCUMENT_TYPE,
+    ).with_for_update().first()
+    if not row or (row.branch_id and not can_access_branch(membership, row.branch_id)):
+        raise HTTPException(404, "Assigned document not found")
+    assignment = (row.data or {}).get("recipient_assignment") or {}
+    if assignment.get("recipient_user_id") != user.id:
+        raise HTTPException(404, "Assigned document not found")
+    return row
+
+
+@router.post("/{document_id}/mark-viewed")
+def mark_assigned_document_viewed(
+    document_id: int,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    require_permission(membership, "read")
+    row = _assigned_document(db, membership, user, document_id)
+    data = dict(row.data or {})
+    assignment = dict(data.get("recipient_assignment") or {})
+    if assignment.get("status") == "acknowledged":
+        return _document_view(row)
+    if assignment.get("status") not in {"assigned", "viewed"}:
+        raise HTTPException(409, "This assignment is no longer available")
+    if assignment.get("status") == "assigned":
+        assignment["status"] = "viewed"
+        assignment["viewed_at"] = _now().isoformat()
+        data["recipient_assignment"] = assignment
+        row.data = data
+        _audit(db, user, membership.organization_id, "document.contract_viewed",
+               "document", row.id, f"version={assignment.get('document_version')}")
+        db.commit()
+        db.refresh(row)
+    return _document_view(row)
+
+
+@router.post("/{document_id}/acknowledge")
+def acknowledge_contract_document(
+    document_id: int,
+    payload: AcknowledgementIn,
+    request: Request,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    require_permission(membership, "read")
+    if payload.accepted is not True:
+        raise HTTPException(422, "Explicit acceptance is required")
+    row = _assigned_document(db, membership, user, document_id)
+    data = dict(row.data or {})
+    assignment = dict(data.get("recipient_assignment") or {})
+    content_hash = _contract_content_hash(data)
+    expected_version = int(data.get("version", 1))
+    if assignment.get("document_version") != expected_version or assignment.get("content_hash") != content_hash:
+        raise HTTPException(409, "The assigned document has changed; request a newly approved version")
+    existing = data.get("acknowledgement")
+    if existing:
+        if (existing.get("recipient_user_id") == user.id
+                and existing.get("content_hash") == content_hash
+                and existing.get("document_version") == expected_version):
+            return _document_view(row)
+        raise HTTPException(409, "An acknowledgement already exists for this document version")
+    if data.get("status") != "published" or assignment.get("status") != "viewed":
+        raise HTTPException(409, "Review the assigned document before acknowledging it")
+    accepted_at = _now()
+    evidence = {
+        "recipient_user_id": user.id,
+        "recipient_email": user.email,
+        "recipient_name": user.full_name,
+        "accepted_at": accepted_at.isoformat(),
+        "document_version": expected_version,
+        "content_hash": content_hash,
+        "consent_text": "I confirm that I have reviewed this document and acknowledge its contents.",
+        "user_agent": request.headers.get("user-agent", "")[:300],
+        "authentication_method": "authenticated_onecore_account",
+    }
+    assignment["status"] = "acknowledged"
+    assignment["acknowledged_at"] = accepted_at.isoformat()
+    data["recipient_assignment"] = assignment
+    data["acknowledgement"] = evidence
+    row.data = data
+    _audit(db, user, membership.organization_id, "document.contract_acknowledged",
+           "document", row.id, f"version={expected_version};content_hash={content_hash}")
+    db.commit()
+    db.refresh(row)
     return _document_view(row)
 
 

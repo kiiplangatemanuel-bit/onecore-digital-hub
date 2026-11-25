@@ -97,4 +97,22 @@ Acceptance:
 
 ## Delivery gates
 
-Each stage is implemented on the existing PR #493 feature branch (or a clearly linked follow-up PR if the original has merged), with focused automated tests and a reviewable change summary. Do not merge or deploy based solely on code creation. Required gates are backend tests, frontend typecheck/build, two-tenant/multi-branch staging acceptance, private object-storage checks, PDF branding checks, and confirmation that root `src/` is synchronized to `apps/web/`. Production promotion requires separate approval and evidence.
+PR #493 is merged. Continue each subsequent stage on a clearly linked follow-up branch and pull request, with focused automated tests and a reviewable change summary. Do not merge or deploy based solely on code creation. Required gates are backend tests, frontend typecheck/build, two-tenant/multi-branch staging acceptance, private object-storage checks, PDF branding checks, and confirmation that root `src/` is synchronized to `apps/web/`. Production promotion requires separate approval and evidence.
+
+## Implementation progress — follow-up to merged PR #493
+
+### Stage 1 — implemented in PR #493
+- Authenticated inline PDF preview, browser printing and individual PDF downloads.
+- Server-side search, category/status/date/branch filters and pagination with access filtering before pagination.
+- Bounded bulk ZIP export of up to 25 reviewed documents with per-document authorization and audit events.
+- DOCX remains deferred until branded, tenant-safe conversion is available.
+- Follow-up hardening caps combined bulk-export PDF payloads at 50 MB.
+
+### Stage 2 — implementation in progress
+- Published contract/agreement documents can be assigned to an active member of the same organisation and, for branch documents, the same permitted branch.
+- Contract metadata includes start/end dates, renewal terms, notice period and optional acknowledgement due date.
+- Assigned recipients have a dedicated inbox, can mark the exact document version viewed, and can record an authenticated acknowledgement.
+- Acknowledgement evidence binds recipient account, timestamp, document version and SHA-256 content hash; repeat acknowledgement is idempotent.
+- Creating a new document version clears the prior assignment and acknowledgement from the new draft while preserving the prior version record.
+- This is an authenticated acknowledgement, not a claim of a qualified or jurisdiction-certified electronic signature. The secure signed-PDF attachment flow remains available for externally executed documents.
+- Notification delivery and expiry reminders remain Stage 5 work; this stage does not claim that email/SMS has been sent.
