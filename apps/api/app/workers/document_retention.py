@@ -4,6 +4,7 @@ Runs inside the existing OneCore API process and uses the existing tenant-scoped
 PostgreSQL models plus private S3-compatible object storage.
 """
 import hashlib
+import json
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -194,9 +195,22 @@ def run_document_archival(limit_per_organization=250):
                                 logger.exception("Document archive failed; organization=%s document=%s",
                                                  organization_id, document.id)
                                 continue
+                            snapshot = {
+                                key: data.get(key) for key in (
+                                    "document_key", "title", "category", "version", "template_id",
+                                    "template_version", "template_body", "values", "source_category",
+                                    "source_module_key", "source_record_type", "source_record_id",
+                                    "source_record_hash", "signed_file_id", "signed_file_version_id",
+                                    "signer_name", "signed_at", "signature_reference",
+                                ) if key in data
+                            }
+                            snapshot_hash = hashlib.sha256(
+                                json.dumps(snapshot, sort_keys=True, separators=(",", ":"), default=str).encode()
+                            ).hexdigest()
                             archive_data = {
                                 "document_id": document.id, "category": data.get("category"),
                                 "status": "verified", "manifest": archive_manifest,
+                                "document_snapshot": snapshot, "document_snapshot_sha256": snapshot_hash,
                                 "archived_at": _utc().isoformat(),
                                 "source_created_at": created.isoformat(),
                                 "checksum_algorithm": "sha256",
@@ -250,6 +264,12 @@ def verify_document_archive_recovery(limit=500):
                     if data.get("status") not in {"verified", "recovery_failed"}:
                         continue
                     ok = True
+                    snapshot = data.get("document_snapshot") or {}
+                    snapshot_hash = hashlib.sha256(
+                        json.dumps(snapshot, sort_keys=True, separators=(",", ":"), default=str).encode()
+                    ).hexdigest()
+                    if snapshot_hash != data.get("document_snapshot_sha256"):
+                        ok = False
                     for file_item in data.get("manifest", []):
                         for version in file_item.get("versions", []):
                             try:
@@ -415,6 +435,7 @@ def run_approved_document_disposals(limit=100):
                     request.data = request_data
                     archive_data = dict(archive.data or {})
                     archive_data["status"] = "disposed"
+                    archive_data["document_snapshot"] = {}
                     archive.data = archive_data
                     db.add(AuditEvent(
                         actor_user_id=request_data.get("approved_by_user_id"),
