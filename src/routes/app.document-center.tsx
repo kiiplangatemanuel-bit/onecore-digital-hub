@@ -185,6 +185,13 @@ function DocumentCentre() {
         </section>
       </div>
       <section className="mt-6 rounded-xl border bg-card p-5">
+        <h2 className="text-lg font-semibold">Retention disposal approvals</h2>
+        <p className="mt-1 text-sm text-muted-foreground">Disposal requires a verified archive, a successful recovery check and approval by a different organisation administrator. Legal holds are checked again before deletion.</p>
+        {disposalRequests.isError?<p className="mt-2 text-xs text-muted-foreground">The approval queue is available to organisation administrators.</p>:null}
+        {disposalRequests.data?.filter(item=>item.status==="pending").map(item=><div key={item.id} className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border p-3"><div><p className="text-sm font-medium">{item.document_title}</p><p className="text-xs text-muted-foreground">Requested by user #{item.requested_by_user_id} · {new Date(item.requested_at).toLocaleString()}</p><p className="text-xs">{item.reason}</p></div><Button size="sm" disabled={approveDisposal.isPending} onClick={()=>approveDisposal.mutate(item)}>Approve disposal</Button></div>)}
+        {!disposalRequests.isError&&!disposalRequests.data?.some(item=>item.status==="pending")?<p className="mt-2 text-sm text-muted-foreground">No pending disposal requests.</p>:null}
+      </section>
+      <section className="mt-6 rounded-xl border bg-card p-5">
         <h2 className="text-lg font-semibold">Create an official document</h2>
         <p className="mt-1 text-sm text-muted-foreground">Only published templates can be used. Each generated PDF receives the organisation's private logo and identity plus the mandatory OneCore footer.</p>
         <div className="mt-4 grid gap-3 md:grid-cols-2">
