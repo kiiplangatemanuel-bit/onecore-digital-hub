@@ -169,3 +169,9 @@ def run_identity_email_worker(limit: int = BATCH_SIZE) -> int:
 
 def _aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+def _run_support_maintenance() -> tuple[int, int]:
+    """Run support outbox and SLA batches from the API lifespan."""
+    from app.workers.support_email_outbox import run_support_email_outbox
+    from app.workers.support_sla_alerts import run_support_sla_alerts
+    return run_support_email_outbox(), run_support_sla_alerts()
