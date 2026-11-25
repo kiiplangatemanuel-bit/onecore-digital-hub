@@ -27,6 +27,13 @@ def _send_email(payload: dict, delivery_id: int) -> str:
     if not ((bool(shared) or settings.integration_email_enabled) and api_key):
         raise RuntimeError("Identity email Resend API is not configured")
 
+    sender_name = str(payload.get("sender_name") or "").strip()
+    if sender_name:
+        import re
+        email_match = re.search(r"<([^<>]+)>", sender)
+        sender_address = email_match.group(1) if email_match else sender
+        sender = f"{sender_name} <{sender_address}>"
+
     response = httpx.post(
         RESEND_API_URL,
         headers={
