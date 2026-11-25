@@ -141,6 +141,8 @@ MODULE_PATH_PREFIXES = (
     ("/api/v1/workspace/organization", "customer-admin"),
     ("/api/v1/workspace/modules", "customer-admin"),
     ("/api/v1/workspace/audit", "customer-admin"),
+    ("/api/v1/workspace/communication/brand", "customer-admin"),
+    ("/api/v1/workspace/documents", "documents"),
     ("/api/v1/domains", "customer-admin"),
     ("/api/v1/branches", "customer-admin"),
     ("/api/v1/members", "customer-admin"),
@@ -221,6 +223,10 @@ def request_module_action(path: str, method: str) -> tuple[str, str] | None:
             action = "manage" if path.startswith("/api/v1/workflows/definitions/") else "update"
     elif verb == "POST":
         tail = path.rstrip("/").rsplit("/", 1)[-1].lower()
+        if (path.rstrip("/") == "/api/v1/workspace/documents"
+                or (path.startswith("/api/v1/workspace/documents/") and
+                    (path.endswith("/versions") or path.endswith("/signed-file") or path.endswith("/signed-file/upload")))):
+            action = "update"
         if path.startswith("/api/v1/workflows/") and tail == "migrate":
             action = "manage"
         elif path.rstrip("/") == "/api/v1/workflows/department-tasks":
