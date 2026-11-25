@@ -2470,6 +2470,37 @@ def review_employee_onboarding_document(employee_id: int, document_id: int,
             "reviewed_by": evidence.reviewed_by, "reviewed_at": evidence.reviewed_at.isoformat()}
 
 
+@router.get("/employees/{employee_id}/onboarding/bank-details")
+def get_employee_bank_details_for_verification(employee_id: int,
+        membership=Depends(active_membership), user: User=Depends(current_user),
+        db: Session=Depends(get_db)):
+    require_hr_read(membership)
+    role = (membership.role or "").lower()
+    if role not in {"org_admin", "hr_admin", "hr_manager", "payroll_manager"}:
+        raise HTTPException(403, "Bank account details require an authorized HR or payroll role")
+    employee = db.query(HREmployee).filter_by(
+        id=employee_id, organization_id=membership.organization_id
+    ).first()
+    if not employee or not can_access_branch(membership, employee.branch_id):
+        raise HTTPException(404, "Employee not found")
+    record = _onboarding_record_for_employee(db, membership.organization_id, employee.id)
+    state = record.payload or {} if record else {}
+    encrypted = state.get("bank_details_encrypted", "")
+    if not encrypted:
+        raise HTTPException(404, "Employee bank details have not been submitted")
+    details = _decrypt_hr_onboarding_profile(encrypted)
+    _audit(db, user, membership.organization_id, "hr.employee.bank_details_accessed",
+           "employee", employee.id, "Sensitive bank details accessed by authorized payroll reviewer")
+    db.commit()
+    return {"employee_id": employee.id, "bank_name": details.get("bank_name"),
+            "branch_name": details.get("branch_name"), "account_number": details.get("account_number"),
+            "account_holder_name": details.get("account_holder_name"),
+            "bank_email": details.get("bank_email"),
+            "verification_status": state.get("bank_verification_status", "pending_review"),
+            "verification_note": state.get("bank_verification_note", ""),
+            "submitted_by": state.get("bank_details_submitted_by")}
+
+
 @router.post("/employees/{employee_id}/onboarding/bank-details/verify")
 def verify_employee_bank_details(employee_id: int, payload: BankDetailsVerificationIn,
         membership=Depends(active_membership), user: User=Depends(current_user),
