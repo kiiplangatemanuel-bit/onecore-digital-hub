@@ -200,8 +200,8 @@ def test_category_level_price_is_a_valid_publication_price_for_every_mapped_capa
 def test_bos_category_price_requires_independent_checker_before_publication():
     from fastapi import HTTPException
     from app.api.platform_admin import (
-        CategoryPriceDraftIn, PublicationDecisionIn,
-        create_solution_category_price, approve_solution_category_price,
+        CategoryPriceDraftIn, CategoryPriceEditIn, PublicationDecisionIn,
+        create_solution_category_price, edit_solution_category_price, approve_solution_category_price,
         _category_priced_module_keys,
     )
     from app.api.solution_catalog import list_solution_categories
@@ -244,6 +244,11 @@ def test_bos_category_price_requires_independent_checker_before_publication():
             price_id = created["id"]
             assert created["version"] == 1
             assert created["approval_status"] == "pending_approval"
+            edited = edit_solution_category_price(price_id, CategoryPriceEditIn(
+                monthly_amount=3500, annual_amount=35000, effective_from=starts,
+                reason="Confirmed monthly and annual amounts"), maker, db)
+            assert edited["version"] == 1
+            assert edited["change_reason"] == "Confirmed monthly and annual amounts"
             assert _category_priced_module_keys(db) == set()
             public_before = {row["key"]: row for row in list_solution_categories(db)}
             assert public_before["finance-accounting"]["category_price"] is None
