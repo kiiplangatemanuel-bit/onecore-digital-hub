@@ -179,3 +179,12 @@ Each solution category is one integrated business system, not a collection of in
 
 ## Completion record
 For every completed item, add: commit/PR, changed paths, test commands, test results, environment, evidence links, migration impact, security review and rollback plan. Update the checkbox only when the relevant acceptance gate has passed.
+
+## 2026-11-25 — Standalone AI/email process removal
+- Removed the standalone AI worker launch modules (`ai_agent_worker.py` and `onecore_ai_agent_worker.py`) from the application package.
+- Removed the standalone email worker FastAPI/thread/CLI entrypoint from `identity_email_delivery.py`; the module now exposes only the batch dispatcher called by the main API lifespan.
+- Removed the `identity-email-worker` service from `apps/api/docker-compose.yml`.
+- Removed the obsolete AI external/embedded worker mode from Render production and staging Blueprints and from API startup logic.
+- Retained the approved AI queue execution, identity email outbox delivery, row locks, idempotency, retries, expiry and recovery as API-lifespan-managed processing. These are processing functions, not independently deployed services.
+- Remaining cutover gate: inspect the live Render inventory and safely retire the legacy `onecore-identity-email-worker` service only after API-hosted delivery has been verified. Render workspace confirmation is still required; no live Render service or production secret was changed.
+- Verification status: source-level tests were updated, but test execution and live provider acceptance have not yet been completed.
