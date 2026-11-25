@@ -153,6 +153,14 @@ class HROffer(Base):
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     acceptance_note: Mapped[str] = mapped_column(Text, default="")
     acceptance_reference: Mapped[str] = mapped_column(String(240), default="")
+    # Immutable offer-time contract snapshot. The referenced file must be private,
+    # tenant-owned and malware-cleared before an offer can be accepted.
+    contract_file_id: Mapped[int | None] = mapped_column(ForeignKey("managed_files.id", ondelete="SET NULL"), nullable=True, index=True)
+    contract_sha256: Mapped[str] = mapped_column(String(64), default="")
+    terms_version: Mapped[str] = mapped_column(String(64), default="")
+    terms_text: Mapped[str] = mapped_column(Text, default="")
+    accepted_terms_version: Mapped[str] = mapped_column(String(64), default="")
+    accepted_contract_sha256: Mapped[str] = mapped_column(String(64), default="")
     decision_reason: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
