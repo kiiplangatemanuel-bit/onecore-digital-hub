@@ -140,7 +140,10 @@ def document_has_active_legal_hold(db, organization_id: int, document_data: dict
                                    branch_id: str | None, file_ids: set[int]) -> bool:
     if (document_data or {}).get("retention_hold") is True:
         return True
-    if (document_data or {}).get("source_category") == "healthcare_management":
+    if ((document_data or {}).get("source_category") == "healthcare_management"
+            or (document_data or {}).get("category") in {
+                "patient_discharge_summary", "clinical_note", "lab_report", "prescription", "insurance_claim"
+            }):
         if healthcare_branch_retention_policy(db, organization_id, branch_id).get("legal_hold", True):
             return True
     return any(file_is_under_legal_hold(db, organization_id, file_id) for file_id in file_ids)
