@@ -135,3 +135,15 @@ This is a governance foundation, not a complete retention engine. Scheduled arch
 **Automated reminders are not yet complete.** The repository's existing encrypted email outbox and SMS/WhatsApp notification delivery architecture must be reused. Remaining work is to schedule contract expiry/renewal, pending acknowledgement, review and policy-expiry events; enforce tenant/branch scoping and idempotency; and expose delivery/receipt status. Do not introduce a second notification queue. Provider acceptance must not be labelled as recipient delivery.
 
 **Electronic signatures:** the authenticated acknowledgement flow from PR #496 and uploaded signed-PDF retention are present. A legally qualified electronic-signature provider adapter, signer verification evidence, tamper-evident certificate/receipt validation and jurisdiction-specific legal review remain separate work.
+
+
+### Reminder scheduler implementation progress
+
+The follow-up branch now adds an API-hosted, PostgreSQL-advisory-lock-protected scheduler that checks published contract documents for 30-day, 7-day, 1-day and expiry events, and checks overdue recipient acknowledgements. It queues privacy-safe email notices into the existing encrypted identity-email outbox, respects active membership and the member's email preference, and records event markers to avoid repeat scheduling. It does not create a second worker database role or separate Render service.
+
+Still required before this can be called complete:
+- Add actual delivery-state visibility in the Document Centre and verify provider receipt semantics; email provider acceptance is not mailbox delivery.
+- Add tenant/branch behavioural tests, concurrency/idempotency tests, and real staging outbox/worker verification.
+- Implement and verify source-record adapters for all nine solution categories. This PR does not yet claim those integrations are complete.
+- Add legal-hold enforcement to every linked-file deletion/archive/restore path and implement scheduled retention archival/disposal only after approved retention rules and legal review.
+- Add provider-backed qualified electronic-signature support where legally required; authenticated acknowledgement and uploaded signed PDFs remain the supported evidence paths today.
