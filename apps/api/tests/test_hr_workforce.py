@@ -553,11 +553,11 @@ def test_offer_contract_requires_pdf_reference_version_and_terms_snapshot():
 
 def test_offer_acceptance_payload_requires_traceable_reference():
     from pydantic import ValidationError
-    accepted=OfferAcceptanceIn(acceptance_note="I accept the employment terms",
-        acceptance_reference="SIGNED-OFFER-2026-001")
+    accepted=OfferAcceptanceIn(terms_accepted=True, terms_version="employment-2026-v2",
+        acceptance_note="I accept the employment terms", acceptance_reference="SIGNED-OFFER-2026-001")
     assert accepted.acceptance_reference=="SIGNED-OFFER-2026-001"
     with pytest.raises(ValidationError):
-        OfferAcceptanceIn(acceptance_note="ok",acceptance_reference="x")
+        OfferAcceptanceIn(terms_accepted=True, terms_version="employment-2026-v2", acceptance_note="ok",acceptance_reference="x")
 
 
 def test_employment_offers_use_typed_tenant_branch_model():
