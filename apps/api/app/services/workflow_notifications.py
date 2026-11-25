@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from app.core.authorization import branch_scope_ids
 from app.core.config import settings
 from app.core.models import Membership, User, WorkflowNotificationDelivery
+from app.core.integration_registry_models import PlatformIntegrationCredential
 from app.core.security import set_verified_organization_context, set_verified_user_context
 from app.services.identity_email import encrypt_workflow_channel_payload, queue_workflow_email
 
@@ -72,7 +73,7 @@ def _queue_channel_delivery(
 ) -> bool:
     if not _E164.fullmatch(phone or ""):
         return False
-    if not _channel_ready(channel):
+    if not _channel_ready(channel, db):
         logger.warning("Workflow %s delivery is enabled by preference but provider configuration is incomplete", channel)
         return False
     callback_token = secrets.token_urlsafe(32)
