@@ -42,7 +42,7 @@ const [evaluationForm,setEvaluationForm]=useState({recommendation:"yes",feedback
 const [offerForm,setOfferForm]=useState({position:"",department:"",salary:"",currency:"KES",employment_type:"permanent",valid_until:"",benefits:"",contract_file_id:"",terms_version:"employment-v1",terms_text:""});
  const [checklistDraft,setChecklistDraft]=useState({title:"",assigned_user_id:"",due_date:""});
  const [contractSignature,setContractSignature]=useState({signed_contract_url:"",signed_at:"",signed_by:""});
- const [onboardingForm,setOnboardingForm]=useState({phone:"",date_of_birth:"",residential_address:"",emergency_contact_name:"",emergency_contact_phone:""});\n const [bankForm,setBankForm]=useState({bank_name:"",branch_name:"",account_number:"",account_holder_name:"",bank_email:"",payslip_email:"",payslip_email_enabled:false});\n const [bankVerification,setBankVerification]=useState({decision:"verified",evidence_reference:"",note:""});
+ const [onboardingForm,setOnboardingForm]=useState({phone:"",date_of_birth:"",residential_address:"",emergency_contact_name:"",emergency_contact_phone:""});\n const [bankForm,setBankForm]=useState({bank_name:"",branch_name:"",account_number:"",account_holder_name:"",bank_email:"",payslip_email:"",payslip_email_enabled:null as boolean|null});\n const [bankVerification,setBankVerification]=useState({decision:"verified",evidence_reference:"",note:""});
 
 
  const activeOrgId=getActiveOrganizationId()??"";
@@ -171,7 +171,7 @@ const request=useMutation({mutationFn:()=>apiRequest("/api/v1/hr/self-service/re
        <label className="text-sm">Bank contact email<input type="email" className="mt-1 w-full rounded-md border bg-background p-2" value={bankForm.bank_email||employeeBankDetails.data?.details?.bank_email||""} onChange={e=>setBankForm(v=>({...v,bank_email:e.target.value}))}/></label>
        <label className="text-sm">Payslip email<input type="email" className="mt-1 w-full rounded-md border bg-background p-2" value={bankForm.payslip_email||employeeBankDetails.data?.details?.payslip_email||profile.data?.employee?.email||""} onChange={e=>setBankForm(v=>({...v,payslip_email:e.target.value}))}/></label>
       </div>
-      <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={bankForm.payslip_email_enabled||!!employeeBankDetails.data?.details?.payslip_email_enabled} onChange={e=>setBankForm(v=>({...v,payslip_email_enabled:e.target.checked}))}/>Email my payslip PDF after my payroll payment has been confirmed and reconciled.</label>
+      <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={bankForm.payslip_email_enabled??!!employeeBankDetails.data?.details?.payslip_email_enabled} onChange={e=>setBankForm(v=>({...v,payslip_email_enabled:e.target.checked}))}/>Email my payslip PDF after my payroll payment has been confirmed and reconciled.</label>
       <p className="text-xs text-muted-foreground">Verification status: {employeeBankDetails.data?.verification_status||"not submitted"}</p>
       <Button disabled={saveEmployeeBankDetails.isPending} onClick={()=>saveEmployeeBankDetails.mutate()}>Save bank details and email preference</Button>
      </div>
