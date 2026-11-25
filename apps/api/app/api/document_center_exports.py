@@ -20,7 +20,7 @@ from app.core.models import AuditEvent, Record, User
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 
-router = APIRouter(prefix="/api/v1/workspace/documents", tags=["document centre exports"])
+router = APIRouter(tags=["document centre exports"])
 
 
 class BulkExportIn(BaseModel):
