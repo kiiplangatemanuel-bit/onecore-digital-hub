@@ -58,7 +58,7 @@ Do not run schema-destructive migrations during an unreviewed release. Use expan
 
 - CI runner availability and successful frontend/backend test execution.
 - Vercel deployment quota/authorization and a deployment built from the intended commit.
-- Render service branch, worker availability, environment variables and health.
+- Render API service branch, environment variables and health.
 - Migration and RLS verification against a current backup.
 - Verified email sender and delivery to intended external recipients.
 - Payment sandbox UAT and separate approval before live processing.
