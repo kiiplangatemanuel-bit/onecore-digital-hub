@@ -9,7 +9,7 @@ The only public Render application service for API, AI and email is:
 - Service: `onecore-digital-hub`
 - Origin: `https://onecore-digital-hub.onrender.com`
 
-The FastAPI application lifespan starts the AI approved-job polling loop. The loop uses the API's internal authenticated tick endpoint on the same canonical origin. The API itself owns database sessions, queue claims, tenant and branch context, authorization, action execution, provider credentials and audit records. No separate AI worker process/service is deployed.
+The FastAPI application lifespan starts approved AI job processing inside the API process. It calls the internal authenticated tick handler through the same canonical API origin; there is no separately launchable AI process. The API itself owns database sessions, queue claims, tenant and branch context, authorization, action execution, provider credentials and audit records. No separate AI worker process/service is deployed.
 
 The same FastAPI lifespan starts identity email outbox delivery. Email dispatch uses the API service's environment and the narrowly scoped email-outbox database login configured on that same service. No separate email Render service is deployed.
 
@@ -19,8 +19,6 @@ Configure these values only on the existing `onecore-digital-hub` Render service
 
 | Variable | Purpose |
 | --- | --- |
-| `ONECORE_AI_WORKER_MODE=embedded` | Required single-service execution mode |
-| `ONECORE_AI_WORKER_API_URL=https://onecore-digital-hub.onrender.com` | Same-origin internal AI tick URL |
 | `ONECORE_AI_WORKER_TOKEN` | High-entropy internal token; never expose to browsers |
 | `ONECORE_AI_AGENT_EXECUTION_ENABLED=false` | Fail-closed until staging acceptance and release approval |
 | `INTEGRATION_AI_ENABLED` | Enable AI provider integration only when configured |
@@ -48,11 +46,11 @@ Optional fallback and tertiary AI providers remain server-side API environment v
 ## Verification and rollout
 
 1. Run backend tests for email outbox encryption, provider idempotency, retries, expiry, delivery receipts and RLS.
-2. Run AI tests for maker-checker approval, worker-token validation, approved-only execution, SKIP LOCKED concurrency, stale lease recovery, tenant/branch isolation and audit records.
+2. Run AI tests for maker-checker approval, internal tick authentication, approved-only execution, SKIP LOCKED concurrency, stale lease recovery, tenant/branch isolation and audit records.
 3. Verify the FastAPI lifespan starts both loops in the existing API process and cancels them on shutdown.
 4. Verify the API's Resend webhook signature and provider message-ID matching; provider acceptance is not the same as mailbox delivery.
 5. In isolated staging, verify `/health`, `/ready`, AI routes and email webhook through the same API origin.
 6. Keep `ONECORE_AI_AGENT_EXECUTION_ENABLED=false` in production until all staging evidence passes and the release is explicitly approved.
-7. Only after the API-hosted email dispatcher has passed staging and production smoke tests may the legacy standalone `onecore-identity-email-worker` Render service be decommissioned. Do not create a separate AI worker service.
+7. Confirm no standalone AI or email worker process/service is configured in Render or Docker Compose. The legacy live email service must be retired only after the API-hosted dispatcher is verified and a safe cutover is approved.
 
 A passing unit test or healthy API alone does not prove production provider deliverability. Verify the configured sender domain, Resend webhook destination, delivery event and failure/retry behavior before marking email operational.
