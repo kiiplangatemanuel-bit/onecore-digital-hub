@@ -85,7 +85,21 @@ SENSITIVE_CATEGORIES = {
 HR_MANAGED_CATEGORIES = SENSITIVE_CATEGORIES | {"leave_approval", "policy", "procedure"}
 
 
-def _require_document_access(membership, user, row):
+def _require_document_access(membership, user, row, db=None):
+    data = row.data or {}
+    if data.get("source_category") == "healthcare_management" or data.get("clinical_access_required"):
+        patient_id = data.get("source_patient_id")
+        if not db or not patient_id:
+            raise HTTPException(404, "Clinical document not found")
+        try:
+            from app.api.healthcare_privacy import _require as require_healthcare_access
+            require_healthcare_access(
+                db, membership, user, "clinical.read",
+                branch_id=row.branch_id, patient_id=int(patient_id),
+            )
+        except HTTPException:
+            raise HTTPException(404, "Clinical document not found")
+        return
     role = (membership.role or "").lower()
     data = row.data or {}
     if data.get("category") in SENSITIVE_CATEGORIES:
@@ -423,7 +437,7 @@ def list_documents(membership=Depends(active_membership), user: User = Depends(c
         if not can_access_branch(membership, row.branch_id):
             continue
         try:
-            _require_document_access(membership, user, row)
+            _require_document_access(membership, user, row, db)
         except HTTPException:
             continue
         visible.append(_document_view(row))
@@ -473,7 +487,7 @@ def create_document_version(document_id: int, payload: DocumentVersionIn,
                             membership=Depends(active_membership), user: User = Depends(current_user),
                             db: Session = Depends(get_db)):
     previous = _record(db, membership, document_id, DOCUMENT_TYPE)
-    _require_document_access(membership, user, previous)
+    _require_document_access(membership, user, previous, db)
     _require_document_manager(membership, previous)
     old = dict(previous.data or {})
     if old.get("status") not in {"published", "rejected", "draft"}:
@@ -509,7 +523,7 @@ def submit_document_for_review(document_id: int, payload: ReviewIn,
                                db: Session = Depends(get_db)):
     require_permission(membership, "update")
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
-    _require_document_access(membership, user, row)
+    _require_document_access(membership, user, row, db)
     data = dict(row.data or {})
     if data.get("status") != "draft":
         raise HTTPException(409, "Only draft documents can be submitted for review")
@@ -532,7 +546,7 @@ def submit_document_for_review(document_id: int, payload: ReviewIn,
 def publish_document(document_id: int, membership=Depends(active_membership),
                      user: User = Depends(current_user), db: Session = Depends(get_db)):
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
-    _require_document_access(membership, user, row)
+    _require_document_access(membership, user, row, db)
     _require_document_manager(membership, row)
     data = dict(row.data or {})
     if data.get("status") != "in_review" or not data.get("approval_workflow_id"):
@@ -599,7 +613,7 @@ def assign_contract_document(
     ).with_for_update().first()
     if row is None or not can_access_branch(membership, row.branch_id):
         raise HTTPException(404, "Document record not found")
-    _require_document_access(membership, user, row)
+    _require_document_access(membership, user, row, db)
     _require_document_manager(membership, row)
     data = dict(row.data or {})
     if data.get("category") not in {"employment_contract", "offer_letter", "appointment_letter", "nda",
@@ -774,7 +788,7 @@ async def upload_signed_document(
 ):
     """Store a scanned, restricted signed PDF and pin the document to its immutable version."""
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
-    _require_document_access(membership, user, row)
+    _require_document_access(membership, user, row, db)
     _require_document_manager(membership, row)
     data = dict(row.data or {})
     if data.get("status") != "published":
@@ -843,7 +857,7 @@ def attach_signed_document(document_id: int, payload: SignedFileIn,
                            membership=Depends(active_membership), user: User = Depends(current_user),
                            db: Session = Depends(get_db)):
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
-    _require_document_access(membership, user, row)
+    _require_document_access(membership, user, row, db)
     _require_document_manager(membership, row)
     data = dict(row.data or {})
     if data.get("status") != "published":
@@ -893,7 +907,7 @@ def download_signed_document(document_id: int, membership=Depends(active_members
                              user: User = Depends(current_user), db: Session = Depends(get_db)):
     require_permission(membership, "read")
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
-    _require_document_access(membership, user, row)
+    _require_document_access(membership, user, row, db)
     data = row.data or {}
     file_id = data.get("signed_file_id")
     version_id = data.get("signed_file_version_id")
@@ -928,7 +942,7 @@ def download_document_pdf(document_id: int, membership=Depends(active_membership
                           user: User = Depends(current_user), db: Session = Depends(get_db)):
     require_permission(membership, "read")
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
-    _require_document_access(membership, user, row)
+    _require_document_access(membership, user, row, db)
     data = row.data or {}
     if data.get("status") not in {"published", "in_review"}:
         raise HTTPException(409, "Only reviewed or published documents can be rendered")
@@ -979,7 +993,7 @@ def get_document_lifecycle(document_id: int, membership=Depends(active_membershi
     ).first()
     if row is None or not can_access_branch(membership, row.branch_id):
         raise HTTPException(404, "Document record not found")
-    _require_document_access(membership, user, row)
+    _require_document_access(membership, user, row, db)
     data = row.data or {}
     assignment = data.get("recipient_assignment") or {}
     acknowledgement = data.get("acknowledgement") or {}
@@ -1097,7 +1111,7 @@ def list_document_deliveries(document_id: int, membership=Depends(active_members
     """Expose reminder delivery metadata without revealing encrypted email content."""
     require_permission(membership, "manage")
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
-    _require_document_access(membership, user, row)
+    _require_document_access(membership, user, row, db)
     _require_document_manager(membership, row)
     event_keys = _document_reminder_event_keys(row.data or {}, row.id)
     if not event_keys:
@@ -1141,7 +1155,7 @@ def retry_document_delivery(document_id: int, delivery_id: int,
     """Retry a failed reminder only when its outbox key belongs to this tenant document."""
     require_permission(membership, "manage")
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
-    _require_document_access(membership, user, row)
+    _require_document_access(membership, user, row, db)
     _require_document_manager(membership, row)
     event_keys = _document_reminder_event_keys(row.data or {}, row.id)
     member_rows = db.query(Membership).filter(
