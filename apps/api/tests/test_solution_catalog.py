@@ -143,6 +143,6 @@ def test_unpriced_active_capabilities_block_publication_when_no_category_price_e
         finance = result["finance-accounting"]
         assert finance["publication_readiness"] == "blocked"
         assert finance["pricing_readiness"] == "blocked"
-        assert finance["missing_pricing_capabilities"] == ["billing", "finance"]
+        assert finance["missing_pricing_capabilities"] == ["approved_category_price"]
     finally:
         engine.dispose()
