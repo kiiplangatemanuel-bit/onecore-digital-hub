@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.core.models import WorkflowNotificationDelivery
 from app.core.security import set_verified_branch_scope
 from app.services.identity_email import decrypt_workflow_channel_payload
+from app.services.platform_provider_runtime import get_shared_provider_credentials
 from app.services.provider_http import (
     ProviderDeliveryError, check_provider_response as _check_provider_response,
     safe_provider_post as _provider_post,
@@ -31,6 +32,11 @@ def _aware(value: datetime) -> datetime:
 
 
 def _send_sms(payload: dict[str, str], delivery_id: int) -> tuple[str, str]:
+    shared = get_shared_provider_credentials("sms_provider")
+    base_url = (shared or {}).get("base_url", settings.sms_base_url).strip()
+    api_key = (shared or {}).get("api_key", settings.sms_api_key).strip()
+    sender_id = (shared or {}).get("sender_id", settings.sms_sender_id).strip()
+    provider = (shared or {}).get("provider", settings.sms_provider).strip().lower()
     if not (
         settings.integration_sms_enabled
         and settings.sms_base_url.startswith("https://")
@@ -38,10 +44,10 @@ def _send_sms(payload: dict[str, str], delivery_id: int) -> tuple[str, str]:
         and settings.sms_sender_id.strip()
     ):
         raise ProviderDeliveryError("SMS provider is not configured", retryable=False)
-    if settings.sms_provider.strip().lower() == "twilio":
-        if ":" not in settings.sms_api_key:
+    if provider == "twilio":
+        if ":" not in api_key:
             raise ProviderDeliveryError("Twilio credentials are incomplete", retryable=False)
-        account_sid, auth_token = settings.sms_api_key.split(":", 1)
+        account_sid, auth_token = api_key.split(":", 1)
         if (
             not auth_token.strip()
             or not settings.sms_base_url.startswith("https://api.twilio.com/2010-04-01/Accounts/")
@@ -49,11 +55,11 @@ def _send_sms(payload: dict[str, str], delivery_id: int) -> tuple[str, str]:
         ):
             raise ProviderDeliveryError("Twilio endpoint does not match the configured account", retryable=False)
         response = _provider_post(
-            settings.sms_base_url,
+            base_url,
             auth=(account_sid, auth_token),
             data={
                 "To": payload["to"],
-                "From": settings.sms_sender_id,
+                "From": sender_id,
                 "Body": payload["body"],
                 "StatusCallback": payload["callback_url"],
             },
@@ -64,13 +70,13 @@ def _send_sms(payload: dict[str, str], delivery_id: int) -> tuple[str, str]:
         response = _provider_post(
             settings.sms_base_url,
             headers={
-                "Authorization": f"Bearer {settings.sms_api_key}",
+                "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json",
                 "X-OneCore-Delivery-ID": str(delivery_id),
             },
             json={
                 "to": payload["to"],
-                "from": settings.sms_sender_id,
+                "from": sender_id,
                 "text": payload["body"],
                 "client_reference": str(delivery_id),
                 "status_callback_url": payload["callback_url"],
@@ -84,6 +90,10 @@ def _send_sms(payload: dict[str, str], delivery_id: int) -> tuple[str, str]:
 
 
 def _send_whatsapp(payload: dict[str, str], delivery_id: int) -> tuple[str, str]:
+    shared = get_shared_provider_credentials("whatsapp_cloud")
+    base_url = (shared or {}).get("base_url", settings.whatsapp_base_url).strip()
+    token = (shared or {}).get("access_token", (shared or {}).get("token", settings.whatsapp_token)).strip()
+    phone_number_id = (shared or {}).get("phone_number_id", settings.whatsapp_phone_number_id).strip()
     if not (
         settings.integration_whatsapp_enabled
         and settings.whatsapp_base_url.startswith("https://graph.facebook.com/")
@@ -91,14 +101,14 @@ def _send_whatsapp(payload: dict[str, str], delivery_id: int) -> tuple[str, str]
         and settings.whatsapp_phone_number_id.strip()
     ):
         raise ProviderDeliveryError("WhatsApp provider is not configured", retryable=False)
-    base = settings.whatsapp_base_url.rstrip("/")
+    base = base_url.rstrip("/")
     endpoint = base if base.endswith("/messages") else (
-        f"{base}/{settings.whatsapp_phone_number_id}/messages"
+        f"{base}/{phone_number_id}/messages"
     )
     response = _provider_post(
         endpoint,
         headers={
-            "Authorization": f"Bearer {settings.whatsapp_token}",
+            "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
             "X-OneCore-Delivery-ID": str(delivery_id),
         },
