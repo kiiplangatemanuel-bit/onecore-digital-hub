@@ -97,3 +97,38 @@ def nested_value(data: dict, path: str):
     if isinstance(value, (dict, list, tuple, set)):
         return None
     return value
+
+
+TEMPLATE_CATEGORY_SOLUTION = {
+    "invoice": "finance_accounting", "receipt": "finance_accounting",
+    "credit_note": "finance_accounting", "payment_voucher": "finance_accounting",
+    "purchase_order": "inventory_supply_chain", "supplier_agreement": "inventory_supply_chain",
+    "employment_contract": "people_workforce", "offer_letter": "people_workforce",
+    "appointment_letter": "people_workforce", "nda": "people_workforce",
+    "leave_approval": "people_workforce", "warning_letter": "people_workforce",
+    "termination_letter": "people_workforce", "clearance_form": "people_workforce",
+    "payroll_payslip": "people_workforce", "attendance_report": "people_workforce",
+    "goods_receipt": "inventory_supply_chain", "stocktake_report": "inventory_supply_chain",
+    "stock_movement": "inventory_supply_chain",
+    "sales_order": "sales_customer_operations", "sales_receipt": "sales_customer_operations",
+    "quotation": "sales_customer_operations", "customer_agreement": "sales_customer_operations",
+    "customer_statement": "sales_customer_operations",
+    "student_report_card": "education_management", "student_transcript": "education_management",
+    "fee_statement": "education_management", "admissions_letter": "education_management",
+    "patient_discharge_summary": "healthcare_management", "clinical_note": "healthcare_management",
+    "lab_report": "healthcare_management", "prescription": "healthcare_management",
+    "insurance_claim": "healthcare_management",
+    "hotel_booking_confirmation": "hospitality_property", "guest_invoice": "hospitality_property",
+    "lease_agreement": "hospitality_property", "maintenance_work_order": "hospitality_property",
+    "sacco_member_statement": "financial_institutions", "loan_agreement": "financial_institutions",
+    "loan_statement": "financial_institutions",
+    "platform_audit_report": "platform_intelligence", "integration_report": "platform_intelligence",
+    "privacy_notice": "platform_intelligence", "terms_and_conditions": "platform_intelligence",
+    "data_processing_agreement": "platform_intelligence",
+    "official_letter": "platform_intelligence", "meeting_minutes": "platform_intelligence",
+    "policy": "platform_intelligence", "procedure": "platform_intelligence", "other": "platform_intelligence",
+}
+
+
+def solution_category_for_template(category: str):
+    return TEMPLATE_CATEGORY_SOLUTION.get(category)
