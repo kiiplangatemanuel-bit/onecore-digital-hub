@@ -8,6 +8,8 @@ const platform: NavLink[] = [
   { label: "Developers", to: "/developers" },
   { label: "Documentation", to: "/docs" },
   { label: "Search", to: "/search" },
+  { label: "Terms & Conditions", to: "/terms" },
+  { label: "Privacy Policy", to: "/privacy" },
 ];
 
 const account: NavLink[] = [
