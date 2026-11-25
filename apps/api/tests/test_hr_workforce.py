@@ -1,4 +1,5 @@
 import pytest
+from decimal import Decimal
 
 from app.main import app
 from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, OfferCreateIn, OfferAcceptanceIn, OfferContractIn, EmployeeOnboardingProfileIn, EmployeeBankDetailsIn, OnboardingDocumentReviewIn, BankDetailsVerificationIn, _encrypt_hr_onboarding_profile, _decrypt_hr_onboarding_profile, HireFromAcceptedOfferIn, issue_candidate_offer, attach_offer_contract, accept_candidate_offer, hire_candidate, OffboardingRequestIn, OffboardingDecisionIn, OffboardingCompletionIn, EmployeeResignationIn
