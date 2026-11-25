@@ -45,6 +45,7 @@ class OrganizationIntegration(Base):
     status: Mapped[str] = mapped_column(String(24), default="draft", index=True)
     config: Mapped[dict] = mapped_column(JSON, default=dict)
     secret_manager_ref: Mapped[str] = mapped_column(String(500), default="")
+    credentials_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
     configured_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
