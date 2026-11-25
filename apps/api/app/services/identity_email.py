@@ -5,6 +5,8 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 from cryptography.fernet import Fernet, InvalidToken
+from sqlalchemy import text
+from app.core.integration_registry_models import PlatformIntegrationCredential
 
 from app.core.config import settings
 from app.core.identity_models import IdentityEmailDelivery
@@ -48,15 +50,18 @@ def decrypt_workflow_channel_payload(ciphertext: str) -> dict[str, str]:
     return payload
 
 
-def _validate_delivery_configuration() -> None:
-    # Shared provider credentials are resolved by the API; legacy environment
-    # settings remain a backwards-compatible fallback during staged cutover.
-    from app.services.platform_provider_runtime import get_platform_shared_credentials
-    shared = get_platform_shared_credentials("email_provider") or {}
-    shared_ready = bool(shared.get("api_key", "").strip() and shared.get("from_email", "").strip())
+def _validate_delivery_configuration(db=None) -> None:
+    # Resolve the configured shared provider inside the caller's transaction;
+    # never open a second connection while an outbox transaction is in flight.
+    shared_ready = False
+    if db is not None:
+        db.execute(text("SELECT set_config('app.integration_worker', 'true', true)"))
+        shared_ready = db.query(PlatformIntegrationCredential).filter_by(
+            provider_key="email_provider", enabled=True
+        ).first() is not None
     legacy_ready = bool(settings.integration_email_enabled and settings.resend_api_key.strip() and settings.email_from.strip())
     if not ((shared_ready or legacy_ready) and settings.public_site_url.strip()):
-        raise RuntimeError("Transactional email delivery is not configured for a verified sender")
+        raise RuntimeError("Transactional email delivery is not configured for a shared or legacy provider")
     production = settings.app_env.strip().lower() in {"production", "prod"}
     if production and not settings.public_site_url.strip().startswith("https://"):
         raise RuntimeError("Production transactional email links must use HTTPS")
@@ -79,7 +84,7 @@ def _enqueue(
         raise ValueError("Unsupported identity email purpose")
     if int(user_id) <= 0 or not token_hash or len(token_hash) != 64:
         raise ValueError("A verified account ID and token digest are required")
-    _validate_delivery_configuration()
+    _validate_delivery_configuration(db)
     cipher = _fernet()
     payload = {
         "recipient_email": recipient_email.strip().lower(),
