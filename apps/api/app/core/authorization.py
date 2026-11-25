@@ -223,7 +223,9 @@ def request_module_action(path: str, method: str) -> tuple[str, str] | None:
             action = "manage" if path.startswith("/api/v1/workflows/definitions/") else "update"
     elif verb == "POST":
         tail = path.rstrip("/").rsplit("/", 1)[-1].lower()
-        if (path.rstrip("/") == "/api/v1/workspace/documents"
+        if path.rstrip("/") == "/api/v1/workspace/documents/bulk-export":
+            action = "read"
+        elif (path.rstrip("/") == "/api/v1/workspace/documents"
                 or (path.startswith("/api/v1/workspace/documents/") and
                     (path.endswith("/versions") or path.endswith("/submit-review") or path.endswith("/signed-file") or path.endswith("/signed-file/upload")))):
             action = "update"
