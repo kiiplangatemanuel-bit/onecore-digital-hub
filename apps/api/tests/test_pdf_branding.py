@@ -24,6 +24,8 @@ class RecordingCanvas:
     def drawCentredString(self, *args): self.calls.append(("drawCentredString", *args))
     def drawString(self, *args): self.calls.append(("drawString", *args))
     def drawImage(self, *args, **kwargs): self.calls.append(("drawImage", *args))
+    def roundRect(self, *args, **kwargs): self.calls.append(("roundRect", *args))
+    def circle(self, *args, **kwargs): self.calls.append(("circle", *args))
 
 
 def test_organization_pdf_footer_is_exact_and_drawn_on_each_callback():
