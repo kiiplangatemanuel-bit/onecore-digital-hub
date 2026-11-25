@@ -15,7 +15,7 @@ class ProviderDeliveryError(RuntimeError):
 MAX_PROVIDER_RESPONSE_BYTES = 256_000
 
 
-def safe_provider_post(url: str, **request_kwargs) -> httpx.Response:
+def safe_provider_request(method: str, url: str, **request_kwargs) -> httpx.Response:
     """Send a bounded HTTPS request to a DNS-validated public provider IP.
 
     Pinning the validated address prevents DNS rebinding between validation and
@@ -72,7 +72,7 @@ def safe_provider_post(url: str, **request_kwargs) -> httpx.Response:
             trust_env=False,
         ) as client:
             with client.stream(
-                "POST", target, headers=headers, extensions=extensions, **request_kwargs,
+                method.upper(), target, headers=headers, extensions=extensions, **request_kwargs,
             ) as response:
                 body = bytearray()
                 for chunk in response.iter_bytes():
@@ -108,3 +108,11 @@ def check_provider_response(response: httpx.Response) -> dict:
             retryable=retryable,
         )
     return _response_payload(response)
+
+
+def safe_provider_post(url: str, **request_kwargs) -> httpx.Response:
+    return safe_provider_request('POST', url, **request_kwargs)
+
+
+def safe_provider_get(url: str, **request_kwargs) -> httpx.Response:
+    return safe_provider_request('GET', url, **request_kwargs)

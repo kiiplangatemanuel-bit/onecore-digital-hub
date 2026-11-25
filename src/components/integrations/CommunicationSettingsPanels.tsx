@@ -18,6 +18,11 @@ export function PlatformSharedCredentialsPanel() {
   const [enabled, setEnabled] = useState(false);
   const [credentials, setCredentials] = useState('{\n  "api_key": ""\n}');
   const rows = useQuery({ queryKey: ["platform-shared-provider-credentials"], queryFn: () => apiRequest<CredentialStatus[]>("/admin/platform/integrations/credentials"), retry: false });
+  const testConnection = useMutation({
+    mutationFn: () => apiRequest<{connection:string;http_status:number}>("/admin/platform/integrations/credentials/" + encodeURIComponent(provider) + "/test", { method: "POST" }),
+    onSuccess: r => toast.success("Provider connection succeeded (HTTP " + r.http_status + ")"),
+    onError: e => toast.error("Provider connection failed: " + describeApiError(e)),
+  });
   const save = useMutation({
     mutationFn: () => {
       let parsed: Record<string, string>;
@@ -37,7 +42,7 @@ export function PlatformSharedCredentialsPanel() {
     <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} /> Enable provider</label>
     <label className="block text-sm">Provider credentials (JSON)<textarea className={boxClass} value={credentials} onChange={e => setCredentials(e.target.value)} spellCheck={false} /></label>
     <p className="text-xs text-muted-foreground">Enter the provider's credential fields, such as api_key, account_id, access_token, sender_id or base_url. Never enter the encryption root key here.</p>
-    <Button disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Saving securely…" : "Save encrypted credentials"}</Button>
+    <div className="flex flex-wrap gap-2"><Button disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Saving securely…" : "Save encrypted credentials"}</Button><Button variant="outline" disabled={testConnection.isPending || rows.data?.every(x => x.provider_key !== provider)} onClick={() => testConnection.mutate()}>{testConnection.isPending ? "Testing provider…" : "Test connection"}</Button></div>
     <div className="border-t pt-3"><h3 className="font-medium">Configured providers</h3>{rows.isPending ? <p className="mt-2 text-sm text-muted-foreground">Loading…</p> : <div className="mt-2 grid gap-2 sm:grid-cols-2">{(rows.data ?? []).map(r => <div key={r.provider_key} className="rounded-lg border p-3 text-sm"><p className="font-medium">{r.provider_key}</p><p className="text-xs text-muted-foreground">{r.environment} · {r.enabled ? "Enabled" : "Disabled"} · {r.configured ? "Credentials stored" : "Not configured"}</p></div>)}</div>}</div>
   </section>;
 }
@@ -47,8 +52,8 @@ export function OrganizationCommunicationPanel() {
   const qc = useQueryClient();
   const [brand, setBrand] = useState<Brand>(emptyBrand);
   const [channel, setChannel] = useState("email");
-  const [templateKey, setTemplateKey] = useState("invoice_reminder");
-  const [templateName, setTemplateName] = useState("Invoice reminder");
+  const [templateKey, setTemplateKey] = useState("workflow_assignment");
+  const [templateName, setTemplateName] = useState("Approval request");
   const [subject, setSubject] = useState("Payment reminder from {{company_name}}");
   const [body, setBody] = useState("Hello {{customer_name}}, invoice {{invoice_number}} for {{amount}} is due on {{due_date}}. Thank you, {{company_name}}.");
   const [mpesaCredentials, setMpesaCredentials] = useState('{\n  "consumer_key": "",\n  "consumer_secret": "",\n  "shortcode": "",\n  "passkey": ""\n}');
@@ -85,7 +90,7 @@ export function OrganizationCommunicationPanel() {
       <label className="text-sm">Template key<input className={fieldClass} value={templateKey} onChange={e => setTemplateKey(e.target.value)} /></label>
       <label className="text-sm sm:col-span-2">Template name<input className={fieldClass} value={templateName} onChange={e => setTemplateName(e.target.value)} /></label>
       {channel === "email" && <label className="text-sm sm:col-span-2">Email subject<input className={fieldClass} value={subject} onChange={e => setSubject(e.target.value)} /></label>}
-    </div><label className="mt-3 block text-sm">Message body<textarea className="mt-1 min-h-32 w-full rounded-md border bg-background p-3 text-sm" value={body} onChange={e => setBody(e.target.value)} /></label><p className="mt-1 text-xs text-muted-foreground">Use placeholders such as <code>{"{{company_name}}"}</code>, <code>{"{{customer_name}}"}</code>, <code>{"{{invoice_number}}"}</code>, <code>{"{{amount}}"}</code> and <code>{"{{due_date}}"}</code>. Saved templates remain drafts until published.</p><Button className="mt-3" disabled={saveTemplate.isPending} onClick={() => saveTemplate.mutate()}>Save template version</Button></div>
+    </div><label className="mt-3 block text-sm">Message body<textarea className="mt-1 min-h-32 w-full rounded-md border bg-background p-3 text-sm" value={body} onChange={e => setBody(e.target.value)} /></label><p className="mt-1 text-xs text-muted-foreground">Use placeholders such as <code>{"{{company_name}}"}</code>, <code>{"{{customer_name}}"}</code>, <code>{"{{invoice_number}}"}</code>, <code>{"{{amount}}"}</code> and <code>{"{{due_date}}"}</code>. Saved templates remain drafts until published. Use workflow_assignment for approval assignments and workflow_escalation for overdue approval reminders.</p><Button className="mt-3" disabled={saveTemplate.isPending} onClick={() => saveTemplate.mutate()}>Save template version</Button></div>
     <div className="border-t pt-4"><h3 className="font-medium">Your templates</h3>{templates.isError ? <p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(templates.error)}</p> : <div className="mt-2 space-y-2">{(templates.data ?? []).map(t => <div key={t.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"><div><p className="text-sm font-medium">{t.name} · v{t.version}</p><p className="text-xs text-muted-foreground">{t.channel} · {t.template_key} · {t.status}</p></div>{t.status === "draft" && <Button size="sm" variant="outline" disabled={publish.isPending || t.channel === "whatsapp"} onClick={() => publish.mutate(t.id)}>{t.channel === "whatsapp" ? "Awaiting Meta/BSP approval" : "Publish"}</Button>}</div>)}{!templates.data?.length && <p className="text-sm text-muted-foreground">No templates created yet.</p>}</div>}</div>
     <div className="border-t pt-4"><h3 className="font-medium">Optional company M-Pesa collection</h3><p className="mt-1 text-xs text-muted-foreground">This is for collecting your customers' payments, not paying OneCore subscription fees. Sandbox credentials are stored encrypted. Production requires separate verification and approval.</p><textarea className={boxClass} value={mpesaCredentials} onChange={e => setMpesaCredentials(e.target.value)} spellCheck={false} /><Button className="mt-2" variant="outline" disabled={saveMpesa.isPending} onClick={() => saveMpesa.mutate()}>Save company M-Pesa sandbox credentials</Button></div>
   </section>;

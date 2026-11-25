@@ -6,7 +6,10 @@ probe providers or activate production connections.
 from fastapi import APIRouter, Depends, HTTPException, Query, Header
 from cryptography.fernet import Fernet
 import json
+from datetime import datetime, timezone
 import re
+import httpx
+from urllib.parse import urlsplit
 from sqlalchemy import text
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
@@ -22,6 +25,7 @@ from app.core.models import AuditEvent, User
 from app.core.security import current_user, require_platform_permission
 from app.core.tenancy import active_membership
 from app.services.integration_credentials import encrypt_integration_credentials, validate_integration_credentials
+from app.services.provider_http import safe_provider_get, check_provider_response, ProviderDeliveryError
 
 router = APIRouter(tags=["integration registry"])
 _SECRET_KEYS = {"secret", "password", "token", "api_key", "apikey", "private_key", "client_secret", "passkey"}
@@ -794,3 +798,74 @@ def internal_provider_runtime(provider_key: str, authorization: str = Header(def
     except Exception as exc:
         raise HTTPException(503, "Provider credentials cannot be decrypted") from exc
     return {"configured": True, "provider_key": provider_key, "environment": row.environment, "credentials": credentials}
+
+
+@router.post("/api/v1/admin/platform/integrations/credentials/{provider_key}/test")
+def test_platform_provider_connection(
+    provider_key: str,
+    user: User = Depends(require_platform_permission("integrations.manage")),
+    db: Session = Depends(get_db),
+):
+    """Probe the configured provider using bounded HTTPS and return no secret data."""
+    if provider_key not in _PLATFORM_SHARED_PROVIDERS:
+        raise HTTPException(422, "Unsupported shared provider")
+    row = db.query(PlatformIntegrationCredential).filter_by(provider_key=provider_key).first()
+    if row is None:
+        raise HTTPException(404, "Provider credentials are not configured")
+    try:
+        credentials = json.loads(_credential_cipher().decrypt(row.encrypted_payload.encode("ascii")).decode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(503, "Stored provider credentials cannot be decrypted") from exc
+    headers = {}
+    auth = None
+    if provider_key == "email_provider":
+        api_key = credentials.get("api_key", "").strip()
+        if not api_key or not credentials.get("from_email", "").strip():
+            raise HTTPException(422, "Email API key and verified from_email are required")
+        url = "https://api.resend.com/domains"
+        headers["Authorization"] = "Bearer " + api_key
+    elif provider_key == "sms_provider":
+        provider = credentials.get("provider", "generic_rest").strip().lower()
+        base_url = credentials.get("base_url", "").strip()
+        api_key = credentials.get("api_key", "").strip()
+        if provider == "twilio":
+            if ":" not in api_key:
+                raise HTTPException(422, "Twilio account SID and auth token are required")
+            account_sid, auth_token = api_key.split(":", 1)
+            url = base_url
+            auth = (account_sid, auth_token)
+        else:
+            url = credentials.get("test_url", "").strip()
+            if not url or urlsplit(url).hostname != urlsplit(base_url).hostname:
+                raise HTTPException(422, "Configure an HTTPS test_url on the same provider host as base_url")
+            if not api_key:
+                raise HTTPException(422, "SMS API key is missing")
+            headers["Authorization"] = "Bearer " + api_key
+    elif provider_key == "whatsapp_cloud":
+        base_url = credentials.get("base_url", "").rstrip("/")
+        phone_id = credentials.get("phone_number_id", "").strip()
+        token = credentials.get("access_token", credentials.get("token", "")).strip()
+        if not base_url.startswith("https://graph.facebook.com/") or not phone_id or not token:
+            raise HTTPException(422, "WhatsApp Graph API URL, phone number ID and access token are required")
+        url = base_url + "/" + phone_id + "?fields=id,verified_name,display_phone_number"
+        headers["Authorization"] = "Bearer " + token
+    else:
+        base_url = credentials.get("base_url", "").rstrip("/")
+        api_key = credentials.get("api_key", "").strip()
+        if not base_url.startswith("https://") or not api_key:
+            raise HTTPException(422, "AI base_url and API key are required")
+        url = base_url + "/models"
+        headers["Authorization"] = "Bearer " + api_key
+    try:
+        response = safe_provider_get(url, headers=headers, auth=auth, timeout=12.0)
+        check_provider_response(response)
+    except ProviderDeliveryError as exc:
+        raise HTTPException(502, "Provider connection test failed: " + str(exc)) from exc
+    except (httpx.RequestError, ValueError) as exc:
+        raise HTTPException(502, "Provider connection test could not complete") from exc
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=None,
+        action="platform.integration_connection_tested", resource_type="platform_integration",
+        resource_id=provider_key, detail="Provider connection test succeeded; credentials redacted."))
+    db.commit()
+    return {"provider_key": provider_key, "connection": "ok", "http_status": response.status_code,
+            "environment": row.environment, "tested_at": datetime.now(timezone.utc).isoformat()}

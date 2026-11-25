@@ -2910,8 +2910,10 @@ def _verify_resend_webhook_signature(secret: str, event_id: str, timestamp: str,
 
 @router.post("/webhooks/resend/payslips")
 async def resend_payslip_delivery_webhook(request: Request, db: Session = Depends(get_db)):
-    """Verify Resend/Svix signature before applying idempotent payslip delivery outcomes."""
-    secret = settings.resend_webhook_secret.strip()
+    """Verify Resend/Svix signature before applying transactional email delivery outcomes."""
+    from app.services.platform_provider_runtime import get_platform_shared_credentials
+    shared_email = get_platform_shared_credentials("email_provider") or {}
+    secret = (shared_email.get("webhook_secret") or settings.resend_webhook_secret).strip()
     if not secret:
         raise HTTPException(503, "Resend webhook verification is not configured")
     event_id = request.headers.get("svix-id", "").strip()
@@ -2943,11 +2945,12 @@ async def resend_payslip_delivery_webhook(request: Request, db: Session = Depend
     outcome = outcomes.get(event_type)
     if not outcome or not provider_id:
         raise HTTPException(422, "Unsupported Resend event or missing provider email ID")
-    delivery = db.query(IdentityEmailDelivery).filter_by(
-        provider_message_id=provider_id, purpose="payroll_payslip"
+    delivery = db.query(IdentityEmailDelivery).filter(
+        IdentityEmailDelivery.provider_message_id == provider_id,
+        IdentityEmailDelivery.purpose.in_(("payroll_payslip", "workflow_assignment", "workflow_escalation")),
     ).with_for_update().first()
     if not delivery:
-        raise HTTPException(404, "Payslip email delivery not found")
+        raise HTTPException(404, "Transactional email delivery not found")
     priority = {"pending": 0, "accepted": 1, "delayed": 2, "delivered": 3,
                 "failed": 4, "bounced": 5, "complained": 6}
     current = delivery.provider_delivery_status or "pending"

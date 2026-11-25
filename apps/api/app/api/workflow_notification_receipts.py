@@ -15,6 +15,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import WorkflowNotificationDelivery
 from app.services.provider_receipts import read_bounded_body as _read_bounded_body, receipt_is_stale as _receipt_is_stale, receipt_time as _receipt_time
+from app.services.platform_provider_runtime import get_platform_shared_credentials
 
 from app.core.security import (
     set_provider_callback_token_context,
@@ -127,11 +128,13 @@ def verify_whatsapp_webhook(
     challenge: str | None = Query(None, alias="hub.challenge"),
 ):
     """Meta WhatsApp webhook subscription verification handshake."""
+    shared = get_platform_shared_credentials("whatsapp_cloud") or {}
+    expected_token = (shared.get("webhook_verify_token") or settings.whatsapp_webhook_verify_token).strip()
     if (
         mode != "subscribe"
-        or not settings.whatsapp_webhook_verify_token
+        or not expected_token
         or not verify_token
-        or not secrets.compare_digest(verify_token, settings.whatsapp_webhook_verify_token)
+        or not secrets.compare_digest(verify_token, expected_token)
         or not challenge
     ):
         raise HTTPException(403, "WhatsApp webhook verification failed")
@@ -144,13 +147,16 @@ async def _receive_provider_receipt(
     raw = await _read_bounded_body(request)
     content_type = request.headers.get("content-type", "").lower()
     if "application/x-www-form-urlencoded" in content_type:
-        if not callback_token or settings.sms_provider.strip().lower() != "twilio":
+        shared_sms = get_platform_shared_credentials("sms_provider") or {}
+        sms_provider = (shared_sms.get("provider") or settings.sms_provider).strip().lower()
+        if not callback_token or sms_provider != "twilio":
             raise HTTPException(415, "Form-encoded SMS receipts are accepted only from the configured Twilio adapter")
         try:
             params = parse_qs(raw.decode("utf-8"), keep_blank_values=True)
         except UnicodeError:
             raise HTTPException(400, "Invalid Twilio receipt body")
-        auth_token = settings.sms_api_key.split(":", 1)[1] if ":" in settings.sms_api_key else ""
+        sms_key = (shared_sms.get("api_key") or settings.sms_api_key).strip()
+        auth_token = sms_key.split(":", 1)[1] if ":" in sms_key else ""
         signature = request.headers.get("X-Twilio-Signature", "")
         signed_url = (
             settings.workflow_notification_callback_base_url.rstrip("/") + "/" + callback_token
@@ -174,7 +180,8 @@ async def _receive_provider_receipt(
     # Meta signs the raw webhook body with the WhatsApp app secret. SMS
     # generic REST adapters use a random per-delivery token in the callback URL path.
     if "entry" in payload:
-        secret = settings.whatsapp_app_secret.strip()
+        shared_whatsapp = get_platform_shared_credentials("whatsapp_cloud") or {}
+        secret = (shared_whatsapp.get("app_secret") or settings.whatsapp_app_secret).strip()
         signature = request.headers.get("X-Hub-Signature-256", "")
         expected = "sha256=" + hmac.new(
             secret.encode("utf-8"), raw, hashlib.sha256

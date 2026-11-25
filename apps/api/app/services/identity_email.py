@@ -5,6 +5,8 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 from cryptography.fernet import Fernet, InvalidToken
+from sqlalchemy import text
+from app.core.integration_registry_models import PlatformIntegrationCredential
 
 from app.core.config import settings
 from app.core.identity_models import IdentityEmailDelivery
@@ -48,16 +50,29 @@ def decrypt_workflow_channel_payload(ciphertext: str) -> dict[str, str]:
     return payload
 
 
-def _validate_delivery_configuration() -> None:
-    # Identity verification and password-reset messages are delivered through
-    # Resend's HTTPS API; SMTP settings are intentionally not required.
-    if not (
-        settings.integration_email_enabled
-        and settings.resend_api_key.strip()
-        and settings.email_from.strip()
-        and settings.public_site_url.strip()
-    ):
-        raise RuntimeError("Transactional email delivery is not configured for Resend")
+def _validate_delivery_configuration(db=None) -> None:
+    # Resolve the configured shared provider inside the caller's transaction;
+    # never open a second connection while an outbox transaction is in flight.
+    shared_ready = False
+    if db is not None:
+        bind = getattr(db, "bind", None)
+        if bind is not None and bind.dialect.name == "postgresql":
+            db.execute(text("SELECT set_config('app.integration_worker', 'true', true)"))
+        shared_row = db.query(PlatformIntegrationCredential).filter_by(
+            provider_key="email_provider", enabled=True
+        ).first()
+        if shared_row is not None:
+            from cryptography.fernet import Fernet
+            try:
+                shared_values = json.loads(Fernet(settings.integration_credentials_encryption_key.encode("ascii")).decrypt(
+                    shared_row.encrypted_payload.encode("ascii")
+                ).decode("utf-8"))
+                shared_ready = bool(shared_values.get("api_key", "").strip() and shared_values.get("from_email", "").strip())
+            except Exception:
+                shared_ready = False
+    legacy_ready = bool(settings.integration_email_enabled and settings.resend_api_key.strip() and settings.email_from.strip())
+    if not ((shared_ready or legacy_ready) and settings.public_site_url.strip()):
+        raise RuntimeError("Transactional email delivery is not configured for a shared or legacy provider")
     production = settings.app_env.strip().lower() in {"production", "prod"}
     if production and not settings.public_site_url.strip().startswith("https://"):
         raise RuntimeError("Production transactional email links must use HTTPS")
@@ -74,17 +89,19 @@ def _enqueue(
     body: str,
     expires_at: datetime,
     attachments: list[dict[str, str]] | None = None,
+    sender_name: str = "",
 ) -> IdentityEmailDelivery:
     if purpose not in {"email_verification", "password_reset", "workflow_assignment", "workflow_escalation", "organization_registration", "payroll_payslip"}:
         raise ValueError("Unsupported identity email purpose")
     if int(user_id) <= 0 or not token_hash or len(token_hash) != 64:
         raise ValueError("A verified account ID and token digest are required")
-    _validate_delivery_configuration()
+    _validate_delivery_configuration(db)
     cipher = _fernet()
     payload = {
         "recipient_email": recipient_email.strip().lower(),
         "subject": subject,
         "body": body,
+        "sender_name": str(sender_name or "")[:120],
     }
     if attachments:
         if len(attachments) > 1 or any(
@@ -319,6 +336,9 @@ def queue_workflow_email(
     step_index: int,
     kind: str,
     due_at: str,
+    subject_override: str | None = None,
+    body_override: str | None = None,
+    sender_name: str = "",
 ) -> IdentityEmailDelivery:
     """Queue an idempotent encrypted workflow assignment or overdue reminder."""
     if kind not in {"workflow_assignment", "workflow_escalation"}:
@@ -351,7 +371,8 @@ def queue_workflow_email(
         purpose=kind,
         token_hash=token_hash,
         recipient_email=email,
-        subject=subject,
-        body=body,
+        subject=subject_override or subject,
+        body=body_override or body,
+        sender_name=sender_name,
         expires_at=datetime.now(timezone.utc) + timedelta(days=30),
     )

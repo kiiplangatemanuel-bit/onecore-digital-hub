@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.authorization import branch_scope_ids, can_access_branch, require_permission
 from app.core.database import get_db
+from app.core.identity_models import IdentityEmailDelivery
 from app.core.models import AuditEvent, Branch, Membership, Record, User, WorkflowNotificationDelivery
 from app.core.security import current_user, set_verified_user_context
 from app.core.tenancy import active_membership
@@ -970,3 +971,81 @@ def list_workflow_notification_deliveries(
         }
         for row in rows
     ]
+
+
+@router.get("/notifications/email-failures")
+def list_workflow_email_failures(
+    membership=Depends(active_membership), user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Show only failed workflow email metadata for active members of this tenant."""
+    require_permission(membership, "manage")
+    original_user_id = db.info.get("onecore_user_id")
+    member_ids = [row[0] for row in db.query(Membership.user_id).filter(
+        Membership.organization_id == membership.organization_id,
+        Membership.is_active.is_(True),
+    ).all()]
+    results = []
+    for member_id in member_ids:
+        set_verified_user_context(db, member_id)
+        rows = db.query(IdentityEmailDelivery).filter(
+            IdentityEmailDelivery.user_id == member_id,
+            IdentityEmailDelivery.purpose.in_(("workflow_assignment", "workflow_escalation")),
+            IdentityEmailDelivery.status == "failed",
+        ).order_by(IdentityEmailDelivery.updated_at.desc()).limit(50).all()
+        results.extend({
+            "id": row.id, "recipient_user_id": member_id, "purpose": row.purpose,
+            "status": row.status, "attempts": row.attempts, "last_error": row.last_error,
+            "provider_message_id": row.provider_message_id,
+            "provider_delivery_status": row.provider_delivery_status,
+            "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        } for row in rows)
+    if original_user_id is not None:
+        set_verified_user_context(db, original_user_id)
+    else:
+        db.info.pop("onecore_user_id", None)
+    return sorted(results, key=lambda item: item["updated_at"] or "", reverse=True)[:200]
+
+
+@router.post("/notifications/email-failures/{delivery_id}/retry")
+def retry_workflow_email_failure(
+    delivery_id: int, membership=Depends(active_membership),
+    user: User = Depends(current_user), db: Session = Depends(get_db),
+):
+    """Requeue a failed workflow email only if its recipient remains in this tenant."""
+    require_permission(membership, "manage")
+    member_ids = [row[0] for row in db.query(Membership.user_id).filter(
+        Membership.organization_id == membership.organization_id,
+        Membership.is_active.is_(True),
+    ).all()]
+    row = None
+    for member_id in member_ids:
+        set_verified_user_context(db, member_id)
+        candidate = db.query(IdentityEmailDelivery).filter(
+            IdentityEmailDelivery.id == delivery_id,
+            IdentityEmailDelivery.user_id == member_id,
+            IdentityEmailDelivery.purpose.in_(("workflow_assignment", "workflow_escalation")),
+            IdentityEmailDelivery.status == "failed",
+        ).with_for_update().first()
+        if candidate is not None:
+            row = candidate
+            break
+    if row is None:
+        set_verified_user_context(db, user.id)
+        raise HTTPException(404, "Failed workflow email not found")
+    now = datetime.now(timezone.utc)
+    expires = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
+    if expires <= now:
+        set_verified_user_context(db, user.id)
+        raise HTTPException(410, "Failed workflow email has expired")
+    row.status = "pending"
+    row.last_error = "manual_replay_requested"
+    row.updated_at = now
+    set_verified_user_context(db, user.id)
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=membership.organization_id,
+        action="notification.workflow_email_requeued", resource_type="identity_email_delivery",
+        resource_id=str(row.id), detail=f"recipient_user_id={row.user_id}; purpose={row.purpose}"))
+    db.commit()
+    return {"id": row.id, "status": row.status, "next_attempt_at": row.next_attempt_at.isoformat()}
+
+
