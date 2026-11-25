@@ -101,16 +101,23 @@ def run_document_lifecycle_reminders(limit_per_organization: int = 500) -> int:
                                 recipients.update(int(item[0]) for item in hr_members)
                             if not recipients:
                                 continue
-                            users = db.query(User).filter(
-                                User.id.in_(sorted(recipients)), User.is_active.is_(True),
+                            member_rows = db.query(Membership, User).join(
+                                User, User.id == Membership.user_id
+                            ).filter(
+                                Membership.organization_id == organization_id,
+                                Membership.is_active.is_(True),
+                                Membership.user_id.in_(sorted(recipients)),
+                                User.is_active.is_(True),
                             ).all()
                             queued_any = False
                             for kind, due_date in due_events:
                                 event_marker = f"{kind}:{due_date}"
                                 if event_marker in sent:
                                     continue
-                                for recipient in users:
-                                    if not recipient.email:
+                                queued_for_event = False
+                                for member, recipient in member_rows:
+                                    preferences = member.notification_preferences or {}
+                                    if not recipient.email or not bool(preferences.get("email", True)):
                                         continue
                                     try:
                                         set_verified_user_context(db, recipient.id)
@@ -124,15 +131,16 @@ def run_document_lifecycle_reminders(limit_per_organization: int = 500) -> int:
                                                 event_kind=kind, due_date=due_date,
                                             )
                                             db.flush()
-                                        queued_any = True
+                                        queued_for_event = True
                                     except IntegrityError:
                                         # A repeated scheduler tick is safe; the outbox event key is idempotent.
-                                        queued_any = True
+                                        queued_for_event = True
                                     except (RuntimeError, ValueError):
                                         logger.warning("Could not enqueue document reminder; event=%s", kind)
-                                if queued_any:
+                                if queued_for_event:
                                     sent.add(event_marker)
                                     processed += 1
+                                    queued_any = True
                             if queued_any:
                                 data["lifecycle_reminders_sent"] = sorted(sent)
                                 row.data = data
