@@ -2662,6 +2662,8 @@ class CategoryPriceDraftIn(BaseModel):
             raise ValueError("effective_to must be later than effective_from")
         if self.monthly_amount != self.monthly_amount.quantize(Decimal("1")) or self.annual_amount != self.annual_amount.quantize(Decimal("1")):
             raise ValueError("KES amounts must be whole shillings")
+        if self.annual_amount != self.monthly_amount * Decimal("10"):
+            raise ValueError("Annual price must equal ten monthly instalments")
         return self
 
 
@@ -2680,6 +2682,8 @@ class CategoryPriceEditIn(BaseModel):
             raise ValueError("effective_to must be later than effective_from")
         if self.monthly_amount != self.monthly_amount.quantize(Decimal("1")) or self.annual_amount != self.annual_amount.quantize(Decimal("1")):
             raise ValueError("KES amounts must be whole shillings")
+        if self.annual_amount != self.monthly_amount * Decimal("10"):
+            raise ValueError("Annual price must equal ten monthly instalments")
         return self
 
 
@@ -2777,6 +2781,13 @@ def approve_solution_category_price(
     now = datetime.now(timezone.utc)
     if row.effective_to and row.effective_to <= now:
         raise HTTPException(422, "An expired price version cannot be approved")
+    later_approved = db.query(PlatformSolutionCategoryPrice).filter(
+        PlatformSolutionCategoryPrice.category_id == row.category_id,
+        PlatformSolutionCategoryPrice.approval_status == "approved",
+        PlatformSolutionCategoryPrice.effective_from > row.effective_from,
+    ).first()
+    if later_approved:
+        raise HTTPException(409, "Approve scheduled price versions in effective-date order")
     previous = db.query(PlatformSolutionCategoryPrice).filter(
         PlatformSolutionCategoryPrice.category_id == row.category_id,
         PlatformSolutionCategoryPrice.approval_status == "approved",
