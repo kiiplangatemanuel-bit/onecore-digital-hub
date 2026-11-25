@@ -38,6 +38,8 @@ def _channel_ready(channel: str, db=None) -> bool:
     callback_ready = settings.workflow_notification_callback_base_url.strip().startswith("https://")
     encryption_ready = bool(settings.identity_email_encryption_key.strip())
     if channel == "sms":
+        if db is not None:
+            db.execute(text("SELECT set_config('app.integration_worker', 'true', true)"))
         shared = db.query(PlatformIntegrationCredential).filter_by(provider_key="sms_provider", enabled=True).first() if db is not None else None
         if shared:
             return callback_ready and encryption_ready
@@ -54,6 +56,8 @@ def _channel_ready(channel: str, db=None) -> bool:
             and callback_ready and encryption_ready
         )
     if channel == "whatsapp":
+        if db is not None:
+            db.execute(text("SELECT set_config('app.integration_worker', 'true', true)"))
         shared = db.query(PlatformIntegrationCredential).filter_by(provider_key="whatsapp_cloud", enabled=True).first() if db is not None else None
         if shared:
             return callback_ready and encryption_ready
