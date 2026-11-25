@@ -62,7 +62,8 @@ def organization_pdf_page(db, organization_id: int):
             classification="restricted",
         ).first() if file_id > 0 else None
         client = _private_object_client()
-        if managed is not None and client is not None:
+        if (managed is not None and managed.object_key.startswith(f"organizations/{organization_id}/brand/")
+                and client is not None):
             try:
                 result = client.get_object(Bucket=settings.s3_bucket, Key=managed.object_key)
                 logo_bytes = result["Body"].read(2 * 1024 * 1024 + 1)
