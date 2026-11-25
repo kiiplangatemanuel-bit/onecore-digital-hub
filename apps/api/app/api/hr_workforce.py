@@ -6,7 +6,7 @@ from uuid import uuid4
 from urllib.parse import urlsplit
 from decimal import Decimal
 from typing import Any
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
 from pydantic import BaseModel, ConfigDict, Field, field_validator, StrictInt, model_validator
 from sqlalchemy.orm import Session
 from sqlalchemy import String, cast, or_, func
@@ -17,7 +17,10 @@ from app.core.tenancy import active_membership
 from app.core.models import AuditEvent, User, Organization, Membership, Record, AccountingAccount, AccountingJournal, AccountingJournalLine
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip, PayrollPaymentBatchItem, PayrollBankStatementLine, PayrollAccountingMapping
 from app.api.hr_payroll import LeaveIn, EmployeeIn, _validate_employee_manager, _validate_employee_department
-from app.core.hr_workforce_models import HRWorkforceRecord, HRInterview, HRInterviewPanelist, HRInterviewEvaluation, HRInterviewEvaluationScore, HROnboardingTask, HROffer
+from app.core.hr_workforce_models import HRWorkforceRecord, HRInterview, HRInterviewPanelist, HRInterviewEvaluation, HRInterviewEvaluationScore, HROnboardingTask, HROffer, HREmployeeOnboardingDocument
+from app.core.platform_commerce_models import ManagedFile, ManagedFileVersion
+from app.core.config import settings
+from app.api.platform_commerce import _scan as _scan_private_upload, _s3 as _private_storage_client
 from app.api.hr_payroll import require_hr_read, require_hr_write, branch_or_404, is_single_member_organization
 
 router = APIRouter(prefix="/api/v1/hr", tags=["HR workforce lifecycle"])
@@ -186,8 +189,34 @@ class OfferCreateIn(BaseModel):
 
 
 class OfferAcceptanceIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    terms_accepted: Literal[True]
+    terms_version: str = Field(min_length=1, max_length=64)
     acceptance_note: str = Field(min_length=3, max_length=1000)
     acceptance_reference: str = Field(min_length=3, max_length=240)
+
+
+class OfferContractIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    contract_file_id: int = Field(ge=1)
+    terms_version: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
+    terms_text: str = Field(min_length=50, max_length=12000)
+
+
+class EmployeeOnboardingProfileIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    phone: str = Field(min_length=7, max_length=40)
+    date_of_birth: date
+    residential_address: str = Field(min_length=5, max_length=500)
+    emergency_contact_name: str = Field(min_length=2, max_length=160)
+    emergency_contact_phone: str = Field(min_length=7, max_length=40)
+
+    @field_validator("date_of_birth")
+    @classmethod
+    def plausible_birth_date(cls, value):
+        if value >= date.today() or value < date(1900, 1, 1):
+            raise ValueError("Enter a valid date of birth")
+        return value
 
 
 class OfferDecisionIn(BaseModel):
@@ -1258,6 +1287,35 @@ def issue_candidate_offer(candidate_id: int, payload: OfferCreateIn,
         "employment_type":row.employment_type,"valid_until":row.valid_until.isoformat(),"status":row.status}
 
 
+@router.post("/workforce/offers/{offer_id}/contract")
+def attach_offer_contract(offer_id: int, payload: OfferContractIn,
+    membership=Depends(active_membership), user: User=Depends(current_user), db: Session=Depends(get_db)):
+    require_hr_write(membership)
+    if not _can_view_compensation(membership):
+        raise HTTPException(403, "Attaching employment contracts requires authorized HR compensation access")
+    offer=db.query(HROffer).filter_by(id=offer_id, organization_id=membership.organization_id).with_for_update().first()
+    if not offer or not can_access_branch(membership, offer.branch_id):
+        raise HTTPException(404, "Offer not found")
+    if offer.status != "pending_acceptance" or offer.accepted_at is not None:
+        raise HTTPException(409, "A contract can only be attached to an outstanding offer")
+    document=db.query(ManagedFile).filter_by(
+        id=payload.contract_file_id, organization_id=membership.organization_id,
+        deleted_at=None, is_folder=False, scan_status="clean",
+    ).first()
+    if not document or document.classification not in {"confidential", "restricted"} or document.content_type != "application/pdf":
+        raise HTTPException(422, "Attach a tenant-owned, malware-cleared confidential or restricted PDF contract")
+    offer.contract_file_id=document.id
+    offer.contract_sha256=document.sha256
+    offer.terms_version=payload.terms_version
+    offer.terms_text=payload.terms_text.strip()
+    offer.updated_at=datetime.now(timezone.utc)
+    _audit(db,user,membership.organization_id,"hr.candidate.offer_contract_attached","hr_job_offer",offer.id,
+        "terms_version="+payload.terms_version+";contract_sha256="+document.sha256)
+    db.commit()
+    return {"offer_id":offer.id,"contract_file_id":document.id,"terms_version":offer.terms_version,
+        "contract_sha256":offer.contract_sha256,"status":"attached"}
+
+
 @router.get("/self-service/offers")
 def list_my_candidate_offers(membership=Depends(active_membership),user: User=Depends(current_user),
     db: Session=Depends(get_db)):
@@ -1278,17 +1336,56 @@ def list_my_candidate_offers(membership=Depends(active_membership),user: User=De
     return [{"id":offer.id,"title":"Employment offer - "+offer.position,"position":offer.position,
         "department":offer.department,"salary":str(offer.salary),"currency":offer.currency,
         "employment_type":offer.employment_type,"valid_until":offer.valid_until.isoformat(),
-        "benefits":offer.benefits or {},"status":offer.status} for offer in offers
+        "benefits":offer.benefits or {},"status":offer.status,
+        "contract_file_id":offer.contract_file_id,"contract_sha256":offer.contract_sha256,
+        "terms_version":offer.terms_version,"terms_text":offer.terms_text} for offer in offers
         if offer.valid_until>=date.today()]
 
 
 @router.post("/workforce/offers/{offer_id}/accept")
+@router.get("/self-service/offers/{offer_id}/contract")
+def download_my_offer_contract(offer_id: int, membership=Depends(active_membership),
+    user: User=Depends(current_user), db: Session=Depends(get_db)):
+    require_permission(membership, "read")
+    offer=db.query(HROffer).filter_by(id=offer_id, organization_id=membership.organization_id,
+        status="pending_acceptance").first()
+    if not offer or not can_access_branch(membership, offer.branch_id):
+        raise HTTPException(404, "Offer not found")
+    candidate=_scope(db,membership,"candidate",offer.candidate_record_id).first()
+    if not candidate:
+        raise HTTPException(404, "Offer not found")
+    applicant_email=((candidate.payload or {}).get("Candidate email") or
+        (candidate.payload or {}).get("candidate_email") or (candidate.payload or {}).get("email") or "")
+    if applicant_email.strip().casefold() != (user.email or "").strip().casefold():
+        raise HTTPException(404, "Offer not found")
+    document=db.query(ManagedFile).filter_by(id=offer.contract_file_id,
+        organization_id=membership.organization_id, deleted_at=None, is_folder=False, scan_status="clean").first()
+    if not document or document.sha256 != offer.contract_sha256 or document.content_type != "application/pdf":
+        raise HTTPException(404, "Contract not found")
+    try:
+        url=_private_storage_client().generate_presigned_url("get_object", Params={
+            "Bucket": settings.s3_bucket, "Key": document.object_key,
+            "ResponseContentDisposition": 'attachment; filename="employment-contract.pdf"',
+        }, ExpiresIn=300)
+    except Exception:
+        raise HTTPException(502, "Private contract storage could not issue a download link")
+    return {"url":url,"expires_in":300,"terms_version":offer.terms_version}
+
+
 @router.post("/self-service/offers/{offer_id}/accept")
 def accept_candidate_offer(offer_id: int,payload: OfferAcceptanceIn,
     membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
     offer=db.query(HROffer).filter_by(id=offer_id,organization_id=membership.organization_id).with_for_update().first()
     if not offer or not can_access_branch(membership,offer.branch_id): raise HTTPException(404,"Offer not found")
     if offer.status!="pending_acceptance": raise HTTPException(409,"Offer is no longer awaiting acceptance")
+    if not offer.contract_file_id or not offer.contract_sha256 or not offer.terms_version or not offer.terms_text:
+        raise HTTPException(409, "HR has not attached a versioned employment contract to this offer")
+    document=db.query(ManagedFile).filter_by(id=offer.contract_file_id,
+        organization_id=membership.organization_id, deleted_at=None, is_folder=False, scan_status="clean").first()
+    if not document or document.sha256 != offer.contract_sha256 or document.content_type != "application/pdf":
+        raise HTTPException(409, "The attached employment contract is unavailable or changed")
+    if payload.terms_accepted is not True or payload.terms_version != offer.terms_version:
+        raise HTTPException(422, "You must accept the exact current employment terms before continuing")
     candidate=_scope(db,membership,"candidate",offer.candidate_record_id).with_for_update().first()
     if not candidate: raise HTTPException(404,"Candidate not found")
     applicant_email=(candidate.payload or {}).get("Candidate email") or (candidate.payload or {}).get("candidate_email") or (candidate.payload or {}).get("email")
@@ -1301,9 +1398,11 @@ def accept_candidate_offer(offer_id: int,payload: OfferAcceptanceIn,
         raise HTTPException(409,"Offer has expired")
     offer.status="accepted";offer.accepted_by=user.id;offer.accepted_at=datetime.now(timezone.utc)
     offer.acceptance_note=payload.acceptance_note;offer.acceptance_reference=payload.acceptance_reference
+    offer.accepted_terms_version=offer.terms_version
+    offer.accepted_contract_sha256=offer.contract_sha256
     offer.updated_at=datetime.now(timezone.utc);candidate.status="offer_accepted";candidate.updated_by=user.id;candidate.updated_at=datetime.now(timezone.utc)
     _audit(db,user,membership.organization_id,"hr.candidate.offer_accepted","hr_job_offer",offer.id,
-        "candidate_id="+str(candidate.id)+";acceptance_reference="+payload.acceptance_reference)
+        "candidate_id="+str(candidate.id)+";terms_accepted=true;terms_version="+offer.accepted_terms_version+";contract_sha256="+offer.accepted_contract_sha256+";accepted_at="+offer.accepted_at.isoformat()+";acceptance_reference="+payload.acceptance_reference)
     db.commit();db.refresh(offer)
     return {"offer_id":offer.id,"candidate_id":candidate.id,"status":"accepted",
         "message":"Offer acceptance recorded; HR must complete hiring and onboarding separately"}
