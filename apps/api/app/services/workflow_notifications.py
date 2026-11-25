@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from app.core.authorization import branch_scope_ids
 from app.core.config import settings
 from app.core.models import Membership, User, WorkflowNotificationDelivery
+from app.core.integration_registry_models import PlatformIntegrationCredential
 from app.core.security import set_verified_organization_context, set_verified_user_context
 from app.services.identity_email import encrypt_workflow_channel_payload, queue_workflow_email
 
@@ -33,28 +34,36 @@ def _eligible_memberships(db, organization_id: int, branch_id: str | None):
     return eligible
 
 
-def _channel_ready(channel: str) -> bool:
+def _channel_ready(channel: str, db=None) -> bool:
     callback_ready = settings.workflow_notification_callback_base_url.strip().startswith("https://")
     encryption_ready = bool(settings.identity_email_encryption_key.strip())
     if channel == "sms":
+        if db is not None:
+            db.execute(text("SELECT set_config('app.integration_worker', 'true', true)"))
+        shared = db.query(PlatformIntegrationCredential).filter_by(provider_key="sms_provider", enabled=True).first() if db is not None else None
+        if shared:
+            return callback_ready and encryption_ready
         return bool(
             settings.integration_sms_enabled
             and settings.sms_provider.strip().lower() in {"twilio", "generic_rest"}
             and settings.sms_base_url.strip().startswith("https://")
             and settings.sms_api_key.strip() and settings.sms_sender_id.strip()
-            and (
-                settings.sms_provider.strip().lower() != "twilio"
-                or (
-                    ":" in settings.sms_api_key
-                    and settings.sms_base_url.startswith("https://api.twilio.com/2010-04-01/Accounts/")
-                    and f"/Accounts/{settings.sms_api_key.split(':', 1)[0]}/Messages.json" in settings.sms_base_url
-                )
-            )
+            and (settings.sms_provider.strip().lower() != "twilio" or (
+                ":" in settings.sms_api_key
+                and settings.sms_base_url.startswith("https://api.twilio.com/2010-04-01/Accounts/")
+                and f"/Accounts/{settings.sms_api_key.split(':', 1)[0]}/Messages.json" in settings.sms_base_url
+            ))
             and callback_ready and encryption_ready
         )
     if channel == "whatsapp":
+        if db is not None:
+            db.execute(text("SELECT set_config('app.integration_worker', 'true', true)"))
+        shared = db.query(PlatformIntegrationCredential).filter_by(provider_key="whatsapp_cloud", enabled=True).first() if db is not None else None
+        if shared:
+            return callback_ready and encryption_ready
         return bool(
-            settings.integration_whatsapp_enabled and settings.whatsapp_base_url.strip().startswith("https://graph.facebook.com/")
+            settings.integration_whatsapp_enabled
+            and settings.whatsapp_base_url.strip().startswith("https://graph.facebook.com/")
             and settings.whatsapp_token.strip() and settings.whatsapp_phone_number_id.strip()
             and settings.whatsapp_webhook_verify_token.strip() and settings.whatsapp_app_secret.strip()
             and callback_ready and encryption_ready
@@ -68,7 +77,7 @@ def _queue_channel_delivery(
 ) -> bool:
     if not _E164.fullmatch(phone or ""):
         return False
-    if not _channel_ready(channel):
+    if not _channel_ready(channel, db):
         logger.warning("Workflow %s delivery is enabled by preference but provider configuration is incomplete", channel)
         return False
     callback_token = secrets.token_urlsafe(32)
