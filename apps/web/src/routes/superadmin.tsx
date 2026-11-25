@@ -14,7 +14,7 @@ import { IntegrationRegistryPanel } from "@/components/integrations/IntegrationR
 import { KnowledgeBasePanel } from "@/components/knowledge/KnowledgeBasePanel";
 import { PublicWebsitePanel } from "@/components/superadmin/PublicWebsitePanel";
 
-type Tab = "overview"|"access"|"security"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit"|"featureFlags"|"maintenance"|"incidents"|"products"|"modules"|"globalConfig"|"entitlements"|"support"|"partners"|"integrations"|"operations"|"knowledge"|"website";
+type Tab = "overview"|"access"|"security"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit"|"featureFlags"|"maintenance"|"incidents"|"products"|"modules"|"globalConfig"|"entitlements"|"prices"|"support"|"partners"|"integrations"|"operations"|"knowledge"|"website";
 type Row = Record<string,unknown>;
 export const ORGANIZATION_INVITATION_ROLES = [
   "org_admin", "branch_admin", "manager", "accountant", "staff", "viewer",
@@ -32,6 +32,7 @@ export const SUPERADMIN_SIDEBAR_GROUPS: { label: string; items: { id: Tab; label
     items: [
       { id: "organizations", label: "Organizations" },
       { id: "modules", label: "Module Catalogue" },
+      { id: "prices", label: "BOS Price Approval" },
       { id: "entitlements", label: "Module Entitlements" },
       { id: "subscriptions", label: "Subscriptions & Billing" },
       { id: "payments", label: "Subscription Payments" },
@@ -79,7 +80,7 @@ export const SUPERADMIN_SIDEBAR_GROUPS: { label: string; items: { id: Tab; label
 const tabs: {id:Tab;label:string}[] = [
   {id:"overview",label:"Dashboard"},{id:"website",label:"Public Website & Publishing"},{id:"access",label:"My Permissions"},{id:"security",label:"Security & MFA"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Superadmin Roles"},{id:"support",label:"Support Tickets"},
   {id:"subscriptions",label:"Subscriptions & Billing"},{id:"payments",label:"Payment Reviews"},{id:"plans",label:"Subscription Plans"},
-  {id:"notices",label:"Announcements"},{id:"products",label:"Products"},{id:"modules",label:"Module Catalogue"},{id:"globalConfig",label:"Platform Settings"},{id:"entitlements",label:"Module Entitlements"},{id:"partners",label:"Partner Programme"},{id:"featureFlags",label:"Feature Flags"},{id:"maintenance",label:"Maintenance Windows"},{id:"incidents",label:"Incident Management"},{id:"audit",label:"Audit Logs"},{id:"integrations",label:"Integrations"},{id:"operations",label:"System Monitoring"},{id:"knowledge",label:"Knowledge Base"}
+  {id:"notices",label:"Announcements"},{id:"products",label:"Products"},{id:"modules",label:"Module Catalogue"},{id:"prices",label:"BOS Price Approval"},{id:"globalConfig",label:"Platform Settings"},{id:"entitlements",label:"Module Entitlements"},{id:"partners",label:"Partner Programme"},{id:"featureFlags",label:"Feature Flags"},{id:"maintenance",label:"Maintenance Windows"},{id:"incidents",label:"Incident Management"},{id:"audit",label:"Audit Logs"},{id:"integrations",label:"Integrations"},{id:"operations",label:"System Monitoring"},{id:"knowledge",label:"Knowledge Base"}
 ];
 function localDateTimeValue(value:unknown):string {
   const date=new Date(String(value??""));
@@ -107,7 +108,7 @@ const TAB_PERMISSIONS: Record<Tab, string> = {
   payments: "payments.read", plans: "subscriptions.manage", notices: "notices.read",
   audit: "audit.read", featureFlags: "feature_flags.read", maintenance: "maintenance.read",
   incidents: "incidents.read", products: "products.read", modules: "modules.read",
-  globalConfig: "global_config.read", entitlements: "tenant_entitlements.read",
+  globalConfig: "global_config.read", entitlements: "tenant_entitlements.read", prices: "catalog.prices.read",
   support: "support.read", partners: "partners.read", integrations: "integrations.read", operations: "dashboard.read", knowledge: "dashboard.read", website: "notices.read",
 };
 export const Route = createFileRoute("/superadmin")({
@@ -745,7 +746,7 @@ export function Superadmin() {
           {can("security.read")&&<section className="rounded-xl border bg-card p-4"><h3 className="font-semibold">Recent security events</h3>{operationsSecurity.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(operationsSecurity.error)}</p>:operationsSecurity.isPending?<p className="mt-2 text-sm text-muted-foreground">Loading security events…</p>:!(operationsSecurity.data?.items?.length??0)?<p className="mt-2 text-sm text-muted-foreground">No security events returned.</p>:<div className="mt-3 space-y-2">{operationsSecurity.data.items.slice(0,8).map(item=><div key={String(item.id)} className="rounded-md border p-3 text-sm"><p className="font-medium">{String(item.action??item.event_type??"Security event")}</p><p className="mt-1 text-xs text-muted-foreground">{String(item.created_at??"")} · {String(item.resource_type??"")}</p></div>)}</div>}</section>}
         </section>}
         {tab==="support"&&can("support.read")&&<SupportInbox/>}
-        {(tab==="products"||tab==="modules"||tab==="globalConfig"||tab==="entitlements")&&<CatalogControls tab={tab} can={can} isRoot={role==="root_superadmin"}/>}
+        {(tab==="products"||tab==="modules"||tab==="globalConfig"||tab==="entitlements"||tab==="prices")&&<CatalogControls tab={tab} can={can} isRoot={role==="root_superadmin"}/>}
         {tab==="globalConfig"&&can("global_config.read")&&<HomepageMediaPanel canManage={can("global_config.manage")}/>} 
         {tab==="featureFlags"&&<div className="space-y-5">
           <DataPanel title="Global and scoped feature flags" query={featureFlags} columns={["id","flag_key","scope_type","scope_id","is_enabled","rollout_percentage","starts_at","expires_at","updated_by_user_id"]} action={can("feature_flags.manage")?(row)=><Button size="sm" variant={row.is_enabled?"destructive":"outline"} onClick={()=>toggleFeatureFlag(row)}>{row.is_enabled?"Disable":"Enable"}</Button>:undefined}/>
