@@ -8,7 +8,7 @@ import re
 import uuid
 from xml.sax.saxutils import escape
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from reportlab.lib.pagesizes import A4
@@ -410,6 +410,84 @@ def publish_document(document_id: int, membership=Depends(active_membership),
     _audit(db, user, membership.organization_id, "document.published", "document",
            row.id, f"version={data.get('version', 1)}")
     db.commit(); db.refresh(row)
+    return _document_view(row)
+
+
+@router.post("/{document_id}/signed-file/upload", status_code=201)
+async def upload_signed_document(
+    document_id: int,
+    file: UploadFile = File(...),
+    signer_name: str = Form(..., min_length=2, max_length=180),
+    signature_reference: str = Form(default="", max_length=180),
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Store a scanned, restricted signed PDF and pin the document to its immutable version."""
+    role = (membership.role or "").lower()
+    if role not in {"org_admin", "hr_admin", "hr_manager"}:
+        raise HTTPException(403, "HR or organisation administrator role required")
+    row = _record(db, membership, document_id, DOCUMENT_TYPE)
+    _require_document_access(membership, user, row)
+    data = dict(row.data or {})
+    if data.get("status") != "published":
+        raise HTTPException(409, "A signed copy can be attached only to a published document")
+    name = (file.filename or "signed-document.pdf").replace(chr(92), "/").split("/")[-1].strip()
+    if not name or len(name) > 255:
+        raise HTTPException(422, "Invalid signed PDF filename")
+    raw = await file.read(20 * 1024 * 1024 + 1)
+    if not raw or len(raw) > 20 * 1024 * 1024:
+        raise HTTPException(413, "Signed PDF must be between 1 byte and 20 MB")
+    if not raw.startswith(b"%PDF-"):
+        raise HTTPException(415, "The uploaded signed document is not a valid PDF")
+    try:
+        from app.api.platform_commerce import _scan, _s3
+        from app.core.config import settings
+        _scan(raw)
+        client = _s3()
+        object_key = f"organizations/{membership.organization_id}/files/{uuid.uuid4().hex}"
+        digest = __import__("hashlib").sha256(raw).hexdigest()
+        client.put_object(
+            Bucket=settings.s3_bucket, Key=object_key, Body=raw,
+            ContentType="application/pdf",
+            Metadata={"sha256": digest, "organization_id": str(membership.organization_id)},
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(502, "Private storage could not accept the signed PDF")
+    managed = ManagedFile(
+        organization_id=membership.organization_id, parent_id=None, uploaded_by=user.id,
+        name=name, object_key=object_key, content_type="application/pdf",
+        size_bytes=len(raw), sha256=digest, classification="restricted",
+        scan_status="clean", is_folder=False,
+    )
+    db.add(managed); db.flush()
+    version = ManagedFileVersion(
+        organization_id=membership.organization_id, file_id=managed.id, version_number=1,
+        uploaded_by=user.id, object_key=object_key, content_type="application/pdf",
+        size_bytes=len(raw), sha256=digest, scan_status="clean",
+    )
+    db.add(version)
+    data.update({
+        "signed_file_id": managed.id, "signed_file_version_id": version.id,
+        "signed_file_version_number": 1, "signer_name": signer_name.strip(),
+        "signed_at": _now().isoformat(), "signature_reference": signature_reference.strip(),
+        "signed_uploaded_by_user_id": user.id,
+    })
+    row.data = data
+    _audit(db, user, membership.organization_id, "document.signed_copy_uploaded",
+           "document", row.id, f"file={managed.id};version=1;signer={signer_name.strip()}")
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        try:
+            client.delete_object(Bucket=settings.s3_bucket, Key=object_key)
+        except Exception:
+            pass
+        raise
+    db.refresh(row)
     return _document_view(row)
 
 
