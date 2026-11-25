@@ -359,7 +359,7 @@ PLATFORM_ROLE_PERMISSIONS = {
         "dashboard.read", "incidents.read", "incidents.manage", "status.read",
     },
     "release_manager": {
-        "dashboard.read", "releases.read", "releases.manage", "services.read", "feature_flags.read", "feature_flags.manage", "products.read", "modules.read", "products.approve", "modules.approve", "catalog.prices.approve",
+        "dashboard.read", "releases.read", "releases.manage", "services.read", "feature_flags.read", "feature_flags.manage", "products.read", "modules.read", "catalog.prices.read", "products.approve", "modules.approve", "catalog.prices.approve",
     },
     "analytics_admin": {"dashboard.read", "analytics.read", "audit.read"},
     "recruitment_admin": {"dashboard.read", "careers.read", "careers.manage"},
