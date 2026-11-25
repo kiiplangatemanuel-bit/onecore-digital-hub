@@ -64,7 +64,7 @@ class IdentityEmailDelivery(Base):
     __table_args__ = (
         UniqueConstraint("user_id", "event_key", name="uq_identity_email_user_event"),
         CheckConstraint(
-            "purpose IN ('email_verification', 'password_reset', 'workflow_assignment', 'workflow_escalation', 'organization_registration', 'payroll_payslip')",
+            "purpose IN ('email_verification', 'password_reset', 'workflow_assignment', 'workflow_escalation', 'organization_registration', 'payroll_payslip', 'document_lifecycle_reminder')",
             name="ck_identity_email_purpose",
         ),
         CheckConstraint(
