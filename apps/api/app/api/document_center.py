@@ -40,7 +40,7 @@ ALLOWED_CATEGORIES = {
     "goods_receipt", "official_letter", "meeting_minutes", "privacy_notice",
     "terms_and_conditions", "data_processing_agreement", "other",
 }
-PLACEHOLDER = re.compile(r"{{\\s*([a-zA-Z][a-zA-Z0-9_]*)\\s*}}")
+PLACEHOLDER = re.compile(r"{{\s*([a-zA-Z][a-zA-Z0-9_]*)\s*}}")
 
 
 def _now():
