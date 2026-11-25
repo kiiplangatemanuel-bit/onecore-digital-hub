@@ -53,7 +53,7 @@ function DocumentCentre() {
   const selected = templates.data?.find(item=>String(item.id)===selectedTemplate);
   const placeholders = useMemo(()=>selected?.placeholders??[],[selected]);
   useEffect(()=>{setValues(Object.fromEntries(placeholders.map(key=>[key,""])));},[selectedTemplate,placeholders.join("|")]);
-  const approvalDefinitions = workflows.data?.filter(item=>item.status==="active"&&item.module_keys.includes("document_center"))??[];
+  const approvalDefinitions = workflows.data?.filter(item=>item.status==="active"&&item.module_keys.includes("document_center")&&item.maker_checker)??[];
   const refresh=()=>{void client.invalidateQueries({queryKey:["document-templates",orgId]});void client.invalidateQueries({queryKey:["documents",orgId]});};
   const createTemplate=useMutation({mutationFn:()=>apiRequest<Template>(editingTemplateId?("/workspace/documents/templates/"+editingTemplateId+"/versions"):"/workspace/documents/templates",{method:"POST",body:{name:templateName.trim(),category,description:description.trim(),body:templateBody,placeholders:[...new Set(Array.from(templateBody.matchAll(/{{\s*([a-zA-Z][a-zA-Z0-9_]*)\s*}}/g)).map(match=>match[1]))]}}),onSuccess:()=>{toast.success(editingTemplateId?"New template version saved as a draft":"Document template saved as a draft");setTemplateName("");setEditingTemplateId(null);refresh();},onError:e=>toast.error(describeApiError(e))});
   const submitTemplate=useMutation({mutationFn:(template:Template)=>apiRequest<Template>("/workspace/documents/templates/"+template.id+"/submit-review",{method:"POST",body:{workflow_definition_id:Number(workflowId)}}),onSuccess:()=>{toast.success("Template submitted for independent review");refresh();},onError:e=>toast.error(describeApiError(e))});
