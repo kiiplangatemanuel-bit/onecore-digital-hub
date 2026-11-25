@@ -1363,7 +1363,8 @@ def download_payroll_payslips_pdf(
             ),
         ])
 
-    document.build(story)
+    from app.core.pdf_branding import draw_organization_pdf_footer
+    document.build(story, onFirstPage=draw_organization_pdf_footer, onLaterPages=draw_organization_pdf_footer)
     output.seek(0)
     return StreamingResponse(
         output, media_type="application/pdf",
@@ -1433,7 +1434,8 @@ def _render_single_payslip_pdf(organization, run, slip) -> bytes:
                                      ("LEFTPADDING",(0,0),(-1,-1),8),("TOPPADDING",(0,0),(-1,-1),5),
                                      ("BOTTOMPADDING",(0,0),(-1,-1),5)]))
         story.append(details)
-    document.build(story)
+    from app.core.pdf_branding import draw_organization_pdf_footer
+    document.build(story, onFirstPage=draw_organization_pdf_footer, onLaterPages=draw_organization_pdf_footer)
     return output.getvalue()
 
 
