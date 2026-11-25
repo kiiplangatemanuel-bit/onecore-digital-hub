@@ -287,6 +287,18 @@ def test_workspace_catalog_groups_configured_capabilities_into_nine_solutions(mo
     from app.core.authorization import ALL_TENANT_MODULES, module_for_request_path
     from app.core.models import Record
     from app.core.platform_catalog_models import PlatformModule
+    from app.core.platform_solution_models import PlatformSolutionCategory, PlatformSolutionCapability
+    from app.services.registration_plans import BOS_CATEGORIES, BOS_CATEGORY_NAMES
+
+    category_rows = [
+        SimpleNamespace(id=index, category_key=key, name=BOS_CATEGORY_NAMES[key], sort_order=index)
+        for index, key in enumerate(BOS_CATEGORIES, start=1)
+    ]
+    capability_rows = [
+        SimpleNamespace(category_id=index, module_key=module_key)
+        for index, (category_key, module_keys) in enumerate(BOS_CATEGORIES.items(), start=1)
+        for module_key in module_keys & ALL_TENANT_MODULES
+    ]
 
     class Query:
         def __init__(self, rows):
@@ -301,6 +313,9 @@ def test_workspace_catalog_groups_configured_capabilities_into_nine_solutions(mo
         def first(self):
             return None
 
+        def order_by(self, *_args):
+            return self
+
         def all(self):
             return self.rows
 
@@ -313,6 +328,10 @@ def test_workspace_catalog_groups_configured_capabilities_into_nine_solutions(mo
                     SimpleNamespace(module_key=key, status="active")
                     for key in ALL_TENANT_MODULES
                 ])
+            if model is PlatformSolutionCategory:
+                return Query(category_rows)
+            if model is PlatformSolutionCapability:
+                return Query(capability_rows)
             raise AssertionError(f"Unexpected catalogue query: {model}")
 
     monkeypatch.setattr(workspace_access, "_has_active_module_entitlement", lambda _db, _org, _key: True)
