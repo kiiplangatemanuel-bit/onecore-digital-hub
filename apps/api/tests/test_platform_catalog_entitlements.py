@@ -79,7 +79,7 @@ def test_global_configuration_versions_are_append_only_records():
             first = PlatformGlobalConfig(config_key="regional.defaults", version=1, value={"currency": "KES"},
                                          reason="Initial defaults", is_current=False, created_by_user_id=actor.id)
             second = PlatformGlobalConfig(config_key="regional.defaults", version=2, value={"currency": "KES", "timezone": "Africa/Nairobi"},
-                                          reason="Approved update", is_current=True, created_by_user_id=actor.id)
+                                          reason="Approved update", is_current=True, approval_status="approved", approved_by_user_id=actor.id, approved_at=datetime.now(timezone.utc), approval_reason="Independent approval", created_by_user_id=actor.id)
             db.add_all([first, second]); db.commit()
             assert db.query(PlatformGlobalConfig).filter_by(config_key="regional.defaults").count() == 2
             assert db.query(PlatformGlobalConfig).filter_by(config_key="regional.defaults", is_current=True).one().version == 2
@@ -185,7 +185,7 @@ def test_category_level_price_is_a_valid_publication_price_for_every_mapped_capa
             db.add(PlatformSolutionCapability(category_id=category.id, module_key="finance", is_required=True))
             db.add(PlatformSolutionCategoryPrice(
                 category_id=category.id, version=1, monthly_amount=300, annual_amount=3000,
-                currency="KES", is_current=True, effective_from=datetime.now(timezone.utc)-timedelta(days=1),
+                currency="KES", is_current=True, approval_status="approved", approved_by_user_id=actor.id, approved_at=datetime.now(timezone.utc), approval_reason="Independent approval", effective_from=datetime.now(timezone.utc)-timedelta(days=1),
                 created_by_user_id=actor.id, change_reason="Approved category package price",
             ))
             db.flush()
