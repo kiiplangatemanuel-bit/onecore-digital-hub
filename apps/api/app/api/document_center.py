@@ -395,8 +395,10 @@ def create_document_version(document_id: int, payload: DocumentVersionIn,
     data = {
         **old, "version": int(old.get("version", 1)) + 1, "title": payload.title.strip(),
         "values": payload.values, "status": "draft", "previous_version_id": previous.id,
-        "approval_workflow_id": None, "signed_file_id": None, "signer_name": None,
-        "signed_at": None, "signature_reference": None, "created_by_user_id": user.id,
+        "approval_workflow_id": None, "signed_file_id": None, "signed_file_version_id": None,
+        "signed_file_version_number": None, "signer_name": None, "signed_at": None,
+        "signature_reference": None, "signed_uploaded_by_user_id": None,
+        "created_by_user_id": user.id,
         "created_at": _now().isoformat(),
     }
     row = Record(organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
