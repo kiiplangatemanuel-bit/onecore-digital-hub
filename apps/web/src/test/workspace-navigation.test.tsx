@@ -33,13 +33,13 @@ const testModuleCatalog: WorkspaceModuleCatalog = {
   ],
   solutions: [
     { key: "finance-accounting", name: "Finance & Accounting", available_capabilities: 1, capabilities: [
-      { key: "finance", name: "Finance & Accounting", description: "Ledger and finance operations", workspace_path: "/app/finance", api_prefix: "/api/v1/accounting", entitled: true, organization_enabled: true, user_can_read: true, available: true },
+      { key: "finance", name: "Finance & Accounting", description: "Ledger and finance operations", workspace_path: "/app/finance", api_operations: [{ path: "/api/v1/accounting/journals", methods: ["GET", "POST"] }], entitled: true, organization_enabled: true, user_can_read: true, available: true },
     ] },
     { key: "people-workforce", name: "People & Workforce", available_capabilities: 1, capabilities: [
-      { key: "hr", name: "HR & Payroll", description: "Employee operations", workspace_path: "/app/hr", api_prefix: "/api/v1/hr", entitled: true, organization_enabled: true, user_can_read: true, available: true },
+      { key: "hr", name: "HR & Payroll", description: "Employee operations", workspace_path: "/app/hr", api_operations: [{ path: "/api/v1/hr/employees", methods: ["GET", "POST"] }], entitled: true, organization_enabled: true, user_can_read: true, available: true },
     ] },
     { key: "education-management", name: "Education Management", available_capabilities: 1, capabilities: [
-      { key: "school", name: "School Management", description: "School operations", workspace_path: "/app/school", api_prefix: "/api/v1/school", entitled: true, organization_enabled: true, user_can_read: true, available: true },
+      { key: "school", name: "School Management", description: "School operations", workspace_path: "/app/school", api_operations: [{ path: "/api/v1/school/learners", methods: ["GET", "POST"] }], entitled: true, organization_enabled: true, user_can_read: true, available: true },
     ] },
   ],
   access_model: { entitlement: "platform_subscription_or_superadmin_grant", organization_activation: "organization_admin_configuration", user_permission: "membership_role_and_individual_override", module_activation_grants_user_access: false },
