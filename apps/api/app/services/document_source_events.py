@@ -40,7 +40,7 @@ def _snapshot(obj, fields):
 
 
 def _actor(obj, fallback=None):
-    for name in ("created_by", "requested_by", "cashier_user_id", "clinician_user_id",
+    for name in ("created_by", "requested_by", "recorded_by", "cashier_user_id", "clinician_user_id",
                  "created_by_user_id", "reviewed_by", "paid_by", "approved_by"):
         value = getattr(obj, name, None)
         if value:
