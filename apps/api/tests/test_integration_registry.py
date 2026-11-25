@@ -257,11 +257,11 @@ def test_shared_provider_ownership_is_distinct_from_tenant_mpesa():
 
 def test_shared_integration_migration_adds_rls_and_encrypted_secret_columns():
     from pathlib import Path
-    migration = (Path(__file__).parents[1] / "migrations" / "versions" / "0087_shared_integrations_branding.py").read_text()
+    migration = (Path(__file__).parents[1] / "migrations" / "versions" / "0161_shared_integrations_branding.py").read_text()
     for table in ("platform_integration_credentials", "organization_integration_secrets",
                   "organization_brand_profiles", "organization_message_templates"):
         assert table in migration
     assert "ENABLE ROW LEVEL SECURITY" in migration
     assert "FORCE ROW LEVEL SECURITY" in migration
     assert "encrypted_payload" in migration
-    assert 'down_revision = "0086_integration_registry"' in migration
+    assert 'down_revision = "0159_bos_category_core_requirements"' in migration
