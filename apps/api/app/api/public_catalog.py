@@ -94,7 +94,7 @@ def _commercial_catalogue(db: Session):
     now = datetime.now(timezone.utc)
     price_rows = (db.query(PlatformSolutionCategoryPrice)
         .filter(
-            PlatformSolutionCategoryPrice.is_current.is_(True),
+            PlatformSolutionCategoryPrice.approval_status == "approved",
             PlatformSolutionCategoryPrice.effective_from <= now,
             (PlatformSolutionCategoryPrice.effective_to.is_(None)
              | (PlatformSolutionCategoryPrice.effective_to > now)),

@@ -83,6 +83,8 @@ def test_bos_registration_uses_normalized_capabilities_and_versioned_category_pr
                 currency="KES", is_current=True,
                 effective_from=datetime(2025, 1, 1, tzinfo=timezone.utc),
                 change_reason="Approved catalogue price", created_by_user_id=actor.id,
+                approval_status="approved", approved_by_user_id=actor.id,
+                approved_at=datetime.now(timezone.utc), approval_reason="Approved for catalogue",
             ))
             starter = PlatformCommercialPackage(
                 package_code="starter", name="Starter", discount_percent=0,

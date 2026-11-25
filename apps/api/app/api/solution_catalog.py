@@ -124,7 +124,7 @@ def list_solution_categories(db: Session):
         PlatformSolutionCategoryPrice,
         PlatformSolutionCategoryPrice.category_id == PlatformSolutionCategory.id,
     ).filter(
-        PlatformSolutionCategoryPrice.is_current.is_(True),
+        PlatformSolutionCategoryPrice.approval_status == "approved",
         PlatformSolutionCategoryPrice.effective_from <= now,
         or_(PlatformSolutionCategoryPrice.effective_to.is_(None), PlatformSolutionCategoryPrice.effective_to > now),
     ).all()

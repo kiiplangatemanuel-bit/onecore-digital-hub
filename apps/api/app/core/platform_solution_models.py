@@ -86,7 +86,11 @@ class PlatformSolutionCategoryPrice(Base):
     monthly_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
     annual_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
     currency: Mapped[str] = mapped_column(String(3), default="KES")
-    is_current: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_current: Mapped[bool] = mapped_column(Boolean, default=False)
+    approval_status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
+    approved_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approval_reason: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     effective_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     effective_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     change_reason: Mapped[str] = mapped_column(String(500), default="")
@@ -95,6 +99,8 @@ class PlatformSolutionCategoryPrice(Base):
     __table_args__ = (
         UniqueConstraint("category_id", "version", name="uq_solution_category_price_version"),
         CheckConstraint("monthly_amount > 0 AND annual_amount > 0", name="ck_solution_category_price_positive"),
+        CheckConstraint("approval_status IN ('pending','approved','rejected')", name="ck_solution_category_price_approval_status"),
+        CheckConstraint("(approval_status = 'approved' AND approved_by_user_id IS NOT NULL AND approved_at IS NOT NULL) OR (approval_status <> 'approved' AND approved_by_user_id IS NULL AND approved_at IS NULL)", name="ck_solution_category_price_approval_actor"),
         CheckConstraint("currency = upper(currency)", name="ck_solution_category_price_currency_upper"),
         CheckConstraint("effective_to IS NULL OR effective_to > effective_from", name="ck_solution_category_price_effective_window"),
         Index("ix_solution_category_price_current", "category_id", "is_current"),

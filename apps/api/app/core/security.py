@@ -370,7 +370,7 @@ PLATFORM_PERMISSION_CATALOG = frozenset(
     for grants in PLATFORM_ROLE_PERMISSIONS.values()
     for permission in grants
     if permission != "*"
-)
+) | {"catalogue.prices.approve"}
 
 
 def platform_permissions_for_role(platform_role: str) -> set[str]:
