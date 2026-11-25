@@ -12,12 +12,43 @@ from sqlalchemy.exc import IntegrityError
 from app.core.authorization import branch_scope_ids
 from app.core.config import settings
 from app.core.models import Membership, User, WorkflowNotificationDelivery
-from app.core.integration_registry_models import PlatformIntegrationCredential
+from app.core.integration_registry_models import (\n    PlatformIntegrationCredential, OrganizationBrandProfile, OrganizationMessageTemplate,\n)
 from app.core.security import set_verified_organization_context, set_verified_user_context
 from app.services.identity_email import encrypt_workflow_channel_payload, queue_workflow_email
 
 logger = logging.getLogger("onecore.workflow_notifications")
 _E164 = re.compile(r"^\+[1-9][0-9]{7,14}$")
+
+
+
+def _render_company_message(db, organization_id: int, channel: str, template_key: str,
+                            values: dict[str, str], fallback_body: str,
+                            fallback_subject: str = ""):
+    """Render the latest published template for this tenant; never use drafts."""
+    brand = db.query(OrganizationBrandProfile).filter_by(organization_id=organization_id).first()
+    company_name = (brand.display_name.strip() if brand and brand.display_name else "Your organisation")
+    context = {
+        "company_name": company_name,
+        "support_email": (brand.support_email if brand else "") or "",
+        "support_phone": (brand.support_phone if brand else "") or "",
+        "website_url": (brand.website_url if brand else "") or "",
+    }
+    context.update({str(k): str(v)[:1000] for k, v in values.items()})
+    template = (db.query(OrganizationMessageTemplate)
+        .filter_by(organization_id=organization_id, channel=channel,
+                   template_key=template_key, status="published")
+        .order_by(OrganizationMessageTemplate.version.desc()).first())
+    body = template.body if template else fallback_body
+    subject = template.subject if template and channel == "email" else fallback_subject
+    def replace(match):
+        return context.get(match.group(1), "")
+    body = re.sub(r"{{\s*([a-z][a-z0-9_]*)\s*}}", replace, body)
+    subject = re.sub(r"{{\s*([a-z][a-z0-9_]*)\s*}}", replace, subject)
+    if not template:
+        footer = " ".join(x for x in (context["support_email"], context["support_phone"], context["website_url"]) if x)
+        if footer:
+            body += "\n\n" + company_name + "\n" + footer
+    return subject[:250], body[:10000], (brand.sender_name or company_name) if brand else company_name
 
 
 def _eligible_memberships(db, organization_id: int, branch_id: str | None):
@@ -180,17 +211,20 @@ def queue_workflow_notifications(
         if recipient.email and bool(preferences.get("email", True)):
             try:
                 with db.begin_nested():
+                    email_subject, email_body, sender_name = _render_company_message(
+                        db, organization_id, "email", kind,
+                        {"recipient_name": recipient.full_name or "", "workflow_title": title,
+                         "step_name": step_name, "due_at": due_at,
+                         "action_url": settings.public_site_url.rstrip("/") + "/app/workflows"},
+                        f"Hello {recipient.full_name or 'there'},\\n\\n{body}",
+                        f"{title} — {kind.replace('_', ' ').title()}",
+                    )
                     queue_workflow_email(
-                        db,
-                        user_id=recipient.id,
-                        email=recipient.email,
-                        full_name=recipient.full_name,
-                        workflow_id=workflow_row.id,
-                        workflow_title=title,
-                        step_name=step_name,
-                        step_index=step_index,
-                        kind=kind,
-                        due_at=due_at,
+                        db, user_id=recipient.id, email=recipient.email,
+                        full_name=recipient.full_name, workflow_id=workflow_row.id,
+                        workflow_title=title, step_name=step_name, step_index=step_index,
+                        kind=kind, due_at=due_at, subject_override=email_subject,
+                        body_override=email_body, sender_name=sender_name,
                     )
                     db.flush()
                 queued += 1
@@ -208,15 +242,17 @@ def queue_workflow_notifications(
             if not bool(preferences.get(channel, False)):
                 continue
             try:
+                _, rendered_body, _ = _render_company_message(
+                    db, organization_id, channel, kind,
+                    {"recipient_name": recipient.full_name or "", "workflow_title": title,
+                     "step_name": step_name, "due_at": due_at,
+                     "action_url": settings.public_site_url.rstrip("/") + "/app/workflows"},
+                    f"{body}",
+                )
                 if _queue_channel_delivery(
-                    db,
-                    organization_id=organization_id,
-                    branch_id=workflow_row.branch_id,
-                    recipient_user_id=recipient.id,
-                    phone=phone,
-                    channel=channel,
-                    event_key=event_key,
-                    body=body,
+                    db, organization_id=organization_id, branch_id=workflow_row.branch_id,
+                    recipient_user_id=recipient.id, phone=phone, channel=channel,
+                    event_key=event_key, body=rendered_body,
                 ):
                     queued += 1
             except IntegrityError:
