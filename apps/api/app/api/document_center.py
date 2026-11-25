@@ -21,7 +21,7 @@ from app.core.authorization import can_access_branch, require_permission
 from app.core.database import get_db
 from app.core.integration_registry_models import OrganizationBrandProfile
 from app.core.models import AuditEvent, Record, User
-from app.core.platform_commerce_models import ManagedFile
+from app.core.platform_commerce_models import ManagedFile, ManagedFileVersion
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.api.workflow_engine import start_workflow, INSTANCE_TYPE
@@ -67,6 +67,22 @@ def _record(db, membership, record_id, record_type):
     if row is None or (record_type != TEMPLATE_TYPE and not can_access_branch(membership, row.branch_id)):
         raise HTTPException(404, "Document record not found")
     return row
+
+SENSITIVE_CATEGORIES = {
+    "employment_contract", "offer_letter", "appointment_letter", "nda",
+    "warning_letter", "termination_letter", "clearance_form",
+}
+
+
+def _require_document_access(membership, user, row):
+    role = (membership.role or "").lower()
+    data = row.data or {}
+    if data.get("category") in SENSITIVE_CATEGORIES:
+        if role not in {"org_admin", "hr_admin", "hr_manager", "payroll_manager"} and row.created_by != user.id:
+            raise HTTPException(404, "Document not found")
+    elif role not in {"org_admin", "branch_admin", "manager", "accountant", "hr_admin",
+                      "hr_manager", "payroll_manager"} and row.created_by != user.id:
+        raise HTTPException(404, "Document not found")
 
 
 def _workflow_approved(db, membership, workflow_id, resource_type, resource_id):
@@ -265,13 +281,22 @@ def publish_template(template_id: int, membership=Depends(active_membership),
 
 
 @router.get("")
-def list_documents(membership=Depends(active_membership), db: Session = Depends(get_db)):
+def list_documents(membership=Depends(active_membership), user: User = Depends(current_user), db: Session = Depends(get_db)):
     require_permission(membership, "read")
     rows = db.query(Record).filter_by(
         organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
         record_type=DOCUMENT_TYPE,
     ).order_by(Record.id.desc()).limit(500).all()
-    return [_document_view(row) for row in rows if can_access_branch(membership, row.branch_id)]
+    visible = []
+    for row in rows:
+        if not can_access_branch(membership, row.branch_id):
+            continue
+        try:
+            _require_document_access(membership, user, row)
+        except HTTPException:
+            continue
+        visible.append(_document_view(row))
+    return visible
 
 
 @router.post("", status_code=201)
@@ -343,6 +368,7 @@ def submit_document_for_review(document_id: int, payload: ReviewIn,
                                db: Session = Depends(get_db)):
     require_permission(membership, "update")
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
+    _require_document_access(membership, user, row)
     data = dict(row.data or {})
     if data.get("status") != "draft":
         raise HTTPException(409, "Only draft documents can be submitted for review")
@@ -367,6 +393,7 @@ def publish_document(document_id: int, membership=Depends(active_membership),
                      user: User = Depends(current_user), db: Session = Depends(get_db)):
     require_permission(membership, "manage")
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
+    _require_document_access(membership, user, row)
     data = dict(row.data or {})
     if data.get("status") != "in_review" or not data.get("approval_workflow_id"):
         raise HTTPException(409, "Document must complete independent review before publication")
@@ -387,6 +414,7 @@ def attach_signed_document(document_id: int, payload: SignedFileIn,
                            db: Session = Depends(get_db)):
     require_permission(membership, "manage")
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
+    _require_document_access(membership, user, row)
     data = dict(row.data or {})
     if data.get("status") != "published":
         raise HTTPException(409, "A signed copy can be attached only to a published document")
@@ -429,6 +457,7 @@ def download_document_pdf(document_id: int, membership=Depends(active_membership
                           db: Session = Depends(get_db)):
     require_permission(membership, "read")
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
+    _require_document_access(membership, None, row)
     data = row.data or {}
     if data.get("status") not in {"published", "in_review"}:
         raise HTTPException(409, "Only reviewed or published documents can be rendered")
