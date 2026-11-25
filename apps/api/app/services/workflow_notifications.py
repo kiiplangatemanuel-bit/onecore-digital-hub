@@ -48,11 +48,8 @@ def _render_company_message(db, organization_id: int, channel: str, template_key
     subject = re.sub(r"{{\s*([a-z][a-z0-9_]*)\s*}}", replace, subject)
     if not template:
         footer = " ".join(x for x in (context["support_email"], context["support_phone"], context["website_url"]) if x)
-        if footer:
-            body += "
-
-" + company_name + "
-" + footer
+        if brand:
+            body += "\\n\\n" + company_name + (("\\n" + footer) if footer else "")
     return subject[:250], body[:10000], (brand.sender_name or company_name) if brand else company_name
 
 
