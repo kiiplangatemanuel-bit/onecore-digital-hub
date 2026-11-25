@@ -142,6 +142,10 @@ These records are append-audited and lifecycle changes require a reason. No gene
 - `GET /api/v1/hr/workforce/statutory-filings` and `POST /api/v1/hr/workforce/statutory-filings/{id}/transition` to manage its review/submission record.
 - Other lifecycle collections are available under `/api/v1/hr/workforce/{candidates|contracts|onboarding|shifts|reviews|training|disciplinary|statutory-filings|payment-instructions}`.
 
+Employment offer acceptance and onboarding:
+- An applicant must explicitly tick the required employment contract terms-and-conditions acknowledgement before accepting an offer. The API rejects missing/false consent; acceptance is bound to the authenticated applicant and records the accepting user, timestamp, terms version and acceptance reference in the existing offer/audit lifecycle.
+- The onboarding checklist requests payroll and bank details, but does not require a bank confirmation document. HR verifies the submitted bank details through its normal review controls; no bank-confirmation upload is part of this workflow.
+
 Employee self-service:
 - `GET /api/v1/hr/self-service/me` resolves the employee by the authenticated account email and active organisation; clients cannot supply another employee ID.
 - `GET /api/v1/hr/self-service/payslips` returns only the linked employee's payslips from approved or paid payroll runs.
