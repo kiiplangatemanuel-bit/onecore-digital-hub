@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.models import (
     AccountingInvoice, HealthcareEncounter, POSSale, ProcurementPurchaseOrder,
-    CRMSalesOrder,
+    CRMSalesOrder, SchoolAttendance, SchoolAssessment,
 )
 from app.core.hr_payroll_models import PayrollRun, PayrollPayslip, HREmployee, HRLeaveRequest
 from app.core.inventory_models import InventoryTransfer, InventoryStocktake, InventoryReservation
@@ -132,6 +132,14 @@ def _adapter(obj, session):
             return None
         return ("sacco_loans", "loan_application", ["member_id", "principal", "term_months",
             "purpose", "assessment_status", "status", "created_at"], _actor(obj), obj.branch_id)
+    if isinstance(obj, SchoolAttendance):
+        return ("school_advanced", "attendance", ["attendance_date", "status", "note"],
+            _actor(obj), obj.branch_id)
+    if isinstance(obj, SchoolAssessment):
+        if obj.status not in {"published", "moderated"}:
+            return None
+        return ("school_advanced", "assessment", ["title", "academic_year", "term",
+            "maximum_score", "weight", "status", "published_at"], _actor(obj), None)
     if isinstance(obj, HealthcareEncounter):
         if obj.status not in {"closed", "discharged", "completed"}:
             return None
@@ -164,6 +172,7 @@ def _capture_document_sources(session, flush_context, instances):
             InventoryTransfer, InventoryStocktake, InventoryReservation, POSSale,
             CRMSalesOrder, ProcurementPurchaseOrder, SaccoMember,
             SaccoFinancialTransaction, SaccoLoanApplication, HealthcareEncounter,
+            SchoolAttendance, SchoolAssessment,
         )):
             pending.append(obj)
     if pending:
