@@ -62,7 +62,10 @@ function DocumentCentre() {
   onSuccess:()=>{toast.success("Signed PDF attached to the document record");setSelectedDocument(null);setSignerName("");setSignatureReference("");refresh();},onError:e=>toast.error(describeApiError(e))});
   const downloadSignedPdf=async(document:DocumentRecord)=>{
     const result=await apiRequest<{url:string}>("/workspace/documents/"+document.id+"/signed-file");
-    window.open(result.url,"_blank","noopener,noreferrer");
+    const response=await fetch(result.url,{cache:"no-store"});
+    if(!response.ok)throw new Error("Signed PDF download failed");
+    const url=URL.createObjectURL(await response.blob());
+    const anchor=window.document.createElement("a");anchor.href=url;anchor.download=document.title.replace(/[^A-Za-z0-9_-]+/g,"-")+"-signed.pdf";anchor.click();URL.revokeObjectURL(url);
   };
   const downloadPdf=async(document:DocumentRecord)=>{
     const base=getApiBaseUrl();if(!base)throw new Error("OneCore API is not configured");
