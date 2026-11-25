@@ -439,6 +439,38 @@ def create_folder(payload: FolderIn, membership=Depends(active_membership),
     return _file_out(row)
 
 
+@router.get("/workspace/communication/brand/logo")
+def get_organization_logo_preview(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    profile = db.query(OrganizationBrandProfile).filter_by(
+        organization_id=membership.organization_id,
+    ).first()
+    logo_ref = profile.logo_url if profile else ""
+    if not isinstance(logo_ref, str) or not logo_ref.startswith("managed-file:"):
+        raise HTTPException(404, "No private organisation logo is configured")
+    try:
+        file_id = int(logo_ref.partition(":")[2])
+    except (TypeError, ValueError):
+        raise HTTPException(404, "Organisation logo reference is invalid")
+    row = db.query(ManagedFile).filter_by(
+        id=file_id, organization_id=membership.organization_id, is_folder=False,
+        deleted_at=None, scan_status="clean", classification="restricted",
+        content_type="image/png",
+    ).first()
+    if not row:
+        raise HTTPException(404, "Organisation logo not found")
+    try:
+        url = _s3().generate_presigned_url(
+            "get_object", Params={"Bucket": settings.s3_bucket, "Key": row.object_key,
+                                  "ResponseContentType": "image/png",
+                                  "ResponseContentDisposition": "inline"},
+            ExpiresIn=300,
+        )
+    except Exception:
+        raise HTTPException(502, "Private storage could not issue a logo preview link")
+    return {"url": url, "expires_in": 300}
+
+
 @router.post("/workspace/communication/brand/logo", status_code=201)
 async def upload_organization_logo(
     file: UploadFile = File(...),
