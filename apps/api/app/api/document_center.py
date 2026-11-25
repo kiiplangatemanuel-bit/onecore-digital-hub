@@ -714,3 +714,9 @@ def download_document_pdf(document_id: int, membership=Depends(active_membership
         "Content-Disposition": f'attachment; filename="{safe_name}-v{data.get("version", 1)}.pdf"',
         "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
     })
+
+
+# Stage 1 extensions are mounted into the existing router so the API keeps
+# one document-centre prefix, entitlement boundary and service registration.
+from app.api.document_center_exports import router as document_center_exports_router
+router.include_router(document_center_exports_router)
