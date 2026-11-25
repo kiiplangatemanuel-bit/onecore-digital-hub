@@ -44,7 +44,7 @@ CATEGORY_SOURCES = {
     "healthcare_management": {
         "label": "Healthcare Management",
         "modules": {"healthcare", "healthcare_hospital", "pharmacy", "laboratory"},
-        "types": {"patient", "admission", "care_plan", "clinical_note", "lab_result",
+        "types": {"patient", "admission", "care_plan", "clinical_note", "clinical_encounter", "lab_result",
                   "prescription", "dispense", "insurance_claim", "clinical_document"},
         "prefixes": ("patient.", "admission.", "clinical.", "laboratory.", "pharmacy.", "insurance."),
         "restricted": True,
