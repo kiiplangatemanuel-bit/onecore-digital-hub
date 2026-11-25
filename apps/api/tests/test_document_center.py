@@ -137,3 +137,17 @@ def test_document_retention_policy_validates_supported_category_and_period():
     assert valid.retention_days == 2555
     with pytest.raises(Exception):
         DocumentRetentionPolicyIn(category="employment_contract", retention_days=0)
+
+def test_document_delivery_status_and_retry_routes_are_registered():
+    from app.main import app
+    paths = app.openapi()["paths"]
+    assert "get" in paths["/api/v1/workspace/documents/{document_id}/deliveries"]
+    assert "post" in paths["/api/v1/workspace/documents/{document_id}/deliveries/{delivery_id}/retry"]
+
+
+def test_document_lifecycle_delivery_keys_match_outbox_material():
+    import hashlib
+    from app.api.document_center import _lifecycle_reminder_event_key
+    material = "document:42:contract_expired:2026-11-20"
+    expected = "document_lifecycle_reminder:" + hashlib.sha256(material.encode("utf-8")).hexdigest()
+    assert _lifecycle_reminder_event_key(42, "contract_expired", "2026-11-20") == expected

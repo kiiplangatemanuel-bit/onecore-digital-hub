@@ -23,8 +23,9 @@ from app.core.authorization import can_access_branch, require_permission
 from app.core.database import get_db
 from app.core.integration_registry_models import OrganizationBrandProfile
 from app.core.models import AuditEvent, Membership, Record, User
+from app.core.identity_models import IdentityEmailDelivery
 from app.core.platform_commerce_models import ManagedFile, ManagedFileVersion
-from app.core.security import current_user
+from app.core.security import current_user, set_verified_user_context
 from app.core.tenancy import active_membership
 from app.api.workflow_engine import start_workflow, INSTANCE_TYPE, DEFINITION_TYPE
 from app.core.pdf_branding import organization_pdf_page
@@ -1067,3 +1068,115 @@ def set_document_retention_policy(payload: DocumentRetentionPolicyIn,
     return {"category": category, **policies[category]}
 
 
+
+def _lifecycle_reminder_event_key(document_id: int, event_kind: str, due_date: str) -> str:
+    material = f"document:{int(document_id)}:{event_kind}:{due_date}"
+    digest = hashlib.sha256(material.encode("utf-8")).hexdigest()
+    return f"document_lifecycle_reminder:{digest}"
+
+
+def _document_reminder_event_keys(data: dict, document_id: int) -> set[str]:
+    terms = data.get("contract_terms") or {}
+    assignment = data.get("recipient_assignment") or {}
+    keys = set()
+    end_date = str(terms.get("end_date") or "")[:10]
+    if end_date:
+        for kind in ("contract_expiry_30d", "contract_expiry_7d", "contract_expiry_1d", "contract_expired"):
+            keys.add(_lifecycle_reminder_event_key(document_id, kind, end_date))
+    due_date = str(assignment.get("due_at") or "")[:10]
+    if due_date:
+        keys.add(_lifecycle_reminder_event_key(document_id, "acknowledgement_due", due_date))
+    return keys
+
+
+@router.get("/{document_id}/deliveries")
+def list_document_deliveries(document_id: int, membership=Depends(active_membership),
+                             user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Expose reminder delivery metadata without revealing encrypted email content."""
+    require_permission(membership, "manage")
+    row = _record(db, membership, document_id, DOCUMENT_TYPE)
+    _require_document_access(membership, user, row)
+    _require_document_manager(membership, row)
+    event_keys = _document_reminder_event_keys(row.data or {}, row.id)
+    if not event_keys:
+        return []
+    member_rows = db.query(Membership).filter(
+        Membership.organization_id == membership.organization_id,
+        Membership.is_active.is_(True),
+    ).all()
+    member_ids = [member.user_id for member in member_rows if can_access_branch(member, row.branch_id)]
+    results = []
+    try:
+        for member_id in member_ids:
+            set_verified_user_context(db, member_id)
+            deliveries = db.query(IdentityEmailDelivery).filter(
+                IdentityEmailDelivery.user_id == member_id,
+                IdentityEmailDelivery.purpose == "document_lifecycle_reminder",
+                IdentityEmailDelivery.event_key.in_(event_keys),
+            ).order_by(IdentityEmailDelivery.created_at.desc()).all()
+            results.extend({
+                "id": item.id,
+                "recipient_user_id": member_id,
+                "status": item.status,
+                "attempts": item.attempts,
+                "next_attempt_at": item.next_attempt_at.isoformat() if item.next_attempt_at else None,
+                "provider_message_id": item.provider_message_id,
+                "provider_delivery_status": item.provider_delivery_status,
+                "delivered_at": item.delivered_at.isoformat() if item.delivered_at else None,
+                "last_error": item.last_error,
+                "created_at": item.created_at.isoformat() if item.created_at else None,
+                "updated_at": item.updated_at.isoformat() if item.updated_at else None,
+            } for item in deliveries)
+    finally:
+        set_verified_user_context(db, user.id)
+    return sorted(results, key=lambda item: item["created_at"] or "", reverse=True)[:200]
+
+
+@router.post("/{document_id}/deliveries/{delivery_id}/retry")
+def retry_document_delivery(document_id: int, delivery_id: int,
+                            membership=Depends(active_membership), user: User = Depends(current_user),
+                            db: Session = Depends(get_db)):
+    """Retry a failed reminder only when its outbox key belongs to this tenant document."""
+    require_permission(membership, "manage")
+    row = _record(db, membership, document_id, DOCUMENT_TYPE)
+    _require_document_access(membership, user, row)
+    _require_document_manager(membership, row)
+    event_keys = _document_reminder_event_keys(row.data or {}, row.id)
+    member_rows = db.query(Membership).filter(
+        Membership.organization_id == membership.organization_id,
+        Membership.is_active.is_(True),
+    ).all()
+    member_ids = [member.user_id for member in member_rows if can_access_branch(member, row.branch_id)]
+    delivery = None
+    try:
+        for member_id in member_ids:
+            set_verified_user_context(db, member_id)
+            delivery = db.query(IdentityEmailDelivery).filter(
+                IdentityEmailDelivery.id == delivery_id,
+                IdentityEmailDelivery.user_id == member_id,
+                IdentityEmailDelivery.purpose == "document_lifecycle_reminder",
+                IdentityEmailDelivery.event_key.in_(event_keys),
+            ).with_for_update().first()
+            if delivery is not None:
+                break
+    finally:
+        set_verified_user_context(db, user.id)
+    if delivery is None:
+        raise HTTPException(404, "Document delivery not found")
+    if delivery.status != "failed":
+        raise HTTPException(409, "Only failed document reminders can be retried")
+    now = _now()
+    expires_at = delivery.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at <= now:
+        raise HTTPException(410, "Document reminder has expired")
+    delivery.status = "pending"
+    delivery.next_attempt_at = now
+    delivery.last_error = "manual_retry_requested"
+    delivery.updated_at = now
+    _audit(db, user, membership.organization_id, "document.reminder_delivery_retried",
+           "identity_email_delivery", delivery.id,
+           f"document_id={row.id};recipient_user_id={delivery.user_id}")
+    db.commit()
+    return {"id": delivery.id, "status": delivery.status, "next_attempt_at": now.isoformat()}

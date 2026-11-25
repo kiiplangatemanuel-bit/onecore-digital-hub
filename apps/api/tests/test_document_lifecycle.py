@@ -40,3 +40,20 @@ def test_non_due_contract_does_not_generate_reminders():
         "recipient_assignment": {"due_at": "2027-01-01", "status": "assigned"},
     }
     assert _events_for_document(data, date(2026, 11, 25)) == []
+
+from app.workers.document_lifecycle import _recipient_marker
+
+
+def test_overdue_contract_still_emits_one_expired_event_until_recorded():
+    data = {"contract_terms": {"end_date": "2026-11-20"}}
+    assert _events_for_document(data, date(2026, 11, 25)) == [
+        ("contract_expired", "2026-11-20")
+    ]
+
+
+def test_reminder_markers_are_recipient_specific():
+    first = _recipient_marker("acknowledgement_due", "2026-11-24", 101)
+    second = _recipient_marker("acknowledgement_due", "2026-11-24", 202)
+    assert first != second
+    assert first.endswith(":user:101")
+    assert second.endswith(":user:202")

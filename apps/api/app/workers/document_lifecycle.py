@@ -3,6 +3,7 @@
 This worker runs inside the existing API process. It does not create a second
 notification service or grant a worker direct database credentials.
 """
+import hashlib
 import logging
 from datetime import date, datetime, timedelta, timezone
 
@@ -11,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.database import SessionLocal, engine
 from app.core.models import Membership, Organization, Record, User
+from app.core.identity_models import IdentityEmailDelivery
 from app.core.security import set_verified_organization_context, set_verified_branch_scope, set_verified_user_context
 from app.services.identity_email import queue_document_lifecycle_reminder
 
@@ -38,13 +40,17 @@ def _events_for_document(data, today):
         days = (end_date - today).days
         if days in {30, 7, 1}:
             events.append((f"contract_expiry_{days}d", end_date.isoformat()))
-        elif days == 0:
+        elif days <= 0:
             events.append(("contract_expired", end_date.isoformat()))
     if due_date and assignment.get("status") not in {"acknowledged", "cancelled"}:
         if due_date <= today:
             events.append(("acknowledgement_due", due_date.isoformat()))
     return events
 
+
+
+def _recipient_marker(event_kind, due_date, user_id):
+    return f"{event_kind}:{due_date}:user:{int(user_id)}"
 
 def run_document_lifecycle_reminders(limit_per_organization: int = 500) -> int:
     """Queue contract/acknowledgement reminders once per tenant, document and due event."""
@@ -112,10 +118,10 @@ def run_document_lifecycle_reminders(limit_per_organization: int = 500) -> int:
                             queued_any = False
                             for kind, due_date in due_events:
                                 event_marker = f"{kind}:{due_date}"
-                                if event_marker in sent:
-                                    continue
-                                queued_for_event = False
                                 for member, recipient in member_rows:
+                                    recipient_marker = _recipient_marker(kind, due_date, recipient.id)
+                                    if recipient_marker in sent:
+                                        continue
                                     preferences = member.notification_preferences or {}
                                     if not recipient.email or not bool(preferences.get("email", True)):
                                         continue
@@ -131,16 +137,30 @@ def run_document_lifecycle_reminders(limit_per_organization: int = 500) -> int:
                                                 event_kind=kind, due_date=due_date,
                                             )
                                             db.flush()
-                                        queued_for_event = True
+                                        sent.add(recipient_marker)
+                                        processed += 1
+                                        queued_any = True
                                     except IntegrityError:
-                                        # A repeated scheduler tick is safe; the outbox event key is idempotent.
-                                        queued_for_event = True
+                                        digest = hashlib.sha256(
+                                            f"document:{int(row.id)}:{kind}:{due_date}".encode("utf-8")
+                                        ).hexdigest()
+                                        existing = db.query(IdentityEmailDelivery.id).filter_by(
+                                            user_id=recipient.id,
+                                            event_key=f"document_lifecycle_reminder:{digest}",
+                                        ).first()
+                                        if existing:
+                                            sent.add(recipient_marker)
+                                            queued_any = True
+                                        else:
+                                            logger.exception(
+                                                "Document reminder insert failed integrity checks; event=%s recipient_id=%s",
+                                                kind, recipient.id,
+                                            )
                                     except (RuntimeError, ValueError):
-                                        logger.warning("Could not enqueue document reminder; event=%s", kind)
-                                if queued_for_event:
-                                    sent.add(event_marker)
-                                    processed += 1
-                                    queued_any = True
+                                        logger.warning(
+                                            "Could not enqueue document reminder; event=%s recipient_id=%s",
+                                            kind, recipient.id,
+                                        )
                             if queued_any:
                                 data["lifecycle_reminders_sent"] = sorted(sent)
                                 row.data = data

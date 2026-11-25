@@ -637,8 +637,35 @@ def delete_file(file_id: int, membership=Depends(active_membership), user: User 
             organization_id=membership.organization_id, module_key="document_center",
             record_type="document",
         ).all()
-        if any((item.data or {}).get("signed_file_id") == row.id for item in linked_documents):
-            raise HTTPException(409, "A signed document file is immutable and cannot be deleted")
+
+        def document_references_file(value, file_id):
+            if isinstance(value, dict):
+                for key, child in value.items():
+                    if key in {"signed_file_id", "managed_file_id", "file_id",
+                               "evidence_file_id", "attachment_file_id"}:
+                        try:
+                            if int(child) == int(file_id):
+                                return True
+                        except (TypeError, ValueError):
+                            pass
+                    if key in {"linked_file_ids", "managed_file_ids", "file_ids"} and isinstance(child, list):
+                        try:
+                            if int(file_id) in {int(item) for item in child}:
+                                return True
+                        except (TypeError, ValueError):
+                            pass
+                    if document_references_file(child, file_id):
+                        return True
+            elif isinstance(value, list):
+                return any(document_references_file(item, file_id) for item in value)
+            return False
+
+        for document_record in linked_documents:
+            document_data = document_record.data or {}
+            if document_data.get("retention_hold") and document_references_file(document_data, row.id):
+                raise HTTPException(409, "A linked document is under legal hold; this file cannot be deleted")
+            if document_data.get("signed_file_id") == row.id:
+                raise HTTPException(409, "A signed document file is immutable and cannot be deleted")
         try:
             client = _s3()
             versions = db.query(ManagedFileVersion).filter_by(file_id=row.id, organization_id=membership.organization_id).all()

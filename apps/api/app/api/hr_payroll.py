@@ -3105,7 +3105,7 @@ async def resend_payslip_delivery_webhook(request: Request, db: Session = Depend
         raise HTTPException(422, "Unsupported Resend event or missing provider email ID")
     delivery = db.query(IdentityEmailDelivery).filter(
         IdentityEmailDelivery.provider_message_id == provider_id,
-        IdentityEmailDelivery.purpose.in_(("payroll_payslip", "workflow_assignment", "workflow_escalation")),
+        IdentityEmailDelivery.purpose.in_(("payroll_payslip", "workflow_assignment", "workflow_escalation", "document_lifecycle_reminder")),
     ).with_for_update().first()
     if not delivery:
         raise HTTPException(404, "Transactional email delivery not found")
