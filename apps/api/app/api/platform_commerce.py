@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import AuditEvent, Organization, User
+from app.core.integration_registry_models import OrganizationBrandProfile
 from app.core.platform_commerce_models import (
     ManagedFile, ManagedFileShare, ManagedFileVersion, OrganizationSubscription, SubscriptionPayment, SubscriptionPlan, SubscriptionChangeRequest,
 )
@@ -436,6 +437,76 @@ def create_folder(payload: FolderIn, membership=Depends(active_membership),
     _audit(db, user.id, membership.organization_id, "file.folder_created", "managed_file", row.id, row.name)
     db.commit(); db.refresh(row)
     return _file_out(row)
+
+
+@router.post("/workspace/communication/brand/logo", status_code=201)
+async def upload_organization_logo(
+    file: UploadFile = File(...),
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Upload a private, scanned PNG logo and bind it to the active tenant."""
+    require_permission(membership, "create")
+    if (membership.role or "").lower() != "org_admin":
+        raise HTTPException(403, "Only an organisation administrator can change its logo")
+    name = (file.filename or "organisation-logo.png").replace(chr(92), "/").split("/")[-1].strip()
+    if not name or len(name) > 255:
+        raise HTTPException(422, "Invalid logo filename")
+    data = await file.read(2 * 1024 * 1024 + 1)
+    if not data or len(data) > 2 * 1024 * 1024:
+        raise HTTPException(413, "Organisation logo must be between 1 byte and 2 MB")
+    if not data.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+        raise HTTPException(415, "Organisation logo must be a PNG image")
+    _scan(data)
+    client = _s3()
+    key = f"organizations/{membership.organization_id}/brand/{uuid.uuid4().hex}.png"
+    digest = hashlib.sha256(data).hexdigest()
+    try:
+        client.put_object(
+            Bucket=settings.s3_bucket, Key=key, Body=data, ContentType="image/png",
+            Metadata={"sha256": digest, "organization_id": str(membership.organization_id)},
+        )
+    except Exception:
+        raise HTTPException(502, "Private object storage rejected the organisation logo")
+    row = ManagedFile(
+        organization_id=membership.organization_id, parent_id=None, uploaded_by=user.id,
+        name=name, object_key=key, content_type="image/png", size_bytes=len(data),
+        sha256=digest, classification="restricted", scan_status="clean", is_folder=False,
+    )
+    db.add(row)
+    db.flush()
+    db.add(ManagedFileVersion(
+        organization_id=membership.organization_id, file_id=row.id, version_number=1,
+        uploaded_by=user.id, object_key=key, content_type="image/png",
+        size_bytes=len(data), sha256=digest, scan_status="clean",
+    ))
+    profile = db.query(OrganizationBrandProfile).filter_by(
+        organization_id=membership.organization_id,
+    ).with_for_update().first()
+    if profile is None:
+        profile = OrganizationBrandProfile(
+            organization_id=membership.organization_id, display_name="",
+            logo_url=f"managed-file:{row.id}", updated_by_user_id=user.id,
+        )
+        db.add(profile)
+    else:
+        profile.logo_url = f"managed-file:{row.id}"
+        profile.updated_by_user_id = user.id
+    _audit(db, user.id, membership.organization_id, "workspace.organization_logo_uploaded",
+           "managed_file", row.id, f"size={len(data)};sha256={digest};content_type=image/png")
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        try:
+            client.delete_object(Bucket=settings.s3_bucket, Key=key)
+        except Exception:
+            pass
+        raise
+    db.refresh(row)
+    return {"file_id": row.id, "name": row.name, "content_type": row.content_type,
+            "size_bytes": row.size_bytes, "sha256": row.sha256, "scan_status": row.scan_status}
 
 
 @router.post("/files/upload", status_code=201)
