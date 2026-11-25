@@ -1,7 +1,7 @@
 import pytest
 
 from app.main import app
-from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, OfferCreateIn, OfferAcceptanceIn, OfferContractIn, EmployeeOnboardingProfileIn, HireFromAcceptedOfferIn, issue_candidate_offer, attach_offer_contract, accept_candidate_offer, hire_candidate, OffboardingRequestIn, OffboardingDecisionIn, OffboardingCompletionIn, EmployeeResignationIn
+from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, OfferCreateIn, OfferAcceptanceIn, OfferContractIn, EmployeeOnboardingProfileIn, _encrypt_hr_onboarding_profile, _decrypt_hr_onboarding_profile, HireFromAcceptedOfferIn, issue_candidate_offer, attach_offer_contract, accept_candidate_offer, hire_candidate, OffboardingRequestIn, OffboardingDecisionIn, OffboardingCompletionIn, EmployeeResignationIn
 from app.core.hr_workforce_models import HRWorkforceRecord, HROffer, HROnboardingTask, HREmployeeOnboardingDocument
 from app.core.models import Organization, User, Membership, AuditEvent
 
@@ -27,6 +27,27 @@ def test_employee_onboarding_profile_requires_contact_and_personal_details():
             phone="1",date_of_birth="2099-01-01",residential_address="x",
             emergency_contact_name="x",emergency_contact_phone="1",
         )
+
+
+def test_employee_onboarding_profile_is_encrypted_at_rest(monkeypatch):
+    import app.api.hr_workforce as workforce
+    monkeypatch.setattr(workforce.settings,"secret_key","test-hr-onboarding-secret-key-"+"x"*40)
+    profile={"date_of_birth":"1995-01-01","residential_address":"Private residential address"}
+    encrypted=_encrypt_hr_onboarding_profile(profile)
+    assert "Private residential address" not in encrypted
+    assert _decrypt_hr_onboarding_profile(encrypted)==profile
+
+
+def test_offer_create_contract_snapshot_is_all_or_none():
+    from pydantic import ValidationError
+    valid=OfferCreateIn(position="Accountant",department="Finance",salary=Decimal("85000"),
+        currency="KES",employment_type="permanent",valid_until=date.today()+timedelta(days=5),
+        contract_file_id=9,terms_version="employment-v3",terms_text="Employment terms and conditions "*4)
+    assert valid.contract_file_id==9
+    with pytest.raises(ValidationError):
+        OfferCreateIn(position="Accountant",department="Finance",salary=Decimal("85000"),
+            currency="KES",employment_type="permanent",valid_until=date.today()+timedelta(days=5),
+            contract_file_id=9)
 
 
 def test_offer_acceptance_requires_true_consent_and_versioned_terms():
