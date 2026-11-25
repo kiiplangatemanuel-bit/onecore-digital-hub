@@ -5,7 +5,7 @@ import { Building2, Users, Mail, GitBranch, ShieldCheck, FileText } from "lucide
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
-import { apiRequest, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
+import { apiRequest, apiUpload, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toggleAllMemberBranches, toggleMemberBranchScope } from "@/lib/branch-scope";
 import { toast } from "sonner";
@@ -101,7 +101,7 @@ function OrganizationAdmin() {
         {moduleAccess.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(moduleAccess.error)}</p>:moduleAccess.isPending?<p className="mt-3 text-sm text-muted-foreground">Loading module entitlements…</p>:<><div className="mt-4 max-h-72 space-y-2 overflow-y-auto">{moduleAccess.data?.entitled_modules.map(module=><label key={module} className="flex items-center justify-between gap-3 rounded-lg border p-2 text-sm"><span>{module.replaceAll("-"," ").replaceAll("_"," ")}</span><input type="checkbox" checked={enabledModules.includes(module)} onChange={event=>setEnabledModules(current=>event.target.checked?[...new Set([...current,module])]:current.filter(item=>item!==module))}/></label>)}</div><p className="mt-2 text-xs text-muted-foreground">{moduleAccess.data?.not_entitled.length??0} modules are not included in the active subscription and cannot be activated here.</p><Button className="mt-3" disabled={saveModules.isPending} onClick={()=>saveModules.mutate()}>{saveModules.isPending?"Saving…":"Save module access"}</Button></>}
       </section>
     </div>
-    <div className="mb-8 space-y-6"><OrganizationIntegrationsPanel/><OrganizationCommunicationPanel/></div>
+    <div className="mb-8 space-y-6"><OrganizationBrandPanel/><OrganizationIntegrationsPanel/><OrganizationCommunicationPanel/></div>
     <div className="grid gap-4 sm:grid-cols-3 mb-8">
       <div className="rounded-xl border bg-card p-5"><GitBranch className="size-5 text-primary"/><p className="mt-3 text-2xl font-semibold">{branches.data?.length??"—"}</p><p className="text-sm text-muted-foreground">Branches configured</p></div>
       <div className="rounded-xl border bg-card p-5"><Users className="size-5 text-primary"/><p className="mt-3 text-2xl font-semibold">{members.data?.length??"—"}</p><p className="text-sm text-muted-foreground">Organisation members</p></div>
@@ -332,5 +332,44 @@ function OrganizationPermissionControls({members}:{members:Member[]}) {
       </div>
     </div>}
     <div><h3 className="font-semibold">Existing individual overrides</h3>{overrides.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(overrides.error)}</p>:!overrides.data?.length?<p className="mt-2 text-sm text-muted-foreground">No individual overrides configured.</p>:<div className="mt-2 overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm"><thead><tr className="border-b"><th className="p-2">Member</th><th className="p-2">Permission</th><th className="p-2">Decision</th><th className="p-2">Reason</th><th className="p-2">Action</th></tr></thead><tbody>{overrides.data.map(row=><tr key={row.membership_id+"-"+row.permission_key} className="border-b"><td className="p-2">{members.find(member=>member.id===row.membership_id)?.email??`Membership #${row.membership_id}`}</td><td className="p-2">{row.permission_key}</td><td className="p-2">{row.allowed?"Allowed":"Denied"}</td><td className="p-2">{row.reason}</td><td className="p-2"><Button size="sm" variant="outline" onClick={()=>removeOverride(row)}>Remove</Button></td></tr>)}</tbody></table></div>}</div>
+  </section>;
+}
+
+
+type OrganizationBrand = { organization_id:number; configured:boolean; display_name?:string; logo_file_id?:number|null; logo_url?:string; primary_color?:string; support_email?:string; support_phone?:string; website_url?:string };
+function OrganizationBrandPanel() {
+  const token = getAccessToken();
+  const orgId = getActiveOrganizationId();
+  const client = useQueryClient();
+  const brand = useQuery({queryKey:["organization-brand",orgId],queryFn:()=>apiRequest<OrganizationBrand>("/workspace/communication/brand"),enabled:!!token&&!!orgId,retry:false});
+  const [displayName,setDisplayName] = useState("");
+  const [supportEmail,setSupportEmail] = useState("");
+  const [supportPhone,setSupportPhone] = useState("");
+  const [websiteUrl,setWebsiteUrl] = useState("");
+  const [primaryColor,setPrimaryColor] = useState("#1F4B99");
+  useEffect(()=>{if(brand.data){setDisplayName(brand.data.display_name??"");setSupportEmail(brand.data.support_email??"");setSupportPhone(brand.data.support_phone??"");setWebsiteUrl(brand.data.website_url??"");setPrimaryColor(brand.data.primary_color??"#1F4B99");}},[brand.data]);
+  const preview = useQuery({queryKey:["organization-logo-preview",orgId,brand.data?.logo_file_id],queryFn:()=>apiRequest<{url:string}>("/files/"+brand.data!.logo_file_id+"/download"),enabled:!!token&&!!brand.data?.logo_file_id,retry:false});
+  const upload = useMutation({mutationFn:(file:File)=>apiUpload<{file_id:number}>("/workspace/communication/brand/logo",file),onSuccess:()=>{toast.success("Company logo uploaded securely");void client.invalidateQueries({queryKey:["organization-brand",orgId]});},onError:e=>toast.error(describeApiError(e))});
+  const save = useMutation({mutationFn:()=>apiRequest("/workspace/communication/brand",{method:"PUT",body:{display_name:displayName.trim(),logo_url:brand.data?.logo_file_id?("managed-file:"+brand.data.logo_file_id):"",primary_color:primaryColor,support_email:supportEmail.trim(),support_phone:supportPhone.trim(),sender_name:displayName.trim(),sender_email:supportEmail.trim(),website_url:websiteUrl.trim()}}),onSuccess:()=>{toast.success("Company document identity saved");void client.invalidateQueries({queryKey:["organization-brand",orgId]});},onError:e=>toast.error(describeApiError(e))});
+  return <section className="rounded-xl border bg-card p-5">
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">Company identity and document branding</h2><p className="mt-1 text-sm text-muted-foreground">Upload a private company logo and set the identity used on official PDFs. Every organisation PDF includes the Powered by OneCore Technologies Ltd footer.</p></div><Link to="/app/document-center" className="text-sm font-medium text-primary underline">Open Document Centre</Link></div>
+    {brand.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(brand.error)}</p>:null}
+    <div className="mt-4 grid gap-4 md:grid-cols-[180px_1fr]">
+      <div className="rounded-lg border p-3">
+        <div className="flex min-h-28 items-center justify-center rounded-md bg-muted/40">
+          {preview.data?.url?<img src={preview.data.url} alt="Company logo" className="max-h-24 max-w-full object-contain"/>:<span className="text-xs text-muted-foreground">No logo uploaded</span>}
+        </div>
+        <label className="mt-3 block text-sm font-medium">Upload PNG logo<input type="file" accept="image/png" className="mt-2 block w-full text-xs" disabled={upload.isPending} onChange={event=>{const file=event.target.files?.[0];if(file)upload.mutate(file);event.currentTarget.value="";}}/></label>
+        <p className="mt-1 text-xs text-muted-foreground">PNG only, maximum 2 MB. Stored privately and malware-scanned.</p>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="text-sm font-medium">Company display name<input value={displayName} onChange={e=>setDisplayName(e.target.value)} maxLength={180} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+        <label className="text-sm font-medium">Primary brand colour<input type="color" value={primaryColor} onChange={e=>setPrimaryColor(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-2"/></label>
+        <label className="text-sm font-medium">Support email<input type="email" value={supportEmail} onChange={e=>setSupportEmail(e.target.value)} maxLength={320} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+        <label className="text-sm font-medium">Telephone<input value={supportPhone} onChange={e=>setSupportPhone(e.target.value)} maxLength={32} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+        <label className="text-sm font-medium sm:col-span-2">Website<input type="url" value={websiteUrl} onChange={e=>setWebsiteUrl(e.target.value)} maxLength={500} placeholder="https://" className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+        <div className="sm:col-span-2"><Button disabled={save.isPending||displayName.trim().length<2} onClick={()=>save.mutate()}>{save.isPending?"Saving…":"Save company identity"}</Button></div>
+      </div>
+    </div>
   </section>;
 }
