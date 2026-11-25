@@ -51,6 +51,17 @@ def upgrade():
         "platform_solution_category_prices",
         ["category_id", "approval_status", "effective_from"],
     )
+    if op.get_bind().dialect.name == "postgresql":
+        op.execute("DROP POLICY IF EXISTS platform_solution_category_prices_public_read ON public.platform_solution_category_prices")
+        op.execute("""
+            CREATE POLICY platform_solution_category_prices_public_read
+            ON public.platform_solution_category_prices FOR SELECT USING (
+                approval_status='approved' AND effective_from <= now()
+                AND (effective_to IS NULL OR effective_to > now())
+                AND EXISTS (SELECT 1 FROM public.platform_solution_categories c
+                            WHERE c.id=category_id AND c.status='active')
+            )
+        """)
 
 
 def downgrade():
