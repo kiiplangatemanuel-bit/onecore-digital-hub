@@ -72,6 +72,7 @@ SENSITIVE_CATEGORIES = {
     "employment_contract", "offer_letter", "appointment_letter", "nda",
     "warning_letter", "termination_letter", "clearance_form",
 }
+HR_MANAGED_CATEGORIES = SENSITIVE_CATEGORIES | {"leave_approval", "policy", "procedure"}
 
 
 def _require_document_access(membership, user, row):
@@ -86,7 +87,7 @@ def _require_document_access(membership, user, row):
 
 def _require_document_manager(membership, row):
     role = (membership.role or "").lower()
-    if (row.data or {}).get("category") in SENSITIVE_CATEGORIES:
+    if (row.data or {}).get("category") in HR_MANAGED_CATEGORIES:
         allowed = {"org_admin", "hr_admin", "hr_manager"}
     else:
         allowed = {"org_admin", "branch_admin", "manager", "accountant"}
@@ -346,7 +347,7 @@ def create_document(payload: DocumentCreateIn, membership=Depends(active_members
         raise HTTPException(404, "Branch not found")
     category = template_data["category"]
     role = (membership.role or "").lower()
-    if category in SENSITIVE_CATEGORIES:
+    if category in HR_MANAGED_CATEGORIES:
         if role not in {"org_admin", "hr_admin", "hr_manager"}:
             raise HTTPException(403, "HR-authorised role required for this document category")
     else:
