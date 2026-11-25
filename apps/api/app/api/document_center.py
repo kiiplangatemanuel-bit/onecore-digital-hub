@@ -397,6 +397,18 @@ def attach_signed_document(document_id: int, payload: SignedFileIn,
     ).first()
     if signed_file is None:
         raise HTTPException(404, "Signed PDF not found in this organisation's private restricted files")
+    try:
+        from app.api.platform_commerce import _s3
+        from app.core.config import settings
+        stored = _s3().get_object(
+            Bucket=settings.s3_bucket, Key=signed_file.object_key, Range="bytes=0-4",
+        )
+        if stored["Body"].read(5) != b"%PDF-":
+            raise HTTPException(415, "The uploaded signed document is not a valid PDF")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503, "Private signed-document storage could not be verified")
     if not can_access_branch(membership, row.branch_id):
         raise HTTPException(404, "Document not found")
     data.update({
