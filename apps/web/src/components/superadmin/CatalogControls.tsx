@@ -19,7 +19,7 @@ export function CatalogControls({tab,can,initialOrgId,isRoot=false}:Props) {
  const products=useQuery({queryKey:["superadmin-products"],queryFn:()=>apiRequest<Row[]>("/admin/platform/products"),enabled:tab==="products"||tab==="modules"||tab==="entitlements",retry:false});
  const priceVersions=useQuery({queryKey:["superadmin-category-prices"],queryFn:()=>apiRequest<Row[]>("/admin/platform/solution-category-prices"),enabled:tab==="prices"&&can("catalog.prices.read"),retry:false});
  const modules=useQuery({queryKey:["superadmin-modules"],queryFn:()=>apiRequest<Row[]>("/admin/platform/modules"),enabled:tab==="modules"||tab==="entitlements"||tab==="prices",retry:false});
- const solutions=useQuery({queryKey:["superadmin-solution-categories"],queryFn:()=>apiRequest<Row[]>("/catalog/solutions"),enabled:tab==="modules"||tab==="entitlements",retry:false});
+ const solutions=useQuery({queryKey:["superadmin-solution-categories"],queryFn:()=>apiRequest<Row[]>("/catalog/solutions"),enabled:tab==="modules"||tab==="entitlements"||tab==="prices",retry:false});
  const companyVerifications=useQuery({queryKey:["superadmin-company-verifications"],queryFn:()=>apiRequest<Row[]>("/admin/platform/company-verifications"),enabled:tab==="modules"&&can("organizations.manage"),retry:false});
  const organizations=useQuery({queryKey:["superadmin-module-assignment-organizations"],queryFn:()=>apiRequest<Row[]>("/admin/platform/organizations"),enabled:tab==="entitlements"&&can("organizations.read"),retry:false});
  const configs=useQuery({queryKey:["superadmin-global-config"],queryFn:()=>apiRequest<Row[]>("/admin/platform/global-config"),enabled:tab==="globalConfig"||tab==="modules",retry:false});
