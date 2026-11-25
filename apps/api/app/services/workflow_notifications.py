@@ -216,7 +216,9 @@ def queue_workflow_notifications(
                         {"recipient_name": recipient.full_name or "", "workflow_title": title,
                          "step_name": step_name, "due_at": due_at,
                          "action_url": settings.public_site_url.rstrip("/") + "/app/workflows"},
-                        f"Hello {recipient.full_name or 'there'},\\n\\n{body}",
+                        f"Hello {recipient.full_name or 'there'},
+
+{body}",
                         f"{title} — {kind.replace('_', ' ').title()}",
                     )
                     queue_workflow_email(
