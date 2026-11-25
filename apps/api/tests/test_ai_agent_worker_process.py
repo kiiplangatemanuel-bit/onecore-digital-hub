@@ -35,8 +35,13 @@ def test_ai_jobs_are_claimed_once_with_database_row_lock_and_retry_lease():
 def test_email_delivery_runs_in_the_same_api_lifespan_and_uses_idempotency():
     root = Path(__file__).parents[3]
     main = (root / "apps" / "api" / "app" / "main.py").read_text(encoding="utf-8")
-    email = (root / "apps" / "api" / "app" / "workers" / "identity_email_delivery.py").read_text(encoding="utf-8")
+    email_path = root / "apps" / "api" / "app" / "workers" / "identity_email_delivery.py"
+    email = email_path.read_text(encoding="utf-8")
+    compose = (root / "apps" / "api" / "docker-compose.yml").read_text(encoding="utf-8")
     assert 'asyncio.create_task(_identity_email_delivery_loop())' in main
     assert '"Idempotency-Key"' in email
     assert 'f"onecore-identity-email-{delivery_id}"' in email
     assert '.with_for_update(skip_locked=True)' in email
+    assert 'def main(' not in email
+    assert 'if __name__ == "__main__"' not in email
+    assert 'identity-email-worker:' not in compose
