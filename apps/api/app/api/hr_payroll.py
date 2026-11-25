@@ -2432,6 +2432,65 @@ def _confirm_payroll_batch_item_from_statement(db, membership, user, item, state
     audit(db,user,membership.organization_id,"payroll.payment_batch.item_bank_confirmed",
         "payroll_payment_batch_item",item.id,
         f"Statement line {statement_line.id}; amount {item.amount} {item.currency}; reference {item.payment_reference}; settlement journal {journal.id}")
+
+    # A bank-confirmed settlement is the only automatic payslip-email trigger.
+    # Email is queued only where the employee explicitly opted in and the
+    # recipient matches their authenticated OneCore account email.
+    try:
+        from app.core.hr_workforce_models import HRWorkforceRecord
+        from app.api.hr_workforce import _decrypt_hr_onboarding_profile
+        organization = db.query(Organization).filter_by(id=membership.organization_id).first()
+        slips = db.query(PayrollPayslip).filter_by(
+            organization_id=membership.organization_id, payroll_run_id=run.id
+        ).all()
+        queued_count = 0
+        for slip in slips:
+            linked, skip_reason = _employee_payslip_account(db, membership.organization_id, slip)
+            if not linked:
+                continue
+            employee, account = linked
+            onboarding = db.query(HRWorkforceRecord).filter_by(
+                organization_id=membership.organization_id, employee_id=employee.id,
+                record_type="onboarding"
+            ).first()
+            state = onboarding.payload or {} if onboarding else {}
+            encrypted = state.get("bank_details_encrypted", "")
+            if not encrypted:
+                continue
+            preferences = _decrypt_hr_onboarding_profile(encrypted)
+            if not preferences.get("payslip_email_enabled"):
+                continue
+            recipient = str(preferences.get("payslip_email") or "").strip().lower()
+            if not recipient or recipient != (account.email or "").strip().lower():
+                continue
+            event_key = payroll_payslip_event_key(membership.organization_id, run.id, slip.id, 0)
+            existing = db.query(IdentityEmailDelivery).filter_by(
+                user_id=account.id, purpose="payroll_payslip", event_key=event_key
+            ).first()
+            if existing:
+                continue
+            # Isolate provider/configuration failures from the bank settlement
+            # transaction: the paid status remains committed, while email can
+            # be retried through the existing payslip delivery controls.
+            with db.begin_nested():
+                pdf = _render_single_payslip_pdf(organization, run, slip, db)
+                queue_payroll_payslip_email(
+                    db, user_id=account.id, email=recipient, employee_name=slip.employee_name,
+                    organization_name=organization.name if organization else "your organisation",
+                    period_start=run.period_start.date().isoformat(),
+                    period_end=run.period_end.date().isoformat(),
+                    organization_id=membership.organization_id, run_id=run.id,
+                    payslip_id=slip.id, pdf_base64=base64.b64encode(pdf).decode("ascii"), attempt=0,
+                )
+                queued_count += 1
+        audit(db, user, membership.organization_id, "payroll.payslips.payment_confirmed_email_queue",
+              "payroll_run", run.id,
+              f"Payment confirmation triggered {queued_count} opted-in payslip email deliveries")
+    except Exception as exc:
+        # Never reverse or block a bank-confirmed payment because an email
+        # provider, encryption key or rendering service is temporarily unavailable.
+        audit(db, user, membership.organization_id, "payroll.payslips.payment_confirmed_email_queue_failed",
+              "payroll_run", run.id, f"Email enqueue deferred after confirmed payment: {type(exc).__name__}")
     return journal
 
 @router.post("/payroll/payment-batches/{batch_id}/settlements")
