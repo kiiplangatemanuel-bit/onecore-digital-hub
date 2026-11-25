@@ -284,7 +284,7 @@ def test_organization_administration_module_is_not_granted_to_branch_admins():
 def test_workspace_catalog_groups_configured_capabilities_into_nine_solutions(monkeypatch):
     from types import SimpleNamespace
     from app.api import workspace_access
-    from app.core.authorization import ALL_TENANT_MODULES
+    from app.core.authorization import ALL_TENANT_MODULES, module_for_request_path
     from app.core.models import Record
     from app.core.platform_catalog_models import PlatformModule
 
