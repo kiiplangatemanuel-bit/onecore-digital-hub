@@ -110,12 +110,20 @@ def organization_pdf_page(db, organization_id: int):
 
 
 def draw_platform_pdf_header(pdf_canvas, document) -> None:
-    """OneCore-only platform document identity; deliberately no tenant footer."""
+    """OneCore logo mark and identity; deliberately no tenant logo or footer."""
     pdf_canvas.saveState()
-    _, page_height = getattr(document, 'pagesize', A4) if document is not None else A4
+    _, page_height = getattr(document, "pagesize", A4) if document is not None else A4
+    x, y, mark = 18 * mm, page_height - 21 * mm, 15 * mm
+    pdf_canvas.setFillColor(colors.HexColor("#1F2937"))
+    pdf_canvas.roundRect(x, y, mark, mark, 2.5 * mm, stroke=0, fill=1)
+    pdf_canvas.setStrokeColor(colors.white)
+    pdf_canvas.setLineWidth(1.2)
+    pdf_canvas.circle(x + mark / 2, y + mark / 2, 4.2 * mm, stroke=1, fill=0)
+    pdf_canvas.setFillColor(colors.HexColor("#2563EB"))
+    pdf_canvas.circle(x + mark / 2, y + mark / 2, 1.7 * mm, stroke=0, fill=1)
     pdf_canvas.setFillColor(colors.HexColor("#1F2937"))
     pdf_canvas.setFont("Helvetica-Bold", 10)
-    pdf_canvas.drawString(18 * mm, page_height - 13 * mm, PLATFORM_PDF_BRAND)
+    pdf_canvas.drawString(x + mark + 3 * mm, y + 5 * mm, PLATFORM_PDF_BRAND)
     pdf_canvas.restoreState()
 
 
