@@ -83,3 +83,33 @@ def test_document_routes_are_gated_by_the_shared_documents_entitlement():
         "/api/v1/workspace/documents/12/signed-file/upload", "POST"
     ) == ("documents", "update")
 
+
+
+def test_document_lifecycle_acknowledgement_and_retention_routes_are_mounted():
+    from app.main import app
+
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/workspace/documents/{document_id}/lifecycle" in paths
+    assert "/api/v1/workspace/documents/{document_id}/acknowledgements" in paths
+    assert "/api/v1/workspace/documents/{document_id}/retention-hold" in paths
+
+
+def test_acknowledgement_payload_requires_explicit_consent():
+    from app.api.document_center import DocumentAcknowledgementIn
+
+    with pytest.raises(Exception):
+        DocumentAcknowledgementIn(signer_name="A", consent_text="OK")
+    payload = DocumentAcknowledgementIn(
+        signer_name="Jane Employee",
+        consent_text="I have reviewed and acknowledge this document version.",
+    )
+    assert payload.signer_name == "Jane Employee"
+
+
+def test_retention_hold_requires_reason():
+    from app.api.document_center import DocumentRetentionIn
+
+    with pytest.raises(Exception):
+        DocumentRetentionIn(reason="no", hold=True)
+    payload = DocumentRetentionIn(reason="Preserve records for an active legal matter", hold=True)
+    assert payload.hold is True
