@@ -15,13 +15,16 @@ def test_ai_agent_worker_stays_disabled_without_server_secret(monkeypatch):
     assert run_one_ai_agent_job() == {"processed": False, "disabled": True}
 
 
-def test_embedded_ai_runtime_is_default_and_external_mode_cannot_disable_it():
+def test_ai_execution_is_owned_by_api_lifespan_without_external_worker_mode():
+    root = Path(__file__).parents[3]
     source = (Path(__file__).parents[1] / "app" / "main.py").read_text(encoding="utf-8")
-    assert 'os.getenv("ONECORE_AI_WORKER_MODE", "embedded")' in source
-    assert "unified API runtime requires embedded processing" in source
-    assert 'if mode == "external":' not in source
+    blueprint = (root / "render.yaml").read_text(encoding="utf-8")
+    assert "ONECORE_AI_WORKER_MODE" not in source
+    assert "ONECORE_AI_WORKER_MODE" not in blueprint
     assert "run_one_ai_agent_job" in source
     assert 'asyncio.create_task(_ai_agent_execution_loop())' in source
+    assert not (Path(__file__).parents[1] / "app" / "workers" / "ai_agent_worker.py").exists()
+    assert not (Path(__file__).parents[1] / "app" / "workers" / "onecore_ai_agent_worker.py").exists()
 
 
 def test_ai_worker_claim_is_concurrency_safe_and_recovers_expired_leases():
