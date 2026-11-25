@@ -113,6 +113,7 @@ def test_bos_registration_uses_normalized_capabilities_and_versioned_category_pr
             result = register_organization(payload, db)
             organization = db.query(Organization).filter_by(slug="example-limited").one()
             order = db.query(OrganizationRegistrationOrder).filter_by(organization_id=organization.id).one()
+            subscription = db.get(OrganizationSubscription, order.subscription_id)
             snapshot = order.pricing_snapshot["_commercial_snapshot"]
 
             assert result["amount"] == "2500"
