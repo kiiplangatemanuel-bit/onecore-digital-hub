@@ -151,3 +151,19 @@ def test_document_lifecycle_delivery_keys_match_outbox_material():
     material = "document:42:contract_expired:2026-11-20"
     expected = "document_lifecycle_reminder:" + hashlib.sha256(material.encode("utf-8")).hexdigest()
     assert _lifecycle_reminder_event_key(42, "contract_expired", "2026-11-20") == expected
+
+
+def test_retention_disposal_and_source_adapter_routes_are_registered():
+    from app.main import app
+    paths = app.openapi()["paths"]
+    assert "post" in paths["/api/v1/workspace/documents/{document_id}/disposal-request"]
+    assert "post" in paths["/api/v1/workspace/documents/{document_id}/disposal-request/{request_id}/approve"]
+    assert "get" in paths["/api/v1/workspace/documents/source-adapters"]
+    assert "put" in paths["/api/v1/workspace/documents/templates/{template_id}/automation"]
+
+
+def test_retention_scheduler_and_generation_scheduler_are_registered_in_lifespan_source():
+    from pathlib import Path
+    main_source = Path("app/main.py").read_text()
+    assert "_document_retention_maintenance_loop" in main_source
+    assert "_document_source_generation_loop" in main_source
