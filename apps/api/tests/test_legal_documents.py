@@ -9,7 +9,7 @@ from app.api.legal_documents import (
     LegalDocumentAction, LegalDocumentIn, LegalDocumentPatch,
     create_legal_document, edit_legal_document, approve_legal_document,
     publish_legal_document, unpublish_legal_document,
-    legal_document_versions, get_published_legal_document,
+    legal_document_versions, get_published_legal_document, download_legal_document_pdf,
 )
 
 
@@ -118,3 +118,26 @@ def test_legal_document_slug_cannot_be_reused_while_document_exists():
             create_legal_document(duplicate, admin, db)
         assert conflict.value.status_code == 409
     engine.dispose()
+
+
+def test_superadmin_legal_pdf_uses_platform_download_response():
+    engine = _db()
+    with Session(engine) as db:
+        admin = _admin(db)
+        draft = create_legal_document(_terms(), admin, db)
+        response = download_legal_document_pdf(draft["id"], admin, db)
+        assert response.media_type == "application/pdf"
+        assert "onecore-terms-v1.pdf" in response.headers["Content-Disposition"]
+        assert response.headers["Cache-Control"] == "private, no-store"
+        assert {row.action for row in db.query(AuditEvent).all()} >= {
+            "legal_document.created", "legal_document.pdf_exported",
+        }
+    engine.dispose()
+
+
+def test_superadmin_legal_pdf_route_is_mounted():
+    from app.main import app
+
+    path = "/api/v1/admin/legal-documents/{document_id}/pdf"
+    assert path in app.openapi()["paths"]
+    assert "get" in app.openapi()["paths"][path]
