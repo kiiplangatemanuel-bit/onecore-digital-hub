@@ -144,10 +144,7 @@ def list_bos_solution_categories(db: Session = Depends(get_db)):
         configured = capability_map.get(key, set())
         missing_required = sorted(BOS_REQUIRED_CAPABILITIES.get(key, set()) - configured)
         category_price = prices.get(key) if _valid_category_price(prices.get(key)) else None
-        missing_pricing = [] if category_price else sorted(
-            module_key for module_key, capability in capability_names.get(key, {}).items()
-            if not capability.get("pricing_ready")
-        )
+        missing_pricing = [] if category_price else ["approved_category_price"]
         result.append({
             "key": key, "name": row.name, "description": row.description,
             "workflow": row.workflow, "shared_engines": row.shared_engines or [],
@@ -174,11 +171,7 @@ def get_registration_options(solution_categories: str = Query(default="", max_le
         configured = capability_map.get(key, set())
         missing_required = BOS_REQUIRED_CAPABILITIES.get(key, set()) - configured
         category_price_ready = _valid_category_price(category_pricing.get(key))
-        capability_prices_ready = all(
-            capability_names.get(key, {}).get(module_key, {}).get("pricing_ready", False)
-            for module_key in configured
-        )
-        if not missing_required and (category_price_ready or capability_prices_ready):
+        if not missing_required and category_price_ready:
             ready_categories.add(key)
 
     rows = (
