@@ -715,7 +715,8 @@ def download_self_service_payslip_pdf(
         Paragraph("CONFIDENTIAL — EMPLOYEE PAYSLIP", styles["Heading2"]),
         Spacer(1, 5 * mm), table,
     ]
-    document.build(story)
+    from app.core.pdf_branding import draw_organization_pdf_footer
+    document.build(story, onFirstPage=draw_organization_pdf_footer, onLaterPages=draw_organization_pdf_footer)
     output.seek(0)
     return StreamingResponse(
         output, media_type="application/pdf",
