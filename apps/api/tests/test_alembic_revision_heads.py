@@ -10,7 +10,7 @@ def test_alembic_migrations_have_one_merged_head():
     config.set_main_option("script_location", str(api_root / "migrations"))
     script = ScriptDirectory.from_config(config)
 
-    assert script.get_heads() == ["0162_merge_provider_and_shared_integrations"]
+    assert script.get_heads() == ["0163_hr_onboarding_document_rls"]
 
     hr_onboarding = script.get_revision("0160_hr_offer_and_employee_onboarding")
     assert hr_onboarding.down_revision == "0159_bos_category_core_requirements"
@@ -48,3 +48,19 @@ def test_alembic_migrations_have_one_merged_head():
     ).read_text(encoding="utf-8")
     assert "RETURNS trigger LANGUAGE plpgsql AS $$" in leave_migration
     assert "          $$" in leave_migration
+
+
+def test_employee_onboarding_document_table_has_forced_tenant_and_branch_rls():
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations" / "versions" / "0163_hr_onboarding_document_rls.py"
+    ).read_text(encoding="utf-8")
+    assert 'revision = "0163_hr_onboarding_document_rls"' in migration
+    assert 'down_revision = "0162_merge_provider_and_shared_integrations"' in migration
+    assert "ALTER TABLE public.hr_employee_onboarding_documents ENABLE ROW LEVEL SECURITY" in migration
+    assert "ALTER TABLE public.hr_employee_onboarding_documents FORCE ROW LEVEL SECURITY" in migration
+    assert "onecore_tenant_scope" in migration
+    assert "onecore_branch_scope_restrictive" in migration
+    assert "app.organization_id" in migration
+    assert "app.branch_scope" in migration
+    assert "GRANT SELECT, INSERT, UPDATE, DELETE" in migration
