@@ -457,7 +457,7 @@ def get_organization_logo_preview(membership=Depends(active_membership), db: Ses
         deleted_at=None, scan_status="clean", classification="restricted",
         content_type="image/png",
     ).first()
-    if not row:
+    if not row or not row.object_key.startswith(f"organizations/{membership.organization_id}/brand/"):
         raise HTTPException(404, "Organisation logo not found")
     try:
         url = _s3().generate_presigned_url(
