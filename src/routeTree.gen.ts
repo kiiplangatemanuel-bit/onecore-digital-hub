@@ -30,6 +30,8 @@ import { Route as SupportRouteImport } from './routes/support'
 import { Route as AppRouteImport } from './routes/app'
 import { Route as AppSupportRouteImport } from './routes/app.support'
 import { Route as AppOrganizationAdminRouteImport } from './routes/app.organization-admin'
+import { Route as AppDocumentCenterRouteImport } from './routes/app.document-center'
+import { Route as AppWorkflowsRouteImport } from './routes/app.workflows'
 import { Route as AcceptInvitationRouteImport } from './routes/accept-invitation'
 import { Route as TrustRouteImport } from './routes/trust'
 import { Route as ProductsIndexRouteImport } from './routes/products.index'
@@ -119,6 +121,8 @@ const StatusRoute = StatusRouteImport.update({
 const AppRoute = AppRouteImport.update({ id: '/app', path: '/app', getParentRoute: () => rootRouteImport } as any)
 const AppSupportRoute = AppSupportRouteImport.update({ id: '/app/support', path: '/app/support', getParentRoute: () => rootRouteImport } as any)
 const AppOrganizationAdminRoute = AppOrganizationAdminRouteImport.update({ id: '/app/organization-admin', path: '/app/organization-admin', getParentRoute: () => rootRouteImport } as any)
+const AppDocumentCenterRoute = AppDocumentCenterRouteImport.update({ id: '/app/document-center', path: '/app/document-center', getParentRoute: () => rootRouteImport } as any)
+const AppWorkflowsRoute = AppWorkflowsRouteImport.update({ id: '/app/workflows', path: '/app/workflows', getParentRoute: () => rootRouteImport } as any)
 const AcceptInvitationRoute = AcceptInvitationRouteImport.update({ id: '/accept-invitation', path: '/accept-invitation', getParentRoute: () => rootRouteImport } as any)
 const SupportRoute = SupportRouteImport.update({
   id: '/support',
@@ -151,6 +155,9 @@ export interface FileRoutesByFullPath {
   '/app': typeof AppRoute
   '/accept-invitation': typeof AcceptInvitationRoute
   '/app/organization-admin': typeof AppOrganizationAdminRoute
+  '/app/document-center': typeof AppDocumentCenterRoute
+  '/app/workflows': typeof AppWorkflowsRoute
+  '/app/document-center': typeof AppDocumentCenterRoute
   '/careers/login': typeof CareersLoginRoute
   '/careers/register': typeof CareersRegisterRoute
   '/developers/login': typeof DevelopersLoginRoute
@@ -183,6 +190,7 @@ export interface FileRoutesByTo {
   '/app': typeof AppRoute
   '/accept-invitation': typeof AcceptInvitationRoute
   '/app/organization-admin': typeof AppOrganizationAdminRoute
+  '/app/document-center': typeof AppDocumentCenterRoute
   '/careers/login': typeof CareersLoginRoute
   '/careers/register': typeof CareersRegisterRoute
   '/developers/login': typeof DevelopersLoginRoute
@@ -214,6 +222,7 @@ export interface FileRoutesById {
   '/app': typeof AppRoute
   '/accept-invitation': typeof AcceptInvitationRoute
   '/app/organization-admin': typeof AppOrganizationAdminRoute
+  '/app/document-center': typeof AppDocumentCenterRoute
   '/careers/login': typeof CareersLoginRoute
   '/careers/register': typeof CareersRegisterRoute
   '/developers/login': typeof DevelopersLoginRoute
@@ -248,6 +257,9 @@ export interface FileRouteTypes {
     | '/accept-invitation'
     | '/app'
     | '/app/organization-admin'
+    | '/app/document-center'
+    | '/app/workflows'
+    | '/app/workflows'
     | '/careers/login'
     | '/careers/register'
     | '/developers/login'
@@ -279,6 +291,8 @@ export interface FileRouteTypes {
     | '/superadmin'
     | '/accept-invitation'
     | '/app/organization-admin'
+    | '/app/document-center'
+    | '/app/workflows'
     | '/careers/login'
     | '/careers/register'
     | '/developers/login'
@@ -308,6 +322,8 @@ export interface FileRouteTypes {
     | '/superadmin'
     | '/accept-invitation'
     | '/app/organization-admin'
+    | '/app/document-center'
+    | '/app/workflows'
     | '/careers/login'
     | '/careers/register'
     | '/developers/login'
@@ -341,6 +357,8 @@ export interface RootRouteChildren {
   AppRoute: typeof AppRoute
   AcceptInvitationRoute: typeof AcceptInvitationRoute
   AppOrganizationAdminRoute: typeof AppOrganizationAdminRoute
+  AppDocumentCenterRoute: typeof AppDocumentCenterRoute
+  AppWorkflowsRoute: typeof AppWorkflowsRoute
   CareersLoginRoute: typeof CareersLoginRoute
   CareersRegisterRoute: typeof CareersRegisterRoute
   DevelopersLoginRoute: typeof DevelopersLoginRoute
@@ -375,6 +393,8 @@ declare module '@tanstack/react-router' {
     '/app': { id: '/app'; path: '/app'; fullPath: '/app'; preLoaderRoute: typeof AppRouteImport; parentRoute: typeof rootRouteImport }
     '/app/support': { id: '/app/support'; path: '/app/support'; fullPath: '/app/support'; preLoaderRoute: typeof AppSupportRouteImport; parentRoute: typeof rootRouteImport }
     '/app/organization-admin': { id: '/app/organization-admin'; path: '/app/organization-admin'; fullPath: '/app/organization-admin'; preLoaderRoute: typeof AppOrganizationAdminRouteImport; parentRoute: typeof rootRouteImport }
+    '/app/document-center': { id: '/app/document-center'; path: '/app/document-center'; fullPath: '/app/document-center'; preLoaderRoute: typeof AppDocumentCenterRouteImport; parentRoute: typeof rootRouteImport }
+    '/app/workflows': { id: '/app/workflows'; path: '/app/workflows'; fullPath: '/app/workflows'; preLoaderRoute: typeof AppWorkflowsRouteImport; parentRoute: typeof rootRouteImport }
     '/': {
       id: '/'
       path: '/'
@@ -533,6 +553,8 @@ const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRoute,
   AcceptInvitationRoute: AcceptInvitationRoute,
   AppOrganizationAdminRoute: AppOrganizationAdminRoute,
+  AppDocumentCenterRoute: AppDocumentCenterRoute,
+  AppWorkflowsRoute: AppWorkflowsRoute,
   CareersLoginRoute: CareersLoginRoute,
   CareersRegisterRoute: CareersRegisterRoute,
   DevelopersLoginRoute: DevelopersLoginRoute,
