@@ -2797,8 +2797,15 @@ def approve_solution_category_price(
     ).with_for_update().all()
     for old in previous:
         old.effective_to = row.effective_from
-        if row.effective_from <= now:
-            old.is_current = False
+    if row.effective_from <= now:
+        # Clear any legacy current marker too: pre-migration rows are drafts
+        # and must not block a newly approved current version's unique index.
+        current_rows = db.query(PlatformSolutionCategoryPrice).filter(
+            PlatformSolutionCategoryPrice.category_id == row.category_id,
+            PlatformSolutionCategoryPrice.is_current.is_(True),
+        ).with_for_update().all()
+        for current_row in current_rows:
+            current_row.is_current = False
     row.approval_status = "approved"
     row.approved_by_user_id = user.id
     row.approved_at = now
