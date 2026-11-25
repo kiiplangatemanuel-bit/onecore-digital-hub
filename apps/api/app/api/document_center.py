@@ -24,7 +24,7 @@ from app.core.models import AuditEvent, Record, User
 from app.core.platform_commerce_models import ManagedFile, ManagedFileVersion
 from app.core.security import current_user
 from app.core.tenancy import active_membership
-from app.api.workflow_engine import start_workflow, INSTANCE_TYPE
+from app.api.workflow_engine import start_workflow, INSTANCE_TYPE, DEFINITION_TYPE
 from app.core.pdf_branding import organization_pdf_page
 
 router = APIRouter(prefix="/api/v1/workspace/documents", tags=["document centre"])
@@ -111,6 +111,14 @@ def _workflow_approved(db, membership, workflow_id, resource_type, resource_id):
 
 def _start_or_reuse_review(db, membership, user, definition_id, resource_type,
                            resource_id, title, description, branch_id):
+    definition = db.query(Record).filter_by(
+        id=definition_id, organization_id=membership.organization_id,
+        module_key="workflow_engine", record_type=DEFINITION_TYPE,
+    ).first()
+    if not definition or definition.data.get("status") != "active":
+        raise HTTPException(404, "Active approval workflow not found")
+    if not definition.data.get("maker_checker"):
+        raise HTTPException(422, "Document publication requires an independent maker/checker workflow")
     existing_rows = db.query(Record).filter_by(
         organization_id=membership.organization_id, module_key="workflow_engine",
         record_type=INSTANCE_TYPE,
