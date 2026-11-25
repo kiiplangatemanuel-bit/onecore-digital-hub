@@ -206,7 +206,7 @@ def approve_legal_document(
     p = _payload(row)
     row.status = "approved"
     row.payload = {**p, "approved_by_user_id": user.id, "approved_at": datetime.now(timezone.utc).isoformat(),
-                   "approval_reason": reason}
+                   "approval_reason": data.reason}
     _audit(db, user, row, "legal_document.approved", data.reason)
     db.commit()
     db.refresh(row)
