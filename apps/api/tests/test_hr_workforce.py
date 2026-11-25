@@ -881,4 +881,4 @@ def test_onboarding_readiness_is_tenant_branch_scoped_and_activation_is_gated():
     assert 'branch_scope_ids(membership)' in readiness
     activation = code.split('def activate_employee_after_onboarding(', 1)[1].split('class OffboardingRequestIn', 1)[0]
     assert 'missing_or_unapproved_documents' in activation
-    assert 'bank_verification_status') == 'verified'' in activation
+    assert 'onboarding_state.get("bank_verification_status") != "verified"' in activation
