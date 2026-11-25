@@ -8,8 +8,9 @@
 ## Non-negotiable architecture
 - Preserve the existing onecore-digital-hub monorepo and modular-monolith boundaries.
 - Use the existing Render onecore-digital-hub API service and existing production Supabase project.
-- Keep OneCore AI inside the same OneCore Render project. AI execution is an internal worker process, not a second public API or separate product.
-- AI workers execute approved jobs through authenticated API endpoints. They receive no direct production database credentials.
+- Run the OneCore API, OneCore AI assistant/execution and email delivery through the existing `onecore-digital-hub` Render web service at `https://onecore-digital-hub.onrender.com`.
+- Do not deploy OneCore AI or email delivery as separate Render services, worker services, cron services, or public APIs. Their routes, application services and execution loops must be integrated into the existing API service/runtime.
+- AI and email background work must use the existing API service's internal/background execution mechanism and authenticated application services. AI jobs execute only after approval; email jobs use the shared outbox/delivery lifecycle. Neither execution path receives direct production database credentials outside the API's established database access layer.
 - Do not create a second API, production database, identity store, tenant, portal, or deployment to implement this register.
 - Preserve working frontend, backend, database and migration contracts. Do not hand-edit generated/mirrored frontend output where repository guidance says it is generated.
 - Production data is protected. Validate schema changes and migrations against isolated/staging PostgreSQL first. Never use production as a migration test environment.
@@ -28,8 +29,8 @@
 ## Stage 1 — Platform stability, connectivity and release safety
 **Stage status:** IN PROGRESS.
 - [ ] Inspect repository layout, branch state, CI workflows, API health/readiness and frontend API configuration.
-- [ ] Verify existing Render API deployment, /health and /ready, logs and recent deploy state.
-- [ ] Identify all Render services and confirm the intended AI worker process/service arrangement within the existing OneCore project.
+- [ ] Verify existing Render API deployment, /health and /ready, logs and recent deploy state; verify AI and email routes/runtime are served by the same API origin.
+- [ ] Verify AI assistant, AI approved-job execution and email delivery are integrated into the existing `onecore-digital-hub` API service and reachable/operated through `https://onecore-digital-hub.onrender.com`; confirm no separate AI or email Render service is required.
 - [ ] Investigate GitHub Actions runner-startup failures and failing workflows.
 - [ ] Inspect migration files, migration history and current schema baseline. Reconcile repository migrations against production migration history without changing production.
 - [ ] Establish isolated/staging PostgreSQL for migration-chain and restoration tests.
@@ -62,8 +63,8 @@
 - [ ] Maker-checker controls and approval delegation.
 - [ ] Sequential, parallel and quorum approval workflows.
 - [ ] Workflow versioning and migration.
-- [ ] In-app, email and configured multi-channel notifications.
-- [ ] Delivery receipts, retries, dead-letter/failure recovery.
+- [ ] In-app, email and configured multi-channel notifications, with email delivery executed by the existing API service.
+- [ ] Delivery receipts, retries, dead-letter/failure recovery, with the email outbox and dispatcher hosted in the existing API service.
 - [ ] Shared audit events and immutable/append-only records for sensitive operations.
 - [ ] Document storage, access control and versioning.
 - [ ] Webhook registration, signing, delivery logs, retries and receipts.
@@ -119,9 +120,9 @@ Each solution category is one integrated business system, not a collection of in
 
 ## Stage 6 — OneCore AI
 - [ ] Confirm AI API/assistant is part of the existing OneCore API.
-- [ ] Locate and register the internal AI worker execution entry point.
-- [ ] Run the worker within the existing OneCore Render project; do not create a separate public API.
-- [ ] Implement authenticated worker-to-API calls.
+- [ ] Locate and register the internal AI execution entry point within the existing API service lifecycle.
+- [ ] Run AI approved-job execution inside the existing `onecore-digital-hub` API service/runtime; do not create a separate Render worker service or public API.
+- [ ] Implement internal authenticated execution through the API's application/service layer; avoid a separately deployed worker calling a second API.
 - [ ] Enforce approval-before-execution and approved-job-only processing.
 - [ ] Ensure worker has no direct production database credentials.
 - [ ] Implement retries, idempotency, timeouts and failure recovery.
@@ -160,8 +161,8 @@ Each solution category is one integrated business system, not a collection of in
 ## Current infrastructure observations (2026-11-25)
 - GitHub repository default branch observed: main.
 - Render service observed: onecore-digital-hub, Docker context apps/api, readiness path /ready.
-- Render service observed: onecore-identity-email-worker, Docker context apps/api, command python -m app.workers.identity_email_delivery.
-- No separately identifiable AI worker was returned in the current Render service listing; investigate intended worker registration and process model before making changes.
+- Render service previously observed: `onecore-identity-email-worker`, Docker context `apps/api`, command `python -m app.workers.identity_email_delivery`. This is NOT the target architecture: migrate/merge email delivery into the existing `onecore-digital-hub` API service, verify it there, then decommission the standalone email service only after successful acceptance.
+- Target runtime: one Render web service (`onecore-digital-hub`) serves the API, AI assistant/approved-job execution and email delivery. Separate AI/email Render services are explicitly out of scope.
 - Supabase project onecore-production observed as ACTIVE_HEALTHY, region eu-west-1, PostgreSQL 17.
 - Supabase migration listing returned versions 20261119193359, 20261119193608, 20261120221646. This is only the connected migration-history result; reconcile against repository migration files and deployment history before drawing conclusions.
 - Production database was inspected for project status and migration history only. No schema/data mutation was performed as part of this register setup.
@@ -170,6 +171,7 @@ Each solution category is one integrated business system, not a collection of in
 | Date | Stage | Action/evidence | Result |
 |---|---|---|---|
 | 2026-11-25 | Register | Confirmed repository README architecture, Render service listing and production Supabase project status/migration listing | Baseline observations recorded; Stage 1 investigation started |
+| 2026-11-25 | Architecture decision | User confirmed OneCore AI and email delivery must run through `https://onecore-digital-hub.onrender.com`, not separate Render services | Governing deployment architecture updated; existing standalone email service is migration/decommission candidate only after API-hosted delivery passes acceptance |
 
 ## Completion record
 For every completed item, add: commit/PR, changed paths, test commands, test results, environment, evidence links, migration impact, security review and rollback plan. Update the checkbox only when the relevant acceptance gate has passed.
