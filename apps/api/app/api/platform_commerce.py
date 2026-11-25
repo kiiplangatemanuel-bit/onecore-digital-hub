@@ -637,8 +637,7 @@ def delete_file(file_id: int, membership=Depends(active_membership), user: User 
             organization_id=membership.organization_id, module_key="document_center",
             record_type="document",
         ).all()
-        if any((item.data or {}).get("signed_file_id") == row.id
-               and (item.data or {}).get("signed_file_version_id") for item in linked_documents):
+        if any((item.data or {}).get("signed_file_id") == row.id for item in linked_documents):
             raise HTTPException(409, "A signed document file is immutable and cannot be deleted")
         try:
             client = _s3()
