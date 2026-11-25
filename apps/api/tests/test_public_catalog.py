@@ -48,6 +48,19 @@ def test_public_catalog_route_is_registered():
 
 
 
+def test_public_solution_catalogue_route_is_registered_once_from_commercial_catalogue():
+    from app.main import app
+
+    matching = [
+        route for route in app.routes
+        if getattr(route, "path", None) == "/api/v1/catalog/solutions"
+        and "GET" in (getattr(route, "methods", set()) or set())
+    ]
+    assert len(matching) == 1
+    assert matching[0].endpoint.__module__ == "app.api.public_catalog"
+    assert "/api/v1/catalog/solutions" in app.openapi()["paths"]
+
+
 def test_public_catalog_limit_applies_after_publication_filter():
     engine = create_engine("sqlite://")
     PlatformProduct.__table__.create(engine)
