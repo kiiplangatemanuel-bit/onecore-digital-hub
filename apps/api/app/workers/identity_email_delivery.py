@@ -28,9 +28,10 @@ RESEND_API_URL = "https://api.resend.com/emails"
 
 def _send_email(payload: dict, delivery_id: int) -> str:
     """Send through Resend's HTTPS API; credentials never enter logs."""
-    api_key = settings.resend_api_key.strip()
-    sender = settings.email_from.strip() or "onboarding@resend.dev"
-    if not settings.integration_email_enabled or not api_key:
+    shared = get_shared_provider_credentials("email_provider")
+    api_key = (shared or {}).get("api_key", settings.resend_api_key).strip()
+    sender = (shared or {}).get("from_email", settings.email_from).strip() or "onboarding@resend.dev"
+    if not ((bool(shared) or settings.integration_email_enabled) and api_key):
         raise RuntimeError("Identity email Resend API is not configured")
 
     response = httpx.post(
