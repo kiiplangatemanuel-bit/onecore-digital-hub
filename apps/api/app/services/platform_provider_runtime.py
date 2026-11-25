@@ -27,3 +27,28 @@ def get_shared_provider_credentials(provider_key: str) -> dict[str, str] | None:
     if not isinstance(credentials, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in credentials.items()):
         raise RuntimeError("Shared provider credential response has an invalid shape")
     return credentials
+
+
+def get_platform_shared_credentials(provider_key: str) -> dict[str, str] | None:
+    """Resolve a shared provider inside the trusted API process without a worker DB role."""
+    from cryptography.fernet import Fernet
+    from sqlalchemy import text
+    from app.core.database import SessionLocal
+    from app.core.integration_registry_models import PlatformIntegrationCredential
+    key = settings.integration_credentials_encryption_key.strip()
+    if not key:
+        return None
+    with SessionLocal() as db:
+        db.execute(text("SELECT set_config('app.integration_worker', 'true', true)"))
+        row = db.query(PlatformIntegrationCredential).filter_by(provider_key=provider_key, enabled=True).first()
+        if row is None:
+            return None
+        try:
+            value = Fernet(key.encode("ascii")).decrypt(row.encrypted_payload.encode("ascii"))
+            import json
+            credentials = json.loads(value.decode("utf-8"))
+        except Exception as exc:
+            raise RuntimeError("Shared provider credentials cannot be decrypted") from exc
+        if not isinstance(credentials, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in credentials.items()):
+            raise RuntimeError("Shared provider credentials have an invalid shape")
+        return credentials
