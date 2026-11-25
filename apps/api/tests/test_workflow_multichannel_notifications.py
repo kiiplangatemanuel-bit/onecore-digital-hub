@@ -683,3 +683,71 @@ def test_workflow_notification_worker_recovers_stale_sending_delivery_after_rest
         assert saved.provider_status == "accepted"
         assert saved.branch_id == "branch-a"
     engine.dispose()
+
+def test_shared_sms_credentials_override_legacy_environment(monkeypatch):
+    from app.workers import workflow_notification_delivery as worker
+    monkeypatch.setattr(worker, "get_shared_provider_credentials", lambda key: {
+        "provider": "generic_rest", "base_url": "https://sms.example.test/v1/messages",
+        "api_key": "database-managed-token", "sender_id": "ACME",
+    })
+    monkeypatch.setattr(settings, "integration_sms_enabled", False)
+    captured = {}
+    class Response:
+        status_code = 202
+        def json(self): return {"message_id": "msg-123", "status": "accepted"}
+    def post(url, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return Response()
+    monkeypatch.setattr(worker, "_provider_post", post)
+    monkeypatch.setattr(worker, "_check_provider_response", lambda response: response.json())
+    result = worker._send_sms({"to": "+254712345678", "body": "Company reminder",
+        "callback_url": "https://api.onecore.co.ke/callback", "callback_token": "opaque"}, 42)
+    assert result == ("msg-123", "accepted")
+    assert captured["url"] == "https://sms.example.test/v1/messages"
+    assert captured["headers"]["Authorization"] == "Bearer database-managed-token"
+    assert captured["json"]["from"] == "ACME"
+
+
+def test_shared_whatsapp_credentials_override_legacy_environment(monkeypatch):
+    from app.workers import workflow_notification_delivery as worker
+    monkeypatch.setattr(worker, "get_shared_provider_credentials", lambda key: {
+        "base_url": "https://graph.facebook.com/v22.0",
+        "access_token": "database-managed-token", "phone_number_id": "123456789",
+    })
+    monkeypatch.setattr(settings, "integration_whatsapp_enabled", False)
+    captured = {}
+    class Response:
+        status_code = 200
+        def json(self): return {"messages": [{"id": "wamid.123"}]}
+    def post(url, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return Response()
+    monkeypatch.setattr(worker, "_provider_post", post)
+    monkeypatch.setattr(worker, "_check_provider_response", lambda response: response.json())
+    result = worker._send_whatsapp({"to": "+254712345678", "body": "Company reminder",
+        "callback_token": "opaque"}, 43)
+    assert result == ("wamid.123", "accepted")
+    assert captured["url"] == "https://graph.facebook.com/v22.0/123456789/messages"
+    assert captured["headers"]["Authorization"] == "Bearer database-managed-token"
+
+
+def test_worker_shared_credential_resolver_uses_authenticated_https_api(monkeypatch):
+    from app.services import platform_provider_runtime as runtime
+    monkeypatch.setattr(settings, "integration_worker_api_base_url", "https://api.onecore.co.ke")
+    monkeypatch.setattr(settings, "integration_worker_token", "worker-token-for-tests")
+    captured = {}
+    class Response:
+        status_code = 200
+        def raise_for_status(self): pass
+        def json(self): return {"configured": True, "credentials": {"api_key": "hidden"}}
+    def get(url, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return Response()
+    monkeypatch.setattr(runtime.httpx, "get", get)
+    assert runtime.get_shared_provider_credentials("sms_provider") == {"api_key": "hidden"}
+    assert captured["url"] == "https://api.onecore.co.ke/api/v1/internal/integrations/runtime/sms_provider"
+    assert captured["headers"]["Authorization"] == "Bearer worker-token-for-tests"
+    assert captured["follow_redirects"] is False
