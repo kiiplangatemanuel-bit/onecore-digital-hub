@@ -978,3 +978,72 @@ def test_employee_self_service_onboarding_resolution_isolated_across_two_tenants
             assert resolved_other_tenant.organization_id == org_b.id
     finally:
         engine.dispose()
+
+
+def test_employee_bank_submission_and_independent_hr_verification_end_to_end(monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    import app.api.hr_workforce as workforce
+    from app.core.database import Base
+    from app.core.hr_payroll_models import HREmployee
+
+    monkeypatch.setattr(workforce.settings, "secret_key", "test-hr-onboarding-secret-key-" + "x" * 40)
+    monkeypatch.setattr(workforce, "require_permission", lambda *args, **kwargs: None)
+    monkeypatch.setattr(workforce, "require_hr_write", lambda *args, **kwargs: None)
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            org = Organization(name="Bank Verification", slug="bank-verification")
+            employee_user = User(email="employee@example.test", password_hash="unused")
+            reviewer = User(email="reviewer@example.test", password_hash="unused")
+            db.add_all([org, employee_user, reviewer])
+            db.flush()
+            employee = HREmployee(
+                organization_id=org.id, branch_id="branch-a", employee_number="EMP-001",
+                first_name="Employee", last_name="One", email=employee_user.email,
+                employment_status="pending_onboarding",
+                hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                base_salary=Decimal("50000.00"), created_by=employee_user.id,
+            )
+            db.add(employee)
+            db.flush()
+            onboarding = HRWorkforceRecord(
+                organization_id=org.id, branch_id="branch-a", employee_id=employee.id,
+                record_type="onboarding", title="Employee onboarding", status="in_progress",
+                payload={"employee_profile_encrypted": "profile-submitted"},
+                created_by=employee_user.id, updated_by=employee_user.id,
+            )
+            db.add(onboarding)
+            db.commit()
+            membership = SimpleNamespace(
+                organization_id=org.id, branch_scope="branch-a", _active_branch_id="branch-a",
+                role="hr_admin",
+            )
+            payload = EmployeeBankDetailsIn(
+                bank_name="Equity Bank", branch_name="Nairobi",
+                account_number="0123456789", account_holder_name="Employee One",
+                bank_email="bank@example.test", payslip_email=employee_user.email,
+                payslip_email_enabled=True,
+            )
+            saved = workforce.save_employee_onboarding_bank_details(payload, membership, employee_user, db)
+            assert saved["status"] == "pending_review"
+            db.refresh(onboarding)
+            assert "0123456789" not in onboarding.payload["bank_details_encrypted"]
+
+            verification = BankDetailsVerificationIn(
+                decision="verified", evidence_reference="BANK-CHECK-REF-001",
+                note="Account name and number independently checked",
+            )
+            result = workforce.verify_employee_bank_details(employee.id, verification, membership, reviewer, db)
+            assert result["verification_status"] == "verified"
+            db.refresh(onboarding)
+            state = onboarding.payload
+            assert state["bank_details_submitted_by"] == employee_user.id
+            assert state["bank_verification_by"] == reviewer.id
+            assert state["bank_verification_status"] == "verified"
+            assert workforce._decrypt_hr_onboarding_profile(state["bank_details_encrypted"])["account_number"] == "0123456789"
+    finally:
+        engine.dispose()
