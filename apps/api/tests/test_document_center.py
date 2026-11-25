@@ -82,3 +82,34 @@ def test_document_routes_are_gated_by_the_shared_documents_entitlement():
     assert request_module_action(
         "/api/v1/workspace/documents/12/signed-file/upload", "POST"
     ) == ("documents", "update")
+
+
+def test_document_search_preview_download_and_bulk_export_routes_are_mounted():
+    from app.main import app
+
+    paths = app.openapi()["paths"]
+    assert "/api/v1/workspace/documents/search" in paths
+    assert "/api/v1/workspace/documents/{document_id}/preview" in paths
+    assert "/api/v1/workspace/documents/{document_id}/download" in paths
+    assert "/api/v1/workspace/documents/bulk-export" in paths
+    assert "get" in paths["/api/v1/workspace/documents/{document_id}/preview"]
+    assert "post" in paths["/api/v1/workspace/documents/bulk-export"]
+
+
+def test_bulk_export_payload_is_bounded_and_rejects_empty_or_oversized_batches():
+    from app.api.document_center import BulkExportIn
+    from pydantic import ValidationError
+
+    assert BulkExportIn(document_ids=[1, 2]).document_ids == [1, 2]
+    with pytest.raises(ValidationError):
+        BulkExportIn(document_ids=[])
+    with pytest.raises(ValidationError):
+        BulkExportIn(document_ids=list(range(1, 27)))
+
+
+def test_document_search_route_uses_shared_documents_entitlement():
+    from app.core.authorization import module_for_request_path, request_module_action
+
+    assert module_for_request_path("/api/v1/workspace/documents/search") == "documents"
+    assert module_for_request_path("/api/v1/workspace/documents/44/preview") == "documents"
+    assert request_module_action("/api/v1/workspace/documents/bulk-export", "POST") == ("documents", "create")
