@@ -138,6 +138,66 @@ def _start_or_reuse_review(db, membership, user, definition_id, resource_type,
     }, membership=membership, user=user, db=db)
 
 
+class CompanyIdentityIn(BaseModel):
+    legal_name: str = Field(default="", max_length=180)
+    trading_name: str = Field(default="", max_length=180)
+    registration_number: str = Field(default="", max_length=100)
+    tax_pin: str = Field(default="", max_length=80)
+    address_line1: str = Field(default="", max_length=180)
+    address_line2: str = Field(default="", max_length=180)
+    city: str = Field(default="", max_length=100)
+    postal_code: str = Field(default="", max_length=32)
+    country: str = Field(default="Kenya", max_length=80)
+    contact_email: str = Field(default="", max_length=320)
+    contact_phone: str = Field(default="", max_length=40)
+    website_url: str = Field(default="", max_length=500)
+    currency: str = Field(default="KES", max_length=3)
+    timezone: str = Field(default="Africa/Nairobi", max_length=80)
+
+
+@router.get("/identity")
+def get_company_identity(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    row = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+        record_type="company_identity",
+    ).first()
+    if row is None:
+        return {"configured": False, "country": "Kenya", "currency": "KES", "timezone": "Africa/Nairobi"}
+    return {"configured": True, **(row.data or {})}
+
+
+@router.put("/identity")
+def save_company_identity(payload: CompanyIdentityIn, membership=Depends(active_membership),
+                          user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _org_admin(membership)
+    values = {key: str(value or "").strip() for key, value in payload.model_dump().items()}
+    if values["website_url"] and not values["website_url"].startswith("https://"):
+        raise HTTPException(422, "Company website must use HTTPS")
+    if values["currency"] and not re.fullmatch(r"[A-Z]{3}", values["currency"]):
+        raise HTTPException(422, "Currency must be a three-letter ISO code")
+    row = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+        record_type="company_identity",
+    ).with_for_update().first()
+    if row is None:
+        row = Record(
+            organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+            record_type="company_identity", data=values, branch_id=None, created_by=user.id,
+        )
+        db.add(row)
+    else:
+        row.data = values
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="organization.company_identity_updated", resource_type="company_identity",
+        resource_id=str(membership.organization_id),
+        detail="Organisation legal and document identity details updated.",
+    ))
+    db.commit()
+    return {"configured": True, **values}
+
+
 class TemplateIn(BaseModel):
     name: str = Field(min_length=2, max_length=180)
     category: str = Field(min_length=2, max_length=80)
