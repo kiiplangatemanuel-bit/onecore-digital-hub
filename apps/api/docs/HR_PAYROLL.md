@@ -419,7 +419,7 @@ Migration `0160_hr_offer_and_employee_onboarding` adds versioned contract eviden
 
 - A pending employee is resolved only from the authenticated account email, active organisation membership, tenant scope and allowed branch scope. The client cannot submit an employee ID to select another person's profile.
 - `GET /api/v1/hr/self-service/onboarding` returns the signed-in employee's pending onboarding state and their own document statuses.
-- `PUT /api/v1/hr/self-service/onboarding` saves phone, date of birth, residential address and emergency-contact details into the existing employee onboarding record.
+- `PUT /api/v1/hr/self-service/onboarding` saves phone, date of birth, residential address and emergency-contact details into the existing employee onboarding record. The profile JSON is Fernet-encrypted at rest with a domain-separated key derived from the API secret; rotating that secret requires a planned decrypt/re-encrypt migration before rollout.
 - `POST /api/v1/hr/self-service/onboarding/documents/{document_type}` accepts only National ID, KRA PIN, SHA and NSSF document types. The upload is limited to 10 MB and PDF/PNG/JPEG signatures are checked before malware scanning.
 - Files are stored in existing private object storage under organisation/employee-scoped object keys, classified restricted, and linked through tenant/branch/employee-scoped document metadata. Uploads do not expose public URLs or add files to general employee-visible document listings.
 - Replacing a document awaiting review supersedes the earlier pending upload. An already approved document cannot be replaced by the employee; HR intervention is required.
