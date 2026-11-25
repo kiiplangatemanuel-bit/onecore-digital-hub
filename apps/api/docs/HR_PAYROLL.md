@@ -428,3 +428,21 @@ Migration `0160_hr_offer_and_employee_onboarding` adds versioned contract eviden
 ### Release and verification
 
 The web self-service form includes personal details and the four statutory/identity uploads. The backend tests cover the new route registrations, tenant-scoped document model, profile validation and mandatory versioned acceptance. These are source changes only until CI and isolated PostgreSQL staging checks pass. HR document review, corrections, activation gates, bank details and payment-confirmed payslip email delivery remain separate later stages. Do not apply migration 0160 to production or deploy before all release checks pass.
+
+
+## Employee onboarding completion: bank verification, document review and payment-confirmed payslips
+
+The employee self-service onboarding flow remains part of the existing HR & Payroll solution.
+
+- Bank details are submitted through `PUT /api/v1/hr/self-service/onboarding/bank-details`. The account number, account holder, bank, branch and bank contact email are encrypted with the existing HR onboarding profile encryption helper before storage in the tenant-owned onboarding record.
+- The bank contact email is separate from the payslip email. Payslip email opt-in is explicit and the recipient must match the signed-in OneCore account email. No payslip email is sent to a bank contact address.
+- HR bank verification is a maker-checker action through `POST /api/v1/hr/employees/{employee_id}/onboarding/bank-details/verify`. The submitter cannot verify their own details. The reviewer records a verification decision, note and evidence reference. This is an internal HR verification record, not a live bank-provider account-ownership API check.
+- Restricted HR roles can inspect submitted bank details through `GET /api/v1/hr/employees/{employee_id}/onboarding/bank-details`; access is audited. Other roles receive 403.
+- The HR review queue is `GET /api/v1/hr/employees/onboarding/documents?status=pending_review`. Private evidence downloads are issued for 120 seconds only after tenant, employee, branch, restricted classification and malware-clean checks. Review decisions are recorded through the document review endpoint; the uploader cannot approve their own evidence. Rejected evidence can be corrected by uploading a replacement; approved evidence cannot be replaced by the employee.
+- Payroll readiness is reported by `GET /api/v1/hr/employees/{employee_id}/onboarding/readiness`. Activation is blocked unless the personal profile is submitted, all four statutory/identity documents are approved, bank details are independently verified and all required onboarding tasks are complete.
+- Payslip email is automatically queued only after the payroll payment instruction is reconciled to an exact bank statement reference, amount and currency and a posted settlement journal. The employee must have explicitly opted in. Manual send and retry endpoints apply the same bank-confirmation and opt-in gates. Existing encrypted outbox delivery receipts and retry tracking remain in use.
+- No bank confirmation document is required. Bank verification is recorded by the authorized HR/payroll reviewer with an evidence reference.
+
+## Acceptance coverage and release gates
+
+The HR tests cover route registration, encrypted bank-detail payloads, independent document/bank review rules, tenant/branch scope guards, activation readiness gates and bank-confirmed payslip email policy. The full release acceptance must still run against a disposable PostgreSQL database with two organizations and at least two branches per organization. It must prove that organization A cannot enumerate, read, download, review, approve or verify organization B's employee data; branch-scoped users cannot cross branch boundaries; and email outbox rows are created only after matched payment evidence. CI and staging execution evidence is required before this change is considered production-ready.
