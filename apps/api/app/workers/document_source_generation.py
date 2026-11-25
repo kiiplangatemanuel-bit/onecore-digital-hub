@@ -75,7 +75,7 @@ def run_document_source_generation(limit_per_organization=500):
                             automation = template_data.get("automation") or {}
                             if template_data.get("status") != "published" or not automation.get("enabled"):
                                 continue
-                            category = template_data.get("category")
+                            category = automation.get("solution_category")
                             module_key = automation.get("source_module_key")
                             record_types = set(automation.get("source_record_types") or [])
                             field_map = automation.get("field_map") or {}
