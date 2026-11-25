@@ -6,6 +6,7 @@ using AES-GCM associated data, preventing cross-tenant/provider ciphertext swaps
 """
 import json
 import re
+import secrets
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -33,7 +34,7 @@ def encrypt_integration_credentials(credentials: dict[str, str], organization_id
         return None
     if organization_id < 1 or not provider_key:
         raise ValueError("A valid organization and provider are required")
-    nonce = __import__("secrets").token_bytes(12)
+    nonce = secrets.token_bytes(12)
     plaintext = json.dumps(credentials, sort_keys=True, separators=(",", ":")).encode("utf-8")
     encrypted = _cipher().encrypt(nonce, plaintext, _aad(organization_id, provider_key))
     return _PREFIX + (nonce + encrypted).hex()
