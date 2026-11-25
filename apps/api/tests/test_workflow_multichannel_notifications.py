@@ -751,3 +751,53 @@ def test_worker_shared_credential_resolver_uses_authenticated_https_api(monkeypa
     assert captured["url"] == "https://api.onecore.co.ke/api/v1/internal/integrations/runtime/sms_provider"
     assert captured["headers"]["Authorization"] == "Bearer worker-token-for-tests"
     assert captured["follow_redirects"] is False
+
+
+def test_published_company_template_renders_tenant_brand_and_variables():
+    from types import SimpleNamespace
+    from app.core.integration_registry_models import OrganizationBrandProfile, OrganizationMessageTemplate
+    from app.services.workflow_notifications import _render_company_message
+
+    brand = SimpleNamespace(display_name="Acme Kenya", support_email="help@acme.test",
+                           support_phone="+254700000000", website_url="https://acme.test",
+                           sender_name="Acme Support")
+    template = SimpleNamespace(subject="Reminder from {{company_name}}",
+                               body="Hello {{recipient_name}}, {{workflow_title}} is due {{due_at}}.",
+                               version=2)
+    class FakeQuery:
+        def __init__(self, model): self.model=model
+        def filter_by(self, **kwargs): return self
+        def order_by(self, *args): return self
+        def first(self): return brand if self.model is OrganizationBrandProfile else template
+    class FakeDB:
+        def query(self, model): return FakeQuery(model)
+    subject, body, sender = _render_company_message(
+        FakeDB(), 7, "email", "workflow_assignment",
+        {"recipient_name":"Amina", "workflow_title":"Budget approval", "due_at":"Friday"},
+        "fallback", "fallback subject",
+    )
+    assert subject == "Reminder from Acme Kenya"
+    assert body == "Hello Amina, Budget approval is due Friday."
+    assert sender == "Acme Support"
+
+
+def test_unpublished_company_template_is_never_selected():
+    from types import SimpleNamespace
+    from app.core.integration_registry_models import OrganizationBrandProfile, OrganizationMessageTemplate
+    from app.services.workflow_notifications import _render_company_message
+
+    brand = SimpleNamespace(display_name="Acme", support_email="", support_phone="", website_url="", sender_name="")
+    class FakeQuery:
+        def __init__(self, model): self.model=model
+        def filter_by(self, **kwargs):
+            if self.model is OrganizationMessageTemplate:
+                assert kwargs["status"] == "published"
+            return self
+        def order_by(self, *args): return self
+        def first(self): return brand if self.model is OrganizationBrandProfile else None
+    class FakeDB:
+        def query(self, model): return FakeQuery(model)
+    _, body, sender = _render_company_message(FakeDB(), 7, "sms", "workflow_assignment",
+        {"recipient_name":"Amina"}, "Hello {{recipient_name}}", "")
+    assert body == "Hello Amina\n\nAcme"
+    assert sender == "Acme"
