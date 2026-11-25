@@ -1891,6 +1891,19 @@ def activate_employee_after_onboarding(employee_id:int,payload:OnboardingActivat
     ).all()
     if not tasks or any(task.status!="completed" for task in tasks):
         raise HTTPException(409,"All required onboarding tasks must be completed before activation")
+    onboarding_record = _onboarding_record_for_employee(db, membership.organization_id, employee.id, lock=True)
+    onboarding_state = onboarding_record.payload or {} if onboarding_record else {}
+    required_documents = ("national_id", "kra_pin_certificate", "sha_certificate", "nssf_certificate")
+    latest_documents = _latest_onboarding_documents(db, membership.organization_id, employee.id)
+    missing_documents = [kind for kind in required_documents
+                         if not latest_documents.get(kind) or latest_documents[kind].status != "approved"]
+    if missing_documents:
+        raise HTTPException(409, {"message": "All statutory identity documents must be independently approved before activation",
+                                   "missing_or_unapproved_documents": missing_documents})
+    if not onboarding_state.get("employee_profile_encrypted"):
+        raise HTTPException(409, "Employee personal onboarding details must be submitted before activation")
+    if not onboarding_state.get("bank_details_encrypted") or onboarding_state.get("bank_verification_status") != "verified":
+        raise HTTPException(409, "Verified bank details are required before activation and payroll readiness")
     duplicate=db.query(HREmployee).filter(
         HREmployee.organization_id==membership.organization_id,
         HREmployee.id!=employee.id,HREmployee.email.ilike(employee.email),
