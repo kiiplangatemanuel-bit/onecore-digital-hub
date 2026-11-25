@@ -25,6 +25,7 @@ from app.core.integration_registry_models import OrganizationBrandProfile
 from app.core.models import AuditEvent, Membership, Record, User
 from app.core.identity_models import IdentityEmailDelivery
 from app.core.platform_commerce_models import ManagedFile, ManagedFileVersion
+from app.services.document_retention import file_is_under_legal_hold
 from app.core.security import current_user, set_verified_user_context
 from app.core.tenancy import active_membership
 from app.api.workflow_engine import start_workflow, INSTANCE_TYPE, DEFINITION_TYPE
@@ -1180,3 +1181,118 @@ def retry_document_delivery(document_id: int, delivery_id: int,
            f"document_id={row.id};recipient_user_id={delivery.user_id}")
     db.commit()
     return {"id": delivery.id, "status": delivery.status, "next_attempt_at": now.isoformat()}
+
+
+class DocumentDisposalRequestIn(BaseModel):
+    reason: str = Field(min_length=10, max_length=1200)
+
+
+@router.post("/{document_id}/disposal-request", status_code=201)
+def request_document_disposal(document_id: int, payload: DocumentDisposalRequestIn,
+                              membership=Depends(active_membership), user: User = Depends(current_user),
+                              db: Session = Depends(get_db)):
+    _org_admin(membership)
+    document = db.query(Record).filter_by(
+        id=document_id, organization_id=membership.organization_id,
+        module_key=DOCUMENT_MODULE, record_type=DOCUMENT_TYPE,
+    ).with_for_update().first()
+    if document is None or not can_access_branch(membership, document.branch_id):
+        raise HTTPException(404, "Document record not found")
+    data = dict(document.data or {})
+    if data.get("status") != "published":
+        raise HTTPException(409, "Only published documents can enter retention disposal")
+    archive_id = data.get("retention_archive_record_id")
+    archive = db.query(Record).filter_by(
+        id=archive_id, organization_id=membership.organization_id,
+        module_key=DOCUMENT_MODULE, record_type="retention_archive",
+    ).with_for_update().first() if archive_id else None
+    if not archive or (archive.data or {}).get("status") != "verified":
+        raise HTTPException(409, "A verified archive is required before disposal")
+    if (archive.data or {}).get("recovery_verification_status") != "passed":
+        raise HTTPException(409, "A successful archive recovery verification is required before disposal")
+    if data.get("retention_hold") is True:
+        raise HTTPException(409, "An active legal hold prevents disposal")
+    from app.services.document_retention import referenced_file_ids
+    for file_id in referenced_file_ids(data):
+        if file_is_under_legal_hold(db, membership.organization_id, file_id):
+            raise HTTPException(409, "A linked source record is under legal hold; disposal is blocked")
+    policy_row = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+        record_type="retention_policy",
+    ).first()
+    policy = ((policy_row.data or {}).get("policies") or {}).get(data.get("category"), {}) if policy_row else {}
+    retention_days = int(policy.get("retention_days", 36500))
+    created = document.created_at or _now()
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    if (_now() - created).days < retention_days:
+        raise HTTPException(409, "The configured retention period has not elapsed")
+    existing = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+        record_type="retention_disposal_request",
+    ).all()
+    if any((item.data or {}).get("document_id") == document.id
+           and (item.data or {}).get("status") in {"pending", "approved"} for item in existing):
+        raise HTTPException(409, "A disposal request is already pending or approved")
+    request_data = {
+        "document_id": document.id, "archive_record_id": archive.id,
+        "status": "pending", "reason": payload.reason.strip(),
+        "requested_by_user_id": user.id, "requested_at": _now().isoformat(),
+        "retention_days": retention_days,
+    }
+    request = Record(
+        organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+        record_type="retention_disposal_request", data=request_data,
+        branch_id=document.branch_id, created_by=user.id,
+    )
+    db.add(request)
+    db.flush()
+    _audit(db, user, membership.organization_id, "document.disposal_requested",
+           "document", document.id, f"request_id={request.id};reason={payload.reason.strip()}")
+    db.commit()
+    return {"request_id": request.id, **request_data}
+
+
+@router.post("/{document_id}/disposal-request/{request_id}/approve")
+def approve_document_disposal(document_id: int, request_id: int,
+                              membership=Depends(active_membership), user: User = Depends(current_user),
+                              db: Session = Depends(get_db)):
+    _org_admin(membership)
+    request = db.query(Record).filter_by(
+        id=request_id, organization_id=membership.organization_id,
+        module_key=DOCUMENT_MODULE, record_type="retention_disposal_request",
+    ).with_for_update().first()
+    if not request or (request.data or {}).get("document_id") != document_id:
+        raise HTTPException(404, "Disposal request not found")
+    request_data = dict(request.data or {})
+    if request_data.get("status") != "pending":
+        raise HTTPException(409, "Only pending disposal requests can be approved")
+    if request_data.get("requested_by_user_id") == user.id:
+        raise HTTPException(403, "Disposal approval must be performed by a different organisation administrator")
+    document = db.query(Record).filter_by(
+        id=document_id, organization_id=membership.organization_id,
+        module_key=DOCUMENT_MODULE, record_type=DOCUMENT_TYPE,
+    ).with_for_update().first()
+    archive = db.query(Record).filter_by(
+        id=request_data.get("archive_record_id"), organization_id=membership.organization_id,
+        module_key=DOCUMENT_MODULE, record_type="retention_archive",
+    ).with_for_update().first()
+    if not document or not archive or (archive.data or {}).get("status") != "verified":
+        raise HTTPException(409, "The source document or verified archive is unavailable")
+    if (archive.data or {}).get("recovery_verification_status") != "passed":
+        raise HTTPException(409, "Archive recovery verification must pass before approval")
+    from app.services.document_retention import referenced_file_ids
+    if (document.data or {}).get("retention_hold") is True:
+        raise HTTPException(409, "An active legal hold prevents disposal")
+    for file_id in referenced_file_ids(document.data or {}):
+        if file_is_under_legal_hold(db, membership.organization_id, file_id):
+            raise HTTPException(409, "A linked source record is under legal hold; disposal is blocked")
+    request_data.update({
+        "status": "approved", "approved_by_user_id": user.id,
+        "approved_at": _now().isoformat(),
+    })
+    request.data = request_data
+    _audit(db, user, membership.organization_id, "document.disposal_approved",
+           "document", document.id, f"request_id={request.id};maker={request_data.get('requested_by_user_id')}")
+    db.commit()
+    return {"request_id": request.id, "status": "approved", "execution": "scheduled"}
