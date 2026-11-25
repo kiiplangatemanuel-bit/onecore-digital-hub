@@ -901,3 +901,108 @@ def test_payroll_run_supports_all_eligible_without_explicit_employee_ids():
             period_start="2026-02-01", period_end="2026-02-28",
             all_eligible=True, employee_ids=[1], idempotency_key="payroll-feb-mixed",
         )
+
+
+def test_payslip_email_send_and_retry_require_bank_confirmation_and_employee_opt_in():
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "hr_payroll.py"
+    code = source.read_text(encoding="utf-8")
+    send = code.split("def send_payroll_payslips(", 1)[1].split("@router.get(\"/payroll/runs/{run_id}/payslips/email-status\")", 1)[0]
+    retry = code.split("def retry_payroll_payslip_email(", 1)[1].split("class PayrollAccountingMappingIn", 1)[0]
+    confirmation = code.split("def _confirm_payroll_batch_item_from_statement(", 1)[1].split("@router.post(\"/payroll/payment-batches/{batch_id}/settlements\")", 1)[0]
+    assert "_require_bank_confirmed_payroll_run(db, membership.organization_id, run)" in send
+    assert "_employee_payslip_email_preference" in send
+    assert "_require_bank_confirmed_payroll_run(db, membership.organization_id, run)" in retry
+    assert "_employee_payslip_email_preference" in retry
+    assert "queue_payroll_payslip_email(" in confirmation
+    assert "payslip_email_enabled" in confirmation
+    assert "statement.reference == item.payment_reference" in code
+    assert "journal.status == \"posted\"" in code
+
+
+def test_payroll_run_preparation_enforces_onboarding_readiness_when_workflow_exists():
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "hr_payroll.py"
+    code = source.read_text(encoding="utf-8")
+    helper = code.split("def _assert_employee_payroll_readiness(", 1)[1].split("def create_payroll_run(", 1)[0]
+    create = code.split("def create_payroll_run(", 1)[1].split("@router.post(\"/payroll/runs/{run_id}/submit\")", 1)[0]
+    assert "employee_profile_encrypted" in helper
+    assert "bank_verification_status" in helper
+    assert "HREmployeeOnboardingDocument" in helper
+    assert "HROnboardingTask" in helper
+    assert "_assert_employee_payroll_readiness(db, membership.organization_id, employee)" in create
+
+
+def test_payroll_readiness_blocks_pending_bank_and_unapproved_documents():
+    from datetime import datetime, timezone
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.api.hr_payroll import _assert_employee_payroll_readiness
+    from app.core.database import Base
+    from app.core.hr_workforce_models import HRWorkforceRecord, HROnboardingTask, HREmployeeOnboardingDocument
+    from app.core.platform_commerce_models import ManagedFile
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            org = Organization(name="Readiness Tenant", slug="readiness-tenant")
+            actor = User(email="readiness@example.test", password_hash="unused")
+            db.add_all([org, actor])
+            db.flush()
+            employee = HREmployee(
+                organization_id=org.id, branch_id="branch-readiness", employee_number="READY-001",
+                first_name="Ready", last_name="Employee", email=actor.email,
+                employment_status="active", hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                base_salary=Decimal("50000.00"), created_by=actor.id,
+            )
+            db.add(employee)
+            db.flush()
+            onboarding = HRWorkforceRecord(
+                organization_id=org.id, branch_id=employee.branch_id, employee_id=employee.id,
+                record_type="onboarding", title="Employee onboarding", status="in_progress",
+                payload={"employee_profile_encrypted": "encrypted-profile",
+                         "bank_details_encrypted": "encrypted-bank",
+                         "bank_verification_status": "pending_review"},
+                created_by=actor.id, updated_by=actor.id,
+            )
+            db.add(onboarding)
+            task = HROnboardingTask(
+                organization_id=org.id, branch_id=employee.branch_id, employee_id=employee.id,
+                task_code="identity_review", title="Identity review", required=True,
+                status="completed", completed_by=actor.id, completed_at=datetime.now(timezone.utc),
+                completion_note="Reviewed", created_by=actor.id,
+            )
+            db.add(task)
+            for index, document_type in enumerate(("national_id", "kra_pin_certificate", "sha_certificate", "nssf_certificate")):
+                managed = ManagedFile(
+                    organization_id=org.id, parent_id=None, uploaded_by=actor.id,
+                    name=document_type + ".pdf", object_key="readiness/" + document_type + ".pdf",
+                    content_type="application/pdf", size_bytes=100, sha256=str(index) * 64,
+                    classification="restricted", scan_status="clean", is_folder=False,
+                )
+                db.add(managed)
+                db.flush()
+                db.add(HREmployeeOnboardingDocument(
+                    organization_id=org.id, branch_id=employee.branch_id, employee_id=employee.id,
+                    file_id=managed.id, document_type=document_type, status="approved",
+                    uploaded_by=actor.id, reviewed_by=actor.id,
+                    reviewed_at=datetime.now(timezone.utc), review_note="Approved",
+                ))
+            db.commit()
+            with pytest.raises(HTTPException) as pending_bank:
+                _assert_employee_payroll_readiness(db, org.id, employee)
+            assert pending_bank.value.status_code == 409
+            onboarding.payload = {**onboarding.payload, "bank_verification_status": "verified"}
+            db.flush()
+            _assert_employee_payroll_readiness(db, org.id, employee)
+            doc = db.query(HREmployeeOnboardingDocument).filter_by(
+                organization_id=org.id, employee_id=employee.id, document_type="sha_certificate"
+            ).first()
+            doc.status = "rejected"
+            db.flush()
+            with pytest.raises(HTTPException) as rejected_doc:
+                _assert_employee_payroll_readiness(db, org.id, employee)
+            assert rejected_doc.value.status_code == 409
+    finally:
+        engine.dispose()

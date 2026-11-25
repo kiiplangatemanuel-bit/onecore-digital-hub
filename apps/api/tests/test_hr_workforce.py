@@ -1,8 +1,9 @@
 import pytest
+from decimal import Decimal
 
 from app.main import app
-from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, OfferCreateIn, OfferAcceptanceIn, OfferContractIn, EmployeeOnboardingProfileIn, _encrypt_hr_onboarding_profile, _decrypt_hr_onboarding_profile, HireFromAcceptedOfferIn, issue_candidate_offer, attach_offer_contract, accept_candidate_offer, hire_candidate, OffboardingRequestIn, OffboardingDecisionIn, OffboardingCompletionIn, EmployeeResignationIn
-from app.core.hr_workforce_models import HRWorkforceRecord, HROffer, HROnboardingTask, HREmployeeOnboardingDocument
+from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, OfferCreateIn, OfferAcceptanceIn, OfferContractIn, EmployeeOnboardingProfileIn, EmployeeBankDetailsIn, OnboardingDocumentReviewIn, BankDetailsVerificationIn, _encrypt_hr_onboarding_profile, _decrypt_hr_onboarding_profile, HireFromAcceptedOfferIn, issue_candidate_offer, attach_offer_contract, accept_candidate_offer, hire_candidate, OffboardingRequestIn, OffboardingDecisionIn, OffboardingCompletionIn, EmployeeResignationIn
+from app.core.hr_workforce_models import HRWorkforceRecord, HROffer, HROnboardingTask, HREmployeeOnboardingDocument\nfrom app.core.hr_payroll_models import HREmployee
 from app.core.models import Organization, User, Membership, AuditEvent
 
 
@@ -824,3 +825,274 @@ def test_branch_admin_cannot_read_contract_compensation_through_signature_respon
         workforce.record_contract_signature(1, payload, membership, user, object())
     assert error.value.status_code == 403
 
+
+
+def test_employee_bank_details_require_separate_bank_and_verified_account_email_preferences(monkeypatch):
+    from pydantic import ValidationError
+    import app.api.hr_workforce as workforce
+    monkeypatch.setattr(workforce.settings, "secret_key", "test-hr-onboarding-secret-key-" + "x" * 40)
+    details = EmployeeBankDetailsIn(
+        bank_name="Equity Bank", branch_name="Nairobi",
+        account_number="0123456789", account_holder_name="Employee Name",
+        bank_email="bank-contact@example.test", payslip_email="employee@example.test",
+        payslip_email_enabled=True,
+    )
+    encrypted = _encrypt_hr_onboarding_profile(details.model_dump())
+    assert "0123456789" not in encrypted
+    assert _decrypt_hr_onboarding_profile(encrypted)["bank_email"] == "bank-contact@example.test"
+    assert _decrypt_hr_onboarding_profile(encrypted)["payslip_email"] == "employee@example.test"
+    with pytest.raises(ValidationError):
+        EmployeeBankDetailsIn(
+            bank_name="Equity Bank", branch_name="Nairobi", account_number="1234",
+            account_holder_name="Employee Name", bank_email="not-an-email",
+            payslip_email="employee@example.test", payslip_email_enabled=True,
+        )
+
+
+def test_hr_onboarding_review_and_readiness_routes_are_registered():
+    paths = app.openapi()["paths"]
+    expected = {
+        "/api/v1/hr/self-service/onboarding/bank-details",
+        "/api/v1/hr/employees/onboarding/documents",\n        "/api/v1/hr/employees/{employee_id}/onboarding/bank-details",
+        "/api/v1/hr/employees/{employee_id}/onboarding/documents/{document_id}/private-download",
+        "/api/v1/hr/employees/{employee_id}/onboarding/documents/{document_id}/review",
+        "/api/v1/hr/employees/{employee_id}/onboarding/bank-details/verify",
+        "/api/v1/hr/employees/{employee_id}/onboarding/readiness",
+    }
+    assert expected.issubset(paths)
+
+
+def test_document_review_requires_a_distinct_reviewer_and_explicit_decision():
+    from pydantic import ValidationError
+    assert OnboardingDocumentReviewIn(decision="approved", note="Identity evidence matches employee profile").decision == "approved"
+    assert BankDetailsVerificationIn(
+        decision="verified", evidence_reference="BANK-CALL-REF-001",
+        note="Account name and number independently confirmed"
+    ).decision == "verified"
+    with pytest.raises(ValidationError):
+        OnboardingDocumentReviewIn(decision="approved", note="ok")
+
+
+def test_onboarding_readiness_is_tenant_branch_scoped_and_activation_is_gated():
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "hr_workforce.py"
+    code = source.read_text(encoding="utf-8")
+    readiness = code.split('def get_employee_payroll_readiness(', 1)[1]
+    assert 'organization_id=membership.organization_id' in readiness
+    assert 'branch_scope_ids(membership)' in readiness
+    activation = code.split('def activate_employee_after_onboarding(', 1)[1].split('class OffboardingRequestIn', 1)[0]
+    assert 'missing_or_unapproved_documents' in activation
+    assert 'onboarding_state.get("bank_verification_status") != "verified"' in activation
+
+
+def test_hr_onboarding_routes_enforce_tenant_branch_and_reviewer_separation():
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "hr_workforce.py"
+    code = source.read_text(encoding="utf-8")
+    document_review = code.split("def review_employee_onboarding_document(", 1)[1].split("@router.get(\"/employees/{employee_id}/onboarding/bank-details\")", 1)[0]
+    bank_review = code.split("def verify_employee_bank_details(", 1)[1].split("@router.get(\"/employees/{employee_id}/onboarding/readiness\")", 1)[0]
+    assert "organization_id=membership.organization_id" in document_review
+    assert "can_access_branch(membership, employee.branch_id)" in document_review
+    assert "evidence.uploaded_by == user.id" in document_review
+    assert "organization_id=membership.organization_id" in bank_review
+    assert "can_access_branch(membership, employee.branch_id)" in bank_review
+    assert "bank_details_submitted_by" in bank_review
+    assert "state.get(\"bank_details_submitted_by\") == user.id" in bank_review
+
+
+def test_active_employee_bank_preference_updates_use_authenticated_tenant_and_branch_scope():
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "hr_workforce.py"
+    code = source.read_text(encoding="utf-8")
+    resolver = code.split("def _self_service_onboarding_employee_for_user(", 1)[1].split("def _onboarding_record_for_employee(", 1)[0]
+    get_route = code.split("def get_employee_onboarding_bank_details(", 1)[1].split("@router.put(\"/self-service/onboarding/bank-details\")", 1)[0]
+    save_route = code.split("def save_employee_onboarding_bank_details(", 1)[1].split("@router.get(\"/employees/onboarding/documents\")", 1)[0]
+    assert '"pending_onboarding", "active", "on_probation", "on_leave"' in resolver
+    assert "HREmployee.organization_id == membership.organization_id" in resolver
+    assert "branch_scope_ids(membership)" in resolver
+    assert "_self_service_onboarding_employee_for_user(db, membership, user)" in get_route
+    assert "_self_service_onboarding_employee_for_user(db, membership, user)" in save_route
+
+
+def test_employee_self_service_onboarding_resolution_isolated_across_two_tenants_and_branches():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.core.database import Base
+    from app.api.hr_workforce import _self_service_onboarding_employee_for_user
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            org_a = Organization(name="Tenant A", slug="tenant-a")
+            org_b = Organization(name="Tenant B", slug="tenant-b")
+            user = User(email="staff@example.test", password_hash="unused")
+            db.add_all([org_a, org_b, user])
+            db.flush()
+            common = dict(
+                first_name="Test", last_name="Staff", email="staff@example.test",
+                employment_status="pending_onboarding",
+                hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                base_salary=Decimal("50000.00"), created_by=user.id,
+            )
+            a_branch_1 = HREmployee(
+                organization_id=org_a.id, branch_id="tenant-a-branch-1",
+                employee_number="A-001", **common,
+            )
+            a_branch_2 = HREmployee(
+                organization_id=org_a.id, branch_id="tenant-a-branch-2",
+                employee_number="A-002", **common,
+            )
+            b_branch_1 = HREmployee(
+                organization_id=org_b.id, branch_id="tenant-b-branch-1",
+                employee_number="B-001", **common,
+            )
+            db.add_all([a_branch_1, a_branch_2, b_branch_1])
+            db.commit()
+
+            tenant_a_branch_1 = SimpleNamespace(
+                organization_id=org_a.id, branch_scope="tenant-a-branch-1",
+                _active_branch_id="tenant-a-branch-1",
+            )
+            resolved = _self_service_onboarding_employee_for_user(db, tenant_a_branch_1, user)
+            assert resolved.id == a_branch_1.id
+            assert resolved.organization_id == org_a.id
+            assert resolved.branch_id == "tenant-a-branch-1"
+
+            tenant_a_branch_2 = SimpleNamespace(
+                organization_id=org_a.id, branch_scope="tenant-a-branch-2",
+                _active_branch_id="tenant-a-branch-2",
+            )
+            resolved_other_branch = _self_service_onboarding_employee_for_user(db, tenant_a_branch_2, user)
+            assert resolved_other_branch.id == a_branch_2.id
+            assert resolved_other_branch.organization_id == org_a.id
+
+            tenant_b_branch_1 = SimpleNamespace(
+                organization_id=org_b.id, branch_scope="tenant-b-branch-1",
+                _active_branch_id="tenant-b-branch-1",
+            )
+            resolved_other_tenant = _self_service_onboarding_employee_for_user(db, tenant_b_branch_1, user)
+            assert resolved_other_tenant.id == b_branch_1.id
+            assert resolved_other_tenant.organization_id == org_b.id
+    finally:
+        engine.dispose()
+
+
+def test_employee_bank_submission_and_independent_hr_verification_end_to_end(monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    import app.api.hr_workforce as workforce
+    from app.core.database import Base
+    from app.core.hr_payroll_models import HREmployee
+
+    monkeypatch.setattr(workforce.settings, "secret_key", "test-hr-onboarding-secret-key-" + "x" * 40)
+    monkeypatch.setattr(workforce, "require_permission", lambda *args, **kwargs: None)
+    monkeypatch.setattr(workforce, "require_hr_write", lambda *args, **kwargs: None)
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            org = Organization(name="Bank Verification", slug="bank-verification")
+            employee_user = User(email="employee@example.test", password_hash="unused")
+            reviewer = User(email="reviewer@example.test", password_hash="unused")
+            db.add_all([org, employee_user, reviewer])
+            db.flush()
+            employee = HREmployee(
+                organization_id=org.id, branch_id="branch-a", employee_number="EMP-001",
+                first_name="Employee", last_name="One", email=employee_user.email,
+                employment_status="pending_onboarding",
+                hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                base_salary=Decimal("50000.00"), created_by=employee_user.id,
+            )
+            db.add(employee)
+            db.flush()
+            onboarding = HRWorkforceRecord(
+                organization_id=org.id, branch_id="branch-a", employee_id=employee.id,
+                record_type="onboarding", title="Employee onboarding", status="in_progress",
+                payload={"employee_profile_encrypted": "profile-submitted"},
+                created_by=employee_user.id, updated_by=employee_user.id,
+            )
+            db.add(onboarding)
+            db.commit()
+            membership = SimpleNamespace(
+                organization_id=org.id, branch_scope="branch-a", _active_branch_id="branch-a",
+                role="hr_admin",
+            )
+            payload = EmployeeBankDetailsIn(
+                bank_name="Equity Bank", branch_name="Nairobi",
+                account_number="0123456789", account_holder_name="Employee One",
+                bank_email="bank@example.test", payslip_email=employee_user.email,
+                payslip_email_enabled=True,
+            )
+            saved = workforce.save_employee_onboarding_bank_details(payload, membership, employee_user, db)
+            assert saved["status"] == "pending_review"
+            db.refresh(onboarding)
+            assert "0123456789" not in onboarding.payload["bank_details_encrypted"]
+
+            verification = BankDetailsVerificationIn(
+                decision="verified", evidence_reference="BANK-CHECK-REF-001",
+                note="Account name and number independently checked",
+            )
+            result = workforce.verify_employee_bank_details(employee.id, verification, membership, reviewer, db)
+            assert result["verification_status"] == "verified"
+            db.refresh(onboarding)
+            state = onboarding.payload
+            assert state["bank_details_submitted_by"] == employee_user.id
+            assert state["bank_verification_by"] == reviewer.id
+            assert state["bank_verification_status"] == "verified"
+            assert workforce._decrypt_hr_onboarding_profile(state["bank_details_encrypted"])["account_number"] == "0123456789"
+
+            from app.core.platform_commerce_models import ManagedFile
+            from fastapi import HTTPException
+            managed = ManagedFile(
+                organization_id=org.id, parent_id=None, uploaded_by=employee_user.id,
+                name="national-id.pdf", object_key="organizations/1/hr/national-id.pdf",
+                content_type="application/pdf", size_bytes=100, sha256="a" * 64,
+                classification="restricted", scan_status="clean", is_folder=False,
+            )
+            db.add(managed)
+            db.flush()
+            evidence = HREmployeeOnboardingDocument(
+                organization_id=org.id, branch_id="branch-a", employee_id=employee.id,
+                file_id=managed.id, document_type="national_id", status="pending_review",
+                uploaded_by=employee_user.id,
+            )
+            db.add(evidence)
+            db.commit()
+            reviewed = workforce.review_employee_onboarding_document(
+                employee.id, evidence.id,
+                OnboardingDocumentReviewIn(decision="approved", note="Identity evidence reviewed and matched"),
+                membership, reviewer, db,
+            )
+            assert reviewed["status"] == "approved"
+            db.refresh(evidence)
+            assert evidence.reviewed_by == reviewer.id
+
+            second_file = ManagedFile(
+                organization_id=org.id, parent_id=None, uploaded_by=reviewer.id,
+                name="kra-pin.pdf", object_key="organizations/1/hr/kra-pin.pdf",
+                content_type="application/pdf", size_bytes=100, sha256="b" * 64,
+                classification="restricted", scan_status="clean", is_folder=False,
+            )
+            db.add(second_file)
+            db.flush()
+            self_uploaded = HREmployeeOnboardingDocument(
+                organization_id=org.id, branch_id="branch-a", employee_id=employee.id,
+                file_id=second_file.id, document_type="kra_pin_certificate",
+                status="pending_review", uploaded_by=reviewer.id,
+            )
+            db.add(self_uploaded)
+            db.commit()
+            with pytest.raises(HTTPException) as self_review:
+                workforce.review_employee_onboarding_document(
+                    employee.id, self_uploaded.id,
+                    OnboardingDocumentReviewIn(decision="approved", note="Cannot self-review"),
+                    membership, reviewer, db,
+                )
+            assert self_review.value.status_code == 409
+    finally:
+        engine.dispose()

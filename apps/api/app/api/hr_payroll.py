@@ -972,6 +972,49 @@ def list_payroll_runs(membership=Depends(active_membership),db:Session=Depends(g
 
 
 @router.post("/payroll/runs",status_code=201)
+def _assert_employee_payroll_readiness(db, organization_id: int, employee):
+    """Gate payroll for employees whose OneCore onboarding workflow is present."""
+    from app.core.hr_workforce_models import HRWorkforceRecord, HREmployeeOnboardingDocument, HROnboardingTask
+    if employee.employment_status not in {"active", "on_probation", "on_leave"}:
+        return
+    onboarding = db.query(HRWorkforceRecord).filter_by(
+        organization_id=organization_id, employee_id=employee.id, record_type="onboarding"
+    ).first()
+    # Existing legacy employees without an onboarding workflow retain their
+    # established payroll path; every employee onboarded through this workflow
+    # must satisfy the complete readiness contract.
+    if not onboarding:
+        return
+    state = onboarding.payload or {}
+    required_types = {"national_id", "kra_pin_certificate", "sha_certificate", "nssf_certificate"}
+    rows = db.query(HREmployeeOnboardingDocument).filter_by(
+        organization_id=organization_id, employee_id=employee.id
+    ).order_by(HREmployeeOnboardingDocument.created_at.desc(), HREmployeeOnboardingDocument.id.desc()).all()
+    latest = {}
+    for row in rows:
+        latest.setdefault(row.document_type, row)
+    missing_documents = sorted(kind for kind in required_types
+                               if not latest.get(kind) or latest[kind].status != "approved")
+    tasks = db.query(HROnboardingTask).filter_by(
+        organization_id=organization_id, employee_id=employee.id, required=True
+    ).all()
+    blockers = []
+    if not state.get("employee_profile_encrypted"):
+        blockers.append("personal_profile")
+    if missing_documents:
+        blockers.append("approved_documents:" + ",".join(missing_documents))
+    if state.get("bank_verification_status") != "verified":
+        blockers.append("verified_bank_details")
+    if not tasks or any(task.status != "completed" for task in tasks):
+        blockers.append("required_onboarding_tasks")
+    if blockers:
+        raise HTTPException(409, {
+            "message": "Payroll cannot be prepared until employee onboarding is payroll-ready",
+            "employee_id": employee.id, "employee_number": employee.employee_number,
+            "blockers": blockers,
+        })
+
+
 def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership),
                        user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_payroll_action(membership,"prepare")
@@ -1027,6 +1070,8 @@ def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership
     if not payload.all_eligible and len(employees)!=len(payload.employee_ids):
         raise HTTPException(404,"One or more active employees were not found in this tenant, branch or currency")
     if any(not can_access_branch(membership,x.branch_id) for x in employees): raise HTTPException(404,"Employee not found")
+    for employee in employees:
+        _assert_employee_payroll_readiness(db, membership.organization_id, employee)
     snapshots=[]
     adjustments_by_employee = {}
     for employee in employees:
@@ -1444,6 +1489,48 @@ def _render_single_payslip_pdf(organization, run, slip, db=None) -> bytes:
     return output.getvalue()
 
 
+def _employee_payslip_email_preference(db, organization_id: int, employee, account):
+    """Return only an explicit opt-in to the verified OneCore account email."""
+    from app.core.hr_workforce_models import HRWorkforceRecord
+    from app.api.hr_workforce import _decrypt_hr_onboarding_profile
+    onboarding = db.query(HRWorkforceRecord).filter_by(
+        organization_id=organization_id, employee_id=employee.id, record_type="onboarding"
+    ).first()
+    state = onboarding.payload or {} if onboarding else {}
+    encrypted = state.get("bank_details_encrypted", "")
+    if not encrypted:
+        return False, ""
+    details = _decrypt_hr_onboarding_profile(encrypted)
+    recipient = str(details.get("payslip_email") or "").strip().lower()
+    enabled = bool(details.get("payslip_email_enabled")) and recipient == (account.email or "").strip().lower()
+    return enabled, recipient if enabled else ""
+
+
+def _require_bank_confirmed_payroll_run(db, organization_id: int, run):
+    """Require exact matched bank evidence and a posted settlement journal."""
+    if run.status != "paid" or not run.paid_at:
+        raise HTTPException(409, "Payslip email is held until payroll payment is confirmed")
+    items = db.query(PayrollPaymentBatchItem).filter_by(organization_id=organization_id, payroll_run_id=run.id).all()
+    if not items:
+        raise HTTPException(409, "No payroll payment settlement evidence exists")
+    for item in items:
+        statement = db.query(PayrollBankStatementLine).filter_by(organization_id=organization_id, batch_item_id=item.id, status="matched").first()
+        journal = db.query(AccountingJournal).filter_by(id=item.settlement_journal_id, organization_id=organization_id, status="posted").first() if item.settlement_journal_id else None
+        lines = db.query(AccountingJournalLine).filter_by(organization_id=organization_id, journal_id=journal.id).all() if journal else []
+        debit = rounded(sum((dec(line.debit) for line in lines), ZERO))
+        credit = rounded(sum((dec(line.credit) for line in lines), ZERO))
+        expected_reference = "PAYROLL-BATCH-" + str(item.batch_id) + "-RUN-" + str(run.id)
+        if not (item.status == "paid" and item.paid_at and item.payment_reference
+                and item.amount == run.net_total and item.currency == run.currency
+                and item.branch_id == run.branch_id and statement and statement.matched_by and statement.matched_at
+                and statement.reference == item.payment_reference and statement.amount == item.amount
+                and statement.currency == item.currency and journal and journal.branch_id == run.branch_id
+                and journal.reference == expected_reference and lines
+                and all(line.branch_id == run.branch_id for line in lines)
+                and debit == credit == rounded(item.amount)):
+            raise HTTPException(409, "Payslip email requires exact matched bank evidence and a posted settlement journal")
+
+
 def _employee_payslip_account(db, organization_id: int, slip):
     employee = db.query(HREmployee).filter_by(
         id=slip.employee_id, organization_id=organization_id
@@ -1472,13 +1559,12 @@ def send_payroll_payslips(
     user: User=Depends(current_user),
     db: Session=Depends(get_db),
 ):
-    """Queue one encrypted PDF email per linked employee after independent payroll approval."""
+    """Queue encrypted payslips only after reconciled bank payment and employee opt-in."""
     require_payroll_action(membership, "prepare")
     run = db.query(PayrollRun).filter_by(id=run_id, organization_id=membership.organization_id).first()
     if not run or not can_access_branch(membership, run.branch_id):
         raise HTTPException(404, "Payroll run not found")
-    if run.status not in {"approved", "paid"}:
-        raise HTTPException(409, "Submit and independently approve payroll before generating and sending payslips")
+    _require_bank_confirmed_payroll_run(db, membership.organization_id, run)
     slips = _payslips_for_authorized_branch_scope(db, membership, run).all()
     if not slips:
         raise HTTPException(404, "No payslips exist for this payroll run")
@@ -1491,6 +1577,10 @@ def send_payroll_payslips(
                 skipped.append({"payslip_id": slip.id, "employee_number": slip.employee_number, "reason": reason})
                 continue
             employee, account = linked
+            email_enabled, recipient = _employee_payslip_email_preference(db, membership.organization_id, employee, account)
+            if not email_enabled:
+                skipped.append({"payslip_id": slip.id, "employee_number": slip.employee_number, "reason": "employee_payslip_email_opt_in_missing"})
+                continue
             event_key = payroll_payslip_event_key(membership.organization_id, run.id, slip.id, 0)
             existing = db.query(IdentityEmailDelivery).filter_by(
                 user_id=account.id, purpose="payroll_payslip", event_key=event_key
@@ -1503,7 +1593,7 @@ def send_payroll_payslips(
                 continue
             pdf = _render_single_payslip_pdf(organization, run, slip, db)
             delivery = queue_payroll_payslip_email(
-                db, user_id=account.id, email=account.email, employee_name=slip.employee_name,
+                db, user_id=account.id, email=recipient, employee_name=slip.employee_name,
                 organization_name=organization.name if organization else "your organisation",
                 period_start=run.period_start.date().isoformat(), period_end=run.period_end.date().isoformat(),
                 organization_id=membership.organization_id, run_id=run.id, payslip_id=slip.id,
@@ -1576,8 +1666,7 @@ def retry_payroll_payslip_email(
     run = db.query(PayrollRun).filter_by(id=run_id, organization_id=membership.organization_id).first()
     if not run or not can_access_branch(membership, run.branch_id):
         raise HTTPException(404, "Payroll run not found")
-    if run.status not in {"approved", "paid"}:
-        raise HTTPException(409, "Payslips can be emailed only after payroll approval")
+    _require_bank_confirmed_payroll_run(db, membership.organization_id, run)
     slip = _payslips_for_authorized_branch_scope(db, membership, run).filter(
         PayrollPayslip.id == payload.payslip_id
     ).first()
@@ -1587,6 +1676,9 @@ def retry_payroll_payslip_email(
     if reason:
         raise HTTPException(409, f"Payslip cannot be emailed: {reason}")
     employee, account = linked
+    email_enabled, recipient = _employee_payslip_email_preference(db, membership.organization_id, employee, account)
+    if not email_enabled:
+        raise HTTPException(409, "Employee has not opted in to payslip email delivery")
     prefix = f"payroll_payslip:{run.id:016x}{slip.id:016x}"
     previous = db.query(IdentityEmailDelivery).filter(
         IdentityEmailDelivery.user_id == account.id,
@@ -1604,7 +1696,7 @@ def retry_payroll_payslip_email(
     try:
         pdf = _render_single_payslip_pdf(organization, run, slip)
         queued = queue_payroll_payslip_email(
-            db, user_id=account.id, email=account.email, employee_name=slip.employee_name,
+            db, user_id=account.id, email=recipient, employee_name=slip.employee_name,
             organization_name=organization.name if organization else "your organisation",
             period_start=run.period_start.date().isoformat(), period_end=run.period_end.date().isoformat(),
             organization_id=membership.organization_id, run_id=run.id, payslip_id=slip.id,
@@ -2432,6 +2524,65 @@ def _confirm_payroll_batch_item_from_statement(db, membership, user, item, state
     audit(db,user,membership.organization_id,"payroll.payment_batch.item_bank_confirmed",
         "payroll_payment_batch_item",item.id,
         f"Statement line {statement_line.id}; amount {item.amount} {item.currency}; reference {item.payment_reference}; settlement journal {journal.id}")
+
+    # A bank-confirmed settlement is the only automatic payslip-email trigger.
+    # Email is queued only where the employee explicitly opted in and the
+    # recipient matches their authenticated OneCore account email.
+    try:
+        from app.core.hr_workforce_models import HRWorkforceRecord
+        from app.api.hr_workforce import _decrypt_hr_onboarding_profile
+        organization = db.query(Organization).filter_by(id=membership.organization_id).first()
+        slips = db.query(PayrollPayslip).filter_by(
+            organization_id=membership.organization_id, payroll_run_id=run.id
+        ).all()
+        queued_count = 0
+        for slip in slips:
+            linked, skip_reason = _employee_payslip_account(db, membership.organization_id, slip)
+            if not linked:
+                continue
+            employee, account = linked
+            onboarding = db.query(HRWorkforceRecord).filter_by(
+                organization_id=membership.organization_id, employee_id=employee.id,
+                record_type="onboarding"
+            ).first()
+            state = onboarding.payload or {} if onboarding else {}
+            encrypted = state.get("bank_details_encrypted", "")
+            if not encrypted:
+                continue
+            preferences = _decrypt_hr_onboarding_profile(encrypted)
+            if not preferences.get("payslip_email_enabled"):
+                continue
+            recipient = str(preferences.get("payslip_email") or "").strip().lower()
+            if not recipient or recipient != (account.email or "").strip().lower():
+                continue
+            event_key = payroll_payslip_event_key(membership.organization_id, run.id, slip.id, 0)
+            existing = db.query(IdentityEmailDelivery).filter_by(
+                user_id=account.id, purpose="payroll_payslip", event_key=event_key
+            ).first()
+            if existing:
+                continue
+            # Isolate provider/configuration failures from the bank settlement
+            # transaction: the paid status remains committed, while email can
+            # be retried through the existing payslip delivery controls.
+            with db.begin_nested():
+                pdf = _render_single_payslip_pdf(organization, run, slip, db)
+                queue_payroll_payslip_email(
+                    db, user_id=account.id, email=recipient, employee_name=slip.employee_name,
+                    organization_name=organization.name if organization else "your organisation",
+                    period_start=run.period_start.date().isoformat(),
+                    period_end=run.period_end.date().isoformat(),
+                    organization_id=membership.organization_id, run_id=run.id,
+                    payslip_id=slip.id, pdf_base64=base64.b64encode(pdf).decode("ascii"), attempt=0,
+                )
+                queued_count += 1
+        audit(db, user, membership.organization_id, "payroll.payslips.payment_confirmed_email_queue",
+              "payroll_run", run.id,
+              f"Payment confirmation triggered {queued_count} opted-in payslip email deliveries")
+    except Exception as exc:
+        # Never reverse or block a bank-confirmed payment because an email
+        # provider, encryption key or rendering service is temporarily unavailable.
+        audit(db, user, membership.organization_id, "payroll.payslips.payment_confirmed_email_queue_failed",
+              "payroll_run", run.id, f"Email enqueue deferred after confirmed payment: {type(exc).__name__}")
     return journal
 
 @router.post("/payroll/payment-batches/{batch_id}/settlements")
