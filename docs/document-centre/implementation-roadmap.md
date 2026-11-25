@@ -14,6 +14,8 @@ This roadmap extends the existing Document Centre in PR #493. It is not a replac
 
 ## Stage 1 — document usability and controlled exports
 
+**Implementation status:** Code added to PR #493 for authenticated inline PDF preview, print request auditing, audited individual PDF download, server-side searchable/filterable/paginated register, active-branch/date/category/status filters, and a maximum-25-item ZIP export. Automated execution and two-tenant staging acceptance remain pending because the current GitHub Actions jobs fail before running steps. DOCX export is deliberately deferred until an equivalent branded and tenant-safe renderer can be validated.
+
 Deliver:
 - Authenticated inline PDF preview using the existing server-side organisation branding callback.
 - Explicit PDF download and browser print from the preview.
