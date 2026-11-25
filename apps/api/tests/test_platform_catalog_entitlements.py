@@ -232,7 +232,7 @@ def test_category_price_requires_approval_and_preserves_version_history():
             payload = PriceDraftIn(
                 category_key="finance-accounting", monthly_amount=Decimal("1200"),
                 annual_amount=Decimal("12000"), currency="KES",
-                effective_from=datetime.now(timezone.utc) - timedelta(minutes=1),
+                effective_from=datetime.now(timezone.utc) + timedelta(hours=1),
                 reason="Initial approved catalogue pricing",
             )
             draft = create_price_version(payload, actor, db)
@@ -248,7 +248,8 @@ def test_category_price_requires_approval_and_preserves_version_history():
             assert approved["approved_by_user_id"] == actor.id
             assert approved["approved_at"] is not None
             assert approved["approval_reason"] == "Reviewed and approved by Superadmin"
-            assert list_solution_categories(db)[0]["category_price"]["monthly_amount"] == "1200.00"
+            # Approved but future-effective pricing remains hidden until its start time.
+            assert list_solution_categories(db)[0]["category_price"] is None
 
             second = create_price_version(
                 PriceDraftIn(
