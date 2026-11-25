@@ -44,3 +44,6 @@ The organisation template editor and publication lifecycle are implemented. The 
 ## Staging acceptance boundary
 
 Migration 0161 is already merged to main as part of PR 487. The current increment adds no schema migration. Do not run any migration against production as part of this work. Before production release, apply the current Alembic head to an isolated staging database, verify the revision graph, run the integration/tenant-isolation tests, then test each provider using sandbox credentials and verified webhook endpoints. Production provider credentials and production migration remain separately approved actions.
+
+
+Organisation Admin delivery monitoring also exposes `GET /api/v1/workflows/notifications/email-failures` and `POST /api/v1/workflows/notifications/email-failures/{delivery_id}/retry` for failed workflow emails. SMS/WhatsApp dead letters continue to use the existing `/api/v1/workflows/notifications/dead-letter` list and retry endpoints. Both paths return sanitised metadata only and require tenant workflow-manage permission.
