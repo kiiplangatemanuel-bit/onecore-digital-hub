@@ -2315,6 +2315,27 @@ class BankDetailsVerificationIn(BaseModel):
     note: str = Field(min_length=5, max_length=1000)
 
 
+def _self_service_onboarding_employee_for_user(db, membership, user):
+    """Resolve one pending or active employee by the authenticated account email."""
+    email = (user.email or "").strip().casefold()
+    if not email:
+        raise HTTPException(404, "No employee onboarding profile is linked to this account")
+    query = db.query(HREmployee).filter(
+        HREmployee.organization_id == membership.organization_id,
+        HREmployee.employment_status.in_(("pending_onboarding", "active", "on_probation", "on_leave")),
+        func.lower(HREmployee.email) == email,
+    )
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        query = query.filter(or_(HREmployee.branch_id.is_(None), HREmployee.branch_id.in_(allowed)))
+    rows = query.limit(2).all()
+    if not rows:
+        raise HTTPException(404, "No employee onboarding profile is linked to this account")
+    if len(rows) > 1:
+        raise HTTPException(409, "More than one employee profile uses this account email; contact HR")
+    return rows[0]
+
+
 def _onboarding_record_for_employee(db, organization_id: int, employee_id: int, *, lock=False):
     query = db.query(HRWorkforceRecord).filter_by(
         organization_id=organization_id, employee_id=employee_id, record_type="onboarding"
@@ -2336,7 +2357,7 @@ def _latest_onboarding_documents(db, organization_id: int, employee_id: int):
 def get_employee_onboarding_bank_details(membership=Depends(active_membership),
         user: User=Depends(current_user), db: Session=Depends(get_db)):
     require_permission(membership, "read")
-    employee = _pending_onboarding_employee_for_user(db, membership, user)
+    employee = _self_service_onboarding_employee_for_user(db, membership, user)
     record = _onboarding_record_for_employee(db, membership.organization_id, employee.id)
     payload = record.payload or {} if record else {}
     encrypted = payload.get("bank_details_encrypted", "")
@@ -2352,12 +2373,12 @@ def save_employee_onboarding_bank_details(payload: EmployeeBankDetailsIn,
         membership=Depends(active_membership), user: User=Depends(current_user),
         db: Session=Depends(get_db)):
     require_permission(membership, "read")
-    employee = _pending_onboarding_employee_for_user(db, membership, user)
-    # Payslip delivery is restricted to the verified OneCore account email. The bank's
+    employee = _self_service_onboarding_employee_for_user(db, membership, user)
+    # Payslip delivery is restricted to the signed-in OneCore account email. The bank's
     # contact email is stored separately and is never treated as a payslip recipient.
     account_email = (user.email or "").strip().lower()
     if payload.payslip_email != account_email:
-        raise HTTPException(422, "Payslip email must match the signed-in verified OneCore account email")
+        raise HTTPException(422, "Payslip email must match the signed-in OneCore account email")
     record = _onboarding_record_for_employee(db, membership.organization_id, employee.id, lock=True)
     if not record:
         raise HTTPException(409, "The employee onboarding workflow has not been initialized by HR")
@@ -2475,6 +2496,7 @@ def get_employee_bank_details_for_verification(employee_id: int,
         membership=Depends(active_membership), user: User=Depends(current_user),
         db: Session=Depends(get_db)):
     require_hr_read(membership)
+    require_permission(membership, "read")
     role = (membership.role or "").lower()
     if role not in {"org_admin", "hr_admin", "hr_manager", "payroll_manager"}:
         raise HTTPException(403, "Bank account details require an authorized HR or payroll role")
