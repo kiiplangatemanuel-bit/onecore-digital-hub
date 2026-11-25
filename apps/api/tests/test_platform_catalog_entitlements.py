@@ -161,3 +161,37 @@ def test_marking_module_in_development_publishes_global_notice_and_keeps_module_
             assert duplicate.value.status_code == 409
     finally:
         engine.dispose()
+
+
+def test_category_level_price_is_a_valid_publication_price_for_every_mapped_capability():
+    from app.api.platform_admin import _category_priced_module_keys, _module_publication_blocker
+    from app.core.platform_solution_models import (
+        PlatformSolutionCategory, PlatformSolutionCapability, PlatformSolutionCategoryPrice,
+    )
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, PlatformProduct.__table__, PlatformModule.__table__,
+        PlatformSolutionCategory.__table__, PlatformSolutionCapability.__table__,
+        PlatformSolutionCategoryPrice.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            actor = User(email="catalogue-price@example.test", full_name="Catalogue Admin", password_hash="x")
+            product = PlatformProduct(product_key="onecore-test", name="OneCore", status="active")
+            db.add_all([actor, product]); db.flush()
+            module = PlatformModule(product_id=product.id, module_key="finance", name="Finance", status="development", metadata_json={})
+            category = PlatformSolutionCategory(category_key="finance-accounting", name="Finance & Accounting", status="active")
+            db.add_all([module, category]); db.flush()
+            db.add(PlatformSolutionCapability(category_id=category.id, module_key="finance", is_required=True))
+            db.add(PlatformSolutionCategoryPrice(
+                category_id=category.id, version=1, monthly_amount=300, annual_amount=3000,
+                currency="KES", is_current=True, effective_from=datetime.now(timezone.utc)-timedelta(days=1),
+                created_by_user_id=actor.id, change_reason="Approved category package price",
+            ))
+            db.flush()
+            priced = _category_priced_module_keys(db)
+            assert priced == {"finance"}
+            assert _module_publication_blocker(module, set(), priced) is None
+            assert _module_publication_blocker(module, set(), set()) == "Customer registration pricing is not enabled"
+    finally:
+        engine.dispose()

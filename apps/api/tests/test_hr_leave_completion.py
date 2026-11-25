@@ -65,7 +65,7 @@ def test_stage18_leave_routes_are_registered():
 
 def test_leave_ledger_migration_enables_force_rls_and_unique_replay_guards():
     from pathlib import Path
-    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0151_hr_leave_entitlement_ledger.py"
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0153_hr_leave_entitlement_ledger.py"
     source = migration.read_text(encoding="utf-8")
     assert "ENABLE ROW LEVEL SECURITY" in source
     assert "FORCE ROW LEVEL SECURITY" in source

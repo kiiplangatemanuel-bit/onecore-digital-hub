@@ -20,6 +20,7 @@ from app.core.identity_models import PlatformPermissionOverride
 from app.core.platform_control_models import PlatformFeatureFlag
 from app.core.platform_operations_models import PlatformMaintenanceWindow, PlatformIncident
 from app.core.platform_catalog_models import PlatformProduct, PlatformModule, PlatformGlobalConfig, TenantEntitlement
+from app.core.platform_solution_models import PlatformSolutionCapability, PlatformSolutionCategoryPrice
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan, SubscriptionChangeRequest, OrganizationRegistrationOrder
 from app.core.models import EmailVerification
 from app.core.security import (current_user, require_root_superadmin, require_platform_permission, require_any_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
@@ -2644,23 +2645,57 @@ def _entitlement(row):
             "starts_at": row.starts_at.isoformat() if row.starts_at else None,
             "expires_at": row.expires_at.isoformat() if row.expires_at else None}
 
-def _module_publication_blocker(module: PlatformModule, active_module_keys: set[str]) -> str | None:
+def _category_priced_module_keys(db: Session) -> set[str]:
+    """Return capabilities covered by a current, valid KES solution-category price."""
+    now = datetime.now(timezone.utc)
+    prices = db.query(PlatformSolutionCategoryPrice).filter(
+        PlatformSolutionCategoryPrice.is_current.is_(True),
+        PlatformSolutionCategoryPrice.effective_from <= now,
+        or_(PlatformSolutionCategoryPrice.effective_to.is_(None), PlatformSolutionCategoryPrice.effective_to > now),
+    ).all()
+    valid_category_ids = set()
+    for price in prices:
+        try:
+            monthly = Decimal(str(price.monthly_amount))
+            annual = Decimal(str(price.annual_amount))
+            if (str(price.currency).upper() == "KES" and monthly.is_finite() and annual.is_finite()
+                    and monthly > 0 and annual > 0
+                    and monthly == monthly.quantize(Decimal("1"))
+                    and annual == annual.quantize(Decimal("1"))):
+                valid_category_ids.add(price.category_id)
+        except Exception:
+            continue
+    if not valid_category_ids:
+        return set()
+    return {
+        row.module_key for row in db.query(PlatformSolutionCapability).filter(
+            PlatformSolutionCapability.category_id.in_(valid_category_ids)
+        ).all()
+    }
+
+
+def _module_publication_blocker(
+    module: PlatformModule,
+    active_module_keys: set[str],
+    category_priced_module_keys: set[str] | None = None,
+) -> str | None:
     """Return a customer-publication blocker for a module, if any."""
-    metadata = module.metadata_json if isinstance(module.metadata_json, dict) else {}
-    pricing = metadata.get("registration_pricing")
-    if not isinstance(pricing, dict) or pricing.get("enabled") is not True:
-        return "Customer registration pricing is not enabled"
-    try:
-        monthly = Decimal(str(pricing.get("monthly_amount", "")))
-        annual = Decimal(str(pricing.get("annual_amount", "")))
-        if (str(pricing.get("currency", "KES")).upper() != "KES"
-                or not monthly.is_finite() or not annual.is_finite()
-                or monthly <= 0 or annual <= 0
-                or monthly != monthly.quantize(Decimal("1"))
-                or annual != annual.quantize(Decimal("1"))):
-            return "Positive whole-number monthly and annual KES prices are required"
-    except Exception:
-        return "Valid monthly and annual KES prices are required"
+    if module.module_key not in (category_priced_module_keys or set()):
+        metadata = module.metadata_json if isinstance(module.metadata_json, dict) else {}
+        pricing = metadata.get("registration_pricing")
+        if not isinstance(pricing, dict) or pricing.get("enabled") is not True:
+            return "Customer registration pricing is not enabled"
+        try:
+            monthly = Decimal(str(pricing.get("monthly_amount", "")))
+            annual = Decimal(str(pricing.get("annual_amount", "")))
+            if (str(pricing.get("currency", "KES")).upper() != "KES"
+                    or not monthly.is_finite() or not annual.is_finite()
+                    or monthly <= 0 or annual <= 0
+                    or monthly != monthly.quantize(Decimal("1"))
+                    or annual != annual.quantize(Decimal("1"))):
+                return "Positive whole-number monthly and annual KES prices are required"
+        except Exception:
+            return "Valid monthly and annual KES prices are required"
     dependencies = {str(value) for value in (module.dependencies or [])}
     missing = sorted(dependencies - active_module_keys)
     if missing:
@@ -2675,6 +2710,7 @@ def _catalogue_publication_plan(db: Session):
     products_by_id = {row.id: row for row in products}
     modules_by_key = {row.module_key: row for row in modules}
     active_keys = {row.module_key for row in modules if row.status == "active"}
+    category_priced_module_keys = _category_priced_module_keys(db)
     candidates = {}
     blocked = []
     for row in modules:
@@ -2687,23 +2723,24 @@ def _catalogue_publication_plan(db: Session):
         if not product or product.status not in {"active", "draft"}:
             blocked.append({"module_key": row.module_key, "reason": "Parent product is missing or not in a publishable lifecycle state"})
             continue
-        metadata = row.metadata_json if isinstance(row.metadata_json, dict) else {}
-        pricing = metadata.get("registration_pricing")
-        if not isinstance(pricing, dict) or pricing.get("enabled") is False:
-            blocked.append({"module_key": row.module_key, "reason": "Customer registration pricing is not enabled"})
-            continue
-        try:
-            monthly = Decimal(str(pricing.get("monthly_amount", "")))
-            annual = Decimal(str(pricing.get("annual_amount", "")))
-            currency = str(pricing.get("currency", "KES")).upper()
-            if (currency != "KES" or not monthly.is_finite() or not annual.is_finite()
-                    or monthly <= 0 or annual <= 0
-                    or monthly != monthly.quantize(Decimal("1"))
-                    or annual != annual.quantize(Decimal("1"))):
-                raise ValueError("Prices must be positive whole-number KES amounts")
-        except Exception:
-            blocked.append({"module_key": row.module_key, "reason": "Valid positive monthly and annual KES prices are required"})
-            continue
+        if row.module_key not in category_priced_module_keys:
+            metadata = row.metadata_json if isinstance(row.metadata_json, dict) else {}
+            pricing = metadata.get("registration_pricing")
+            if not isinstance(pricing, dict) or pricing.get("enabled") is not True:
+                blocked.append({"module_key": row.module_key, "reason": "Customer registration pricing is not enabled"})
+                continue
+            try:
+                monthly = Decimal(str(pricing.get("monthly_amount", "")))
+                annual = Decimal(str(pricing.get("annual_amount", "")))
+                currency = str(pricing.get("currency", "KES")).upper()
+                if (currency != "KES" or not monthly.is_finite() or not annual.is_finite()
+                        or monthly <= 0 or annual <= 0
+                        or monthly != monthly.quantize(Decimal("1"))
+                        or annual != annual.quantize(Decimal("1"))):
+                    raise ValueError("Prices must be positive whole-number KES amounts")
+            except Exception:
+                blocked.append({"module_key": row.module_key, "reason": "Valid positive monthly and annual KES prices are required"})
+                continue
         dependencies = [str(value) for value in (row.dependencies or [])]
         unknown = sorted(set(dependencies) - set(modules_by_key))
         if unknown:
@@ -2855,11 +2892,12 @@ def publish_product_direct(
     if row.status == "active" and metadata.get("public_listing") is True:
         raise HTTPException(409, "Product is already published")
     active_module_keys = {item.module_key for item in db.query(PlatformModule).filter_by(status="active").all()}
+    category_priced_module_keys = _category_priced_module_keys(db)
     child_modules = db.query(PlatformModule).filter_by(product_id=row.id).all()
     ready_children = [
         item for item in child_modules
         if item.status in {"active", "draft", "development", "beta"}
-        and _module_publication_blocker(item, active_module_keys) is None
+        and _module_publication_blocker(item, active_module_keys, category_priced_module_keys) is None
     ]
     if not ready_children:
         raise HTTPException(409, "This product has no module ready for customer publication. Configure valid KES pricing and publish module dependencies first.")
@@ -3094,7 +3132,8 @@ def publish_module_direct(
         raise HTTPException(409, "Publish the parent product before publishing this module")
     metadata = dict(row.metadata_json or {})
     active_module_keys = {item.module_key for item in db.query(PlatformModule).filter_by(status="active").all()}
-    blocker = _module_publication_blocker(row, active_module_keys)
+    category_priced_module_keys = _category_priced_module_keys(db)
+    blocker = _module_publication_blocker(row, active_module_keys, category_priced_module_keys)
     if blocker:
         raise HTTPException(422, blocker)
     now = datetime.now(timezone.utc)
@@ -3130,7 +3169,8 @@ def request_module_publication(module_id: int, payload: PublicationRequestIn,
     if not product or product.status != "active":
         raise HTTPException(409, "Publish the parent product before publishing this module")
     active_module_keys = {item.module_key for item in db.query(PlatformModule).filter_by(status="active").all()}
-    blocker = _module_publication_blocker(row, active_module_keys)
+    category_priced_module_keys = _category_priced_module_keys(db)
+    blocker = _module_publication_blocker(row, active_module_keys, category_priced_module_keys)
     if blocker:
         raise HTTPException(422, blocker)
     metadata["publication_approval"] = {"status": "pending", "requested_by": user.id,
