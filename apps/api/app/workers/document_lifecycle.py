@@ -3,7 +3,6 @@
 This worker runs inside the existing API process. It does not create a second
 notification service or grant a worker direct database credentials.
 """
-import hashlib
 import logging
 from datetime import date, datetime, timedelta, timezone
 
@@ -46,6 +45,10 @@ def _events_for_document(data, today):
             events.append(("acknowledgement_due", due_date.isoformat()))
     return events
 
+
+
+def _recipient_marker(event_kind, due_date, user_id):
+    return f"{event_kind}:{due_date}:user:{int(user_id)}"
 
 def run_document_lifecycle_reminders(limit_per_organization: int = 500) -> int:
     """Queue contract/acknowledgement reminders once per tenant, document and due event."""
@@ -114,7 +117,7 @@ def run_document_lifecycle_reminders(limit_per_organization: int = 500) -> int:
                             for kind, due_date in due_events:
                                 event_marker = f"{kind}:{due_date}"
                                 for member, recipient in member_rows:
-                                    recipient_marker = f"{event_marker}:user:{recipient.id}"
+                                    recipient_marker = _recipient_marker(kind, due_date, recipient.id)
                                     if recipient_marker in sent:
                                         continue
                                     preferences = member.notification_preferences or {}
