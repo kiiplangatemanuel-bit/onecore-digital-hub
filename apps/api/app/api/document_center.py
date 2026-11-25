@@ -714,3 +714,105 @@ def download_document_pdf(document_id: int, membership=Depends(active_membership
         "Content-Disposition": f'attachment; filename="{safe_name}-v{data.get("version", 1)}.pdf"',
         "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
     })
+
+
+class DocumentAcknowledgementIn(BaseModel):
+    signer_name: str = Field(min_length=2, max_length=180)
+    consent_text: str = Field(min_length=10, max_length=2000)
+
+
+class DocumentRetentionIn(BaseModel):
+    reason: str = Field(min_length=5, max_length=1000)
+    hold: bool = True
+
+
+@router.get("/{document_id}/lifecycle")
+def get_document_lifecycle(document_id: int, membership=Depends(active_membership),
+                           user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Return lifecycle metadata only; never expose signature evidence to an unauthorized reader."""
+    require_permission(membership, "read")
+    row = _record(db, membership, document_id, DOCUMENT_TYPE)
+    _require_document_access(membership, user, row)
+    data = row.data or {}
+    return {
+        "document_id": row.id,
+        "document_key": data.get("document_key"),
+        "version": data.get("version", 1),
+        "status": data.get("status"),
+        "created_at": data.get("created_at"),
+        "published_at": data.get("published_at"),
+        "published_by_user_id": data.get("published_by_user_id"),
+        "signed_at": data.get("signed_at"),
+        "signer_name": data.get("signer_name"),
+        "acknowledgement_count": len(data.get("acknowledgements") or []),
+        "retention_hold": bool(data.get("retention_hold")),
+        "retention_hold_reason": data.get("retention_hold_reason") if data.get("retention_hold") else None,
+        "retention_hold_at": data.get("retention_hold_at") if data.get("retention_hold") else None,
+    }
+
+
+@router.post("/{document_id}/acknowledgements", status_code=201)
+def acknowledge_document(document_id: int, payload: DocumentAcknowledgementIn,
+                         membership=Depends(active_membership), user: User = Depends(current_user),
+                         db: Session = Depends(get_db)):
+    """Capture an authenticated user's acknowledgement against one published version.
+
+    This is an acknowledgement record, not a claim of qualified electronic signature.
+    """
+    require_permission(membership, "update")
+    row = _record(db, membership, document_id, DOCUMENT_TYPE)
+    _require_document_access(membership, user, row)
+    data = dict(row.data or {})
+    if data.get("status") != "published":
+        raise HTTPException(409, "Only a published document can be acknowledged")
+    version = int(data.get("version", 1))
+    acknowledgements = list(data.get("acknowledgements") or [])
+    if any(item.get("user_id") == user.id and item.get("document_version") == version
+           for item in acknowledgements):
+        raise HTTPException(409, "This user has already acknowledged this document version")
+    import hashlib
+    canonical = "\\n".join([
+        str(data.get("document_key", row.id)), str(version), str(data.get("title", "")),
+        str(data.get("template_body", "")),
+        repr(sorted((data.get("values") or {}).items())),
+    ])
+    content_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    evidence = {
+        "user_id": user.id,
+        "signer_name": payload.signer_name.strip(),
+        "consent_text": payload.consent_text.strip(),
+        "document_version": version,
+        "document_content_sha256": content_hash,
+        "acknowledged_at": _now().isoformat(),
+    }
+    acknowledgements.append(evidence)
+    data["acknowledgements"] = acknowledgements
+    row.data = data
+    _audit(db, user, membership.organization_id, "document.acknowledged",
+           "document", row.id, f"version={version};content_sha256={content_hash}")
+    db.commit()
+    return {"document_id": row.id, "version": version,
+            "acknowledged_at": evidence["acknowledged_at"],
+            "content_sha256": content_hash, "status": "acknowledged"}
+
+
+@router.post("/{document_id}/retention-hold")
+def set_document_retention_hold(document_id: int, payload: DocumentRetentionIn,
+                                membership=Depends(active_membership), user: User = Depends(current_user),
+                                db: Session = Depends(get_db)):
+    """Place or release a legal/records hold; release requires an explicit reason too."""
+    _org_admin(membership)
+    row = _record(db, membership, document_id, DOCUMENT_TYPE)
+    data = dict(row.data or {})
+    data["retention_hold"] = bool(payload.hold)
+    data["retention_hold_reason"] = payload.reason.strip() if payload.hold else None
+    data["retention_hold_at"] = _now().isoformat() if payload.hold else None
+    data["retention_hold_by_user_id"] = user.id if payload.hold else None
+    row.data = data
+    _audit(db, user, membership.organization_id,
+           "document.retention_hold_placed" if payload.hold else "document.retention_hold_released",
+           "document", row.id, payload.reason.strip())
+    db.commit()
+    return {"document_id": row.id, "retention_hold": bool(payload.hold)}
+
+
