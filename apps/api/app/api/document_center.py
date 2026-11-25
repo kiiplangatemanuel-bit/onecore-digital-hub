@@ -25,7 +25,7 @@ from app.core.integration_registry_models import OrganizationBrandProfile
 from app.core.models import AuditEvent, Membership, Record, User
 from app.core.identity_models import IdentityEmailDelivery
 from app.core.platform_commerce_models import ManagedFile, ManagedFileVersion
-from app.services.document_retention import file_is_under_legal_hold, resolve_referenced_file_ids
+from app.services.document_retention import document_has_active_legal_hold, effective_retention_days, file_is_under_legal_hold, resolve_referenced_file_ids
 from app.services.document_source_registry import CATEGORY_SOURCES, source_is_allowed, solution_category_for_template
 from app.core.security import current_user, set_verified_user_context
 from app.core.tenancy import active_membership
@@ -1346,17 +1346,20 @@ def request_document_disposal(document_id: int, payload: DocumentDisposalRequest
         raise HTTPException(409, "A verified archive is required before disposal")
     if (archive.data or {}).get("recovery_verification_status") != "passed":
         raise HTTPException(409, "A successful archive recovery verification is required before disposal")
-    if data.get("retention_hold") is True:
-        raise HTTPException(409, "An active legal hold prevents disposal")
-    for file_id in resolve_referenced_file_ids(db, membership.organization_id, data):
-        if file_is_under_legal_hold(db, membership.organization_id, file_id):
-            raise HTTPException(409, "A linked source record is under legal hold; disposal is blocked")
+    linked_file_ids = resolve_referenced_file_ids(db, membership.organization_id, data)
+    if document_has_active_legal_hold(
+        db, membership.organization_id, data, document.branch_id, linked_file_ids
+    ):
+        raise HTTPException(409, "An active document, healthcare or linked-source legal hold prevents disposal")
     policy_row = db.query(Record).filter_by(
         organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
         record_type="retention_policy",
     ).first()
     policy = ((policy_row.data or {}).get("policies") or {}).get(data.get("category"), {}) if policy_row else {}
-    retention_days = int(policy.get("retention_days", 36500))
+    retention_days = effective_retention_days(
+        db, membership.organization_id, data.get("category"), document.branch_id,
+        int(policy.get("retention_days", 36500)),
+    )
     created = document.created_at or _now()
     if created.tzinfo is None:
         created = created.replace(tzinfo=timezone.utc)
@@ -1416,11 +1419,11 @@ def approve_document_disposal(document_id: int, request_id: int,
         raise HTTPException(409, "The source document or verified archive is unavailable")
     if (archive.data or {}).get("recovery_verification_status") != "passed":
         raise HTTPException(409, "Archive recovery verification must pass before approval")
-    if (document.data or {}).get("retention_hold") is True:
-        raise HTTPException(409, "An active legal hold prevents disposal")
-    for file_id in resolve_referenced_file_ids(db, membership.organization_id, document.data or {}):
-        if file_is_under_legal_hold(db, membership.organization_id, file_id):
-            raise HTTPException(409, "A linked source record is under legal hold; disposal is blocked")
+    linked_file_ids = resolve_referenced_file_ids(db, membership.organization_id, document.data or {})
+    if document_has_active_legal_hold(
+        db, membership.organization_id, document.data or {}, document.branch_id, linked_file_ids
+    ):
+        raise HTTPException(409, "An active document, healthcare or linked-source legal hold prevents disposal")
     request_data.update({
         "status": "approved", "approved_by_user_id": user.id,
         "approved_at": _now().isoformat(),
