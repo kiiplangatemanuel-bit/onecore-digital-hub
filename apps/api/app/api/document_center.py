@@ -331,6 +331,9 @@ def _document_view(row):
         "signed_file_version_number": data.get("signed_file_version_number"),
         "signer_name": data.get("signer_name"), "signed_at": data.get("signed_at"),
         "signature_reference": data.get("signature_reference"),
+        "retention_archive_record_id": data.get("retention_archive_record_id"),
+        "retention_archived_at": data.get("retention_archived_at"),
+        "retention_recovery_verification_status": data.get("retention_recovery_verification_status"),
         "recipient_assignment": {
             key: (data.get("recipient_assignment") or {}).get(key)
             for key in ("recipient_user_id", "status", "assigned_at", "due_at", "viewed_at", "acknowledged_at")
@@ -1017,6 +1020,11 @@ def get_document_lifecycle(document_id: int, membership=Depends(active_membershi
     data = row.data or {}
     assignment = data.get("recipient_assignment") or {}
     acknowledgement = data.get("acknowledgement") or {}
+    archive = db.query(Record).filter_by(
+        id=data.get("retention_archive_record_id"), organization_id=membership.organization_id,
+        module_key=DOCUMENT_MODULE, record_type="retention_archive",
+    ).first() if data.get("retention_archive_record_id") else None
+    archive_data = (archive.data or {}) if archive else {}
     return {
         "document_id": row.id,
         "document_key": data.get("document_key"),
@@ -1032,6 +1040,9 @@ def get_document_lifecycle(document_id: int, membership=Depends(active_membershi
         "acknowledged_at": acknowledgement.get("accepted_at"),
         "retention_hold": bool(data.get("retention_hold")),
         "retention_hold_reason": data.get("retention_hold_reason") if data.get("retention_hold") else None,
+        "retention_archive_record_id": archive.id if archive else None,
+        "retention_archived_at": data.get("retention_archived_at"),
+        "recovery_verification_status": archive_data.get("recovery_verification_status"),
     }
 
 
