@@ -72,3 +72,12 @@ def test_document_centre_and_logo_routes_are_mounted():
     assert "/api/v1/workspace/documents/{document_id}/signed-file" in paths
     assert "/api/v1/workspace/documents/{document_id}/pdf" in paths
     assert "/api/v1/workspace/communication/brand/logo" in paths
+
+
+def test_document_routes_are_gated_by_the_shared_documents_entitlement():
+    from app.core.authorization import module_for_request_path, request_module_action
+
+    assert module_for_request_path("/api/v1/workspace/documents") == "documents"
+    assert request_module_action(
+        "/api/v1/workspace/documents/12/signed-file/upload", "POST"
+    ) == ("documents", "update")
