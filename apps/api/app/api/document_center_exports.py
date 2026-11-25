@@ -37,7 +37,7 @@ def _check_bulk_export_size(total_bytes: int) -> None:
 
 def _visible_document(db, membership, user, document_id):
     row = core._record(db, membership, document_id, core.DOCUMENT_TYPE)
-    core._require_document_access(membership, user, row)
+    core._require_document_access(membership, user, row, db)
     if not can_access_branch(membership, row.branch_id):
         raise HTTPException(404, "Document not found")
     return row

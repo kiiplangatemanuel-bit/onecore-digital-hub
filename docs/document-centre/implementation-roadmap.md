@@ -172,3 +172,34 @@ These are code changes only. They do not prove provider delivery or legal qualif
 - Frontend/API/backend automated tests, two-tenant/multi-branch PostgreSQL acceptance, object-storage tests and live staging provider receipt verification.
 
 No production migration, deployment, archival, disposal or live provider delivery is claimed by this branch.
+
+
+## Retention execution and BOS source automation follow-up
+
+The follow-up branch `feat/document-centre-retention-and-category-automation` adds:
+
+### Retention
+- The existing API process now schedules archive, restore-copy verification and independently approved disposal cycles; no separate database-owning worker is introduced.
+- Eligible published documents are archived only after their configured category retention period and only when no active document or linked-source legal hold is found.
+- Every referenced ManagedFile and version is copied into a tenant-specific private archive prefix. Each archived object is read back and SHA-256 checked.
+- A tenant-scoped archive Record stores a document content snapshot and its checksum alongside the file/version manifest.
+- A restore drill copies each archive object to an isolated temporary key, reads it back, verifies SHA-256 and size, then deletes the temporary copy. Snapshot integrity is also checked.
+- Disposal is a two-person flow: an organisation administrator requests disposal with a reason; a different organisation administrator approves. The worker rechecks the verified archive, recovery result, elapsed retention period and all linked legal holds immediately before deleting originals and archive objects.
+- Partial storage deletion is retryable and idempotent. The document content is redacted only after every object key is confirmed absent.
+- The shared ManagedFile deletion route now checks legal holds on all tenant Records, including linked source records, file-version IDs and object-key references.
+- Healthcare documents also honour the existing encrypted branch retention policy; a missing policy or active healthcare legal hold blocks archive/disposal, and the healthcare statutory retention period is applied as a minimum.
+
+### Nine-category document automation
+- Published templates can be configured with a BOS source category, source module, source record types, placeholder-to-field mapping, title template and optional allowed source statuses.
+- Matching source events automatically create draft Document Centre records; they remain subject to the existing maker/checker review and publication lifecycle.
+- A transactional SQLAlchemy source-event adapter emits allow-listed projections from Finance invoices, HR employees/payroll/leave, Inventory transfers/stocktakes/reservations, POS/CRM sales, Education attendance/assessments, Healthcare encounters, SACCO membership/transactions/loans.
+- Record-backed Hospitality & Property and Platform & Intelligence events are supported through the explicit source-module registry.
+- Healthcare source projections deliberately exclude encrypted clinical notes. Generated clinical documents retain patient ID and are checked against OneCore's patient-specific healthcare access grants on Document Centre read/search/PDF routes.
+- A guided Document Centre template panel configures automatic generation without a raw JSON editor.
+
+### Boundaries and acceptance still required
+- This branch does not change the uploaded signed-PDF workflow into a qualified electronic signature. Uploaded signatures and signed PDFs remain stored evidence with signer metadata and audit history, not a qualified signature certificate.
+- Healthcare clinical-note content generation still requires a dedicated clinical projection adapter that uses the healthcare privacy/consent model; encrypted clinical text is intentionally not copied into the general document event stream.
+- Category automation requires an approved/published template and an administrator-configured field mapping for each source workflow. A module appearing in the registry does not mean every possible record type in that module is automatically mapped.
+- Full staging acceptance is still required: two-tenant and multi-branch isolation, PostgreSQL scheduler concurrency, private object storage copy/restore/delete drills, legal-hold propagation tests for every source-link pattern, clinical patient-grant checks, frontend build, and real workflow-to-document tests for all nine categories.
+- No production archival, disposal, database migration or deployment is claimed until those checks pass.

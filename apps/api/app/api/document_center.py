@@ -25,6 +25,8 @@ from app.core.integration_registry_models import OrganizationBrandProfile
 from app.core.models import AuditEvent, Membership, Record, User
 from app.core.identity_models import IdentityEmailDelivery
 from app.core.platform_commerce_models import ManagedFile, ManagedFileVersion
+from app.services.document_retention import document_has_active_legal_hold, effective_retention_days, file_is_under_legal_hold, resolve_referenced_file_ids
+from app.services.document_source_registry import CATEGORY_SOURCES, source_is_allowed, solution_category_for_template
 from app.core.security import current_user, set_verified_user_context
 from app.core.tenancy import active_membership
 from app.api.workflow_engine import start_workflow, INSTANCE_TYPE, DEFINITION_TYPE
@@ -41,7 +43,13 @@ ALLOWED_CATEGORIES = {
     "termination_letter", "clearance_form", "policy", "procedure",
     "invoice", "receipt", "credit_note", "payment_voucher", "purchase_order",
     "goods_receipt", "official_letter", "meeting_minutes", "privacy_notice",
-    "terms_and_conditions", "data_processing_agreement", "other",
+    "terms_and_conditions", "data_processing_agreement", "other", "payroll_payslip", "attendance_report", "stocktake_report",
+    "stock_movement", "sales_order", "sales_receipt", "quotation", "customer_statement",
+    "student_report_card", "student_transcript", "fee_statement", "admissions_letter",
+    "patient_discharge_summary", "clinical_note", "lab_report", "prescription",
+    "insurance_claim", "hotel_booking_confirmation", "guest_invoice", "lease_agreement",
+    "maintenance_work_order", "sacco_member_statement", "loan_agreement", "loan_statement",
+    "platform_audit_report", "integration_report",
 }
 PLACEHOLDER = re.compile(r"{{\s*([a-zA-Z][a-zA-Z0-9_]*)\s*}}")
 
@@ -78,15 +86,47 @@ def _record(db, membership, record_id, record_type):
 
 SENSITIVE_CATEGORIES = {
     "employment_contract", "offer_letter", "appointment_letter", "nda",
-    "warning_letter", "termination_letter", "clearance_form",
+    "warning_letter", "termination_letter", "clearance_form", "payroll_payslip",
+}
+EDUCATION_DOCUMENT_CATEGORIES = {
+    "student_report_card", "student_transcript", "fee_statement", "admissions_letter",
+}
+FINANCIAL_INSTITUTION_DOCUMENT_CATEGORIES = {
+    "sacco_member_statement", "loan_agreement", "loan_statement",
+}
+HEALTHCARE_DOCUMENT_CATEGORIES = {
+    "patient_discharge_summary", "clinical_note", "lab_report", "prescription", "insurance_claim",
 }
 HR_MANAGED_CATEGORIES = SENSITIVE_CATEGORIES | {"leave_approval", "policy", "procedure"}
 
 
-def _require_document_access(membership, user, row):
+def _require_document_access(membership, user, row, db=None):
+    data = row.data or {}
+    if (data.get("source_category") == "healthcare_management"
+            or data.get("clinical_access_required")
+            or data.get("category") in HEALTHCARE_DOCUMENT_CATEGORIES):
+        patient_id = data.get("source_patient_id")
+        if not db or not patient_id:
+            raise HTTPException(404, "Clinical document not found")
+        try:
+            from app.api.healthcare_privacy import _require as require_healthcare_access
+            require_healthcare_access(
+                db, membership, user, "clinical.read",
+                branch_id=row.branch_id, patient_id=int(patient_id),
+            )
+        except HTTPException:
+            raise HTTPException(404, "Clinical document not found")
+        return
     role = (membership.role or "").lower()
     data = row.data or {}
-    if data.get("category") in SENSITIVE_CATEGORIES:
+    category = data.get("category")
+    if category in EDUCATION_DOCUMENT_CATEGORIES:
+        if role not in {"org_admin", "school_admin", "principal", "registrar", "accountant"} and row.created_by != user.id:
+            raise HTTPException(404, "Education document not found")
+    if category in FINANCIAL_INSTITUTION_DOCUMENT_CATEGORIES:
+        if role not in {"org_admin", "sacco_admin", "sacco_officer", "loan_officer", "accountant", "finance_manager"} and row.created_by != user.id:
+            raise HTTPException(404, "Financial institution document not found")
+    if category in SENSITIVE_CATEGORIES:
         if role not in {"org_admin", "hr_admin", "hr_manager", "payroll_manager"} and row.created_by != user.id:
             raise HTTPException(404, "Document not found")
     elif role not in {"org_admin", "branch_admin", "manager", "accountant", "hr_admin",
@@ -276,6 +316,7 @@ def _template_view(row):
         "body": data.get("body", ""), "placeholders": data.get("placeholders", []),
         "status": data.get("status", "draft"), "previous_version_id": data.get("previous_version_id"),
         "approval_workflow_id": data.get("approval_workflow_id"),
+        "automation": data.get("automation"),
         "created_at": row.created_at.isoformat() if row.created_at else None,
     }
 
@@ -295,6 +336,9 @@ def _document_view(row):
         "signed_file_version_number": data.get("signed_file_version_number"),
         "signer_name": data.get("signer_name"), "signed_at": data.get("signed_at"),
         "signature_reference": data.get("signature_reference"),
+        "retention_archive_record_id": data.get("retention_archive_record_id"),
+        "retention_archived_at": data.get("retention_archived_at"),
+        "retention_recovery_verification_status": data.get("retention_recovery_verification_status"),
         "recipient_assignment": {
             key: (data.get("recipient_assignment") or {}).get(key)
             for key in ("recipient_user_id", "status", "assigned_at", "due_at", "viewed_at", "acknowledged_at")
@@ -421,7 +465,7 @@ def list_documents(membership=Depends(active_membership), user: User = Depends(c
         if not can_access_branch(membership, row.branch_id):
             continue
         try:
-            _require_document_access(membership, user, row)
+            _require_document_access(membership, user, row, db)
         except HTTPException:
             continue
         visible.append(_document_view(row))
@@ -445,6 +489,8 @@ def create_document(payload: DocumentCreateIn, membership=Depends(active_members
         raise HTTPException(404, "Branch not found")
     category = template_data["category"]
     role = (membership.role or "").lower()
+    if category in HEALTHCARE_DOCUMENT_CATEGORIES:
+        raise HTTPException(409, "Clinical documents must be generated from a patient-authorised healthcare workflow")
     if category in HR_MANAGED_CATEGORIES:
         if role not in {"org_admin", "hr_admin", "hr_manager"}:
             raise HTTPException(403, "HR-authorised role required for this document category")
@@ -471,7 +517,7 @@ def create_document_version(document_id: int, payload: DocumentVersionIn,
                             membership=Depends(active_membership), user: User = Depends(current_user),
                             db: Session = Depends(get_db)):
     previous = _record(db, membership, document_id, DOCUMENT_TYPE)
-    _require_document_access(membership, user, previous)
+    _require_document_access(membership, user, previous, db)
     _require_document_manager(membership, previous)
     old = dict(previous.data or {})
     if old.get("status") not in {"published", "rejected", "draft"}:
@@ -507,7 +553,7 @@ def submit_document_for_review(document_id: int, payload: ReviewIn,
                                db: Session = Depends(get_db)):
     require_permission(membership, "update")
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
-    _require_document_access(membership, user, row)
+    _require_document_access(membership, user, row, db)
     data = dict(row.data or {})
     if data.get("status") != "draft":
         raise HTTPException(409, "Only draft documents can be submitted for review")
@@ -530,7 +576,7 @@ def submit_document_for_review(document_id: int, payload: ReviewIn,
 def publish_document(document_id: int, membership=Depends(active_membership),
                      user: User = Depends(current_user), db: Session = Depends(get_db)):
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
-    _require_document_access(membership, user, row)
+    _require_document_access(membership, user, row, db)
     _require_document_manager(membership, row)
     data = dict(row.data or {})
     if data.get("status") != "in_review" or not data.get("approval_workflow_id"):
@@ -597,7 +643,7 @@ def assign_contract_document(
     ).with_for_update().first()
     if row is None or not can_access_branch(membership, row.branch_id):
         raise HTTPException(404, "Document record not found")
-    _require_document_access(membership, user, row)
+    _require_document_access(membership, user, row, db)
     _require_document_manager(membership, row)
     data = dict(row.data or {})
     if data.get("category") not in {"employment_contract", "offer_letter", "appointment_letter", "nda",
@@ -772,7 +818,7 @@ async def upload_signed_document(
 ):
     """Store a scanned, restricted signed PDF and pin the document to its immutable version."""
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
-    _require_document_access(membership, user, row)
+    _require_document_access(membership, user, row, db)
     _require_document_manager(membership, row)
     data = dict(row.data or {})
     if data.get("status") != "published":
@@ -841,7 +887,7 @@ def attach_signed_document(document_id: int, payload: SignedFileIn,
                            membership=Depends(active_membership), user: User = Depends(current_user),
                            db: Session = Depends(get_db)):
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
-    _require_document_access(membership, user, row)
+    _require_document_access(membership, user, row, db)
     _require_document_manager(membership, row)
     data = dict(row.data or {})
     if data.get("status") != "published":
@@ -891,7 +937,7 @@ def download_signed_document(document_id: int, membership=Depends(active_members
                              user: User = Depends(current_user), db: Session = Depends(get_db)):
     require_permission(membership, "read")
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
-    _require_document_access(membership, user, row)
+    _require_document_access(membership, user, row, db)
     data = row.data or {}
     file_id = data.get("signed_file_id")
     version_id = data.get("signed_file_version_id")
@@ -926,7 +972,7 @@ def download_document_pdf(document_id: int, membership=Depends(active_membership
                           user: User = Depends(current_user), db: Session = Depends(get_db)):
     require_permission(membership, "read")
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
-    _require_document_access(membership, user, row)
+    _require_document_access(membership, user, row, db)
     data = row.data or {}
     if data.get("status") not in {"published", "in_review"}:
         raise HTTPException(409, "Only reviewed or published documents can be rendered")
@@ -977,10 +1023,15 @@ def get_document_lifecycle(document_id: int, membership=Depends(active_membershi
     ).first()
     if row is None or not can_access_branch(membership, row.branch_id):
         raise HTTPException(404, "Document record not found")
-    _require_document_access(membership, user, row)
+    _require_document_access(membership, user, row, db)
     data = row.data or {}
     assignment = data.get("recipient_assignment") or {}
     acknowledgement = data.get("acknowledgement") or {}
+    archive = db.query(Record).filter_by(
+        id=data.get("retention_archive_record_id"), organization_id=membership.organization_id,
+        module_key=DOCUMENT_MODULE, record_type="retention_archive",
+    ).first() if data.get("retention_archive_record_id") else None
+    archive_data = (archive.data or {}) if archive else {}
     return {
         "document_id": row.id,
         "document_key": data.get("document_key"),
@@ -996,6 +1047,9 @@ def get_document_lifecycle(document_id: int, membership=Depends(active_membershi
         "acknowledged_at": acknowledgement.get("accepted_at"),
         "retention_hold": bool(data.get("retention_hold")),
         "retention_hold_reason": data.get("retention_hold_reason") if data.get("retention_hold") else None,
+        "retention_archive_record_id": archive.id if archive else None,
+        "retention_archived_at": data.get("retention_archived_at"),
+        "recovery_verification_status": archive_data.get("recovery_verification_status"),
     }
 
 
@@ -1095,7 +1149,7 @@ def list_document_deliveries(document_id: int, membership=Depends(active_members
     """Expose reminder delivery metadata without revealing encrypted email content."""
     require_permission(membership, "manage")
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
-    _require_document_access(membership, user, row)
+    _require_document_access(membership, user, row, db)
     _require_document_manager(membership, row)
     event_keys = _document_reminder_event_keys(row.data or {}, row.id)
     if not event_keys:
@@ -1139,7 +1193,7 @@ def retry_document_delivery(document_id: int, delivery_id: int,
     """Retry a failed reminder only when its outbox key belongs to this tenant document."""
     require_permission(membership, "manage")
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
-    _require_document_access(membership, user, row)
+    _require_document_access(membership, user, row, db)
     _require_document_manager(membership, row)
     event_keys = _document_reminder_event_keys(row.data or {}, row.id)
     member_rows = db.query(Membership).filter(
@@ -1180,3 +1234,209 @@ def retry_document_delivery(document_id: int, delivery_id: int,
            f"document_id={row.id};recipient_user_id={delivery.user_id}")
     db.commit()
     return {"id": delivery.id, "status": delivery.status, "next_attempt_at": now.isoformat()}
+
+
+
+class DocumentAutomationIn(BaseModel):
+    enabled: bool = True
+    source_module_key: str = Field(min_length=2, max_length=100)
+    source_record_types: list[str] = Field(min_length=1, max_length=30)
+    field_map: dict[str, str] = Field(min_length=1, max_length=100)
+    title_template: str = Field(min_length=2, max_length=180)
+    allowed_statuses: list[str] = Field(default_factory=list, max_length=20)
+
+
+@router.put("/templates/{template_id}/automation")
+def configure_document_automation(template_id: int, payload: DocumentAutomationIn,
+                                  membership=Depends(active_membership), user: User = Depends(current_user),
+                                  db: Session = Depends(get_db)):
+    _org_admin(membership)
+    template = _record(db, membership, template_id, TEMPLATE_TYPE)
+    data = dict(template.data or {})
+    if data.get("status") != "published":
+        raise HTTPException(409, "Publish the template before enabling automatic generation")
+    template_category = data.get("category")
+    category = solution_category_for_template(template_category)
+    if category not in CATEGORY_SOURCES:
+        raise HTTPException(422, "This template category has no registered source adapter")
+    if not set(data.get("placeholders") or []) == set(payload.field_map):
+        raise HTTPException(422, "Map every template placeholder exactly once")
+    if any(not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z][a-zA-Z0-9_]*)*", path)
+           for path in payload.field_map.values()):
+        raise HTTPException(422, "Source field paths must be safe dotted field names")
+    if any(not source_is_allowed(category, payload.source_module_key, item)
+           for item in payload.source_record_types):
+        raise HTTPException(422, "One or more source record types are not permitted for this solution category")
+    title_fields = set(_template_placeholders(payload.title_template))
+    if not title_fields.issubset(set(payload.field_map)):
+        raise HTTPException(422, "Title placeholders must also exist in the template field map")
+    data["automation"] = {
+        "enabled": payload.enabled, "source_module_key": payload.source_module_key,
+        "source_record_types": sorted(set(payload.source_record_types)),
+        "field_map": payload.field_map, "title_template": payload.title_template,
+        "allowed_statuses": sorted(set(payload.allowed_statuses)),
+        "category": template_category, "solution_category": category, "configured_by_user_id": user.id,
+        "configured_at": _now().isoformat(),
+    }
+    template.data = data
+    _audit(db, user, membership.organization_id, "document.template_automation_configured",
+           "document_template", template.id,
+           f"category={category};module={payload.source_module_key};enabled={payload.enabled}")
+    db.commit()
+    return {"template_id": template.id, "template_category": template_category, "solution_category": category, "automation": data["automation"]}
+
+
+@router.get("/source-adapters")
+def list_document_source_adapters(membership=Depends(active_membership),
+                                  db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    return [{
+        "category": key, "label": value["label"],
+        "source_modules": sorted(value["modules"]),
+        "restricted": bool(value.get("restricted", False)),
+    } for key, value in CATEGORY_SOURCES.items()]
+
+class DocumentDisposalRequestIn(BaseModel):
+    reason: str = Field(min_length=10, max_length=1200)
+
+
+
+@router.get("/disposal-requests")
+def list_document_disposal_requests(membership=Depends(active_membership),
+                                    db: Session = Depends(get_db)):
+    _org_admin(membership)
+    rows = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+        record_type="retention_disposal_request",
+    ).order_by(Record.id.desc()).limit(200).all()
+    result = []
+    for row in rows:
+        data = row.data or {}
+        document = db.query(Record).filter_by(
+            id=data.get("document_id"), organization_id=membership.organization_id,
+            module_key=DOCUMENT_MODULE, record_type=DOCUMENT_TYPE,
+        ).first()
+        result.append({
+            "id": row.id, "document_id": data.get("document_id"),
+            "document_title": (document.data or {}).get("title") if document else "Disposed document",
+            "status": data.get("status"), "reason": data.get("reason"),
+            "requested_by_user_id": data.get("requested_by_user_id"),
+            "requested_at": data.get("requested_at"),
+            "approved_by_user_id": data.get("approved_by_user_id"),
+            "approved_at": data.get("approved_at"),
+            "failure_reason": data.get("failure_reason"),
+            "completed_at": data.get("completed_at"),
+        })
+    return result
+
+
+@router.post("/{document_id}/disposal-request", status_code=201)
+def request_document_disposal(document_id: int, payload: DocumentDisposalRequestIn,
+                              membership=Depends(active_membership), user: User = Depends(current_user),
+                              db: Session = Depends(get_db)):
+    _org_admin(membership)
+    document = db.query(Record).filter_by(
+        id=document_id, organization_id=membership.organization_id,
+        module_key=DOCUMENT_MODULE, record_type=DOCUMENT_TYPE,
+    ).with_for_update().first()
+    if document is None or not can_access_branch(membership, document.branch_id):
+        raise HTTPException(404, "Document record not found")
+    data = dict(document.data or {})
+    if data.get("status") != "published":
+        raise HTTPException(409, "Only published documents can enter retention disposal")
+    archive_id = data.get("retention_archive_record_id")
+    archive = db.query(Record).filter_by(
+        id=archive_id, organization_id=membership.organization_id,
+        module_key=DOCUMENT_MODULE, record_type="retention_archive",
+    ).with_for_update().first() if archive_id else None
+    if not archive or (archive.data or {}).get("status") != "verified":
+        raise HTTPException(409, "A verified archive is required before disposal")
+    if (archive.data or {}).get("recovery_verification_status") != "passed":
+        raise HTTPException(409, "A successful archive recovery verification is required before disposal")
+    linked_file_ids = resolve_referenced_file_ids(db, membership.organization_id, data)
+    if document_has_active_legal_hold(
+        db, membership.organization_id, data, document.branch_id, linked_file_ids
+    ):
+        raise HTTPException(409, "An active document, healthcare or linked-source legal hold prevents disposal")
+    policy_row = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+        record_type="retention_policy",
+    ).first()
+    policy = ((policy_row.data or {}).get("policies") or {}).get(data.get("category"), {}) if policy_row else {}
+    retention_days = effective_retention_days(
+        db, membership.organization_id, data.get("category"), document.branch_id,
+        int(policy.get("retention_days", 36500)),
+    )
+    created = document.created_at or _now()
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    if (_now() - created).days < retention_days:
+        raise HTTPException(409, "The configured retention period has not elapsed")
+    existing = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+        record_type="retention_disposal_request",
+    ).all()
+    if any((item.data or {}).get("document_id") == document.id
+           and (item.data or {}).get("status") in {"pending", "approved"} for item in existing):
+        raise HTTPException(409, "A disposal request is already pending or approved")
+    request_data = {
+        "document_id": document.id, "archive_record_id": archive.id,
+        "status": "pending", "reason": payload.reason.strip(),
+        "requested_by_user_id": user.id, "requested_at": _now().isoformat(),
+        "retention_days": retention_days,
+    }
+    request = Record(
+        organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+        record_type="retention_disposal_request", data=request_data,
+        branch_id=document.branch_id, created_by=user.id,
+    )
+    db.add(request)
+    db.flush()
+    _audit(db, user, membership.organization_id, "document.disposal_requested",
+           "document", document.id, f"request_id={request.id};reason={payload.reason.strip()}")
+    db.commit()
+    return {"request_id": request.id, **request_data}
+
+
+@router.post("/{document_id}/disposal-request/{request_id}/approve")
+def approve_document_disposal(document_id: int, request_id: int,
+                              membership=Depends(active_membership), user: User = Depends(current_user),
+                              db: Session = Depends(get_db)):
+    _org_admin(membership)
+    request = db.query(Record).filter_by(
+        id=request_id, organization_id=membership.organization_id,
+        module_key=DOCUMENT_MODULE, record_type="retention_disposal_request",
+    ).with_for_update().first()
+    if not request or (request.data or {}).get("document_id") != document_id:
+        raise HTTPException(404, "Disposal request not found")
+    request_data = dict(request.data or {})
+    if request_data.get("status") != "pending":
+        raise HTTPException(409, "Only pending disposal requests can be approved")
+    if request_data.get("requested_by_user_id") == user.id:
+        raise HTTPException(403, "Disposal approval must be performed by a different organisation administrator")
+    document = db.query(Record).filter_by(
+        id=document_id, organization_id=membership.organization_id,
+        module_key=DOCUMENT_MODULE, record_type=DOCUMENT_TYPE,
+    ).with_for_update().first()
+    archive = db.query(Record).filter_by(
+        id=request_data.get("archive_record_id"), organization_id=membership.organization_id,
+        module_key=DOCUMENT_MODULE, record_type="retention_archive",
+    ).with_for_update().first()
+    if not document or not archive or (archive.data or {}).get("status") != "verified":
+        raise HTTPException(409, "The source document or verified archive is unavailable")
+    if (archive.data or {}).get("recovery_verification_status") != "passed":
+        raise HTTPException(409, "Archive recovery verification must pass before approval")
+    linked_file_ids = resolve_referenced_file_ids(db, membership.organization_id, document.data or {})
+    if document_has_active_legal_hold(
+        db, membership.organization_id, document.data or {}, document.branch_id, linked_file_ids
+    ):
+        raise HTTPException(409, "An active document, healthcare or linked-source legal hold prevents disposal")
+    request_data.update({
+        "status": "approved", "approved_by_user_id": user.id,
+        "approved_at": _now().isoformat(),
+    })
+    request.data = request_data
+    _audit(db, user, membership.organization_id, "document.disposal_approved",
+           "document", document.id, f"request_id={request.id};maker={request_data.get('requested_by_user_id')}")
+    db.commit()
+    return {"request_id": request.id, "status": "approved", "execution": "scheduled"}
