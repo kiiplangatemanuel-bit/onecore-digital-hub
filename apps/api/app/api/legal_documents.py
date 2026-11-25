@@ -101,11 +101,22 @@ def list_legal_documents(
 ):
     rows = _query(db).order_by(PortalWorkflowRecord.updated_at.desc()).limit(1000).all()
     latest: dict[str, PortalWorkflowRecord] = {}
+    published: dict[str, PortalWorkflowRecord] = {}
     for row in rows:
         key = str(_payload(row).get("document_key", ""))
-        if key and (key not in latest or int(_payload(row).get("version", 0)) > int(_payload(latest[key]).get("version", 0))):
+        if not key:
+            continue
+        if key not in latest or int(_payload(row).get("version", 0)) > int(_payload(latest[key]).get("version", 0)):
             latest[key] = row
-    return [_out(row) for row in sorted(latest.values(), key=lambda item: item.updated_at, reverse=True)]
+        if row.status == "published":
+            published[key] = row
+    result = []
+    for key, row in sorted(latest.items(), key=lambda item: item[1].updated_at, reverse=True):
+        item = _out(row)
+        live = published.get(key)
+        item["published_version"] = _out(live) if live else None
+        result.append(item)
+    return result
 
 
 @router.post("/api/v1/admin/legal-documents", status_code=201)
