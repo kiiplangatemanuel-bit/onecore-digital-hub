@@ -187,6 +187,7 @@ The follow-up branch `feat/document-centre-retention-and-category-automation` ad
 - Disposal is a two-person flow: an organisation administrator requests disposal with a reason; a different organisation administrator approves. The worker rechecks the verified archive, recovery result, elapsed retention period and all linked legal holds immediately before deleting originals and archive objects.
 - Partial storage deletion is retryable and idempotent. The document content is redacted only after every object key is confirmed absent.
 - The shared ManagedFile deletion route now checks legal holds on all tenant Records, including linked source records, file-version IDs and object-key references.
+- Healthcare documents also honour the existing encrypted branch retention policy; a missing policy or active healthcare legal hold blocks archive/disposal, and the healthcare statutory retention period is applied as a minimum.
 
 ### Nine-category document automation
 - Published templates can be configured with a BOS source category, source module, source record types, placeholder-to-field mapping, title template and optional allowed source statuses.
