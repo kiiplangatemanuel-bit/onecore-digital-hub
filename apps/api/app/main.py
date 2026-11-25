@@ -68,6 +68,7 @@ from app.api.organization_registration import router as organization_registratio
 from app.api.portal_auth import router as portal_auth_router
 from app.api.portal_workflows import router as portal_workflows_router
 from app.api.public_site_admin import router as public_site_admin_router
+from app.api.legal_documents import router as legal_documents_router
 from app.api.public_site_admin import publish_due_scheduled_content
 from app.api.auth_mfa import router as auth_mfa_router
 from app.api.user_sessions import router as user_sessions_router
@@ -372,6 +373,7 @@ app.include_router(organization_registration_router)
 app.include_router(portal_auth_router)
 app.include_router(portal_workflows_router)
 app.include_router(public_site_admin_router)
+app.include_router(legal_documents_router)
 app.include_router(auth_mfa_router)
 app.include_router(user_sessions_router)
 app.include_router(supabase_auth_router)
