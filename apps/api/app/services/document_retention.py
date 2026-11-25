@@ -1,0 +1,88 @@
+"""Shared retention, archive-manifest and legal-hold primitives.
+
+All lookups are tenant-scoped by callers. This module never deletes objects; disposal
+is performed only by the separately approved retention worker.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+
+FILE_REFERENCE_KEYS = {
+    "signed_file_id", "managed_file_id", "file_id", "evidence_file_id",
+    "attachment_file_id", "document_file_id", "source_file_id",
+}
+FILE_REFERENCE_LIST_KEYS = {
+    "linked_file_ids", "managed_file_ids", "file_ids", "attachment_file_ids",
+}
+
+
+def referenced_file_ids(value) -> set[int]:
+    """Find explicit managed-file references recursively without guessing arbitrary IDs."""
+    found: set[int] = set()
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if key in FILE_REFERENCE_KEYS:
+                try:
+                    found.add(int(child))
+                except (TypeError, ValueError):
+                    pass
+            elif key in FILE_REFERENCE_LIST_KEYS and isinstance(child, list):
+                for item in child:
+                    try:
+                        found.add(int(item))
+                    except (TypeError, ValueError):
+                        continue
+            found.update(referenced_file_ids(child))
+    elif isinstance(value, list):
+        for child in value:
+            found.update(referenced_file_ids(child))
+    return found
+
+
+def record_places_hold(value) -> bool:
+    """Recognise active hold flags on source records and Document Centre records."""
+    if not isinstance(value, dict):
+        return False
+    if value.get("retention_hold") is True or value.get("legal_hold") is True:
+        return True
+    hold = value.get("legal_hold")
+    return isinstance(hold, dict) and hold.get("active") is True
+
+
+def file_is_under_legal_hold(db, organization_id: int, file_id: int) -> bool:
+    """Check every tenant Record, not only Document Centre documents."""
+    from app.core.models import Record
+    rows = db.query(Record).filter(Record.organization_id == organization_id).all()
+    for row in rows:
+        data = row.data or {}
+        if record_places_hold(data) and int(file_id) in referenced_file_ids(data):
+            return True
+        # A held source record may link a Document Centre document which then links
+        # the file. Resolve that chain within this tenant before allowing disposal.
+        if record_places_hold(data):
+            linked_documents = data.get("linked_document_ids") or data.get("document_ids") or []
+            try:
+                document_ids = {int(item) for item in linked_documents}
+            except (TypeError, ValueError):
+                document_ids = set()
+            if document_ids:
+                docs = db.query(Record).filter(
+                    Record.organization_id == organization_id,
+                    Record.module_key == "document_center",
+                    Record.record_type == "document",
+                    Record.id.in_(document_ids),
+                ).all()
+                if any(int(file_id) in referenced_file_ids(doc.data or {}) for doc in docs):
+                    return True
+    return False
+
+
+def retention_expiry(created_at, retention_days: int, now=None):
+    now = now or datetime.now(timezone.utc)
+    if created_at is None:
+        return None
+    value = created_at
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.replace() if (now - value).days >= int(retention_days) else None
