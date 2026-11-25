@@ -71,6 +71,9 @@ services:
         value: "7"
       - key: IDENTITY_EMAIL_ENCRYPTION_KEY
         sync: false
+      # 32-byte AES-256 key encoded as 64 hex characters; encrypts tenant-supplied provider credentials.
+      - key: INTEGRATION_CREDENTIALS_ENCRYPTION_KEY
+        sync: false
       # Dedicated NOBYPASSRLS email-outbox login; used inside this API service.
       - key: IDENTITY_EMAIL_WORKER_DATABASE_URL
         sync: false
