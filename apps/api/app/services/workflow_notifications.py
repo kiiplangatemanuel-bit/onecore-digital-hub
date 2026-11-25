@@ -12,7 +12,9 @@ from sqlalchemy.exc import IntegrityError
 from app.core.authorization import branch_scope_ids
 from app.core.config import settings
 from app.core.models import Membership, User, WorkflowNotificationDelivery
-from app.core.integration_registry_models import (\n    PlatformIntegrationCredential, OrganizationBrandProfile, OrganizationMessageTemplate,\n)
+from app.core.integration_registry_models import (
+    PlatformIntegrationCredential, OrganizationBrandProfile, OrganizationMessageTemplate,
+)
 from app.core.security import set_verified_organization_context, set_verified_user_context
 from app.services.identity_email import encrypt_workflow_channel_payload, queue_workflow_email
 
@@ -47,7 +49,10 @@ def _render_company_message(db, organization_id: int, channel: str, template_key
     if not template:
         footer = " ".join(x for x in (context["support_email"], context["support_phone"], context["website_url"]) if x)
         if footer:
-            body += "\n\n" + company_name + "\n" + footer
+            body += "
+
+" + company_name + "
+" + footer
     return subject[:250], body[:10000], (brand.sender_name or company_name) if brand else company_name
 
 
