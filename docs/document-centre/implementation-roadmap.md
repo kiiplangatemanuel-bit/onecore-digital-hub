@@ -116,3 +116,22 @@ PR #493 is merged. Continue each subsequent stage on a clearly linked follow-up 
 - Creating a new document version clears the prior assignment and acknowledgement from the new draft while preserving the prior version record.
 - This is an authenticated acknowledgement, not a claim of a qualified or jurisdiction-certified electronic signature. The secure signed-PDF attachment flow remains available for externally executed documents.
 - Notification delivery and expiry reminders remain Stage 5 work; this stage does not claim that email/SMS has been sent.
+
+
+## Progress update — retention/governance follow-up
+
+A follow-up implementation branch adds:
+- Authenticated document lifecycle metadata, including contract assignment/view/acknowledgement state.
+- Organisation-admin legal/retention hold placement and release, with mandatory reason and audit event.
+- Organisation-admin category-level retention policy configuration with bounded retention periods and archive preference.
+- Route and payload validation tests.
+
+This is a governance foundation, not a complete retention engine. Scheduled archival/disposal, automatic policy enforcement on every file lifecycle operation, legal-hold propagation to all linked source records, and recovery/integrity verification remain required.
+
+## Remaining delivery gates after the follow-up
+
+**Nine-category integration is not yet complete.** The shared Document Centre is available, but each category still needs its own authorized source-record adapters and generation events, covering Finance & Accounting, People & Workforce, Inventory & Supply Chain, Sales & Customer Operations, Education Management, Healthcare Management, Hospitality & Property, Financial Institutions, and Platform & Intelligence. Healthcare adapters require the stricter clinical privacy model; platform-owned PDFs must retain OneCore-only branding.
+
+**Automated reminders are not yet complete.** The repository's existing encrypted email outbox and SMS/WhatsApp notification delivery architecture must be reused. Remaining work is to schedule contract expiry/renewal, pending acknowledgement, review and policy-expiry events; enforce tenant/branch scoping and idempotency; and expose delivery/receipt status. Do not introduce a second notification queue. Provider acceptance must not be labelled as recipient delivery.
+
+**Electronic signatures:** the authenticated acknowledgement flow from PR #496 and uploaded signed-PDF retention are present. A legally qualified electronic-signature provider adapter, signer verification evidence, tamper-evident certificate/receipt validation and jurisdiction-specific legal review remain separate work.
