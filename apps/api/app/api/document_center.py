@@ -116,7 +116,7 @@ def _require_document_access(membership, user, row, db=None):
     data = row.data or {}
     category = data.get("category")
     if category in EDUCATION_DOCUMENT_CATEGORIES:
-        if role not in {"org_admin", "school_admin", "principal", "registrar", "teacher", "accountant"} and row.created_by != user.id:
+        if role not in {"org_admin", "school_admin", "principal", "registrar", "accountant"} and row.created_by != user.id:
             raise HTTPException(404, "Education document not found")
     if category in FINANCIAL_INSTITUTION_DOCUMENT_CATEGORIES:
         if role not in {"org_admin", "sacco_admin", "sacco_officer", "loan_officer", "accountant", "finance_manager"} and row.created_by != user.id:
