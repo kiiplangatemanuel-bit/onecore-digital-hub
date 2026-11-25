@@ -87,9 +87,12 @@ def search_documents(
             continue
         if status and data.get("status") != status:
             continue
-        if created_from and (not row.created_at or row.created_at < created_from):
+        created_at = row.created_at
+        if created_at and created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        if created_from and (not created_at or created_at < created_from):
             continue
-        if created_to and (not row.created_at or row.created_at > created_to):
+        if created_to and (not created_at or created_at > created_to):
             continue
         if needle and needle not in " ".join([
             str(data.get("title", "")), str(data.get("category", "")),
