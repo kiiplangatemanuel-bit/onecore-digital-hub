@@ -820,8 +820,8 @@ def test_platform_provider_connection(
     auth = None
     if provider_key == "email_provider":
         api_key = credentials.get("api_key", "").strip()
-        if not api_key:
-            raise HTTPException(422, "Email API key is missing")
+        if not api_key or not credentials.get("from_email", "").strip():
+            raise HTTPException(422, "Email API key and verified from_email are required")
         url = "https://api.resend.com/domains"
         headers["Authorization"] = "Bearer " + api_key
     elif provider_key == "sms_provider":
