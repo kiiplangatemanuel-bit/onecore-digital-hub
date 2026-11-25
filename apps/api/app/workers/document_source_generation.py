@@ -98,9 +98,11 @@ def run_document_source_generation(limit_per_organization=500):
                                 allowed_statuses = set(automation.get("allowed_statuses") or [])
                                 if allowed_statuses and str(source_data.get("status", "")) not in allowed_statuses:
                                     continue
-                                if category == "healthcare_management" and not (
-                                    source_data.get("patient_id") or source_data.get("patient", {}).get("id")
-                                ):
+                                patient_value = source_data.get("patient")
+                                patient_id = source_data.get("patient_id") or (
+                                    patient_value.get("id") if isinstance(patient_value, dict) else None
+                                )
+                                if category == "healthcare_management" and not patient_id:
                                     # Clinical documents must always retain a patient-level access boundary.
                                     continue
                                 cursor_key = (template.id, source.id)
@@ -147,10 +149,7 @@ def run_document_source_generation(limit_per_organization=500):
                                     "source_record_hash": digest,
                                 }
                                 if category == "healthcare_management":
-                                    document_data["source_patient_id"] = (
-                                        source_data.get("patient_id")
-                                        or (source_data.get("patient") or {}).get("id")
-                                    )
+                                    document_data["source_patient_id"] = patient_id
                                     document_data["clinical_access_required"] = True
                                 document = Record(
                                     organization_id=organization_id, module_key=MODULE,
