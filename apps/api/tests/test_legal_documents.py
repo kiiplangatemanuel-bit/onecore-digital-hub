@@ -1,0 +1,120 @@
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from app.core.database import Base
+from app.core.models import AuditEvent, Organization, PortalWorkflowRecord, User
+from app.api.legal_documents import (
+    LegalDocumentAction, LegalDocumentIn, LegalDocumentPatch,
+    create_legal_document, edit_legal_document, approve_legal_document,
+    publish_legal_document, unpublish_legal_document,
+    legal_document_versions, get_published_legal_document,
+)
+
+
+def _db():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(
+        engine,
+        tables=[User.__table__, Organization.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__],
+    )
+    return engine
+
+
+def _admin(db):
+    user = User(email="root@example.test", full_name="Root Superadmin", password_hash="unused", platform_role="root_superadmin")
+    db.add(user)
+    db.commit()
+    return user
+
+
+def _terms():
+    return LegalDocumentIn(
+        document_type="terms",
+        title="OneCore Terms & Conditions",
+        slug="terms",
+        summary="Terms governing use of OneCore.",
+        body="# OneCore Terms\n\nInitial legal text.",
+    )
+
+
+def test_superadmin_can_create_approve_publish_and_unpublish_document():
+    engine = _db()
+    with Session(engine) as db:
+        admin = _admin(db)
+        draft = create_legal_document(_terms(), admin, db)
+        assert draft["status"] == "draft"
+        assert draft["version"] == 1
+
+        approved = approve_legal_document(draft["id"], LegalDocumentAction(reason="Reviewed by Superadmin"), admin, db)
+        assert approved["status"] == "approved"
+        assert approved["approved_by_user_id"] == admin.id
+
+        published = publish_legal_document(draft["id"], LegalDocumentAction(reason="Publish official terms"), admin, db)
+        assert published["status"] == "published"
+        assert get_published_legal_document("terms", db)["body"] == _terms().body
+
+        unpublished = unpublish_legal_document(draft["id"], LegalDocumentAction(reason="Withdraw pending legal review"), admin, db)
+        assert unpublished["status"] == "unpublished"
+        with pytest.raises(HTTPException) as missing:
+            get_published_legal_document("terms", db)
+        assert missing.value.status_code == 404
+
+        actions = {row.action for row in db.query(AuditEvent).all()}
+        assert {"legal_document.created", "legal_document.approved", "legal_document.published", "legal_document.unpublished"}.issubset(actions)
+    engine.dispose()
+
+
+def test_editing_published_document_creates_new_version_without_replacing_live_copy():
+    engine = _db()
+    with Session(engine) as db:
+        admin = _admin(db)
+        first = create_legal_document(_terms(), admin, db)
+        approve_legal_document(first["id"], LegalDocumentAction(reason="Approve v1"), admin, db)
+        publish_legal_document(first["id"], LegalDocumentAction(reason="Publish v1"), admin, db)
+
+        second = edit_legal_document(
+            first["document_key"],
+            LegalDocumentPatch(body="# OneCore Terms\n\nRevised legal text."),
+            admin,
+            db,
+        )
+        assert second["version"] == 2
+        assert second["status"] == "draft"
+        assert get_published_legal_document("terms", db)["version"] == 1
+
+        approve_legal_document(second["id"], LegalDocumentAction(reason="Approve v2"), admin, db)
+        publish_legal_document(second["id"], LegalDocumentAction(reason="Publish v2"), admin, db)
+        assert get_published_legal_document("terms", db)["version"] == 2
+
+        history = legal_document_versions(first["document_key"], admin, db)
+        assert [row["version"] for row in history] == [2, 1]
+        assert history[1]["status"] == "superseded"
+    engine.dispose()
+
+
+def test_unapproved_versions_cannot_be_published_and_public_read_is_published_only():
+    engine = _db()
+    with Session(engine) as db:
+        admin = _admin(db)
+        draft = create_legal_document(_terms(), admin, db)
+        with pytest.raises(HTTPException) as denied:
+            publish_legal_document(draft["id"], LegalDocumentAction(reason="Attempt early publication"), admin, db)
+        assert denied.value.status_code == 409
+        with pytest.raises(HTTPException) as hidden:
+            get_published_legal_document("terms", db)
+        assert hidden.value.status_code == 404
+    engine.dispose()
+
+
+def test_legal_document_slug_cannot_be_reused_while_document_exists():
+    engine = _db()
+    with Session(engine) as db:
+        admin = _admin(db)
+        create_legal_document(_terms(), admin, db)
+        duplicate = _terms().model_copy(update={"title": "Replacement terms"})
+        with pytest.raises(HTTPException) as conflict:
+            create_legal_document(duplicate, admin, db)
+        assert conflict.value.status_code == 409
+    engine.dispose()
