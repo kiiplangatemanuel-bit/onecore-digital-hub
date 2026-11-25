@@ -148,6 +148,23 @@ export async function apiRequest<T>(path: string, init: { method?: string; body?
   return parseResponse<T>(await fetch(`${base}${requestPath}`, req));
 }
 
+export async function apiUpload<T>(path: string, formData: FormData): Promise<T> {
+  const base = getApiBaseUrl();
+  if (!base) throw new ApiNotConfiguredError();
+  const headers: Record<string,string> = { Accept: "application/json" };
+  const token = getAccessToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const organizationId = getActiveOrganizationId();
+  if (organizationId) headers["X-Organization-ID"] = organizationId;
+  const branchId = getActiveBranchId();
+  if (branchId) headers["X-Branch-ID"] = branchId;
+  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
+  return parseResponse<T>(await fetch(`${base}${requestPath}`, {
+    method: "POST", headers, body: formData, cache: "no-store",
+  }));
+}
+
+
 export async function apiDownload(path: string): Promise<Blob> {
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
