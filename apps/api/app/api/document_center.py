@@ -1,0 +1,445 @@
+"""Tenant-scoped document templates, controlled publication and signed-file records.
+
+This module deliberately reuses the existing organisation membership, branch scope,
+Record/audit tables, ManagedFile storage and workflow engine.
+"""
+from datetime import datetime, timezone
+import re
+import uuid
+from xml.sax.saxutils import escape
+
+from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.units import mm
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
+from sqlalchemy.orm import Session
+
+from app.core.authorization import can_access_branch, require_permission
+from app.core.database import get_db
+from app.core.integration_registry_models import OrganizationBrandProfile
+from app.core.models import AuditEvent, Record, User
+from app.core.platform_commerce_models import ManagedFile
+from app.core.security import current_user
+from app.core.tenancy import active_membership
+from app.api.workflow_engine import start_workflow, INSTANCE_TYPE
+from app.core.pdf_branding import organization_pdf_page
+
+router = APIRouter(prefix="/api/v1/workspace/documents", tags=["document centre"])
+TEMPLATE_TYPE = "document.template"
+DOCUMENT_TYPE = "document"
+DOCUMENT_MODULE = "document_center"
+ALLOWED_CATEGORIES = {
+    "employment_contract", "offer_letter", "appointment_letter", "nda",
+    "service_agreement", "partnership_agreement", "supplier_agreement",
+    "customer_agreement", "leave_approval", "warning_letter",
+    "termination_letter", "clearance_form", "policy", "procedure",
+    "invoice", "receipt", "credit_note", "payment_voucher", "purchase_order",
+    "goods_receipt", "official_letter", "meeting_minutes", "privacy_notice",
+    "terms_and_conditions", "data_processing_agreement", "other",
+}
+PLACEHOLDER = re.compile(r"{{\\s*([a-zA-Z][a-zA-Z0-9_]*)\\s*}}")
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _audit(db, user, organization_id, action, resource_type, resource_id, detail=""):
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=organization_id, action=action,
+        resource_type=resource_type, resource_id=str(resource_id), detail=str(detail)[:1000],
+    ))
+
+
+def _org_admin(membership):
+    if (membership.role or "").lower() != "org_admin":
+        raise HTTPException(403, "Organisation administrator role required")
+
+
+def _record(db, membership, record_id, record_type):
+    row = db.query(Record).filter_by(
+        id=record_id, organization_id=membership.organization_id,
+        module_key=DOCUMENT_MODULE, record_type=record_type,
+    ).first()
+    if row is None or not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Document record not found")
+    return row
+
+
+def _workflow_approved(db, membership, workflow_id, resource_type, resource_id):
+    workflow = db.query(Record).filter_by(
+        id=workflow_id, organization_id=membership.organization_id,
+        module_key="workflow_engine", record_type=INSTANCE_TYPE,
+    ).first()
+    if not workflow:
+        raise HTTPException(409, "A valid approval workflow is required")
+    data = workflow.data or {}
+    if (data.get("status") != "approved" or data.get("module_key") != DOCUMENT_MODULE
+            or data.get("resource_type") != resource_type
+            or str(data.get("resource_id")) != str(resource_id)):
+        raise HTTPException(409, "The independent approval workflow is not approved for this document")
+    return workflow
+
+
+class TemplateIn(BaseModel):
+    name: str = Field(min_length=2, max_length=180)
+    category: str = Field(min_length=2, max_length=80)
+    description: str = Field(default="", max_length=1000)
+    body: str = Field(min_length=1, max_length=30000)
+    placeholders: list[str] = Field(default_factory=list, max_length=100)
+
+
+class ReviewIn(BaseModel):
+    workflow_definition_id: int = Field(gt=0)
+    description: str = Field(default="", max_length=1000)
+
+
+class DocumentCreateIn(BaseModel):
+    template_id: int = Field(gt=0)
+    title: str = Field(min_length=2, max_length=180)
+    values: dict = Field(default_factory=dict)
+    branch_id: str | None = Field(default=None, max_length=100)
+
+
+class DocumentVersionIn(BaseModel):
+    title: str = Field(min_length=2, max_length=180)
+    values: dict = Field(default_factory=dict)
+
+
+class SignedFileIn(BaseModel):
+    file_id: int = Field(gt=0)
+    signer_name: str = Field(min_length=2, max_length=180)
+    signed_at: datetime | None = None
+    signature_reference: str = Field(default="", max_length=180)
+
+
+def _template_placeholders(body):
+    return sorted(set(PLACEHOLDER.findall(body)))
+
+
+def _validate_template(payload):
+    if payload.category not in ALLOWED_CATEGORIES:
+        raise HTTPException(422, "Unsupported document template category")
+    found = _template_placeholders(payload.body)
+    declared = sorted(set(payload.placeholders))
+    if found != declared:
+        raise HTTPException(422, "Declared placeholders must exactly match the template body")
+    if any(not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]*", key) for key in declared):
+        raise HTTPException(422, "Invalid placeholder name")
+    return found
+
+
+def _template_view(row):
+    data = row.data or {}
+    return {
+        "id": row.id, "template_key": data.get("template_key"),
+        "version": data.get("version", 1), "name": data.get("name"),
+        "category": data.get("category"), "description": data.get("description", ""),
+        "body": data.get("body", ""), "placeholders": data.get("placeholders", []),
+        "status": data.get("status", "draft"), "previous_version_id": data.get("previous_version_id"),
+        "approval_workflow_id": data.get("approval_workflow_id"),
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+def _document_view(row):
+    data = row.data or {}
+    return {
+        "id": row.id, "document_key": data.get("document_key"),
+        "version": data.get("version", 1), "template_id": data.get("template_id"),
+        "title": data.get("title"), "category": data.get("category"),
+        "status": data.get("status", "draft"), "branch_id": row.branch_id,
+        "values": data.get("values", {}),
+        "previous_version_id": data.get("previous_version_id"),
+        "approval_workflow_id": data.get("approval_workflow_id"),
+        "signed_file_id": data.get("signed_file_id"),
+        "signer_name": data.get("signer_name"), "signed_at": data.get("signed_at"),
+        "signature_reference": data.get("signature_reference"),
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+@router.get("/templates")
+def list_templates(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    rows = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+        record_type=TEMPLATE_TYPE,
+    ).order_by(Record.id.desc()).limit(500).all()
+    return [_template_view(row) for row in rows if can_access_branch(membership, row.branch_id)]
+
+
+@router.post("/templates", status_code=201)
+def create_template(payload: TemplateIn, membership=Depends(active_membership),
+                    user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _org_admin(membership)
+    placeholders = _validate_template(payload)
+    template_key = str(uuid.uuid4())
+    data = {
+        "template_key": template_key, "version": 1, "name": payload.name.strip(),
+        "category": payload.category, "description": payload.description.strip(),
+        "body": payload.body, "placeholders": placeholders, "status": "draft",
+        "created_by_user_id": user.id, "created_at": _now().isoformat(),
+    }
+    row = Record(organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+                 record_type=TEMPLATE_TYPE, data=data, branch_id=None, created_by=user.id)
+    db.add(row); db.flush()
+    _audit(db, user, membership.organization_id, "document.template_created", "document_template", row.id,
+           f"category={payload.category};version=1")
+    db.commit(); db.refresh(row)
+    return _template_view(row)
+
+
+@router.post("/templates/{template_id}/versions", status_code=201)
+def create_template_version(template_id: int, payload: TemplateIn,
+                            membership=Depends(active_membership), user: User = Depends(current_user),
+                            db: Session = Depends(get_db)):
+    _org_admin(membership)
+    previous = _record(db, membership, template_id, TEMPLATE_TYPE)
+    old = dict(previous.data or {})
+    if old.get("status") not in {"published", "rejected", "draft"}:
+        raise HTTPException(409, "This template cannot be revised in its current state")
+    placeholders = _validate_template(payload)
+    data = {
+        "template_key": old["template_key"], "version": int(old.get("version", 1)) + 1,
+        "name": payload.name.strip(), "category": payload.category,
+        "description": payload.description.strip(), "body": payload.body,
+        "placeholders": placeholders, "status": "draft",
+        "previous_version_id": previous.id, "created_by_user_id": user.id,
+        "created_at": _now().isoformat(),
+    }
+    row = Record(organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+                 record_type=TEMPLATE_TYPE, data=data, branch_id=None, created_by=user.id)
+    db.add(row); db.flush()
+    _audit(db, user, membership.organization_id, "document.template_version_created",
+           "document_template", row.id, f"previous={previous.id};version={data['version']}")
+    db.commit(); db.refresh(row)
+    return _template_view(row)
+
+
+@router.post("/templates/{template_id}/submit-review", status_code=201)
+def submit_template_for_review(template_id: int, payload: ReviewIn,
+                               membership=Depends(active_membership), user: User = Depends(current_user),
+                               db: Session = Depends(get_db)):
+    _org_admin(membership)
+    row = _record(db, membership, template_id, TEMPLATE_TYPE)
+    data = dict(row.data or {})
+    if data.get("status") != "draft":
+        raise HTTPException(409, "Only draft templates can be submitted for review")
+    workflow = start_workflow({
+        "definition_id": payload.workflow_definition_id, "module_key": DOCUMENT_MODULE,
+        "resource_type": "document_template", "resource_id": str(row.id),
+        "title": f"Approve document template: {data['name']}",
+        "description": payload.description or f"Review template version {data.get('version', 1)}",
+        "branch_id": None,
+    }, membership=membership, user=user, db=db)
+    data["status"] = "in_review"
+    data["approval_workflow_id"] = workflow["id"]
+    row.data = data
+    _audit(db, user, membership.organization_id, "document.template_submitted",
+           "document_template", row.id, f"workflow={workflow['id']}")
+    db.commit(); db.refresh(row)
+    return _template_view(row)
+
+
+@router.post("/templates/{template_id}/publish")
+def publish_template(template_id: int, membership=Depends(active_membership),
+                     user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _org_admin(membership)
+    row = _record(db, membership, template_id, TEMPLATE_TYPE)
+    data = dict(row.data or {})
+    if data.get("status") != "in_review" or not data.get("approval_workflow_id"):
+        raise HTTPException(409, "Template must complete independent review before publication")
+    _workflow_approved(db, membership, data["approval_workflow_id"], "document_template", row.id)
+    data["status"] = "published"
+    data["published_at"] = _now().isoformat()
+    data["published_by_user_id"] = user.id
+    row.data = data
+    _audit(db, user, membership.organization_id, "document.template_published",
+           "document_template", row.id, f"version={data.get('version', 1)}")
+    db.commit(); db.refresh(row)
+    return _template_view(row)
+
+
+@router.get("")
+def list_documents(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    rows = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+        record_type=DOCUMENT_TYPE,
+    ).order_by(Record.id.desc()).limit(500).all()
+    return [_document_view(row) for row in rows if can_access_branch(membership, row.branch_id)]
+
+
+@router.post("", status_code=201)
+def create_document(payload: DocumentCreateIn, membership=Depends(active_membership),
+                    user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_permission(membership, "create")
+    template = _record(db, membership, payload.template_id, TEMPLATE_TYPE)
+    template_data = template.data or {}
+    if template_data.get("status") != "published":
+        raise HTTPException(409, "Only published templates can be used to create official documents")
+    placeholders = template_data.get("placeholders") or []
+    if not isinstance(payload.values, dict) or set(payload.values) != set(placeholders):
+        raise HTTPException(422, "Document values must exactly match the published template placeholders")
+    if any(not isinstance(value, (str, int, float, bool)) for value in payload.values.values()):
+        raise HTTPException(422, "Document placeholder values must be simple text or numeric values")
+    if not can_access_branch(membership, payload.branch_id):
+        raise HTTPException(404, "Branch not found")
+    data = {
+        "document_key": str(uuid.uuid4()), "version": 1, "template_id": template.id,
+        "template_version": template_data.get("version", 1), "title": payload.title.strip(),
+        "category": template_data["category"], "template_body": template_data["body"],
+        "values": payload.values, "status": "draft", "created_by_user_id": user.id,
+        "created_at": _now().isoformat(),
+    }
+    row = Record(organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+                 record_type=DOCUMENT_TYPE, data=data, branch_id=payload.branch_id, created_by=user.id)
+    db.add(row); db.flush()
+    _audit(db, user, membership.organization_id, "document.created", "document", row.id,
+           f"template={template.id};version=1")
+    db.commit(); db.refresh(row)
+    return _document_view(row)
+
+
+@router.post("/{document_id}/versions", status_code=201)
+def create_document_version(document_id: int, payload: DocumentVersionIn,
+                            membership=Depends(active_membership), user: User = Depends(current_user),
+                            db: Session = Depends(get_db)):
+    require_permission(membership, "create")
+    previous = _record(db, membership, document_id, DOCUMENT_TYPE)
+    old = dict(previous.data or {})
+    if old.get("status") not in {"published", "rejected", "draft"}:
+        raise HTTPException(409, "This document cannot be revised while it is in review")
+    template = _record(db, membership, old["template_id"], TEMPLATE_TYPE)
+    placeholders = template.data.get("placeholders") or []
+    if set(payload.values) != set(placeholders):
+        raise HTTPException(422, "Document values must exactly match the template placeholders")
+    if any(not isinstance(value, (str, int, float, bool)) for value in payload.values.values()):
+        raise HTTPException(422, "Document placeholder values must be simple text or numeric values")
+    data = {
+        **old, "version": int(old.get("version", 1)) + 1, "title": payload.title.strip(),
+        "values": payload.values, "status": "draft", "previous_version_id": previous.id,
+        "approval_workflow_id": None, "signed_file_id": None, "signer_name": None,
+        "signed_at": None, "signature_reference": None, "created_by_user_id": user.id,
+        "created_at": _now().isoformat(),
+    }
+    row = Record(organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+                 record_type=DOCUMENT_TYPE, data=data, branch_id=previous.branch_id, created_by=user.id)
+    db.add(row); db.flush()
+    _audit(db, user, membership.organization_id, "document.version_created", "document",
+           row.id, f"previous={previous.id};version={data['version']}")
+    db.commit(); db.refresh(row)
+    return _document_view(row)
+
+
+@router.post("/{document_id}/submit-review", status_code=201)
+def submit_document_for_review(document_id: int, payload: ReviewIn,
+                               membership=Depends(active_membership), user: User = Depends(current_user),
+                               db: Session = Depends(get_db)):
+    require_permission(membership, "update")
+    row = _record(db, membership, document_id, DOCUMENT_TYPE)
+    data = dict(row.data or {})
+    if data.get("status") != "draft":
+        raise HTTPException(409, "Only draft documents can be submitted for review")
+    workflow = start_workflow({
+        "definition_id": payload.workflow_definition_id, "module_key": DOCUMENT_MODULE,
+        "resource_type": "document", "resource_id": str(row.id),
+        "title": f"Approve document: {data['title']}",
+        "description": payload.description or f"Review {data.get('category')} document version {data.get('version', 1)}",
+        "branch_id": row.branch_id,
+    }, membership=membership, user=user, db=db)
+    data["status"] = "in_review"
+    data["approval_workflow_id"] = workflow["id"]
+    row.data = data
+    _audit(db, user, membership.organization_id, "document.submitted",
+           "document", row.id, f"workflow={workflow['id']}")
+    db.commit(); db.refresh(row)
+    return _document_view(row)
+
+
+@router.post("/{document_id}/publish")
+def publish_document(document_id: int, membership=Depends(active_membership),
+                     user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_permission(membership, "manage")
+    row = _record(db, membership, document_id, DOCUMENT_TYPE)
+    data = dict(row.data or {})
+    if data.get("status") != "in_review" or not data.get("approval_workflow_id"):
+        raise HTTPException(409, "Document must complete independent review before publication")
+    _workflow_approved(db, membership, data["approval_workflow_id"], "document", row.id)
+    data["status"] = "published"
+    data["published_at"] = _now().isoformat()
+    data["published_by_user_id"] = user.id
+    row.data = data
+    _audit(db, user, membership.organization_id, "document.published", "document",
+           row.id, f"version={data.get('version', 1)}")
+    db.commit(); db.refresh(row)
+    return _document_view(row)
+
+
+@router.post("/{document_id}/signed-file")
+def attach_signed_document(document_id: int, payload: SignedFileIn,
+                           membership=Depends(active_membership), user: User = Depends(current_user),
+                           db: Session = Depends(get_db)):
+    require_permission(membership, "manage")
+    row = _record(db, membership, document_id, DOCUMENT_TYPE)
+    data = dict(row.data or {})
+    if data.get("status") != "published":
+        raise HTTPException(409, "A signed copy can be attached only to a published document")
+    signed_file = db.query(ManagedFile).filter_by(
+        id=payload.file_id, organization_id=membership.organization_id, is_folder=False,
+        deleted_at=None, scan_status="clean", classification="restricted",
+        content_type="application/pdf",
+    ).first()
+    if signed_file is None:
+        raise HTTPException(404, "Signed PDF not found in this organisation's private restricted files")
+    if not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Document not found")
+    data.update({
+        "signed_file_id": signed_file.id, "signer_name": payload.signer_name.strip(),
+        "signed_at": (payload.signed_at or _now()).isoformat(),
+        "signature_reference": payload.signature_reference.strip(),
+        "signed_uploaded_by_user_id": user.id,
+    })
+    row.data = data
+    _audit(db, user, membership.organization_id, "document.signed_copy_attached",
+           "document", row.id, f"signed_file={signed_file.id};signer={payload.signer_name.strip()}")
+    db.commit(); db.refresh(row)
+    return _document_view(row)
+
+
+@router.get("/{document_id}/pdf")
+def download_document_pdf(document_id: int, membership=Depends(active_membership),
+                          db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    row = _record(db, membership, document_id, DOCUMENT_TYPE)
+    data = row.data or {}
+    if data.get("status") not in {"published", "in_review"}:
+        raise HTTPException(409, "Only reviewed or published documents can be rendered")
+    body = data.get("template_body") or ""
+    values = data.get("values") or {}
+    rendered = PLACEHOLDER.sub(lambda match: str(values.get(match.group(1), "")), body)
+    output = __import__("io").BytesIO()
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle("DocumentTitle", parent=styles["Title"], fontSize=16, leading=20)
+    story = [Paragraph(escape(str(data.get("title", "Document"))), title_style), Spacer(1, 6 * mm)]
+    for line in rendered.splitlines():
+        story.append(Paragraph(escape(line) or " ", styles["BodyText"]))
+        story.append(Spacer(1, 2 * mm))
+    page_brand = organization_pdf_page(db, membership.organization_id)
+    document = SimpleDocTemplate(
+        output, pagesize=A4, rightMargin=18 * mm, leftMargin=18 * mm,
+        topMargin=24 * mm, bottomMargin=20 * mm,
+        title=str(data.get("title", "Organisation document")),
+        author="Organisation",
+    )
+    document.build(story, onFirstPage=page_brand, onLaterPages=page_brand)
+    output.seek(0)
+    safe_name = re.sub(r"[^A-Za-z0-9_-]+", "-", str(data.get("title", "document"))).strip("-")[:60] or "document"
+    return StreamingResponse(output, media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="{safe_name}-v{data.get("version", 1)}.pdf"',
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    })
