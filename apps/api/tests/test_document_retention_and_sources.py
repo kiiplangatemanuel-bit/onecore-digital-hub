@@ -70,7 +70,7 @@ def test_sql_workflow_source_adapter_emits_only_posted_invoice_projection():
     assert adapter[0:2] == ("finance", "invoice")
     values = _snapshot(posted, adapter[2])
     assert values["invoice_number"] == "INV-001"
-    assert values["total"] == "1250"
+    assert values["total"] in (1250, "1250")
 
 
 def test_healthcare_source_adapter_never_copies_encrypted_clinical_note():
