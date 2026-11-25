@@ -37,7 +37,7 @@ CATEGORY_SOURCES = {
     "education_management": {
         "label": "Education Management",
         "modules": {"school", "school_advanced", "education"},
-        "types": {"enrolment", "report_card", "assessment", "exam", "transcript",
+        "types": {"enrolment", "report_card", "assessment", "exam", "transcript", "attendance",
                   "admissions_application", "fees_payment"},
         "prefixes": ("school.", "admissions.", "fees.", "report_card.", "assessment.", "exam."),
     },
