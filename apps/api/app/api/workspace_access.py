@@ -17,6 +17,8 @@ from app.core.models import AuditEvent, Branch, Organization, Record, User
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
 from app.core.platform_catalog_models import PlatformModule
 from app.core.module_registry import grouped_module_catalog, missing_module_dependencies
+from app.services.registration_plans import BOS_CATEGORIES, BOS_CATEGORY_NAMES
+from app.core.authorization import module_for_request_path
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import ALL_TENANT_MODULES, ROLE_PERMISSIONS, branch_scope_ids, has_effective_permission
@@ -361,8 +363,59 @@ def get_organization_module_catalog(
         PlatformModule.module_key.in_(list(ALL_TENANT_MODULES))
     ).all()
     platform_status = {row.module_key: row.status for row in platform_rows}
+    groups = grouped_module_catalog(entitled, enabled, readable, platform_status)
+    modules_by_key = {
+        module["key"]: module
+        for group in groups
+        for module in group["modules"]
+    }
+    # Each BOS solution is the customer-facing workspace boundary. Legacy
+    # module keys remain internal capability routes and keep their own API
+    # entitlement/permission checks.
+    api_prefixes = {
+        "finance": "/api/v1/accounting", "billing": "/api/v1/billing",
+        "crm": "/api/v1/crm", "pos": "/api/v1/pos", "hr": "/api/v1/hr",
+        "inventory": "/api/v1/inventory", "procurement": "/api/v1/procurement",
+        "school": "/api/v1/school", "hospital": "/api/v1/hospital",
+        "pharmacy": "/api/v1/pharmacy", "laboratory": "/api/v1/lab",
+        "sacco": "/api/v1/sacco", "property": "/api/v1/property",
+        "hotel": "/api/v1/hotel", "restaurant": "/api/v1/restaurant",
+        "industry": "/api/v1/industry", "developer": "/api/v1/developer",
+        "documents": "/api/v1/documents", "reports": "/api/v1/reports",
+        "workflows": "/api/v1/workflows",
+    }
+    solutions = []
+    for category_key, capability_keys in BOS_CATEGORIES.items():
+        capabilities = []
+        for capability_key in sorted(set(capability_keys) & set(api_prefixes)):
+            module = modules_by_key.get(capability_key)
+            if not module or module["platform_status"] not in {"active", "beta", "deprecated"}:
+                continue
+            api_prefix = api_prefixes[capability_key]
+            # Refuse to advertise a route unless the server's entitlement
+            # resolver maps it back to this exact capability key.
+            if module_for_request_path(api_prefix) != capability_key:
+                continue
+            capabilities.append({
+                "key": capability_key,
+                "name": module["name"],
+                "description": module["description"],
+                "workspace_path": f"/app/{capability_key}",
+                "api_prefix": api_prefix,
+                "entitled": module["entitled"],
+                "organization_enabled": module["organization_enabled"],
+                "user_can_read": module["user_can_read"],
+                "available": module["available"],
+            })
+        solutions.append({
+            "key": category_key,
+            "name": BOS_CATEGORY_NAMES[category_key],
+            "capabilities": capabilities,
+            "available_capabilities": sum(1 for item in capabilities if item["available"]),
+        })
     return {
-        "groups": grouped_module_catalog(entitled, enabled, readable, platform_status),
+        "groups": groups,
+        "solutions": solutions,
         "access_model": {
             "entitlement": "platform_subscription_or_superadmin_grant",
             "organization_activation": "organization_admin_configuration",
