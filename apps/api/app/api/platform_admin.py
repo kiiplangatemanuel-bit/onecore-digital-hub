@@ -2781,6 +2781,13 @@ def approve_solution_category_price(
     now = datetime.now(timezone.utc)
     if row.effective_to and row.effective_to <= now:
         raise HTTPException(422, "An expired price version cannot be approved")
+    same_date = db.query(PlatformSolutionCategoryPrice).filter(
+        PlatformSolutionCategoryPrice.category_id == row.category_id,
+        PlatformSolutionCategoryPrice.approval_status == "approved",
+        PlatformSolutionCategoryPrice.effective_from == row.effective_from,
+    ).first()
+    if same_date:
+        raise HTTPException(409, "A price version is already approved for this effective date")
     later_approved = db.query(PlatformSolutionCategoryPrice).filter(
         PlatformSolutionCategoryPrice.category_id == row.category_id,
         PlatformSolutionCategoryPrice.approval_status == "approved",
