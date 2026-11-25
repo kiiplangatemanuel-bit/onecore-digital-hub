@@ -1444,6 +1444,31 @@ def _render_single_payslip_pdf(organization, run, slip, db=None) -> bytes:
     return output.getvalue()
 
 
+def _require_bank_confirmed_payroll_run(db, organization_id: int, run):
+    """Require exact matched bank evidence and a posted settlement journal."""
+    if run.status != "paid" or not run.paid_at:
+        raise HTTPException(409, "Payslip email is held until payroll payment is confirmed")
+    items = db.query(PayrollPaymentBatchItem).filter_by(organization_id=organization_id, payroll_run_id=run.id).all()
+    if not items:
+        raise HTTPException(409, "No payroll payment settlement evidence exists")
+    for item in items:
+        statement = db.query(PayrollBankStatementLine).filter_by(organization_id=organization_id, batch_item_id=item.id, status="matched").first()
+        journal = db.query(AccountingJournal).filter_by(id=item.settlement_journal_id, organization_id=organization_id, status="posted").first() if item.settlement_journal_id else None
+        lines = db.query(AccountingJournalLine).filter_by(organization_id=organization_id, journal_id=journal.id).all() if journal else []
+        debit = rounded(sum((dec(line.debit) for line in lines), ZERO))
+        credit = rounded(sum((dec(line.credit) for line in lines), ZERO))
+        expected_reference = "PAYROLL-BATCH-" + str(item.batch_id) + "-RUN-" + str(run.id)
+        if not (item.status == "paid" and item.paid_at and item.payment_reference
+                and item.amount == run.net_total and item.currency == run.currency
+                and item.branch_id == run.branch_id and statement and statement.matched_by and statement.matched_at
+                and statement.reference == item.payment_reference and statement.amount == item.amount
+                and statement.currency == item.currency and journal and journal.branch_id == run.branch_id
+                and journal.reference == expected_reference and lines
+                and all(line.branch_id == run.branch_id for line in lines)
+                and debit == credit == rounded(item.amount)):
+            raise HTTPException(409, "Payslip email requires exact matched bank evidence and a posted settlement journal")
+
+
 def _employee_payslip_account(db, organization_id: int, slip):
     employee = db.query(HREmployee).filter_by(
         id=slip.employee_id, organization_id=organization_id
@@ -1477,8 +1502,7 @@ def send_payroll_payslips(
     run = db.query(PayrollRun).filter_by(id=run_id, organization_id=membership.organization_id).first()
     if not run or not can_access_branch(membership, run.branch_id):
         raise HTTPException(404, "Payroll run not found")
-    if run.status not in {"approved", "paid"}:
-        raise HTTPException(409, "Submit and independently approve payroll before generating and sending payslips")
+    _require_bank_confirmed_payroll_run(db, membership.organization_id, run)
     slips = _payslips_for_authorized_branch_scope(db, membership, run).all()
     if not slips:
         raise HTTPException(404, "No payslips exist for this payroll run")
@@ -1576,8 +1600,7 @@ def retry_payroll_payslip_email(
     run = db.query(PayrollRun).filter_by(id=run_id, organization_id=membership.organization_id).first()
     if not run or not can_access_branch(membership, run.branch_id):
         raise HTTPException(404, "Payroll run not found")
-    if run.status not in {"approved", "paid"}:
-        raise HTTPException(409, "Payslips can be emailed only after payroll approval")
+    _require_bank_confirmed_payroll_run(db, membership.organization_id, run)
     slip = _payslips_for_authorized_branch_scope(db, membership, run).filter(
         PayrollPayslip.id == payload.payslip_id
     ).first()
