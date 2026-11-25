@@ -51,6 +51,11 @@ class LegalDocumentPatch(BaseModel):
     effective_at: datetime | None = None
 
 
+def _pdf_escape(value):
+    safe = str(value or "").encode("latin-1", "replace").decode("latin-1")
+    return escape(safe)
+
+
 def _query(db: Session):
     return db.query(PortalWorkflowRecord).filter_by(
         portal_key="legal", record_type="document_version", organization_id=None
@@ -305,26 +310,26 @@ def download_legal_document_pdf(
     title_style = ParagraphStyle("OneCoreLegalTitle", parent=styles["Title"], fontSize=16, leading=20)
     meta_style = ParagraphStyle("OneCoreLegalMeta", parent=styles["Normal"], fontSize=8, leading=10)
     story = [
-        Paragraph(escape(str(payload.get("title") or "OneCore Legal Document")), title_style),
+        Paragraph(_pdf_escape(payload.get("title") or "OneCore Legal Document"), title_style),
         Paragraph(
-            escape(f"{payload.get('document_type', '').upper()} · Version {payload.get('version', 1)} · {row.status.upper()}"),
+            _pdf_escape(f"{payload.get('document_type', '').upper()} · Version {payload.get('version', 1)} · {row.status.upper()}"),
             meta_style,
         ),
     ]
     if payload.get("effective_at"):
-        story.append(Paragraph(escape(f"Effective: {payload['effective_at']}"), meta_style))
+        story.append(Paragraph(_pdf_escape(f"Effective: {payload['effective_at']}"), meta_style))
     if payload.get("summary"):
-        story.extend([Spacer(1, 4 * mm), Paragraph(escape(str(payload["summary"])), styles["BodyText"])])
+        story.extend([Spacer(1, 4 * mm), Paragraph(_pdf_escape(payload["summary"]), styles["BodyText"])])
     story.append(Spacer(1, 6 * mm))
     for line in str(payload.get("body") or "").splitlines():
         if not line.strip():
             story.append(Spacer(1, 3 * mm))
         elif line.startswith("# "):
-            story.append(Paragraph(escape(line[2:].strip()), styles["Heading1"]))
+            story.append(Paragraph(_pdf_escape(line[2:].strip()), styles["Heading1"]))
         elif line.startswith("## "):
-            story.append(Paragraph(escape(line[3:].strip()), styles["Heading2"]))
+            story.append(Paragraph(_pdf_escape(line[3:].strip()), styles["Heading2"]))
         else:
-            story.append(Paragraph(escape(line), styles["BodyText"]))
+            story.append(Paragraph(_pdf_escape(line), styles["BodyText"]))
             story.append(Spacer(1, 1.5 * mm))
     document = SimpleDocTemplate(
         output, pagesize=A4, rightMargin=20 * mm, leftMargin=20 * mm,
