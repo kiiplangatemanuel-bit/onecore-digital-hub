@@ -1,7 +1,7 @@
-# OneCore BOS category pricing — proposal for owner approval
+# OneCore BOS category pricing — owner-approved amounts and activation controls
 
-**Status: PROPOSED — NOT APPROVED — NOT ACTIVE.**  
-These values are commercial recommendations for review, not production prices. Do not write them into the catalogue, enable checkout or publish packages until the owner approves the exact amounts and commercial assumptions.
+**Status: AMOUNTS APPROVED BY OWNER — NOT ACTIVE / NOT PUBLISHED.**  
+The owner confirmed the nine monthly and annual amounts below and the 10-month annual billing rule in ChatGPT on 2026-11-25. This approval does not authorize direct production writes, package publication or checkout activation. Those remain blocked until the effective date, VAT treatment and remaining commercial rules are recorded and the maker/checker workflow is implemented and tested.
 
 ## Market reference points
 
@@ -14,11 +14,11 @@ Published Kenyan SaaS prices vary materially by user count, learner/patient volu
 
 These are vendor-published asking prices, not independently verified transaction prices. Product scope and limits are not identical to OneCore BOS.
 
-## Recommended category list prices
+## Owner-approved category list prices
 
-Proposed model: one organization-level subscription per integrated category; annual billing equals ten monthly instalments (two months' equivalent discount); external messaging, payment gateway fees, statutory filing fees, bespoke integrations, data migration and implementation are quoted or billed separately. This table does not set user, branch, transaction or storage limits.
+Approved pricing basis: one organization-level subscription per integrated category; annual billing equals ten monthly instalments (two months' equivalent discount). External messaging, payment gateway fees, statutory filing fees, bespoke integrations, data migration and implementation remain separately quoted or billed. User, branch, transaction and storage limits are not yet approved.
 
-| Integrated solution category | Proposed monthly (KES) | Proposed annual (KES) | Annual saving |
+| Integrated solution category | Approved monthly (KES) | Approved annual (KES) | Annual saving |
 |---|---:|---:|---:|
 | Finance & Accounting | 3,500 | 35,000 | 7,000 |
 | People & Workforce | 2,500 | 25,000 | 5,000 |
@@ -30,7 +30,7 @@ Proposed model: one organization-level subscription per integrated category; ann
 | Financial Institutions | 7,500 | 75,000 | 15,000 |
 | Platform & Intelligence | 4,000 | 40,000 | 8,000 |
 
-## Commercial rules to approve with the amounts
+## Commercial rules still requiring a decision
 
 1. Are these base prices per legal organization, per facility, per branch, or per institution?
 2. Included seats, branches, locations, storage, monthly transactions and support response targets.
@@ -43,11 +43,11 @@ Proposed model: one organization-level subscription per integrated category; ann
 
 ## Approval record
 
-For the prices to become publishable, the authorized owner must confirm:
-- the nine monthly and annual amounts above, or provide replacement amounts;
-- the commercial rules above;
-- the effective date;
-- whether tax is included;
-- the authorized approver identity and approval date.
+- Owner decision: approved the nine monthly and annual amounts shown above, with annual billing at 10x monthly.
+- Decision date: 2026-11-25.
+- Effective date: not yet specified; do not infer or activate automatically.
+- VAT-inclusive/exclusive treatment: not yet specified.
+- Per-organization subscription basis: accepted as the pricing proposal basis; detailed included seats, branches, usage and support limits remain undecided.
+- Authorized identity is recorded by the authenticated conversation approval; the application must persist the actual authenticated Superadmin user ID when a checker approves the price version.
 
-**No values in this proposal are currently approved.** The current code should continue to block package publication until explicit, versioned prices are entered through a controlled Superadmin approval workflow. The existing category-price data model currently records creator and change reason, but does not yet provide a distinct maker/checker approval state; that is a required implementation gap before treating a saved price as approved.
+The amounts are commercially approved but remain **inactive and unpublished**. The code must continue to block catalogue/checkout publication until a controlled, versioned maker/checker workflow is implemented and tested. The maker cannot approve their own price change; approval must be separately audited with approver, timestamp, reason, version and effective window.
