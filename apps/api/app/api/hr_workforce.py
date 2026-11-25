@@ -1326,6 +1326,43 @@ def list_my_candidate_offers(membership=Depends(active_membership),user: User=De
 
 
 @router.post("/workforce/offers/{offer_id}/accept")
+@router.get("/self-service/offers/{offer_id}/contract")
+def download_my_offer_contract(offer_id: int, membership=Depends(active_membership),
+    user: User=Depends(current_user), db: Session=Depends(get_db)):
+    """Issue a short-lived private download URL only to the applicant named on this offer."""
+    require_permission(membership, "read")
+    offer=db.query(HROffer).filter_by(
+        id=offer_id, organization_id=membership.organization_id, status="pending_acceptance",
+    ).first()
+    if not offer or not can_access_branch(membership, offer.branch_id):
+        raise HTTPException(404, "Offer not found")
+    candidate=_scope(db,membership,"candidate",offer.candidate_record_id).first()
+    if not candidate:
+        raise HTTPException(404, "Offer not found")
+    applicant_email=((candidate.payload or {}).get("Candidate email") or
+        (candidate.payload or {}).get("candidate_email") or (candidate.payload or {}).get("email") or "")
+    if applicant_email.strip().casefold() != (user.email or "").strip().casefold():
+        raise HTTPException(404, "Offer not found")
+    document=db.query(ManagedFile).filter_by(
+        id=offer.contract_file_id, organization_id=membership.organization_id,
+        deleted_at=None, is_folder=False, scan_status="clean",
+    ).first()
+    if (not document or document.sha256 != offer.contract_sha256
+        or document.content_type != "application/pdf"
+        or document.classification not in {"confidential", "restricted"}):
+        raise HTTPException(404, "Contract not found")
+    from app.api.platform_commerce import _s3
+    from app.core.config import settings
+    try:
+        url=_s3().generate_presigned_url("get_object", Params={
+            "Bucket": settings.s3_bucket, "Key": document.object_key,
+            "ResponseContentDisposition": 'attachment; filename="employment-contract.pdf"',
+        }, ExpiresIn=300)
+    except Exception:
+        raise HTTPException(502, "Private contract storage could not issue a download link")
+    return {"url":url,"expires_in":300,"terms_version":offer.terms_version}
+
+
 @router.post("/self-service/offers/{offer_id}/accept")
 def accept_candidate_offer(offer_id: int,payload: OfferAcceptanceIn,
     membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
