@@ -56,3 +56,46 @@ def test_nested_value_and_generated_title_are_safe_scalars():
 
 def test_source_hash_is_stable_for_equivalent_json_objects():
     assert _source_hash({"b": 2, "a": 1}) == _source_hash({"a": 1, "b": 2})
+
+
+def test_sql_workflow_source_adapter_emits_only_posted_invoice_projection():
+    from app.core.models import AccountingInvoice
+    from app.services.document_source_events import _adapter, _snapshot
+
+    draft = AccountingInvoice(status="draft", created_by=7, branch_id="b-1")
+    posted = AccountingInvoice(status="posted", created_by=7, branch_id="b-1",
+                               invoice_number="INV-001", total=1250)
+    assert _adapter(draft, None) is None
+    adapter = _adapter(posted, None)
+    assert adapter[0:2] == ("finance", "invoice")
+    values = _snapshot(posted, adapter[2])
+    assert values["invoice_number"] == "INV-001"
+    assert values["total"] == "1250"
+
+
+def test_healthcare_source_adapter_never_copies_encrypted_clinical_note():
+    from app.core.models import HealthcareEncounter
+    from app.services.document_source_events import _adapter, _snapshot
+
+    encounter = HealthcareEncounter(
+        status="closed", patient_id=22, clinician_user_id=9,
+        encounter_type="outpatient", encrypted_clinical_note="ciphertext-must-not-copy",
+        branch_id="clinic-1",
+    )
+    adapter = _adapter(encounter, None)
+    assert adapter[0:2] == ("healthcare_hospital", "clinical_encounter")
+    values = _snapshot(encounter, adapter[2])
+    assert values["patient_id"] == 22
+    assert "encrypted_clinical_note" not in values
+
+
+def test_document_source_adapter_categories_match_all_nine_workflows():
+    assert source_is_allowed("finance_accounting", "finance", "invoice")
+    assert source_is_allowed("people_workforce", "hr", "payslip")
+    assert source_is_allowed("inventory_supply_chain", "inventory", "transfer")
+    assert source_is_allowed("sales_customer_operations", "pos", "sale")
+    assert source_is_allowed("education_management", "school_advanced", "attendance")
+    assert source_is_allowed("healthcare_management", "healthcare_hospital", "clinical_encounter")
+    assert source_is_allowed("hospitality_property", "industry_operations", "hotel.bookings")
+    assert source_is_allowed("financial_institutions", "sacco_loans", "loan_application")
+    assert source_is_allowed("platform_intelligence", "customer-admin", "company_verification")
