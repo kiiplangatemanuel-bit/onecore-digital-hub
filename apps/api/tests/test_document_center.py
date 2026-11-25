@@ -117,3 +117,23 @@ def test_contract_lifecycle_uses_shared_document_permissions():
     assert request_module_action("/api/v1/workspace/documents/10/assign", "POST") == ("documents", "update")
     assert request_module_action("/api/v1/workspace/documents/10/mark-viewed", "POST") == ("documents", "read")
     assert request_module_action("/api/v1/workspace/documents/10/acknowledge", "POST") == ("documents", "read")
+
+
+def test_retention_and_lifecycle_routes_are_registered():
+    from app.main import app
+
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/workspace/documents/{document_id}/lifecycle" in paths
+    assert "/api/v1/workspace/documents/{document_id}/retention-hold" in paths
+    assert "/api/v1/workspace/documents/retention-policy" in paths
+
+
+def test_document_retention_policy_validates_supported_category_and_period():
+    from app.api.document_center import DocumentRetentionPolicyIn
+
+    valid = DocumentRetentionPolicyIn(
+        category="employment_contract", retention_days=2555, archive_on_expiry=True
+    )
+    assert valid.retention_days == 2555
+    with pytest.raises(Exception):
+        DocumentRetentionPolicyIn(category="employment_contract", retention_days=0)

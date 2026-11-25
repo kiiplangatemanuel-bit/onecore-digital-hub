@@ -953,3 +953,117 @@ def download_document_pdf(document_id: int, membership=Depends(active_membership
         "Content-Disposition": f'attachment; filename="{safe_name}-v{data.get("version", 1)}.pdf"',
         "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
     })
+
+
+class DocumentRetentionHoldIn(BaseModel):
+    hold: bool = True
+    reason: str = Field(min_length=5, max_length=1000)
+
+
+class DocumentRetentionPolicyIn(BaseModel):
+    category: str
+    retention_days: int = Field(ge=30, le=36500)
+    archive_on_expiry: bool = True
+
+
+@router.get("/{document_id}/lifecycle")
+def get_document_lifecycle(document_id: int, membership=Depends(active_membership),
+                           user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    row = db.query(Record).filter_by(
+        id=document_id, organization_id=membership.organization_id,
+        module_key=DOCUMENT_MODULE, record_type=DOCUMENT_TYPE,
+    ).first()
+    if row is None or not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Document record not found")
+    _require_document_access(membership, user, row)
+    data = row.data or {}
+    assignment = data.get("recipient_assignment") or {}
+    acknowledgement = data.get("acknowledgement") or {}
+    return {
+        "document_id": row.id,
+        "document_key": data.get("document_key"),
+        "version": data.get("version", 1),
+        "status": data.get("status"),
+        "created_at": data.get("created_at"),
+        "published_at": data.get("published_at"),
+        "published_by_user_id": data.get("published_by_user_id"),
+        "contract_terms": data.get("contract_terms"),
+        "recipient_status": assignment.get("status"),
+        "assigned_at": assignment.get("assigned_at"),
+        "viewed_at": assignment.get("viewed_at"),
+        "acknowledged_at": acknowledgement.get("accepted_at"),
+        "retention_hold": bool(data.get("retention_hold")),
+        "retention_hold_reason": data.get("retention_hold_reason") if data.get("retention_hold") else None,
+    }
+
+
+@router.post("/{document_id}/retention-hold")
+def set_document_retention_hold(document_id: int, payload: DocumentRetentionHoldIn,
+                                membership=Depends(active_membership), user: User = Depends(current_user),
+                                db: Session = Depends(get_db)):
+    _org_admin(membership)
+    row = db.query(Record).filter_by(
+        id=document_id, organization_id=membership.organization_id,
+        module_key=DOCUMENT_MODULE, record_type=DOCUMENT_TYPE,
+    ).with_for_update().first()
+    if row is None or not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Document record not found")
+    data = dict(row.data or {})
+    data["retention_hold"] = bool(payload.hold)
+    data["retention_hold_reason"] = payload.reason.strip() if payload.hold else None
+    data["retention_hold_at"] = _now().isoformat() if payload.hold else None
+    data["retention_hold_by_user_id"] = user.id if payload.hold else None
+    row.data = data
+    _audit(db, user, membership.organization_id,
+           "document.retention_hold_placed" if payload.hold else "document.retention_hold_released",
+           "document", row.id, payload.reason.strip())
+    db.commit()
+    return {"document_id": row.id, "retention_hold": bool(payload.hold)}
+
+
+@router.get("/retention-policy")
+def get_document_retention_policy(membership=Depends(active_membership),
+                                  db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    row = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+        record_type="retention_policy",
+    ).first()
+    return {"policies": (row.data or {}).get("policies", {}) if row else {}}
+
+
+@router.put("/retention-policy")
+def set_document_retention_policy(payload: DocumentRetentionPolicyIn,
+                                  membership=Depends(active_membership),
+                                  user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _org_admin(membership)
+    category = payload.category.strip().lower()
+    if category not in ALLOWED_CATEGORIES:
+        raise HTTPException(422, "Unsupported document category")
+    row = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+        record_type="retention_policy",
+    ).with_for_update().first()
+    if row is None:
+        row = Record(organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+                     record_type="retention_policy", data={"policies": {}},
+                     branch_id=None, created_by=user.id)
+        db.add(row)
+    data = dict(row.data or {})
+    policies = dict(data.get("policies") or {})
+    policies[category] = {
+        "retention_days": payload.retention_days,
+        "archive_on_expiry": payload.archive_on_expiry,
+        "updated_at": _now().isoformat(),
+        "updated_by_user_id": user.id,
+    }
+    data["policies"] = policies
+    row.data = data
+    _audit(db, user, membership.organization_id, "document.retention_policy_updated",
+           "document_retention_policy", category,
+           f"retention_days={payload.retention_days};archive_on_expiry={payload.archive_on_expiry}")
+    db.commit()
+    return {"category": category, **policies[category]}
+
+

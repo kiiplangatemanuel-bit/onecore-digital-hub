@@ -91,7 +91,7 @@ def _enqueue(
     attachments: list[dict[str, str]] | None = None,
     sender_name: str = "",
 ) -> IdentityEmailDelivery:
-    if purpose not in {"email_verification", "password_reset", "workflow_assignment", "workflow_escalation", "organization_registration", "payroll_payslip"}:
+    if purpose not in {"email_verification", "password_reset", "workflow_assignment", "workflow_escalation", "organization_registration", "payroll_payslip", "document_lifecycle_reminder"}:
         raise ValueError("Unsupported identity email purpose")
     if int(user_id) <= 0 or not token_hash or len(token_hash) != 64:
         raise ValueError("A verified account ID and token digest are required")
@@ -375,4 +375,38 @@ def queue_workflow_email(
         body=body_override or body,
         sender_name=sender_name,
         expires_at=datetime.now(timezone.utc) + timedelta(days=30),
+    )
+
+
+def queue_document_lifecycle_reminder(
+    db, *, user_id: int, email: str, full_name: str, organization_name: str,
+    document_id: int, document_title: str, event_kind: str, due_date: str,
+) -> IdentityEmailDelivery:
+    """Queue a privacy-safe, idempotent document/contract reminder in the shared email outbox."""
+    if event_kind not in {"contract_expiry_30d", "contract_expiry_7d", "contract_expiry_1d",
+                          "acknowledgement_due", "contract_expired"}:
+        raise ValueError("Unsupported document lifecycle reminder")
+    material = f"document:{int(document_id)}:{event_kind}:{due_date}"
+    token_hash = hashlib.sha256(material.encode("utf-8")).hexdigest()
+    title = str(document_title or "Organisation document")[:180]
+    org = str(organization_name or "Your organisation")[:180]
+    if event_kind.startswith("contract_expiry"):
+        message = f"The contract \"{title}\" for {org} is approaching its end date ({due_date})."
+        subject = f"Contract expiry reminder — {org}"
+    elif event_kind == "contract_expired":
+        message = f"The contract \"{title}\" for {org} reached its end date ({due_date})."
+        subject = f"Contract expiry notice — {org}"
+    else:
+        message = f"Acknowledgement is due for \"{title}\" by {due_date}."
+        subject = f"Document acknowledgement reminder — {org}"
+    body = (
+        f"Hello {full_name or 'OneCore user'},\\n\\n{message}\\n\\n"
+        "Sign in to your OneCore workspace to review the document and its authorized details. "
+        "This email does not include the document contents.\\n"
+        + settings.public_site_url.rstrip("/") + "/app/document-center"
+    )
+    return _enqueue(
+        db, user_id=user_id, purpose="document_lifecycle_reminder",
+        token_hash=token_hash, recipient_email=email, subject=subject,
+        body=body, expires_at=datetime.now(timezone.utc) + timedelta(days=30),
     )
