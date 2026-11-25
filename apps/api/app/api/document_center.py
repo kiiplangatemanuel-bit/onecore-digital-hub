@@ -26,6 +26,7 @@ from app.core.models import AuditEvent, Membership, Record, User
 from app.core.identity_models import IdentityEmailDelivery
 from app.core.platform_commerce_models import ManagedFile, ManagedFileVersion
 from app.services.document_retention import file_is_under_legal_hold
+from app.services.document_source_registry import CATEGORY_SOURCES, source_is_allowed
 from app.core.security import current_user, set_verified_user_context
 from app.core.tenancy import active_membership
 from app.api.workflow_engine import start_workflow, INSTANCE_TYPE, DEFINITION_TYPE
@@ -1182,6 +1183,65 @@ def retry_document_delivery(document_id: int, delivery_id: int,
     db.commit()
     return {"id": delivery.id, "status": delivery.status, "next_attempt_at": now.isoformat()}
 
+
+
+class DocumentAutomationIn(BaseModel):
+    enabled: bool = True
+    source_module_key: str = Field(min_length=2, max_length=100)
+    source_record_types: list[str] = Field(min_length=1, max_length=30)
+    field_map: dict[str, str] = Field(min_length=1, max_length=100)
+    title_template: str = Field(min_length=2, max_length=180)
+    allowed_statuses: list[str] = Field(default_factory=list, max_length=20)
+
+
+@router.put("/templates/{template_id}/automation")
+def configure_document_automation(template_id: int, payload: DocumentAutomationIn,
+                                  membership=Depends(active_membership), user: User = Depends(current_user),
+                                  db: Session = Depends(get_db)):
+    _org_admin(membership)
+    template = _record(db, membership, template_id, TEMPLATE_TYPE)
+    data = dict(template.data or {})
+    if data.get("status") != "published":
+        raise HTTPException(409, "Publish the template before enabling automatic generation")
+    category = data.get("category")
+    if category not in CATEGORY_SOURCES:
+        raise HTTPException(422, "This template category has no registered source adapter")
+    if not set(data.get("placeholders") or []) == set(payload.field_map):
+        raise HTTPException(422, "Map every template placeholder exactly once")
+    if any(not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z][a-zA-Z0-9_]*)*", path)
+           for path in payload.field_map.values()):
+        raise HTTPException(422, "Source field paths must be safe dotted field names")
+    if any(not source_is_allowed(category, payload.source_module_key, item)
+           for item in payload.source_record_types):
+        raise HTTPException(422, "One or more source record types are not permitted for this solution category")
+    title_fields = set(_template_placeholders(payload.title_template))
+    if not title_fields.issubset(set(payload.field_map)):
+        raise HTTPException(422, "Title placeholders must also exist in the template field map")
+    data["automation"] = {
+        "enabled": payload.enabled, "source_module_key": payload.source_module_key,
+        "source_record_types": sorted(set(payload.source_record_types)),
+        "field_map": payload.field_map, "title_template": payload.title_template,
+        "allowed_statuses": sorted(set(payload.allowed_statuses)),
+        "category": category, "configured_by_user_id": user.id,
+        "configured_at": _now().isoformat(),
+    }
+    template.data = data
+    _audit(db, user, membership.organization_id, "document.template_automation_configured",
+           "document_template", template.id,
+           f"category={category};module={payload.source_module_key};enabled={payload.enabled}")
+    db.commit()
+    return {"template_id": template.id, "category": category, "automation": data["automation"]}
+
+
+@router.get("/source-adapters")
+def list_document_source_adapters(membership=Depends(active_membership),
+                                  db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    return [{
+        "category": key, "label": value["label"],
+        "source_modules": sorted(value["modules"]),
+        "restricted": bool(value.get("restricted", False)),
+    } for key, value in CATEGORY_SOURCES.items()]
 
 class DocumentDisposalRequestIn(BaseModel):
     reason: str = Field(min_length=10, max_length=1200)
