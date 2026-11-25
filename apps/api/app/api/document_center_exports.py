@@ -3,7 +3,7 @@
 This router intentionally delegates rendering and access checks to the existing
 Document Centre implementation. It does not introduce a second storage model.
 """
-from datetime import datetime
+from datetime import datetime, timezone
 from io import BytesIO
 import re
 import zipfile
@@ -59,6 +59,10 @@ def search_documents(
 ):
     """Search only records the caller is allowed to see; paginate after authorization."""
     require_permission(membership, "read")
+    if created_from and created_from.tzinfo is None:
+        created_from = created_from.replace(tzinfo=timezone.utc)
+    if created_to and created_to.tzinfo is None:
+        created_to = created_to.replace(tzinfo=timezone.utc)
     if created_from and created_to and created_from > created_to:
         raise HTTPException(422, "created_from must be earlier than created_to")
     if branch_id and not can_access_branch(membership, branch_id):
@@ -105,12 +109,15 @@ def search_documents(
 @router.get("/{document_id}/preview")
 def preview_document_pdf(
     document_id: int,
+    purpose: str = Query(default="preview", max_length=12),
     membership=Depends(active_membership),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
     """Return the same tenant-branded PDF as download, displayed inline."""
     require_permission(membership, "read")
+    if purpose not in {"preview", "print"}:
+        raise HTTPException(422, "purpose must be preview or print")
     row = _visible_document(db, membership, user, document_id)
     if (row.data or {}).get("status") not in {"published", "in_review"}:
         raise HTTPException(409, "Only reviewed or published documents can be previewed")
@@ -119,7 +126,26 @@ def preview_document_pdf(
         "Content-Disposition", "attachment; filename=document.pdf"
     ).replace("attachment;", "inline;", 1)
     response.headers["Cache-Control"] = "private, no-store"
-    _audit(db, membership, user, "document.previewed", row.id, "PDF preview requested")
+    _audit(db, membership, user, "document.print_requested" if purpose == "print" else "document.previewed",
+           row.id, "PDF print requested" if purpose == "print" else "PDF preview requested")
+    db.commit()
+    return response
+
+
+@router.get("/{document_id}/download")
+def download_document_pdf_audited(
+    document_id: int,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Authenticated PDF download with a privacy-safe audit event."""
+    require_permission(membership, "read")
+    row = _visible_document(db, membership, user, document_id)
+    if (row.data or {}).get("status") not in {"published", "in_review"}:
+        raise HTTPException(409, "Only reviewed or published documents can be downloaded")
+    response = core.download_document_pdf(document_id, membership, user, db)
+    _audit(db, membership, user, "document.downloaded", row.id, "PDF download requested")
     db.commit()
     return response
 
