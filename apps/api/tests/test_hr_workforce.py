@@ -39,6 +39,7 @@ def test_employee_onboarding_profile_is_encrypted_at_rest(monkeypatch):
 
 
 def test_offer_create_contract_snapshot_is_all_or_none():
+    from datetime import date, timedelta
     from pydantic import ValidationError
     valid=OfferCreateIn(position="Accountant",department="Finance",salary=Decimal("85000"),
         currency="KES",employment_type="permanent",valid_until=date.today()+timedelta(days=5),
