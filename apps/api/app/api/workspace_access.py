@@ -16,8 +16,8 @@ from app.core.database import get_db
 from app.core.models import AuditEvent, Branch, Organization, Record, User
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
 from app.core.platform_catalog_models import PlatformModule
+from app.core.platform_solution_models import PlatformSolutionCategory, PlatformSolutionCapability
 from app.core.module_registry import grouped_module_catalog, missing_module_dependencies
-from app.services.registration_plans import BOS_CATEGORIES, BOS_CATEGORY_NAMES
 from app.core.authorization import module_for_request_path
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -384,16 +384,32 @@ def get_organization_module_catalog(
         "documents": "/api/v1/documents", "reports": "/api/v1/reports",
         "workflows": "/api/v1/workflows",
     }
+    solution_categories = db.query(PlatformSolutionCategory).filter(
+        PlatformSolutionCategory.status == "active"
+    ).order_by(PlatformSolutionCategory.sort_order, PlatformSolutionCategory.category_key).all()
+    category_ids = {category.id for category in solution_categories}
+    configured_capabilities = (
+        db.query(PlatformSolutionCapability)
+        .filter(PlatformSolutionCapability.category_id.in_(category_ids))
+        .all()
+        if category_ids else []
+    )
+    capabilities_by_category = {}
+    for capability in configured_capabilities:
+        capabilities_by_category.setdefault(capability.category_id, []).append(capability.module_key)
+
     solutions = []
-    for category_key, capability_keys in BOS_CATEGORIES.items():
+    for category in solution_categories:
         capabilities = []
-        for capability_key in sorted(set(capability_keys) & set(api_prefixes)):
+        for capability_key in sorted(set(capabilities_by_category.get(category.id, []))):
             module = modules_by_key.get(capability_key)
-            if not module or module["platform_status"] not in {"active", "beta", "deprecated"}:
+            api_prefix = api_prefixes.get(capability_key)
+            if (not module or not api_prefix
+                    or module["platform_status"] not in {"active", "beta", "deprecated"}):
                 continue
-            api_prefix = api_prefixes[capability_key]
-            # Refuse to advertise a route unless the server's entitlement
-            # resolver maps it back to this exact capability key.
+            # Only advertise persisted capability ownership when the existing
+            # server entitlement resolver maps its real API prefix to the same
+            # canonical capability key.
             if module_for_request_path(api_prefix) != capability_key:
                 continue
             capabilities.append({
@@ -408,8 +424,8 @@ def get_organization_module_catalog(
                 "available": module["available"],
             })
         solutions.append({
-            "key": category_key,
-            "name": BOS_CATEGORY_NAMES[category_key],
+            "key": category.category_key,
+            "name": category.name,
             "capabilities": capabilities,
             "available_capabilities": sum(1 for item in capabilities if item["available"]),
         })
