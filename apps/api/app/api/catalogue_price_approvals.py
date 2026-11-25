@@ -151,15 +151,24 @@ def approve_price_version(
     if row.version != latest:
         raise HTTPException(409, "A newer price version exists; approve the latest version only")
     now = datetime.now(timezone.utc)
-    if row.effective_from < now:
+    effective_from = row.effective_from
+    if effective_from.tzinfo is None:
+        effective_from = effective_from.replace(tzinfo=timezone.utc)
+    if effective_from < now:
         raise HTTPException(422, "A price cannot be approved with a past effective_from date")
     latest_approved_start = db.query(func.max(PlatformSolutionCategoryPrice.effective_from)).filter(
         PlatformSolutionCategoryPrice.category_id == row.category_id,
         PlatformSolutionCategoryPrice.approval_status == "approved",
     ).scalar()
-    if latest_approved_start is not None and latest_approved_start >= row.effective_from:
-        raise HTTPException(409, "The new price must start after the latest approved price version")
-    if row.effective_to is not None and row.effective_to <= row.effective_from:
+    if latest_approved_start is not None:
+        if latest_approved_start.tzinfo is None:
+            latest_approved_start = latest_approved_start.replace(tzinfo=timezone.utc)
+        if latest_approved_start >= effective_from:
+            raise HTTPException(409, "The new price must start after the latest approved price version")
+    effective_to = row.effective_to
+    if effective_to is not None and effective_to.tzinfo is None:
+        effective_to = effective_to.replace(tzinfo=timezone.utc)
+    if effective_to is not None and effective_to <= effective_from:
         raise HTTPException(422, "Invalid effective date window")
     row.approval_status = "approved"
     row.approved_by_user_id = actor.id
@@ -170,11 +179,15 @@ def approve_price_version(
     previous = db.query(PlatformSolutionCategoryPrice).filter(
         PlatformSolutionCategoryPrice.category_id == row.category_id,
         PlatformSolutionCategoryPrice.approval_status == "approved",
-        PlatformSolutionCategoryPrice.effective_from < row.effective_from,
+        PlatformSolutionCategoryPrice.effective_from < effective_from,
         PlatformSolutionCategoryPrice.id != row.id,
     ).order_by(PlatformSolutionCategoryPrice.effective_from.desc()).with_for_update().first()
-    if previous and (previous.effective_to is None or previous.effective_to > row.effective_from):
-        previous.effective_to = row.effective_from
+    if previous:
+        previous_end = previous.effective_to
+        if previous_end is not None and previous_end.tzinfo is None:
+            previous_end = previous_end.replace(tzinfo=timezone.utc)
+        if previous_end is None or previous_end > effective_from:
+            previous.effective_to = effective_from
     category = db.get(PlatformSolutionCategory, row.category_id)
     db.add(AuditEvent(
         actor_user_id=actor.id, organization_id=None,
