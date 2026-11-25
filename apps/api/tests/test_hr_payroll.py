@@ -918,3 +918,16 @@ def test_payslip_email_send_and_retry_require_bank_confirmation_and_employee_opt
     assert "payslip_email_enabled" in confirmation
     assert "statement.reference == item.payment_reference" in code
     assert "journal.status == \"posted\"" in code
+
+
+def test_payroll_run_preparation_enforces_onboarding_readiness_when_workflow_exists():
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "hr_payroll.py"
+    code = source.read_text(encoding="utf-8")
+    helper = code.split("def _assert_employee_payroll_readiness(", 1)[1].split("def create_payroll_run(", 1)[0]
+    create = code.split("def create_payroll_run(", 1)[1].split("@router.post(\"/payroll/runs/{run_id}/submit\")", 1)[0]
+    assert "employee_profile_encrypted" in helper
+    assert "bank_verification_status" in helper
+    assert "HREmployeeOnboardingDocument" in helper
+    assert "HROnboardingTask" in helper
+    assert "_assert_employee_payroll_readiness(db, membership.organization_id, employee)" in create
