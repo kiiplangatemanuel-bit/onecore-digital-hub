@@ -87,11 +87,11 @@ def _file_manifest(db, organization_id, document_data):
         ManagedFile.organization_id == organization_id,
         ManagedFile.id.in_(sorted(file_ids)),
         ManagedFile.is_folder.is_(False),
-    ).all() if file_ids else []
+    ).with_for_update().all() if file_ids else []
     for file_row in files:
         versions = db.query(ManagedFileVersion).filter_by(
             organization_id=organization_id, file_id=file_row.id
-        ).order_by(ManagedFileVersion.version_number.asc()).all()
+        ).order_by(ManagedFileVersion.version_number.asc()).with_for_update().all()
         entries = [{
             "version_id": version.id,
             "version_number": version.version_number,
@@ -168,8 +168,15 @@ def run_document_archival(limit_per_organization=250):
                                 created = created.replace(tzinfo=timezone.utc)
                             if (_utc() - created).days < int(policy.get("retention_days", 36500)):
                                 continue
-                            manifest = _file_manifest(db, organization_id, data)
-                            if _has_any_hold(db, organization_id, document, manifest):
+                            try:
+                                manifest = _file_manifest(db, organization_id, data)
+                                if _has_any_hold(db, organization_id, document, manifest):
+                                    continue
+                            except Exception:
+                                logger.exception(
+                                    "Document retention preflight failed; organization=%s document=%s",
+                                    organization_id, document.id,
+                                )
                                 continue
                             client = _s3()
                             archive_manifest = []
