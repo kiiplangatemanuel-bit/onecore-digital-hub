@@ -187,7 +187,7 @@ class OfferCreateIn(BaseModel):
 
 class OfferAcceptanceIn(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
-    terms_accepted: bool
+    terms_accepted: Literal[True]
     acceptance_note: str = Field(min_length=3, max_length=1000)
     acceptance_reference: str = Field(min_length=3, max_length=240)
 
