@@ -1,7 +1,7 @@
-"""HTTP-only client for the API-owned approved OneCore AI job queue.
+"""API-internal caller for the approved OneCore AI job tick.
 
-This process never opens a database session. The API owns queue claims,
-tenant authorization, action execution and audit records.
+The FastAPI lifespan invokes this helper; it is not a standalone process.
+The API owns queue claims, tenant authorization, action execution and audit records.
 """
 import os
 
