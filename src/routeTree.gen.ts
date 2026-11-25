@@ -154,6 +154,7 @@ export interface FileRoutesByFullPath {
   '/accept-invitation': typeof AcceptInvitationRoute
   '/app/organization-admin': typeof AppOrganizationAdminRoute
   '/app/document-center': typeof AppDocumentCenterRoute
+  '/app/document-center': typeof AppDocumentCenterRoute
   '/careers/login': typeof CareersLoginRoute
   '/careers/register': typeof CareersRegisterRoute
   '/developers/login': typeof DevelopersLoginRoute
@@ -186,6 +187,7 @@ export interface FileRoutesByTo {
   '/app': typeof AppRoute
   '/accept-invitation': typeof AcceptInvitationRoute
   '/app/organization-admin': typeof AppOrganizationAdminRoute
+  '/app/document-center': typeof AppDocumentCenterRoute
   '/careers/login': typeof CareersLoginRoute
   '/careers/register': typeof CareersRegisterRoute
   '/developers/login': typeof DevelopersLoginRoute
@@ -217,6 +219,7 @@ export interface FileRoutesById {
   '/app': typeof AppRoute
   '/accept-invitation': typeof AcceptInvitationRoute
   '/app/organization-admin': typeof AppOrganizationAdminRoute
+  '/app/document-center': typeof AppDocumentCenterRoute
   '/careers/login': typeof CareersLoginRoute
   '/careers/register': typeof CareersRegisterRoute
   '/developers/login': typeof DevelopersLoginRoute
@@ -251,6 +254,7 @@ export interface FileRouteTypes {
     | '/accept-invitation'
     | '/app'
     | '/app/organization-admin'
+    | '/app/document-center'
     | '/careers/login'
     | '/careers/register'
     | '/developers/login'
@@ -282,6 +286,7 @@ export interface FileRouteTypes {
     | '/superadmin'
     | '/accept-invitation'
     | '/app/organization-admin'
+    | '/app/document-center'
     | '/careers/login'
     | '/careers/register'
     | '/developers/login'
@@ -311,6 +316,7 @@ export interface FileRouteTypes {
     | '/superadmin'
     | '/accept-invitation'
     | '/app/organization-admin'
+    | '/app/document-center'
     | '/careers/login'
     | '/careers/register'
     | '/developers/login'
