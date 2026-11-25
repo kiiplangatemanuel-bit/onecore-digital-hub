@@ -489,6 +489,8 @@ def create_document(payload: DocumentCreateIn, membership=Depends(active_members
         raise HTTPException(404, "Branch not found")
     category = template_data["category"]
     role = (membership.role or "").lower()
+    if category in HEALTHCARE_DOCUMENT_CATEGORIES:
+        raise HTTPException(409, "Clinical documents must be generated from a patient-authorised healthcare workflow")
     if category in HR_MANAGED_CATEGORIES:
         if role not in {"org_admin", "hr_admin", "hr_manager"}:
             raise HTTPException(403, "HR-authorised role required for this document category")
