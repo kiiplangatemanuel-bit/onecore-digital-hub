@@ -1100,10 +1100,11 @@ def list_document_deliveries(document_id: int, membership=Depends(active_members
     event_keys = _document_reminder_event_keys(row.data or {}, row.id)
     if not event_keys:
         return []
-    member_ids = [item[0] for item in db.query(Membership.user_id).filter(
+    member_rows = db.query(Membership).filter(
         Membership.organization_id == membership.organization_id,
         Membership.is_active.is_(True),
-    ).all()]
+    ).all()
+    member_ids = [member.user_id for member in member_rows if can_access_branch(member, row.branch_id)]
     results = []
     try:
         for member_id in member_ids:
@@ -1141,10 +1142,11 @@ def retry_document_delivery(document_id: int, delivery_id: int,
     _require_document_access(membership, user, row)
     _require_document_manager(membership, row)
     event_keys = _document_reminder_event_keys(row.data or {}, row.id)
-    member_ids = [item[0] for item in db.query(Membership.user_id).filter(
+    member_rows = db.query(Membership).filter(
         Membership.organization_id == membership.organization_id,
         Membership.is_active.is_(True),
-    ).all()]
+    ).all()
+    member_ids = [member.user_id for member in member_rows if can_access_branch(member, row.branch_id)]
     delivery = None
     try:
         for member_id in member_ids:
