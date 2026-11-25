@@ -82,3 +82,38 @@ def test_document_routes_are_gated_by_the_shared_documents_entitlement():
     assert request_module_action(
         "/api/v1/workspace/documents/12/signed-file/upload", "POST"
     ) == ("documents", "update")
+
+
+def test_contract_acknowledgement_hash_is_stable_and_version_bound():
+    from app.api.document_center import _contract_content_hash
+
+    data = {
+        "version": 1, "title": "Employment agreement",
+        "category": "employment_contract", "template_version": 2,
+        "template_body": "Agreement for {{ employee_name }}",
+        "values": {"employee_name": "A. Employee"},
+    }
+    first = _contract_content_hash(data)
+    assert first == _contract_content_hash(dict(data))
+    assert len(first) == 64
+    changed = {**data, "version": 2}
+    assert _contract_content_hash(changed) != first
+
+
+def test_contract_lifecycle_routes_are_mounted():
+    from app.main import app
+
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/workspace/documents/recipients" in paths
+    assert "/api/v1/workspace/documents/my-assignments" in paths
+    assert "/api/v1/workspace/documents/{document_id}/assign" in paths
+    assert "/api/v1/workspace/documents/{document_id}/mark-viewed" in paths
+    assert "/api/v1/workspace/documents/{document_id}/acknowledge" in paths
+
+
+def test_contract_lifecycle_uses_shared_document_permissions():
+    from app.core.authorization import request_module_action
+
+    assert request_module_action("/api/v1/workspace/documents/10/assign", "POST") == ("documents", "update")
+    assert request_module_action("/api/v1/workspace/documents/10/mark-viewed", "POST") == ("documents", "read")
+    assert request_module_action("/api/v1/workspace/documents/10/acknowledge", "POST") == ("documents", "read")
