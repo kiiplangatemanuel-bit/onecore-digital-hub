@@ -57,18 +57,17 @@ export function WorkspaceSidebar() {
     staleTime: 30_000,
   });
 
-  const catalogGroups: ModuleGroup[] = (catalog.data?.groups ?? []).map(group => ({
-    id: group.key,
-    label: group.name,
-    modules: group.modules.filter(module => module.available).sort((a, b) => a.order - b.order).map(module => module.key),
-  })).filter(group => group.modules.length > 0);
+  const solutionGroups = (catalog.data?.solutions ?? []).map(solution => ({
+    id: solution.key,
+    label: solution.name,
+    capabilities: solution.capabilities.filter(capability => capability.available)
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  })).filter(solution => solution.capabilities.length > 0);
   const catalogKeys = new Set((catalog.data?.groups ?? []).flatMap(group => group.modules.map(module => module.key)));
   const specialModules = [...new Set(access.data?.modules ?? [])]
     .filter(slug => /^[a-z0-9][a-z0-9-]{0,63}$/.test(slug) && slug !== "platform-admin" && !catalogKeys.has(slug));
   const additional = specialModules.sort((a, b) => moduleLabel(a).localeCompare(moduleLabel(b)));
-  const groups = [...catalogGroups];
-  if (additional.length) groups.push({ id: "additional", label: "Additional services", modules: additional });
-  const visibleCount = groups.reduce((total, group) => total + group.modules.length, 0);
+  const visibleCount = solutionGroups.reduce((total, solution) => total + solution.capabilities.length, 0) + additional.length;
 
   return (
     <nav aria-label="OneCore workspace navigation" className="rounded-xl border bg-card p-3">
@@ -78,22 +77,31 @@ export function WorkspaceSidebar() {
        access.isError ? <p role="alert" className="px-3 py-2 text-xs text-destructive">{describeApiError(access.error)}</p> :
        catalog.isError ? <p role="alert" className="px-3 py-2 text-xs text-destructive">{describeApiError(catalog.error)}</p> :
        <div className="mt-2 grid gap-2">
-         <p className="px-3 text-xs text-muted-foreground">{visibleCount} modules available to your account. Entitlements, organization activation and individual permissions are enforced separately.</p>
-         {groups.map(group => (
-           <details key={group.id} className="group rounded-lg border" open>
+         <p className="px-3 text-xs text-muted-foreground">{visibleCount} capabilities available across {solutionGroups.length} integrated solutions. Entitlements, organization activation and individual permissions are enforced separately.</p>
+         {solutionGroups.map(solution => (
+           <details key={solution.id} className="group rounded-lg border" open>
              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
-               <span>{group.label}</span><span className="text-xs font-normal text-muted-foreground">{group.modules.length}</span>
+               <span>{solution.label}</span><span className="text-xs font-normal text-muted-foreground">{solution.capabilities.length}</span>
              </summary>
              <div className="grid gap-1 border-t p-2">
-               {group.modules.map(slug => (
-                 <a key={slug} href={slug === "support" ? "/support" : `/app/${slug}`}
+               {solution.capabilities.map(capability => (
+                 <a key={capability.key} href={capability.workspace_path}
+                   title={capability.description}
                    className="block rounded-lg px-3 py-2 text-sm font-medium hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
-                   {moduleLabel(slug)}
+                   {capability.name}
                  </a>
                ))}
              </div>
            </details>
          ))}
+         {additional.length > 0 && <details className="group rounded-lg border" open>
+           <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold hover:bg-muted">
+             <span>Shared organisation services</span><span className="text-xs font-normal text-muted-foreground">{additional.length}</span>
+           </summary>
+           <div className="grid gap-1 border-t p-2">
+             {additional.map(slug => <a key={slug} href={slug === "support" ? "/support" : `/app/${slug}`} className="block rounded-lg px-3 py-2 text-sm font-medium hover:bg-muted">{moduleLabel(slug)}</a>)}
+           </div>
+         </details>}
          {visibleCount === 0 && <p className="px-2 py-2 text-xs text-muted-foreground">No modules are currently available to your account.</p>}
        </div>}
     </nav>
