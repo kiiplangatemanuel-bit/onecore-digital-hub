@@ -897,3 +897,17 @@ def test_hr_onboarding_routes_enforce_tenant_branch_and_reviewer_separation():
     assert "can_access_branch(membership, employee.branch_id)" in bank_review
     assert "bank_details_submitted_by" in bank_review
     assert "state.get(\"bank_details_submitted_by\") == user.id" in bank_review
+
+
+def test_active_employee_bank_preference_updates_use_authenticated_tenant_and_branch_scope():
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "hr_workforce.py"
+    code = source.read_text(encoding="utf-8")
+    resolver = code.split("def _self_service_onboarding_employee_for_user(", 1)[1].split("def _onboarding_record_for_employee(", 1)[0]
+    get_route = code.split("def get_employee_onboarding_bank_details(", 1)[1].split("@router.put(\"/self-service/onboarding/bank-details\")", 1)[0]
+    save_route = code.split("def save_employee_onboarding_bank_details(", 1)[1].split("@router.get(\"/employees/onboarding/documents\")", 1)[0]
+    assert '"pending_onboarding", "active", "on_probation", "on_leave"' in resolver
+    assert "HREmployee.organization_id == membership.organization_id" in resolver
+    assert "branch_scope_ids(membership)" in resolver
+    assert "_self_service_onboarding_employee_for_user(db, membership, user)" in get_route
+    assert "_self_service_onboarding_employee_for_user(db, membership, user)" in save_route
