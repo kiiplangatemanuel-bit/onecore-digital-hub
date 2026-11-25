@@ -852,7 +852,7 @@ def test_hr_onboarding_review_and_readiness_routes_are_registered():
     paths = app.openapi()["paths"]
     expected = {
         "/api/v1/hr/self-service/onboarding/bank-details",
-        "/api/v1/hr/employees/onboarding/documents",
+        "/api/v1/hr/employees/onboarding/documents",\n        "/api/v1/hr/employees/{employee_id}/onboarding/bank-details",
         "/api/v1/hr/employees/{employee_id}/onboarding/documents/{document_id}/private-download",
         "/api/v1/hr/employees/{employee_id}/onboarding/documents/{document_id}/review",
         "/api/v1/hr/employees/{employee_id}/onboarding/bank-details/verify",
@@ -882,3 +882,18 @@ def test_onboarding_readiness_is_tenant_branch_scoped_and_activation_is_gated():
     activation = code.split('def activate_employee_after_onboarding(', 1)[1].split('class OffboardingRequestIn', 1)[0]
     assert 'missing_or_unapproved_documents' in activation
     assert 'onboarding_state.get("bank_verification_status") != "verified"' in activation
+
+
+def test_hr_onboarding_routes_enforce_tenant_branch_and_reviewer_separation():
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "hr_workforce.py"
+    code = source.read_text(encoding="utf-8")
+    document_review = code.split("def review_employee_onboarding_document(", 1)[1].split("@router.get(\"/employees/{employee_id}/onboarding/bank-details\")", 1)[0]
+    bank_review = code.split("def verify_employee_bank_details(", 1)[1].split("@router.get(\"/employees/{employee_id}/onboarding/readiness\")", 1)[0]
+    assert "organization_id=membership.organization_id" in document_review
+    assert "can_access_branch(membership, employee.branch_id)" in document_review
+    assert "evidence.uploaded_by == user.id" in document_review
+    assert "organization_id=membership.organization_id" in bank_review
+    assert "can_access_branch(membership, employee.branch_id)" in bank_review
+    assert "bank_details_submitted_by" in bank_review
+    assert "state.get(\"bank_details_submitted_by\") == user.id" in bank_review
