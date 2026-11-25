@@ -18,7 +18,6 @@ Configure on the existing `onecore-digital-hub` Render service:
 | `ONECORE_AI_WORKER_TOKEN` | Generated high-entropy service token; never commit or expose it to browsers |
 | `ONECORE_AI_WORKER_MODE` | `embedded` until the dedicated worker is deployed; then switch to `external` |
 | `ONECORE_AI_AGENT_EXECUTION_ENABLED` | Keep `false` until all release gates pass |
-| `ONECORE_AI_AGENT_EXECUTION_ENABLED` | Keep `false` until all release gates pass |
 | `INTEGRATION_AI_ENABLED` | Enable the primary provider only after credentials are configured |
 | `AI_BASE_URL` | OpenAI-compatible API base URL |
 | `AI_API_KEY` or `OPENAI_API_KEY` | Server-side provider secret |
