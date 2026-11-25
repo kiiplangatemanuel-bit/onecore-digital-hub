@@ -115,3 +115,42 @@ def resolve_referenced_file_ids(db, organization_id: int, value) -> set[int]:
             ).all()
         )
     return file_ids
+
+
+def healthcare_branch_retention_policy(db, organization_id: int, branch_id: str | None) -> dict:
+    """Read the existing encrypted Healthcare retention policy; fail closed when absent."""
+    if not branch_id:
+        return {"legal_hold": True, "clinical_record_years": 100}
+    from app.core.models import HealthcareResource
+    from app.api.healthcare_hospital import _payload
+    row = db.query(HealthcareResource).filter_by(
+        organization_id=organization_id, branch_id=branch_id,
+        resource_type="retention_policy", external_key=f"policy:{branch_id}",
+    ).first()
+    if not row:
+        return {"legal_hold": True, "clinical_record_years": 100}
+    try:
+        value = _payload(row)
+    except Exception:
+        return {"legal_hold": True, "clinical_record_years": 100}
+    return value if isinstance(value, dict) else {"legal_hold": True, "clinical_record_years": 100}
+
+
+def document_has_active_legal_hold(db, organization_id: int, document_data: dict,
+                                   branch_id: str | None, file_ids: set[int]) -> bool:
+    if (document_data or {}).get("retention_hold") is True:
+        return True
+    if (document_data or {}).get("source_category") == "healthcare_management":
+        if healthcare_branch_retention_policy(db, organization_id, branch_id).get("legal_hold", True):
+            return True
+    return any(file_is_under_legal_hold(db, organization_id, file_id) for file_id in file_ids)
+
+
+def effective_retention_days(db, organization_id: int, category: str,
+                              branch_id: str | None, configured_days: int) -> int:
+    days = int(configured_days)
+    if category in {"patient_discharge_summary", "clinical_note", "lab_report",
+                    "prescription", "insurance_claim"}:
+        policy = healthcare_branch_retention_policy(db, organization_id, branch_id)
+        days = max(days, int(policy.get("clinical_record_years", 100)) * 365)
+    return days
