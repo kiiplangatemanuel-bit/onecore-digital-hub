@@ -49,15 +49,14 @@ def decrypt_workflow_channel_payload(ciphertext: str) -> dict[str, str]:
 
 
 def _validate_delivery_configuration() -> None:
-    # Identity verification and password-reset messages are delivered through
-    # Resend's HTTPS API; SMTP settings are intentionally not required.
-    if not (
-        settings.integration_email_enabled
-        and settings.resend_api_key.strip()
-        and settings.email_from.strip()
-        and settings.public_site_url.strip()
-    ):
-        raise RuntimeError("Transactional email delivery is not configured for Resend")
+    # Shared provider credentials are resolved by the API; legacy environment
+    # settings remain a backwards-compatible fallback during staged cutover.
+    from app.services.platform_provider_runtime import get_platform_shared_credentials
+    shared = get_platform_shared_credentials("email_provider") or {}
+    shared_ready = bool(shared.get("api_key", "").strip() and shared.get("from_email", "").strip())
+    legacy_ready = bool(settings.integration_email_enabled and settings.resend_api_key.strip() and settings.email_from.strip())
+    if not ((shared_ready or legacy_ready) and settings.public_site_url.strip()):
+        raise RuntimeError("Transactional email delivery is not configured for a verified sender")
     production = settings.app_env.strip().lower() in {"production", "prod"}
     if production and not settings.public_site_url.strip().startswith("https://"):
         raise RuntimeError("Production transactional email links must use HTTPS")
