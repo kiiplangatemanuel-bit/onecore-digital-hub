@@ -112,6 +112,7 @@ from app.api.finance_payroll_ops import router as finance_payroll_ops_router
 from app.api.sacco import router as sacco_router
 from app.api.sacco_loans import router as sacco_loans_router
 from app.workers.workflow_escalation_delivery import run_due_workflow_escalations
+from app.workers.document_lifecycle import run_document_lifecycle_reminders
 from app.workers.identity_email_delivery import run_identity_email_worker
 from app.workers.support_sla_alerts import run_support_sla_alerts
 from app.workers.support_email_outbox import run_support_email_outbox
@@ -218,6 +219,21 @@ async def _workflow_escalation_loop():
         await asyncio.sleep(300)
 
 
+async def _document_lifecycle_reminder_loop():
+    """Queue contract expiry and acknowledgement reminders into the shared email outbox."""
+    await asyncio.sleep(75)
+    while True:
+        try:
+            processed = await asyncio.to_thread(run_document_lifecycle_reminders)
+            if processed:
+                logger.info("Queued %s document lifecycle reminder events", processed)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Document lifecycle reminder iteration failed")
+        await asyncio.sleep(3600)
+
+
 def _bootstrap_root_superadmin(db):
     """Repair the explicitly designated Root identity without changing credentials.
 
@@ -280,6 +296,7 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
     escalation_task = asyncio.create_task(_workflow_escalation_loop())
+    document_lifecycle_task = asyncio.create_task(_document_lifecycle_reminder_loop())
     public_site_publication_task = asyncio.create_task(_public_site_publication_loop())
     support_sla_task = asyncio.create_task(_support_sla_alert_loop())
     support_email_task = asyncio.create_task(_support_email_outbox_loop())
@@ -296,7 +313,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        tasks = [task for task in (escalation_task, public_site_publication_task, support_sla_task, support_email_task, email_task, ai_agent_task) if task is not None]
+        tasks = [task for task in (escalation_task, public_site_publication_task, support_sla_task, support_email_task, email_task, ai_agent_task, document_lifecycle_task) if task is not None]
         for task in tasks:
             task.cancel()
         for task in tasks:
