@@ -67,7 +67,7 @@ def organization_pdf_page(db, organization_id: int):
                 result = client.get_object(Bucket=settings.s3_bucket, Key=managed.object_key)
                 logo_bytes = result["Body"].read(2 * 1024 * 1024 + 1)
                 if (len(logo_bytes) > 2 * 1024 * 1024
-                        or not logo_bytes.startswith(b"\\x89PNG\\r\\n\\x1a\\n")):
+                        or not logo_bytes.startswith(b"\x89PNG\r\n\x1a\n")):
                     logo_bytes = None
             except Exception:
                 # A missing private logo must not prevent a document download.
