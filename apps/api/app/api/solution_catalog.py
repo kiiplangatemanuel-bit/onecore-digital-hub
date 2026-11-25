@@ -169,9 +169,7 @@ def list_solution_categories(db: Session):
         configured_core = {item["key"] for item in configured} & required
         missing_required = sorted(required - configured_core)
         category_price = category_prices.get(category["key"])
-        missing_pricing = [] if category_price else sorted(
-            item["key"] for item in configured if not item["pricing_ready"]
-        )
+        missing_pricing = [] if category_price else ["approved_category_price"]
         result.append({
             "key": category["key"],
             "name": category["name"],
