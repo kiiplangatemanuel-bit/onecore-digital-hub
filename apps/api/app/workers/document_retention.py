@@ -106,6 +106,13 @@ def _file_manifest(db, organization_id, document_data):
                 "sha256": file_row.sha256, "size_bytes": file_row.size_bytes,
                 "content_type": file_row.content_type,
             })
+        elif file_row.object_key and file_row.object_key not in {item["object_key"] for item in entries}:
+            entries.append({
+                "version_id": None,
+                "version_number": max(item["version_number"] for item in entries) + 1,
+                "object_key": file_row.object_key, "sha256": file_row.sha256,
+                "size_bytes": file_row.size_bytes, "content_type": file_row.content_type,
+            })
         manifest.append({
             "file_id": file_row.id, "name": file_row.name,
             "classification": file_row.classification, "versions": entries,
