@@ -901,3 +901,20 @@ def test_payroll_run_supports_all_eligible_without_explicit_employee_ids():
             period_start="2026-02-01", period_end="2026-02-28",
             all_eligible=True, employee_ids=[1], idempotency_key="payroll-feb-mixed",
         )
+
+
+def test_payslip_email_send_and_retry_require_bank_confirmation_and_employee_opt_in():
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "hr_payroll.py"
+    code = source.read_text(encoding="utf-8")
+    send = code.split("def send_payroll_payslips(", 1)[1].split("@router.get(\"/payroll/runs/{run_id}/payslips/email-status\")", 1)[0]
+    retry = code.split("def retry_payroll_payslip_email(", 1)[1].split("class PayrollAccountingMappingIn", 1)[0]
+    confirmation = code.split("def _confirm_payroll_batch_item_from_statement(", 1)[1].split("@router.post(\"/payroll/payment-batches/{batch_id}/settlements\")", 1)[0]
+    assert "_require_bank_confirmed_payroll_run(db, membership.organization_id, run)" in send
+    assert "_employee_payslip_email_preference" in send
+    assert "_require_bank_confirmed_payroll_run(db, membership.organization_id, run)" in retry
+    assert "_employee_payslip_email_preference" in retry
+    assert "queue_payroll_payslip_email(" in confirmation
+    assert "payslip_email_enabled" in confirmation
+    assert "statement.reference == item.payment_reference" in code
+    assert "journal.status == \"posted\"" in code
