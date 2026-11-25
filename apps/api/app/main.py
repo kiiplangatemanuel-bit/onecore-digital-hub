@@ -77,6 +77,7 @@ from app.api.developer_access import router as developer_access_router
 from app.api.developer_webhooks import router as developer_webhooks_router
 from app.api.platform_commerce import router as platform_commerce_router
 from app.api.platform_admin import router as platform_admin_router
+from app.api.catalogue_price_approvals import router as catalogue_price_approvals_router
 from app.api.integration_registry import router as integration_registry_router
 from app.api.qa_tenants import router as qa_tenants_router
 from app.api.public_catalog import router as public_catalog_router
@@ -387,6 +388,7 @@ app.include_router(developer_access_router)
 app.include_router(developer_webhooks_router)
 app.include_router(platform_commerce_router)
 app.include_router(platform_admin_router)
+app.include_router(catalogue_price_approvals_router)
 app.include_router(integration_registry_router)
 app.include_router(qa_tenants_router)
 app.include_router(public_catalog_router)
