@@ -64,7 +64,7 @@ def _record(db, membership, record_id, record_type):
         id=record_id, organization_id=membership.organization_id,
         module_key=DOCUMENT_MODULE, record_type=record_type,
     ).first()
-    if row is None or not can_access_branch(membership, row.branch_id):
+    if row is None or (record_type != TEMPLATE_TYPE and not can_access_branch(membership, row.branch_id)):
         raise HTTPException(404, "Document record not found")
     return row
 
@@ -169,7 +169,7 @@ def list_templates(membership=Depends(active_membership), db: Session = Depends(
         organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
         record_type=TEMPLATE_TYPE,
     ).order_by(Record.id.desc()).limit(500).all()
-    return [_template_view(row) for row in rows if can_access_branch(membership, row.branch_id)]
+    return [_template_view(row) for row in rows]
 
 
 @router.post("/templates", status_code=201)
@@ -287,7 +287,8 @@ def create_document(payload: DocumentCreateIn, membership=Depends(active_members
         raise HTTPException(422, "Document values must exactly match the published template placeholders")
     if any(not isinstance(value, (str, int, float, bool)) for value in payload.values.values()):
         raise HTTPException(422, "Document placeholder values must be simple text or numeric values")
-    if not can_access_branch(membership, payload.branch_id):
+    branch_id = payload.branch_id or getattr(membership, "_active_branch_id", None)
+    if not can_access_branch(membership, branch_id):
         raise HTTPException(404, "Branch not found")
     data = {
         "document_key": str(uuid.uuid4()), "version": 1, "template_id": template.id,
@@ -297,7 +298,7 @@ def create_document(payload: DocumentCreateIn, membership=Depends(active_members
         "created_at": _now().isoformat(),
     }
     row = Record(organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
-                 record_type=DOCUMENT_TYPE, data=data, branch_id=payload.branch_id, created_by=user.id)
+                 record_type=DOCUMENT_TYPE, data=data, branch_id=branch_id, created_by=user.id)
     db.add(row); db.flush()
     _audit(db, user, membership.organization_id, "document.created", "document", row.id,
            f"template={template.id};version=1")
