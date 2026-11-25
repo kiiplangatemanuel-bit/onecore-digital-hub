@@ -187,11 +187,87 @@ def test_category_level_price_is_a_valid_publication_price_for_every_mapped_capa
                 category_id=category.id, version=1, monthly_amount=300, annual_amount=3000,
                 currency="KES", is_current=True, effective_from=datetime.now(timezone.utc)-timedelta(days=1),
                 created_by_user_id=actor.id, change_reason="Approved category package price",
+                approval_status="approved", approved_by_user_id=actor.id,
+                approved_at=datetime.now(timezone.utc), approval_reason="Approved for publication",
             ))
             db.flush()
             priced = _category_priced_module_keys(db)
             assert priced == {"finance"}
             assert _module_publication_blocker(module, set(), priced) is None
             assert _module_publication_blocker(module, set(), set()) == "Customer registration pricing is not enabled"
+    finally:
+        engine.dispose()
+
+
+
+def test_category_price_requires_approval_and_preserves_version_history():
+    from app.api.catalogue_price_approvals import (
+        PriceDraftIn, PriceDecisionIn, create_price_version, approve_price_version,
+    )
+    from app.api.solution_catalog import list_solution_categories
+    from app.core.models import AuditEvent
+    from app.core.platform_solution_models import PlatformSolutionCategory, PlatformSolutionCategoryPrice
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, AuditEvent.__table__, PlatformProduct.__table__, PlatformModule.__table__,
+        PlatformSolutionCategory.__table__, PlatformSolutionCapability.__table__,
+        PlatformSolutionCategoryPrice.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            actor = User(email="root-price-workflow@example.test", full_name="Root", password_hash="x",
+                         platform_role="root_superadmin")
+            category = PlatformSolutionCategory(
+                category_key="finance-accounting", name="Finance & Accounting", status="active"
+            )
+            product = PlatformProduct(product_key="finance-suite", name="Finance Suite", status="active")
+            db.add_all([actor, category, product]); db.flush()
+            module = PlatformModule(product_id=product.id, module_key="finance", name="Finance", status="active")
+            db.add(module); db.flush()
+            db.add(PlatformSolutionCapability(category_id=category.id, module_key="finance"))
+            db.flush()
+
+            payload = PriceDraftIn(
+                category_key="finance-accounting", monthly_amount=Decimal("1200"),
+                annual_amount=Decimal("12000"), currency="KES",
+                effective_from=datetime.now(timezone.utc) - timedelta(minutes=1),
+                reason="Initial approved catalogue pricing",
+            )
+            draft = create_price_version(payload, actor, db)
+            assert draft["version"] == 1
+            assert draft["status"] == "pending"
+            assert draft["approved_by_user_id"] is None
+            assert list_solution_categories(db)[0]["category_price"] is None
+
+            approved = approve_price_version(
+                draft["id"], PriceDecisionIn(reason="Reviewed and approved by Superadmin"), actor, db
+            )
+            assert approved["status"] == "approved"
+            assert approved["approved_by_user_id"] == actor.id
+            assert approved["approved_at"] is not None
+            assert approved["approval_reason"] == "Reviewed and approved by Superadmin"
+            assert list_solution_categories(db)[0]["category_price"]["monthly_amount"] == "1200.00"
+
+            second = create_price_version(
+                PriceDraftIn(
+                    category_key="finance-accounting", monthly_amount=Decimal("1500"),
+                    annual_amount=Decimal("15000"), currency="KES",
+                    effective_from=datetime.now(timezone.utc) + timedelta(days=2),
+                    reason="Annual commercial review",
+                ), actor, db
+            )
+            assert second["version"] == 2
+            assert second["status"] == "pending"
+            assert list_solution_categories(db)[0]["category_price"]["monthly_amount"] == "1200.00"
+            assert db.query(PlatformSolutionCategoryPrice).filter_by(
+                category_id=category.id
+            ).count() == 2
+            assert db.query(AuditEvent).filter(
+                AuditEvent.action == "catalogue.price.version_created"
+            ).count() == 2
+            assert db.query(AuditEvent).filter(
+                AuditEvent.action == "catalogue.price.version_approved"
+            ).count() == 1
     finally:
         engine.dispose()
