@@ -1,0 +1,274 @@
+"""Superadmin-managed legal documents with immutable version history.
+
+Uses the existing global portal_workflow_records and audit_events tables.
+Only published versions are exposed through the public read endpoint.
+"""
+from datetime import datetime, timezone
+import uuid
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.models import AuditEvent, PortalWorkflowRecord, User
+from app.core.security import require_platform_permission
+
+router = APIRouter(tags=["legal documents"])
+
+DOCUMENT_TYPES = {
+    "terms": "Terms & Conditions",
+    "privacy": "Privacy Policy",
+    "cookies": "Cookie Policy",
+    "refund": "Refund & Cancellation Policy",
+    "dpa": "Data Processing Agreement",
+}
+MAX_BODY_LENGTH = 200_000
+
+
+class LegalDocumentIn(BaseModel):
+    document_type: Literal["terms", "privacy", "cookies", "refund", "dpa"]
+    title: str = Field(min_length=3, max_length=200)
+    slug: str = Field(min_length=2, max_length=100, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    summary: str = Field(default="", max_length=1000)
+    body: str = Field(min_length=1, max_length=MAX_BODY_LENGTH)
+    effective_at: datetime | None = None
+
+
+class LegalDocumentPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=3, max_length=200)
+    slug: str | None = Field(default=None, min_length=2, max_length=100, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    summary: str | None = Field(default=None, max_length=1000)
+    body: str | None = Field(default=None, min_length=1, max_length=MAX_BODY_LENGTH)
+    effective_at: datetime | None = None
+
+
+def _query(db: Session):
+    return db.query(PortalWorkflowRecord).filter_by(
+        portal_key="legal", record_type="document_version", organization_id=None
+    )
+
+
+def _payload(row: PortalWorkflowRecord) -> dict:
+    return row.payload if isinstance(row.payload, dict) else {}
+
+
+def _out(row: PortalWorkflowRecord) -> dict:
+    p = _payload(row)
+    return {
+        "id": row.id,
+        "document_key": p.get("document_key"),
+        "document_type": p.get("document_type"),
+        "title": p.get("title"),
+        "slug": p.get("slug"),
+        "summary": p.get("summary", ""),
+        "body": p.get("body", ""),
+        "version": p.get("version", 1),
+        "status": row.status,
+        "effective_at": p.get("effective_at"),
+        "created_at": row.created_at.isoformat(),
+        "updated_at": row.updated_at.isoformat(),
+        "created_by_user_id": row.owner_user_id,
+        "approved_by_user_id": p.get("approved_by_user_id"),
+        "approved_at": p.get("approved_at"),
+        "published_by_user_id": p.get("published_by_user_id"),
+        "published_at": p.get("published_at"),
+        "unpublished_at": p.get("unpublished_at"),
+    }
+
+
+def _audit(db: Session, user: User, row: PortalWorkflowRecord, action: str, reason: str = ""):
+    p = _payload(row)
+    db.add(AuditEvent(
+        organization_id=None,
+        actor_user_id=user.id,
+        action=action,
+        resource_type="legal_document",
+        resource_id=str(p.get("document_key", row.id)),
+        detail=f"type={p.get('document_type')};version={p.get('version')};reason={reason[:400]}",
+    ))
+
+
+@router.get("/api/v1/admin/legal-documents")
+def list_legal_documents(
+    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    db: Session = Depends(get_db),
+):
+    rows = _query(db).order_by(PortalWorkflowRecord.updated_at.desc()).limit(1000).all()
+    latest: dict[str, PortalWorkflowRecord] = {}
+    for row in rows:
+        key = str(_payload(row).get("document_key", ""))
+        if key and (key not in latest or int(_payload(row).get("version", 0)) > int(_payload(latest[key]).get("version", 0))):
+            latest[key] = row
+    return [_out(row) for row in sorted(latest.values(), key=lambda item: item.updated_at, reverse=True)]
+
+
+@router.post("/api/v1/admin/legal-documents", status_code=201)
+def create_legal_document(
+    data: LegalDocumentIn,
+    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    db: Session = Depends(get_db),
+):
+    rows = _query(db).all()
+    if any(_payload(row).get("slug") == data.slug and row.status not in {"unpublished", "archived"} for row in rows):
+        raise HTTPException(409, "A legal document with this URL slug already exists")
+    key = str(uuid.uuid4())
+    payload = data.model_dump(mode="json")
+    payload.update({"document_key": key, "version": 1, "document_type": data.document_type})
+    row = PortalWorkflowRecord(
+        portal_key="legal", record_type="document_version", organization_id=None,
+        owner_user_id=user.id, visibility="private", status="draft", payload=payload,
+    )
+    db.add(row)
+    db.flush()
+    _audit(db, user, row, "legal_document.created")
+    db.commit()
+    db.refresh(row)
+    return _out(row)
+
+
+@router.patch("/api/v1/admin/legal-documents/{document_key}")
+def edit_legal_document(
+    document_key: str,
+    data: LegalDocumentPatch,
+    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    db: Session = Depends(get_db),
+):
+    current = _query(db).filter(PortalWorkflowRecord.payload["document_key"].as_string() == document_key).order_by(
+        PortalWorkflowRecord.updated_at.desc()
+    ).with_for_update().first()
+    if not current:
+        raise HTTPException(404, "Legal document not found")
+    current_payload = _payload(current)
+    if current.status == "draft":
+        # Draft edits stay in the draft version; approved/published history is immutable.
+        current.payload = {**current_payload, **data.model_dump(exclude_unset=True, mode="json")}
+        current.updated_at = datetime.now(timezone.utc)
+        _audit(db, user, current, "legal_document.draft_updated")
+        db.commit()
+        db.refresh(current)
+        return _out(current)
+    if current.status not in {"approved", "published", "unpublished", "superseded"}:
+        raise HTTPException(409, "This legal document cannot be edited in its current state")
+    latest_version = max(
+        int(_payload(row).get("version", 0))
+        for row in _query(db).filter(PortalWorkflowRecord.payload["document_key"].as_string() == document_key).all()
+    )
+    new_payload = {**current_payload, **data.model_dump(exclude_unset=True, mode="json")}
+    new_payload.update({
+        "version": latest_version + 1,
+        "approved_by_user_id": None, "approved_at": None,
+        "published_by_user_id": None, "published_at": None,
+        "unpublished_at": None,
+    })
+    row = PortalWorkflowRecord(
+        portal_key="legal", record_type="document_version", organization_id=None,
+        owner_user_id=user.id, visibility="private", status="draft", payload=new_payload,
+    )
+    db.add(row)
+    _audit(db, user, row, "legal_document.version_created")
+    db.commit()
+    db.refresh(row)
+    return _out(row)
+
+
+@router.get("/api/v1/admin/legal-documents/{document_key}/versions")
+def legal_document_versions(
+    document_key: str,
+    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    db: Session = Depends(get_db),
+):
+    rows = _query(db).filter(PortalWorkflowRecord.payload["document_key"].as_string() == document_key).order_by(
+        PortalWorkflowRecord.created_at.desc()
+    ).all()
+    if not rows:
+        raise HTTPException(404, "Legal document not found")
+    return [_out(row) for row in rows]
+
+
+@router.post("/api/v1/admin/legal-documents/{document_id}/approve")
+def approve_legal_document(
+    document_id: int,
+    reason: str = Field(default="Approved by Superadmin", max_length=500),
+    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    db: Session = Depends(get_db),
+):
+    row = _query(db).filter_by(id=document_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Legal document version not found")
+    if row.status != "draft":
+        raise HTTPException(409, "Only draft versions can be approved")
+    p = _payload(row)
+    row.status = "approved"
+    row.payload = {**p, "approved_by_user_id": user.id, "approved_at": datetime.now(timezone.utc).isoformat(),
+                   "approval_reason": reason}
+    _audit(db, user, row, "legal_document.approved", reason)
+    db.commit()
+    db.refresh(row)
+    return _out(row)
+
+
+@router.post("/api/v1/admin/legal-documents/{document_id}/publish")
+def publish_legal_document(
+    document_id: int,
+    reason: str = "Published by Superadmin",
+    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    db: Session = Depends(get_db),
+):
+    row = _query(db).filter_by(id=document_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Legal document version not found")
+    if row.status != "approved":
+        raise HTTPException(409, "Only approved versions can be published")
+    p = _payload(row)
+    document_key = str(p.get("document_key"))
+    # Retire the previous live version in the same transaction.
+    previous = _query(db).filter(
+        PortalWorkflowRecord.payload["document_key"].as_string() == document_key,
+        PortalWorkflowRecord.status == "published",
+    ).with_for_update().all()
+    for old in previous:
+        old.status = "superseded"
+        old.visibility = "private"
+        old.updated_at = datetime.now(timezone.utc)
+        _audit(db, user, old, "legal_document.superseded", reason)
+    row.status = "published"
+    row.visibility = "public"
+    row.payload = {**p, "published_by_user_id": user.id, "published_at": datetime.now(timezone.utc).isoformat()}
+    _audit(db, user, row, "legal_document.published", reason)
+    db.commit()
+    db.refresh(row)
+    return _out(row)
+
+
+@router.post("/api/v1/admin/legal-documents/{document_id}/unpublish")
+def unpublish_legal_document(
+    document_id: int,
+    reason: str = "Unpublished by Superadmin",
+    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    db: Session = Depends(get_db),
+):
+    row = _query(db).filter_by(id=document_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Legal document version not found")
+    if row.status != "published":
+        raise HTTPException(409, "Only published versions can be unpublished")
+    row.status = "unpublished"
+    row.visibility = "private"
+    row.payload = {**_payload(row), "unpublished_at": datetime.now(timezone.utc).isoformat(),
+                   "unpublished_by_user_id": user.id}
+    _audit(db, user, row, "legal_document.unpublished", reason)
+    db.commit()
+    db.refresh(row)
+    return _out(row)
+
+
+@router.get("/api/v1/legal-documents/{slug}")
+def get_published_legal_document(slug: str, db: Session = Depends(get_db)):
+    row = _query(db).filter_by(status="published", visibility="public").filter(
+        PortalWorkflowRecord.payload["slug"].as_string() == slug
+    ).order_by(PortalWorkflowRecord.updated_at.desc()).first()
+    if not row:
+        raise HTTPException(404, "Published legal document not found")
+    return _out(row)
