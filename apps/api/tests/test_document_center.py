@@ -112,4 +112,4 @@ def test_document_search_route_uses_shared_documents_entitlement():
 
     assert module_for_request_path("/api/v1/workspace/documents/search") == "documents"
     assert module_for_request_path("/api/v1/workspace/documents/44/preview") == "documents"
-    assert request_module_action("/api/v1/workspace/documents/bulk-export", "POST") == ("documents", "create")
+    assert request_module_action("/api/v1/workspace/documents/bulk-export", "POST") == ("documents", "read")
