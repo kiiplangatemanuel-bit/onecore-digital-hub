@@ -56,7 +56,8 @@ def test_employee_onboarding_document_table_has_forced_tenant_and_branch_rls():
         / "migrations" / "versions" / "0163_hr_onboarding_document_rls.py"
     ).read_text(encoding="utf-8")
     assert 'revision = "0163_hr_onboarding_document_rls"' in migration
-    assert '"0160_hr_offer_and_employee_onboarding"' in migration\n    assert '"0162_merge_provider_and_shared_integrations"' in migration
+    assert '"0160_hr_offer_and_employee_onboarding"' in migration
+    assert '"0162_merge_provider_and_shared_integrations"' in migration
     assert "ALTER TABLE public.hr_employee_onboarding_documents ENABLE ROW LEVEL SECURITY" in migration
     assert "ALTER TABLE public.hr_employee_onboarding_documents FORCE ROW LEVEL SECURITY" in migration
     assert "onecore_tenant_scope" in migration
