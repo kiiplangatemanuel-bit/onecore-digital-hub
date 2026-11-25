@@ -97,8 +97,9 @@ function DocumentCentre() {
   const printPdf=async(document:DocumentRecord)=>{
     const blob=await fetchDocumentPdf(document,true,"print");
     const url=URL.createObjectURL(blob);
-    const printWindow=window.open(url,"_blank","noopener,noreferrer");
+    const printWindow=window.open(url,"_blank");
     if(!printWindow){URL.revokeObjectURL(url);throw new Error("Allow pop-ups to print this document");}
+    printWindow.opener=null;
     window.setTimeout(()=>{try{printWindow.focus();printWindow.print();}catch{}URL.revokeObjectURL(url);},700);
   };
   const downloadBulk=async()=>{
