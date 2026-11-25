@@ -1,7 +1,7 @@
 import pytest
 
 from app.main import app
-from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, OfferCreateIn, OfferAcceptanceIn, HireFromAcceptedOfferIn, issue_candidate_offer, accept_candidate_offer, hire_candidate, OffboardingRequestIn, OffboardingDecisionIn, OffboardingCompletionIn, EmployeeResignationIn
+from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, OfferCreateIn, OfferAcceptanceIn, OfferContractIn, HireFromAcceptedOfferIn, issue_candidate_offer, accept_candidate_offer, hire_candidate, OffboardingRequestIn, OffboardingDecisionIn, OffboardingCompletionIn, EmployeeResignationIn
 from app.core.hr_workforce_models import HRWorkforceRecord, HROffer, HROnboardingTask
 from app.core.models import Organization, User, Membership, AuditEvent
 
@@ -531,6 +531,26 @@ def test_offer_schema_requires_valid_compensation_and_expiry():
             currency="KES",employment_type="permanent",valid_until=date.today()-timedelta(days=1))
 
 
+def test_versioned_offer_contract_route_is_registered():
+    paths = app.openapi()["paths"]
+    assert "/api/v1/hr/workforce/offers/{offer_id}/contract" in paths
+    assert "post" in paths["/api/v1/hr/workforce/offers/{offer_id}/contract"]
+
+
+def test_offer_contract_requires_pdf_reference_version_and_terms_snapshot():
+    from pydantic import ValidationError
+    valid = OfferContractIn(
+        contract_file_id=12,
+        terms_version="employment-2026-v2",
+        terms_text="Employment terms and conditions " * 4,
+    )
+    assert valid.contract_file_id == 12
+    with pytest.raises(ValidationError):
+        OfferContractIn(contract_file_id=12, terms_version="bad version", terms_text="Employment terms " * 4)
+    with pytest.raises(ValidationError):
+        OfferContractIn(contract_file_id=12, terms_version="v1", terms_text="too short")
+
+
 def test_offer_acceptance_payload_requires_traceable_reference():
     from pydantic import ValidationError
     accepted=OfferAcceptanceIn(acceptance_note="I accept the employment terms",
@@ -756,6 +776,7 @@ def test_branch_admin_cannot_read_contract_compensation_through_signature_respon
 def test_employment_offer_requires_explicit_terms_acceptance():
     accepted = OfferAcceptanceIn(
         terms_accepted=True,
+        terms_version="employment-2026-v2",
         acceptance_note="I accept the employment offer",
         acceptance_reference="SIGNED-OFFER-001",
     )
@@ -763,6 +784,7 @@ def test_employment_offer_requires_explicit_terms_acceptance():
     with pytest.raises(ValueError):
         OfferAcceptanceIn(
             terms_accepted=False,
+            terms_version="employment-2026-v2",
             acceptance_note="I accept the employment offer",
             acceptance_reference="SIGNED-OFFER-001",
         )
