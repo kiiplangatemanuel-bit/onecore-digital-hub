@@ -107,6 +107,7 @@ from app.core import finance_ops_models  # noqa: F401 - register FX and statutor
 from app.core import sacco_models  # noqa: F401 - register SACCO membership tables
 from app.core import sacco_loan_models  # noqa: F401 - register SACCO loan tables
 from app.core import platform_commerce_models  # noqa: F401 - register subscription and document tables
+from app.services import document_source_events as _document_source_events  # noqa: F401 - register transactional source adapters
 from app.core import integration_registry_models  # noqa: F401 - register integration registry tables
 from app.api.finance_payroll_ops import router as finance_payroll_ops_router
 from app.api.sacco import router as sacco_router
