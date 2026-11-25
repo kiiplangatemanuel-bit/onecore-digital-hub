@@ -841,3 +841,10 @@ def test_shared_email_worker_applies_company_sender_name(monkeypatch):
     }, 88)
     assert result == "re_delivery_123"
     assert captured["json"]["from"] == "Acme Kenya <notices@onecore.test>"
+
+
+def test_workflow_email_failure_monitoring_and_retry_routes_are_registered():
+    from app.main import app
+    paths = app.openapi()["paths"]
+    assert "/api/v1/workflows/notifications/email-failures" in paths
+    assert "/api/v1/workflows/notifications/email-failures/{delivery_id}/retry" in paths
