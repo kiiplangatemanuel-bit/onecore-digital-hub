@@ -18,7 +18,7 @@ from app.core.models import (
     CRMSalesOrder, SchoolAttendance, SchoolAssessment,
 )
 from app.core.hr_payroll_models import PayrollRun, PayrollPayslip, HREmployee, HRLeaveRequest
-from app.core.inventory_models import InventoryTransfer, InventoryStocktake, InventoryReservation
+from app.core.inventory_models import InventoryWarehouse, InventoryTransfer, InventoryStocktake, InventoryReservation
 from app.core.sacco_models import SaccoMember, SaccoFinancialTransaction
 from app.core.sacco_loan_models import SaccoLoanApplication
 from app.core.models import Record
@@ -87,18 +87,22 @@ def _adapter(obj, session):
     if isinstance(obj, InventoryTransfer):
         if obj.status not in {"received", "completed"}:
             return None
+        warehouse = session.get(InventoryWarehouse, obj.source_warehouse_id)
         return ("inventory", "transfer", ["transfer_number", "status", "tracking_reference",
-            "dispatched_at", "received_at"], _actor(obj), None)
+            "dispatched_at", "received_at"], _actor(obj), warehouse.branch_id if warehouse else None)
     if isinstance(obj, InventoryStocktake):
         if obj.status != "approved":
             return None
+        warehouse = session.get(InventoryWarehouse, obj.warehouse_id)
         return ("inventory", "stocktake", ["status", "note", "approved_at", "created_at"],
-            _actor(obj), None)
+            _actor(obj), warehouse.branch_id if warehouse else None)
     if isinstance(obj, InventoryReservation):
         if obj.status not in {"consumed", "released", "expired"}:
             return None
+        warehouse = session.get(InventoryWarehouse, obj.warehouse_id)
         return ("inventory", "reservation", ["source_type", "source_reference",
-            "quantity", "status", "expires_at", "created_at"], _actor(obj), None)
+            "quantity", "status", "expires_at", "created_at"], _actor(obj),
+            warehouse.branch_id if warehouse else None)
     if isinstance(obj, POSSale):
         if obj.status != "posted":
             return None
