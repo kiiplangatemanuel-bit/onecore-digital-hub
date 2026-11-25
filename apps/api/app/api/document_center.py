@@ -234,7 +234,7 @@ def submit_template_for_review(template_id: int, payload: ReviewIn,
         "resource_type": "document_template", "resource_id": str(row.id),
         "title": f"Approve document template: {data['name']}",
         "description": payload.description or f"Review template version {data.get('version', 1)}",
-        "branch_id": None,
+        "branch_id": getattr(membership, "_active_branch_id", None),
     }, membership=membership, user=user, db=db)
     data["status"] = "in_review"
     data["approval_workflow_id"] = workflow["id"]
