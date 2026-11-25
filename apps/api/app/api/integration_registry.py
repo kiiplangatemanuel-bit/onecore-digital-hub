@@ -714,3 +714,32 @@ def publish_template(template_id: int, membership=Depends(active_membership),
         resource_id=str(row.id), detail=f"channel={row.channel}; version={row.version}"))
     db.commit()
     return {"id": row.id, "status": row.status, "version": row.version}
+
+
+def decrypt_platform_credentials(db: Session, provider_key: str) -> dict[str, str] | None:
+    """Internal server-side resolver for shared provider adapters; never expose through HTTP."""
+    row = db.query(PlatformIntegrationCredential).filter_by(provider_key=provider_key, enabled=True).first()
+    if row is None:
+        return None
+    try:
+        decoded = json.loads(_credential_cipher().decrypt(row.encrypted_payload.encode("ascii")).decode("utf-8"))
+    except Exception as exc:
+        raise RuntimeError("Stored platform integration credentials cannot be decrypted") from exc
+    if not isinstance(decoded, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in decoded.items()):
+        raise RuntimeError("Stored platform integration credentials have an invalid shape")
+    return decoded
+
+
+def decrypt_organization_credentials(db: Session, organization_id: int, provider_key: str) -> dict[str, str] | None:
+    """Internal tenant-bound resolver; caller must supply authenticated tenant context."""
+    row = db.query(OrganizationIntegrationSecret).filter_by(
+        organization_id=organization_id, provider_key=provider_key).first()
+    if row is None:
+        return None
+    try:
+        decoded = json.loads(_credential_cipher().decrypt(row.encrypted_payload.encode("ascii")).decode("utf-8"))
+    except Exception as exc:
+        raise RuntimeError("Stored organization integration credentials cannot be decrypted") from exc
+    if not isinstance(decoded, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in decoded.items()):
+        raise RuntimeError("Stored organization integration credentials have an invalid shape")
+    return decoded
