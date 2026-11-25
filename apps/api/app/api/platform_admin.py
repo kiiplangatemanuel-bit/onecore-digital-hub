@@ -2649,7 +2649,7 @@ def _category_priced_module_keys(db: Session) -> set[str]:
     """Return capabilities covered by a current, valid KES solution-category price."""
     now = datetime.now(timezone.utc)
     prices = db.query(PlatformSolutionCategoryPrice).filter(
-        PlatformSolutionCategoryPrice.is_current.is_(True),
+        PlatformSolutionCategoryPrice.approval_status == "approved",
         PlatformSolutionCategoryPrice.effective_from <= now,
         or_(PlatformSolutionCategoryPrice.effective_to.is_(None), PlatformSolutionCategoryPrice.effective_to > now),
     ).all()
