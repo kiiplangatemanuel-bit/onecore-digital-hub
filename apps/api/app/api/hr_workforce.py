@@ -1,5 +1,7 @@
 """Recruitment, employment lifecycle, workforce, development and statutory workflows."""
 from datetime import date, datetime, timezone
+import base64
+import hashlib
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Literal
 from uuid import uuid4
@@ -7,6 +9,7 @@ from urllib.parse import urlsplit
 from decimal import Decimal
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
+from cryptography.fernet import Fernet, InvalidToken
 from pydantic import BaseModel, ConfigDict, Field, field_validator, StrictInt, model_validator
 from sqlalchemy.orm import Session
 from sqlalchemy import String, cast, or_, func
@@ -635,6 +638,29 @@ def record_contract_signature(
     return _out(contract)
 
 
+def _hr_onboarding_fernet():
+    secret=(settings.secret_key or "").strip()
+    if len(secret)<32:
+        raise HTTPException(503,"HR onboarding profile encryption is not configured")
+    key=base64.urlsafe_b64encode(hashlib.sha256(("onecore-hr-onboarding-v1:"+secret).encode("utf-8")).digest())
+    return Fernet(key)
+
+
+def _encrypt_hr_onboarding_profile(payload: dict) -> str:
+    import json
+    return _hr_onboarding_fernet().encrypt(
+        json.dumps(payload,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode("utf-8")
+    ).decode("ascii")
+
+
+def _decrypt_hr_onboarding_profile(ciphertext: str) -> dict:
+    import json
+    try:
+        return json.loads(_hr_onboarding_fernet().decrypt(ciphertext.encode("ascii")).decode("utf-8"))
+    except (InvalidToken, ValueError, UnicodeError) as exc:
+        raise HTTPException(503,"Stored employee onboarding profile cannot be decrypted; verify the API secret configuration") from exc
+
+
 def _pending_onboarding_employee_for_user(db, membership, user):
     """Resolve only the pending employee whose verified login email matches this account."""
     email=(user.email or "").strip().casefold()
@@ -664,7 +690,8 @@ def get_employee_self_service_onboarding(membership=Depends(active_membership),
     record=db.query(HRWorkforceRecord).filter_by(
         organization_id=membership.organization_id,employee_id=employee.id,record_type="onboarding"
     ).first()
-    profile=(record.payload or {}).get("employee_profile",{}) if record else {}
+    encrypted=(record.payload or {}).get("employee_profile_encrypted","") if record else ""
+    profile=_decrypt_hr_onboarding_profile(encrypted) if encrypted else {}
     docs=db.query(HREmployeeOnboardingDocument).filter_by(
         organization_id=membership.organization_id,employee_id=employee.id
     ).order_by(HREmployeeOnboardingDocument.created_at.desc()).all()
@@ -700,7 +727,8 @@ def save_employee_self_service_onboarding(payload: EmployeeOnboardingProfileIn,
         "submitted_at":datetime.now(timezone.utc).isoformat(),
     }
     data=dict(record.payload or {})
-    data["employee_profile"]=profile
+    data.pop("employee_profile",None)
+    data["employee_profile_encrypted"]=_encrypt_hr_onboarding_profile(profile)
     record.payload=data
     record.updated_by=user.id
     record.updated_at=datetime.now(timezone.utc)
