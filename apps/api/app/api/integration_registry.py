@@ -3,7 +3,7 @@
 This increment deliberately stores secret-manager references only. It does not
 probe providers or activate production connections.
 """
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Header
 from pydantic import BaseModel, Field, field_validator
 from cryptography.fernet import Fernet
 import json
@@ -743,3 +743,28 @@ def decrypt_organization_credentials(db: Session, organization_id: int, provider
     if not isinstance(decoded, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in decoded.items()):
         raise RuntimeError("Stored organization integration credentials have an invalid shape")
     return decoded
+
+
+@router.get("/api/v1/internal/integrations/runtime/{provider_key}")
+def internal_provider_runtime(provider_key: str, authorization: str = Header(default="")):
+    """Worker-only resolver. Credentials are returned only over authenticated HTTPS."""
+    from hmac import compare_digest
+    from app.core.config import settings
+    expected = settings.integration_worker_token.strip()
+    supplied = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    if not expected or not supplied or not compare_digest(expected, supplied):
+        raise HTTPException(401, "Worker authentication required")
+    if provider_key not in _PLATFORM_SHARED_PROVIDERS:
+        raise HTTPException(404, "Shared provider not found")
+    # Worker resolver uses the API's database session so worker DB roles never
+    # receive SELECT privileges on credential or organisation tables.
+    from app.core.database import SessionLocal
+    with SessionLocal() as db:
+        row = db.query(PlatformIntegrationCredential).filter_by(provider_key=provider_key, enabled=True).first()
+        if row is None:
+            return {"configured": False, "provider_key": provider_key}
+        try:
+            credentials = json.loads(_credential_cipher().decrypt(row.encrypted_payload.encode("ascii")).decode("utf-8"))
+        except Exception as exc:
+            raise HTTPException(503, "Provider credentials cannot be decrypted") from exc
+        return {"configured": True, "provider_key": provider_key, "environment": row.environment, "credentials": credentials}
