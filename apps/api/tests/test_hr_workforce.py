@@ -1,10 +1,70 @@
 import pytest
 
 from app.main import app
-from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, OfferCreateIn, OfferAcceptanceIn, HireFromAcceptedOfferIn, issue_candidate_offer, accept_candidate_offer, hire_candidate, OffboardingRequestIn, OffboardingDecisionIn, OffboardingCompletionIn, EmployeeResignationIn
-from app.core.hr_workforce_models import HRWorkforceRecord, HROffer, HROnboardingTask
+from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, OfferCreateIn, OfferAcceptanceIn, OfferContractIn, EmployeeOnboardingProfileIn, _encrypt_hr_onboarding_profile, _decrypt_hr_onboarding_profile, HireFromAcceptedOfferIn, issue_candidate_offer, attach_offer_contract, accept_candidate_offer, hire_candidate, OffboardingRequestIn, OffboardingDecisionIn, OffboardingCompletionIn, EmployeeResignationIn
+from app.core.hr_workforce_models import HRWorkforceRecord, HROffer, HROnboardingTask, HREmployeeOnboardingDocument
 from app.core.models import Organization, User, Membership, AuditEvent
 
+
+
+
+def test_hr_employee_onboarding_document_model_is_tenant_employee_and_branch_scoped():
+    assert HREmployeeOnboardingDocument.__tablename__ == "hr_employee_onboarding_documents"
+    indexes={i.name for i in HREmployeeOnboardingDocument.__table__.indexes}
+    assert "ix_hr_onboarding_document_org_employee_type" in indexes
+    assert "ix_hr_onboarding_document_org_branch_status" in indexes
+
+
+def test_employee_onboarding_profile_requires_contact_and_personal_details():
+    profile=EmployeeOnboardingProfileIn(
+        phone="+254700000000",date_of_birth="1995-01-01",
+        residential_address="Nairobi, Kenya",emergency_contact_name="Emergency Contact",
+        emergency_contact_phone="+254711111111",
+    )
+    assert profile.date_of_birth.isoformat()=="1995-01-01"
+    with pytest.raises(Exception):
+        EmployeeOnboardingProfileIn(
+            phone="1",date_of_birth="2099-01-01",residential_address="x",
+            emergency_contact_name="x",emergency_contact_phone="1",
+        )
+
+
+def test_employee_onboarding_profile_is_encrypted_at_rest(monkeypatch):
+    import app.api.hr_workforce as workforce
+    monkeypatch.setattr(workforce.settings,"secret_key","test-hr-onboarding-secret-key-"+"x"*40)
+    profile={"date_of_birth":"1995-01-01","residential_address":"Private residential address"}
+    encrypted=_encrypt_hr_onboarding_profile(profile)
+    assert "Private residential address" not in encrypted
+    assert _decrypt_hr_onboarding_profile(encrypted)==profile
+
+
+def test_offer_create_contract_snapshot_is_all_or_none():
+    from datetime import date, timedelta
+    from pydantic import ValidationError
+    valid=OfferCreateIn(position="Accountant",department="Finance",salary=Decimal("85000"),
+        currency="KES",employment_type="permanent",valid_until=date.today()+timedelta(days=5),
+        contract_file_id=9,terms_version="employment-v3",terms_text="Employment terms and conditions "*4)
+    assert valid.contract_file_id==9
+    with pytest.raises(ValidationError):
+        OfferCreateIn(position="Accountant",department="Finance",salary=Decimal("85000"),
+            currency="KES",employment_type="permanent",valid_until=date.today()+timedelta(days=5),
+            contract_file_id=9)
+
+
+def test_offer_acceptance_requires_true_consent_and_versioned_terms():
+    from pydantic import ValidationError
+    payload=OfferAcceptanceIn(
+        terms_accepted=True,terms_version="employment-v2",
+        acceptance_note="I have reviewed and accept the contract",
+        acceptance_reference="EMP-ACCEPT-2026-001",
+    )
+    assert payload.terms_version=="employment-v2"
+    with pytest.raises(ValidationError):
+        OfferAcceptanceIn(
+            terms_accepted=False,terms_version="employment-v2",
+            acceptance_note="I have reviewed and accept the contract",
+            acceptance_reference="EMP-ACCEPT-2026-001",
+        )
 
 
 def test_workforce_model_is_tenant_scoped_and_indexed():
@@ -28,6 +88,10 @@ def test_all_requested_hr_lifecycle_routes_are_registered():
       "/api/v1/hr/workforce/onboarding/{record_id}/checklist",
       "/api/v1/hr/workforce/onboarding/{record_id}/checklist/{item_id}",
       "/api/v1/hr/self-service/me",
+      "/api/v1/hr/self-service/onboarding",
+      "/api/v1/hr/self-service/onboarding/documents/{document_type}",
+      "/api/v1/hr/workforce/offers/{offer_id}/contract",
+      "/api/v1/hr/self-service/offers/{offer_id}/contract",
       "/api/v1/hr/self-service/requests",
       "/api/v1/hr/self-service/payslips",
       "/api/v1/hr/self-service/payslips/{payslip_id}.pdf",
@@ -533,11 +597,11 @@ def test_offer_schema_requires_valid_compensation_and_expiry():
 
 def test_offer_acceptance_payload_requires_traceable_reference():
     from pydantic import ValidationError
-    accepted=OfferAcceptanceIn(acceptance_note="I accept the employment terms",
-        acceptance_reference="SIGNED-OFFER-2026-001")
+    accepted=OfferAcceptanceIn(terms_accepted=True,terms_version="employment-v1",
+        acceptance_note="I accept the employment terms",acceptance_reference="SIGNED-OFFER-2026-001")
     assert accepted.acceptance_reference=="SIGNED-OFFER-2026-001"
     with pytest.raises(ValidationError):
-        OfferAcceptanceIn(acceptance_note="ok",acceptance_reference="x")
+        OfferAcceptanceIn(terms_accepted=True,terms_version="employment-v1",acceptance_note="ok",acceptance_reference="x")
 
 
 def test_employment_offers_use_typed_tenant_branch_model():
@@ -594,7 +658,16 @@ def test_recruitment_offer_acceptance_creates_employee_from_accepted_terms(monke
                 hr_membership,hr_user,db)
             assert offer["status"]=="pending_acceptance"
             assert db.query(HROffer).filter_by(candidate_record_id=candidate.id).count()==1
+            from app.core.platform_commerce_models import ManagedFile
+            contract=ManagedFile(organization_id=org.id,uploaded_by=hr_user.id,name="employment-contract.pdf",
+                object_key="organizations/test/hr-contract.pdf",content_type="application/pdf",
+                size_bytes=1024,sha256="a"*64,classification="confidential",scan_status="clean",is_folder=False)
+            db.add(contract);db.commit();db.refresh(contract)
+            attach_offer_contract(offer["id"],OfferContractIn(contract_file_id=contract.id,
+                terms_version="employment-v1",terms_text="Employment terms and conditions for this role. "*4),
+                hr_membership,hr_user,db)
             accepted=accept_candidate_offer(offer["id"],OfferAcceptanceIn(
+                terms_accepted=True,terms_version="employment-v1",
                 acceptance_note="I accept the offer terms",
                 acceptance_reference="SIGNED-OFFER-REF-001"),applicant_membership,applicant,db)
             assert accepted["status"]=="accepted"

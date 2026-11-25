@@ -10,7 +10,10 @@ def test_alembic_migrations_have_one_merged_head():
     config.set_main_option("script_location", str(api_root / "migrations"))
     script = ScriptDirectory.from_config(config)
 
-    assert script.get_heads() == ["0159_bos_category_core_requirements"]
+    assert script.get_heads() == ["0160_hr_offer_and_employee_onboarding"]
+
+    hr_onboarding = script.get_revision("0160_hr_offer_and_employee_onboarding")
+    assert hr_onboarding.down_revision == "0159_bos_category_core_requirements"
 
     current = script.get_revision("0159_bos_category_core_requirements")
     assert current.down_revision == "0158_merge_sacco_workforce_healthcare_heads"

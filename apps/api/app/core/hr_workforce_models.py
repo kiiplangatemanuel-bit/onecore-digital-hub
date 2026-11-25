@@ -153,6 +153,12 @@ class HROffer(Base):
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     acceptance_note: Mapped[str] = mapped_column(Text, default="")
     acceptance_reference: Mapped[str] = mapped_column(String(240), default="")
+    contract_file_id: Mapped[int | None] = mapped_column(ForeignKey("managed_files.id", ondelete="SET NULL"), nullable=True, index=True)
+    contract_sha256: Mapped[str] = mapped_column(String(64), default="")
+    terms_version: Mapped[str] = mapped_column(String(64), default="")
+    terms_text: Mapped[str] = mapped_column(Text, default="")
+    accepted_terms_version: Mapped[str] = mapped_column(String(64), default="")
+    accepted_contract_sha256: Mapped[str] = mapped_column(String(64), default="")
     decision_reason: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
@@ -164,4 +170,27 @@ class HROffer(Base):
             name="ck_hr_job_offer_status"),
         Index("ix_hr_job_offer_org_candidate_status", "organization_id", "candidate_record_id", "status"),
         Index("ix_hr_job_offer_org_branch_status", "organization_id", "branch_id", "status"),
+    )
+
+
+class HREmployeeOnboardingDocument(Base):
+    """Private, tenant/branch/employee-bound statutory onboarding evidence."""
+    __tablename__ = "hr_employee_onboarding_documents"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id", ondelete="SET NULL"), nullable=True, index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("hr_employees.id", ondelete="CASCADE"), index=True)
+    file_id: Mapped[int] = mapped_column(ForeignKey("managed_files.id", ondelete="RESTRICT"), index=True)
+    document_type: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(24), default="pending_review", index=True)
+    uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_note: Mapped[str] = mapped_column(String(1000), default="")
+    supersedes_id: Mapped[int | None] = mapped_column(ForeignKey("hr_employee_onboarding_documents.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    __table_args__ = (
+        Index("ix_hr_onboarding_document_org_employee_type", "organization_id", "employee_id", "document_type"),
+        Index("ix_hr_onboarding_document_org_branch_status", "organization_id", "branch_id", "status"),
     )
