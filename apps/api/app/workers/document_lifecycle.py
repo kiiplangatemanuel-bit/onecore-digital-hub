@@ -3,6 +3,7 @@
 This worker runs inside the existing API process. It does not create a second
 notification service or grant a worker direct database credentials.
 """
+import hashlib
 import logging
 from datetime import date, datetime, timedelta, timezone
 
@@ -38,7 +39,7 @@ def _events_for_document(data, today):
         days = (end_date - today).days
         if days in {30, 7, 1}:
             events.append((f"contract_expiry_{days}d", end_date.isoformat()))
-        elif days == 0:
+        elif days <= 0:
             events.append(("contract_expired", end_date.isoformat()))
     if due_date and assignment.get("status") not in {"acknowledged", "cancelled"}:
         if due_date <= today:
@@ -112,10 +113,10 @@ def run_document_lifecycle_reminders(limit_per_organization: int = 500) -> int:
                             queued_any = False
                             for kind, due_date in due_events:
                                 event_marker = f"{kind}:{due_date}"
-                                if event_marker in sent:
-                                    continue
-                                queued_for_event = False
                                 for member, recipient in member_rows:
+                                    recipient_marker = f"{event_marker}:user:{recipient.id}"
+                                    if recipient_marker in sent:
+                                        continue
                                     preferences = member.notification_preferences or {}
                                     if not recipient.email or not bool(preferences.get("email", True)):
                                         continue
@@ -131,16 +132,17 @@ def run_document_lifecycle_reminders(limit_per_organization: int = 500) -> int:
                                                 event_kind=kind, due_date=due_date,
                                             )
                                             db.flush()
-                                        queued_for_event = True
+                                        sent.add(recipient_marker)
+                                        processed += 1
+                                        queued_any = True
                                     except IntegrityError:
-                                        # A repeated scheduler tick is safe; the outbox event key is idempotent.
-                                        queued_for_event = True
+                                        sent.add(recipient_marker)
+                                        queued_any = True
                                     except (RuntimeError, ValueError):
-                                        logger.warning("Could not enqueue document reminder; event=%s", kind)
-                                if queued_for_event:
-                                    sent.add(event_marker)
-                                    processed += 1
-                                    queued_any = True
+                                        logger.warning(
+                                            "Could not enqueue document reminder; event=%s recipient_id=%s",
+                                            kind, recipient.id,
+                                        )
                             if queued_any:
                                 data["lifecycle_reminders_sent"] = sorted(sent)
                                 row.data = data
