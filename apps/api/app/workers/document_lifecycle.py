@@ -3,6 +3,7 @@
 This worker runs inside the existing API process. It does not create a second
 notification service or grant a worker direct database credentials.
 """
+import hashlib
 import logging
 from datetime import date, datetime, timedelta, timezone
 
@@ -11,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.database import SessionLocal, engine
 from app.core.models import Membership, Organization, Record, User
+from app.core.identity_models import IdentityEmailDelivery
 from app.core.security import set_verified_organization_context, set_verified_branch_scope, set_verified_user_context
 from app.services.identity_email import queue_document_lifecycle_reminder
 
@@ -139,8 +141,21 @@ def run_document_lifecycle_reminders(limit_per_organization: int = 500) -> int:
                                         processed += 1
                                         queued_any = True
                                     except IntegrityError:
-                                        sent.add(recipient_marker)
-                                        queued_any = True
+                                        digest = hashlib.sha256(
+                                            f"document:{int(row.id)}:{kind}:{due_date}".encode("utf-8")
+                                        ).hexdigest()
+                                        existing = db.query(IdentityEmailDelivery.id).filter_by(
+                                            user_id=recipient.id,
+                                            event_key=f"document_lifecycle_reminder:{digest}",
+                                        ).first()
+                                        if existing:
+                                            sent.add(recipient_marker)
+                                            queued_any = True
+                                        else:
+                                            logger.exception(
+                                                "Document reminder insert failed integrity checks; event=%s recipient_id=%s",
+                                                kind, recipient.id,
+                                            )
                                     except (RuntimeError, ValueError):
                                         logger.warning(
                                             "Could not enqueue document reminder; event=%s recipient_id=%s",
