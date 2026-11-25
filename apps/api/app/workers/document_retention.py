@@ -333,9 +333,29 @@ def run_approved_document_disposals(limit=100):
                         id=int(request_data["archive_record_id"]), organization_id=organization_id,
                         module_key=MODULE, record_type=ARCHIVE_TYPE,
                     ).with_for_update().first()
-                    if not document or not archive or (archive.data or {}).get("status") != "verified":
+                    archive_data = dict(archive.data or {}) if archive else {}
+                    if (not document or not archive or archive_data.get("status") != "verified"
+                            or archive_data.get("recovery_verification_status") != "passed"
+                            or request_data.get("requested_by_user_id") == request_data.get("approved_by_user_id")):
                         request_data["status"] = "blocked"
-                        request_data["failure_reason"] = "verified_archive_required"
+                        request_data["failure_reason"] = "independent_approval_and_verified_archive_required"
+                        request.data = request_data
+                        db.commit()
+                        continue
+                    policy_row = db.query(Record).filter_by(
+                        organization_id=organization_id, module_key=MODULE,
+                        record_type="retention_policy",
+                    ).first()
+                    policy = ((policy_row.data or {}).get("policies") or {}).get(
+                        (document.data or {}).get("category"), {}
+                    ) if policy_row else {}
+                    retention_days = int(policy.get("retention_days", 36500))
+                    created_at = document.created_at or _utc()
+                    if created_at.tzinfo is None:
+                        created_at = created_at.replace(tzinfo=timezone.utc)
+                    if (_utc() - created_at).days < retention_days:
+                        request_data["status"] = "blocked"
+                        request_data["failure_reason"] = "retention_period_not_elapsed"
                         request.data = request_data
                         db.commit()
                         continue
@@ -364,8 +384,11 @@ def run_approved_document_disposals(limit=100):
                                 if not _object_missing(exc):
                                     raise
                     except Exception as exc:
-                        request_data["status"] = "disposal_failed"
-                        request_data["failure_reason"] = type(exc).__name__
+                        request_data["attempts"] = int(request_data.get("attempts", 0)) + 1
+                        request_data["last_attempt_error"] = type(exc).__name__
+                        request_data["last_attempt_at"] = _utc().isoformat()
+                        # Keep the independent approval intact; the idempotent worker retries
+                        # any objects left behind after a partial storage deletion.
                         request.data = request_data
                         db.commit()
                         continue
@@ -376,10 +399,15 @@ def run_approved_document_disposals(limit=100):
                         if file_row:
                             file_row.deleted_at = _utc()
                     doc_data = dict(document.data or {})
+                    if doc_data.get("signed_file_id"):
+                        doc_data["disposed_signed_file_id"] = doc_data.pop("signed_file_id")
+                        doc_data.pop("signed_file_version_id", None)
+                        doc_data.pop("signed_file_version_number", None)
                     doc_data.update({
                         "status": "disposed", "disposed_at": _utc().isoformat(),
                         "disposal_request_id": request.id, "template_body": "",
                         "values": {}, "content_redacted": True,
+                        "retention_recovery_verification_status": "disposed",
                     })
                     document.data = doc_data
                     request_data["status"] = "completed"
