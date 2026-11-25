@@ -21,6 +21,7 @@ def test_document_search_preview_and_bulk_export_routes_are_mounted():
     paths = set(app.openapi()["paths"])
     assert "/api/v1/workspace/documents/search" in paths
     assert "/api/v1/workspace/documents/{document_id}/preview" in paths
+    assert "/api/v1/workspace/documents/{document_id}/download" in paths
     assert "/api/v1/workspace/documents/bulk-export" in paths
 
 
