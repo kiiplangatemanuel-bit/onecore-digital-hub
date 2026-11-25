@@ -59,3 +59,16 @@ def test_workflow_approval_is_bound_to_same_tenant_and_resource():
     with pytest.raises(HTTPException) as exc:
         _workflow_approved(DB(approved), membership, 12, "document_template", 91)
     assert exc.value.status_code == 409
+
+
+def test_document_centre_and_logo_routes_are_mounted():
+    from app.main import app
+
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/workspace/documents/templates" in paths
+    assert "/api/v1/workspace/documents/{document_id}/submit-review" in paths
+    assert "/api/v1/workspace/documents/{document_id}/publish" in paths
+    assert "/api/v1/workspace/documents/{document_id}/signed-file/upload" in paths
+    assert "/api/v1/workspace/documents/{document_id}/signed-file" in paths
+    assert "/api/v1/workspace/documents/{document_id}/pdf" in paths
+    assert "/api/v1/workspace/communication/brand/logo" in paths
