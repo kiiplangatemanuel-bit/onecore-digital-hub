@@ -355,5 +355,8 @@ def test_workspace_catalog_groups_configured_capabilities_into_nine_solutions(mo
     assert capabilities
     assert all(item["available"] for item in capabilities)
     assert all(item["workspace_path"] == f"/app/{item['key']}" for item in capabilities)
+    from app.main import app
+    route_paths = [getattr(route, "path", "") for route in app.routes]
     for item in capabilities:
         assert module_for_request_path(item["api_prefix"]) == item["key"]
+        assert any(path == item["api_prefix"] or path.startswith(item["api_prefix"] + "/") for path in route_paths), item["api_prefix"]
