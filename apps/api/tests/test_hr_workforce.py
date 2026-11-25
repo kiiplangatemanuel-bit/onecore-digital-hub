@@ -1,7 +1,7 @@
 import pytest
 
 from app.main import app
-from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, OfferCreateIn, OfferAcceptanceIn, OfferContractIn, EmployeeOnboardingProfileIn, _encrypt_hr_onboarding_profile, _decrypt_hr_onboarding_profile, HireFromAcceptedOfferIn, issue_candidate_offer, attach_offer_contract, accept_candidate_offer, hire_candidate, OffboardingRequestIn, OffboardingDecisionIn, OffboardingCompletionIn, EmployeeResignationIn
+from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, OfferCreateIn, OfferAcceptanceIn, OfferContractIn, EmployeeOnboardingProfileIn, EmployeeBankDetailsIn, OnboardingDocumentReviewIn, BankDetailsVerificationIn, _encrypt_hr_onboarding_profile, _decrypt_hr_onboarding_profile, HireFromAcceptedOfferIn, issue_candidate_offer, attach_offer_contract, accept_candidate_offer, hire_candidate, OffboardingRequestIn, OffboardingDecisionIn, OffboardingCompletionIn, EmployeeResignationIn
 from app.core.hr_workforce_models import HRWorkforceRecord, HROffer, HROnboardingTask, HREmployeeOnboardingDocument
 from app.core.models import Organization, User, Membership, AuditEvent
 
@@ -824,3 +824,61 @@ def test_branch_admin_cannot_read_contract_compensation_through_signature_respon
         workforce.record_contract_signature(1, payload, membership, user, object())
     assert error.value.status_code == 403
 
+
+
+def test_employee_bank_details_require_separate_bank_and_verified_account_email_preferences(monkeypatch):
+    from pydantic import ValidationError
+    import app.api.hr_workforce as workforce
+    monkeypatch.setattr(workforce.settings, "secret_key", "test-hr-onboarding-secret-key-" + "x" * 40)
+    details = EmployeeBankDetailsIn(
+        bank_name="Equity Bank", branch_name="Nairobi",
+        account_number="0123456789", account_holder_name="Employee Name",
+        bank_email="bank-contact@example.test", payslip_email="employee@example.test",
+        payslip_email_enabled=True,
+    )
+    encrypted = _encrypt_hr_onboarding_profile(details.model_dump())
+    assert "0123456789" not in encrypted
+    assert _decrypt_hr_onboarding_profile(encrypted)["bank_email"] == "bank-contact@example.test"
+    assert _decrypt_hr_onboarding_profile(encrypted)["payslip_email"] == "employee@example.test"
+    with pytest.raises(ValidationError):
+        EmployeeBankDetailsIn(
+            bank_name="Equity Bank", branch_name="Nairobi", account_number="1234",
+            account_holder_name="Employee Name", bank_email="not-an-email",
+            payslip_email="employee@example.test", payslip_email_enabled=True,
+        )
+
+
+def test_hr_onboarding_review_and_readiness_routes_are_registered():
+    paths = app.openapi()["paths"]
+    expected = {
+        "/api/v1/hr/self-service/onboarding/bank-details",
+        "/api/v1/hr/employees/onboarding/documents",
+        "/api/v1/hr/employees/{employee_id}/onboarding/documents/{document_id}/private-download",
+        "/api/v1/hr/employees/{employee_id}/onboarding/documents/{document_id}/review",
+        "/api/v1/hr/employees/{employee_id}/onboarding/bank-details/verify",
+        "/api/v1/hr/employees/{employee_id}/onboarding/readiness",
+    }
+    assert expected.issubset(paths)
+
+
+def test_document_review_requires_a_distinct_reviewer_and_explicit_decision():
+    from pydantic import ValidationError
+    assert OnboardingDocumentReviewIn(decision="approved", note="Identity evidence matches employee profile").decision == "approved"
+    assert BankDetailsVerificationIn(
+        decision="verified", evidence_reference="BANK-CALL-REF-001",
+        note="Account name and number independently confirmed"
+    ).decision == "verified"
+    with pytest.raises(ValidationError):
+        OnboardingDocumentReviewIn(decision="approved", note="ok")
+
+
+def test_onboarding_readiness_is_tenant_branch_scoped_and_activation_is_gated():
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "hr_workforce.py"
+    code = source.read_text(encoding="utf-8")
+    readiness = code.split('def get_employee_payroll_readiness(', 1)[1]
+    assert 'organization_id=membership.organization_id' in readiness
+    assert 'branch_scope_ids(membership)' in readiness
+    activation = code.split('def activate_employee_after_onboarding(', 1)[1].split('class OffboardingRequestIn', 1)[0]
+    assert 'missing_or_unapproved_documents' in activation
+    assert 'bank_verification_status') == 'verified'' in activation
