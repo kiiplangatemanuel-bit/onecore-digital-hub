@@ -98,3 +98,19 @@ Acceptance:
 ## Delivery gates
 
 Each stage is implemented on the existing PR #493 feature branch (or a clearly linked follow-up PR if the original has merged), with focused automated tests and a reviewable change summary. Do not merge or deploy based solely on code creation. Required gates are backend tests, frontend typecheck/build, two-tenant/multi-branch staging acceptance, private object-storage checks, PDF branding checks, and confirmation that root `src/` is synchronized to `apps/web/`. Production promotion requires separate approval and evidence.
+
+## Progress update — 2026-11-25
+
+Implemented on the existing feature branch:
+- Added authenticated document lifecycle metadata endpoint: `GET /{document_id}/lifecycle`.
+- Added authenticated, version-bound acknowledgement endpoint: `POST /{document_id}/acknowledgements`. It requires explicit consent text, records the authenticated user, timestamp and SHA-256 fingerprint of the version content, and rejects duplicate acknowledgement by the same user for the same version. This is an acknowledgement record, not a qualified electronic signature.
+- Added organisation-admin retention/legal-hold control: `POST /{document_id}/retention-hold`, with a reason and audit event for placement/release.
+- Added route/payload validation tests for these additions. Tests have been authored but not executed.
+
+Still not complete and must not be represented as production-ready:
+- Recipient assignment, employee/recipient self-service access, legally reviewed e-signature provider integration, and contract term/renewal/expiry lifecycle.
+- A retention schedule engine, archival/disposal execution, legal-hold enforcement across every file deletion/restore route, and object-integrity verification.
+- Automatic document generation from each of the nine solution categories. The shared Document Centre and PDF renderer exist, but domain-specific lifecycle hooks and source-record authorization are not yet wired.
+- Document-specific reminders and delivery receipts. The repository has shared workflow email/SMS/WhatsApp outboxes and worker architecture, but the Document Centre has not yet been integrated with these services for contract expiry, signature and review reminders. Worker/provider production readiness remains separately gated.
+
+Next implementation must inspect and reuse the existing notification outboxes and employee lifecycle records, then add tenant/branch-scoped domain adapters with per-category tests. Do not add a parallel notification engine or direct worker database access.
