@@ -86,3 +86,32 @@ def retention_expiry(created_at, retention_days: int, now=None):
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
     return value.replace() if (now - value).days >= int(retention_days) else None
+
+
+def resolve_referenced_file_ids(db, organization_id: int, value) -> set[int]:
+    """Resolve direct file IDs, version IDs and explicit private object keys to file IDs."""
+    from app.core.platform_commerce_models import ManagedFile, ManagedFileVersion
+    file_ids = referenced_file_ids(value)
+    version_ids = referenced_file_version_ids(value)
+    object_keys = referenced_object_keys(value)
+    if version_ids:
+        file_ids.update(
+            int(item[0]) for item in db.query(ManagedFileVersion.file_id).filter(
+                ManagedFileVersion.organization_id == organization_id,
+                ManagedFileVersion.id.in_(version_ids),
+            ).all()
+        )
+    if object_keys:
+        file_ids.update(
+            int(item[0]) for item in db.query(ManagedFile.id).filter(
+                ManagedFile.organization_id == organization_id,
+                ManagedFile.object_key.in_(object_keys),
+            ).all()
+        )
+        file_ids.update(
+            int(item[0]) for item in db.query(ManagedFileVersion.file_id).filter(
+                ManagedFileVersion.organization_id == organization_id,
+                ManagedFileVersion.object_key.in_(object_keys),
+            ).all()
+        )
+    return file_ids
