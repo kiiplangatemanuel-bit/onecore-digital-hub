@@ -751,3 +751,24 @@ def test_branch_admin_cannot_read_contract_compensation_through_signature_respon
         workforce.record_contract_signature(1, payload, membership, user, object())
     assert error.value.status_code == 403
 
+
+
+def test_employment_offer_requires_explicit_terms_acceptance():
+    accepted = OfferAcceptanceIn(
+        terms_accepted=True,
+        acceptance_note="I accept the employment offer",
+        acceptance_reference="SIGNED-OFFER-001",
+    )
+    assert accepted.terms_accepted is True
+    with pytest.raises(ValueError):
+        OfferAcceptanceIn(
+            terms_accepted=False,
+            acceptance_note="I accept the employment offer",
+            acceptance_reference="SIGNED-OFFER-001",
+        )
+
+
+def test_default_onboarding_checklist_does_not_require_bank_confirmation_document():
+    titles = [item["title"].casefold() for item in _default_onboarding_checklist(created_by=1)]
+    assert "payroll and bank details" in titles
+    assert not any("bank confirmation document" in title for title in titles)
