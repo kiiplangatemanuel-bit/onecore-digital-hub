@@ -86,7 +86,13 @@ def _record(db, membership, record_id, record_type):
 
 SENSITIVE_CATEGORIES = {
     "employment_contract", "offer_letter", "appointment_letter", "nda",
-    "warning_letter", "termination_letter", "clearance_form",
+    "warning_letter", "termination_letter", "clearance_form", "payroll_payslip",
+}
+EDUCATION_DOCUMENT_CATEGORIES = {
+    "student_report_card", "student_transcript", "fee_statement", "admissions_letter",
+}
+FINANCIAL_INSTITUTION_DOCUMENT_CATEGORIES = {
+    "sacco_member_statement", "loan_agreement", "loan_statement",
 }
 HR_MANAGED_CATEGORIES = SENSITIVE_CATEGORIES | {"leave_approval", "policy", "procedure"}
 
@@ -108,7 +114,14 @@ def _require_document_access(membership, user, row, db=None):
         return
     role = (membership.role or "").lower()
     data = row.data or {}
-    if data.get("category") in SENSITIVE_CATEGORIES:
+    category = data.get("category")
+    if category in EDUCATION_DOCUMENT_CATEGORIES:
+        if role not in {"org_admin", "school_admin", "principal", "registrar", "teacher", "accountant"} and row.created_by != user.id:
+            raise HTTPException(404, "Education document not found")
+    if category in FINANCIAL_INSTITUTION_DOCUMENT_CATEGORIES:
+        if role not in {"org_admin", "sacco_admin", "sacco_officer", "loan_officer", "accountant", "finance_manager"} and row.created_by != user.id:
+            raise HTTPException(404, "Financial institution document not found")
+    if category in SENSITIVE_CATEGORIES:
         if role not in {"org_admin", "hr_admin", "hr_manager", "payroll_manager"} and row.created_by != user.id:
             raise HTTPException(404, "Document not found")
     elif role not in {"org_admin", "branch_admin", "manager", "accountant", "hr_admin",
