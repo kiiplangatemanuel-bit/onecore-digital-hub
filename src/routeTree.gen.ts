@@ -223,6 +223,7 @@ export interface FileRoutesById {
   '/accept-invitation': typeof AcceptInvitationRoute
   '/app/organization-admin': typeof AppOrganizationAdminRoute
   '/app/document-center': typeof AppDocumentCenterRoute
+  '/app/workflows': typeof AppWorkflowsRoute
   '/careers/login': typeof CareersLoginRoute
   '/careers/register': typeof CareersRegisterRoute
   '/developers/login': typeof DevelopersLoginRoute
