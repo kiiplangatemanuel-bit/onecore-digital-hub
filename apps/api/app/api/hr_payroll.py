@@ -1444,6 +1444,23 @@ def _render_single_payslip_pdf(organization, run, slip, db=None) -> bytes:
     return output.getvalue()
 
 
+def _employee_payslip_email_preference(db, organization_id: int, employee, account):
+    """Return only an explicit opt-in to the verified OneCore account email."""
+    from app.core.hr_workforce_models import HRWorkforceRecord
+    from app.api.hr_workforce import _decrypt_hr_onboarding_profile
+    onboarding = db.query(HRWorkforceRecord).filter_by(
+        organization_id=organization_id, employee_id=employee.id, record_type="onboarding"
+    ).first()
+    state = onboarding.payload or {} if onboarding else {}
+    encrypted = state.get("bank_details_encrypted", "")
+    if not encrypted:
+        return False, ""
+    details = _decrypt_hr_onboarding_profile(encrypted)
+    recipient = str(details.get("payslip_email") or "").strip().lower()
+    enabled = bool(details.get("payslip_email_enabled")) and recipient == (account.email or "").strip().lower()
+    return enabled, recipient if enabled else ""
+
+
 def _require_bank_confirmed_payroll_run(db, organization_id: int, run):
     """Require exact matched bank evidence and a posted settlement journal."""
     if run.status != "paid" or not run.paid_at:
@@ -1515,6 +1532,10 @@ def send_payroll_payslips(
                 skipped.append({"payslip_id": slip.id, "employee_number": slip.employee_number, "reason": reason})
                 continue
             employee, account = linked
+            email_enabled, recipient = _employee_payslip_email_preference(db, membership.organization_id, employee, account)
+            if not email_enabled:
+                skipped.append({"payslip_id": slip.id, "employee_number": slip.employee_number, "reason": "employee_payslip_email_opt_in_missing"})
+                continue
             event_key = payroll_payslip_event_key(membership.organization_id, run.id, slip.id, 0)
             existing = db.query(IdentityEmailDelivery).filter_by(
                 user_id=account.id, purpose="payroll_payslip", event_key=event_key
@@ -1527,7 +1548,7 @@ def send_payroll_payslips(
                 continue
             pdf = _render_single_payslip_pdf(organization, run, slip, db)
             delivery = queue_payroll_payslip_email(
-                db, user_id=account.id, email=account.email, employee_name=slip.employee_name,
+                db, user_id=account.id, email=recipient, employee_name=slip.employee_name,
                 organization_name=organization.name if organization else "your organisation",
                 period_start=run.period_start.date().isoformat(), period_end=run.period_end.date().isoformat(),
                 organization_id=membership.organization_id, run_id=run.id, payslip_id=slip.id,
@@ -1610,6 +1631,9 @@ def retry_payroll_payslip_email(
     if reason:
         raise HTTPException(409, f"Payslip cannot be emailed: {reason}")
     employee, account = linked
+    email_enabled, recipient = _employee_payslip_email_preference(db, membership.organization_id, employee, account)
+    if not email_enabled:
+        raise HTTPException(409, "Employee has not opted in to payslip email delivery")
     prefix = f"payroll_payslip:{run.id:016x}{slip.id:016x}"
     previous = db.query(IdentityEmailDelivery).filter(
         IdentityEmailDelivery.user_id == account.id,
@@ -1627,7 +1651,7 @@ def retry_payroll_payslip_email(
     try:
         pdf = _render_single_payslip_pdf(organization, run, slip)
         queued = queue_payroll_payslip_email(
-            db, user_id=account.id, email=account.email, employee_name=slip.employee_name,
+            db, user_id=account.id, email=recipient, employee_name=slip.employee_name,
             organization_name=organization.name if organization else "your organisation",
             period_start=run.period_start.date().isoformat(), period_end=run.period_end.date().isoformat(),
             organization_id=membership.organization_id, run_id=run.id, payslip_id=slip.id,
