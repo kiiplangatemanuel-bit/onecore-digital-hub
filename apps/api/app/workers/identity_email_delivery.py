@@ -23,7 +23,10 @@ def _send_email(payload: dict, delivery_id: int) -> str:
     """Send through Resend's HTTPS API; credentials never enter logs."""
     shared = get_shared_provider_credentials("email_provider")
     api_key = (shared or {}).get("api_key", settings.resend_api_key).strip()
-    sender = (shared or {}).get("from_email", settings.email_from).strip() or "onboarding@resend.dev"
+    sender = (shared or {}).get("from_email", settings.email_from).strip()
+    if shared and not sender:
+        raise RuntimeError("Shared email provider requires a verified from_email")
+    sender = sender or "onboarding@resend.dev"
     if not ((bool(shared) or settings.integration_email_enabled) and api_key):
         raise RuntimeError("Identity email Resend API is not configured")
 
