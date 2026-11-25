@@ -110,6 +110,7 @@ class Settings(BaseSettings):
     crm_delivery_callback_secret: str = ""
     healthcare_phi_encryption_key: str = ""
     mfa_encryption_key: str = ""
+    integration_credentials_encryption_key: str = ""
 
     integration_ai_enabled: bool = False
     ai_provider: str = Field(default="openai", validation_alias=AliasChoices("AI_PROVIDER", "ONECORE_AI_PROVIDER"))

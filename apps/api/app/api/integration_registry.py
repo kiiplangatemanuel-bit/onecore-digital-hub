@@ -5,12 +5,16 @@ probe providers or activate production connections.
 """
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
+from cryptography.fernet import Fernet
+import json
+import re
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.integration_registry_models import (
     IntegrationProvider, OrganizationIntegrationAssignment,
-    OrganizationIntegration, IntegrationVerificationEvent,
+    OrganizationIntegration, IntegrationVerificationEvent, PlatformIntegrationCredential,
+    OrganizationIntegrationSecret, OrganizationBrandProfile, OrganizationMessageTemplate,
 )
 from app.core.models import AuditEvent, User
 from app.core.security import current_user, require_platform_permission
@@ -484,3 +488,229 @@ def list_platform_integration_instances(
             "last_verification_at": latest.created_at.isoformat() if latest else None,
         })
     return {"items": items, "count": len(items)}
+
+
+# Platform-owned shared providers; credentials are encrypted before persistence.
+_PLATFORM_SHARED_PROVIDERS = {"email_provider", "sms_provider", "whatsapp_cloud", "ai_provider"}
+_TENANT_SECRET_PROVIDERS = {"mpesa_daraja"}
+
+
+def _credential_cipher():
+    from app.core.config import settings
+    key = settings.integration_credentials_encryption_key.strip()
+    if not key:
+        raise HTTPException(503, "Integration credential encryption is not configured")
+    try:
+        return Fernet(key.encode("ascii"))
+    except (ValueError, UnicodeEncodeError) as exc:
+        raise HTTPException(503, "Integration credential encryption key is invalid") from exc
+
+
+def _encrypt_credentials(credentials: dict[str, str]) -> str:
+    if not isinstance(credentials, dict) or not credentials or len(json.dumps(credentials)) > 12000:
+        raise HTTPException(422, "A bounded credential object is required")
+    for key, value in credentials.items():
+        if not re.fullmatch(r"[a-z][a-z0-9_]{1,60}", str(key)) or not isinstance(value, str) or not value.strip() or len(value) > 4000:
+            raise HTTPException(422, "Credential fields must be named non-empty text values")
+    return _credential_cipher().encrypt(json.dumps(credentials, separators=(",", ":")).encode()).decode("ascii")
+
+
+class CredentialWriteIn(BaseModel):
+    environment: str = "production"
+    credentials: dict[str, str]
+    enabled: bool = False
+
+    @field_validator("environment")
+    @classmethod
+    def valid_environment(cls, value):
+        if value not in {"sandbox", "production"}:
+            raise ValueError("Environment must be sandbox or production")
+        return value
+
+
+@router.get("/api/v1/admin/platform/integrations/credentials")
+def list_platform_credentials(user: User = Depends(require_platform_permission("integrations.read")), db: Session = Depends(get_db)):
+    rows = db.query(PlatformIntegrationCredential).order_by(PlatformIntegrationCredential.provider_key).all()
+    return [{"provider_key": r.provider_key, "environment": r.environment, "enabled": bool(r.enabled),
+             "configured": bool(r.encrypted_payload), "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+             "secret_values_returned": False} for r in rows]
+
+
+@router.put("/api/v1/admin/platform/integrations/credentials/{provider_key}")
+def save_platform_credentials(provider_key: str, payload: CredentialWriteIn,
+    user: User = Depends(require_platform_permission("integrations.manage")), db: Session = Depends(get_db)):
+    if provider_key not in _PLATFORM_SHARED_PROVIDERS:
+        raise HTTPException(422, "Only shared email, SMS, WhatsApp and AI providers are configured here")
+    cipher = _encrypt_credentials(payload.credentials)
+    row = db.query(PlatformIntegrationCredential).filter_by(provider_key=provider_key).with_for_update().first()
+    if row is None:
+        row = PlatformIntegrationCredential(provider_key=provider_key, environment=payload.environment,
+            encrypted_payload=cipher, enabled=payload.enabled, configured_by_user_id=user.id)
+        db.add(row)
+    else:
+        row.environment, row.encrypted_payload = payload.environment, cipher
+        row.enabled, row.configured_by_user_id = payload.enabled, user.id
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=None, action="platform.integration_credentials_rotated",
+        resource_type="platform_integration", resource_id=provider_key,
+        detail=f"environment={payload.environment}; enabled={payload.enabled}; secret_values_redacted=true"))
+    db.commit()
+    return {"provider_key": provider_key, "environment": row.environment, "enabled": bool(row.enabled),
+            "configured": True, "secret_values_returned": False}
+
+
+@router.put("/api/v1/workspace/integrations/{provider_key}/credentials")
+def save_tenant_credentials(provider_key: str, payload: CredentialWriteIn,
+    membership=Depends(active_membership), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _org_admin(membership)
+    if provider_key not in _TENANT_SECRET_PROVIDERS:
+        raise HTTPException(422, "Only company-owned M-Pesa credentials are configured here")
+    if payload.enabled and payload.environment == "production":
+        raise HTTPException(409, "Company M-Pesa production activation requires sandbox evidence and Superadmin approval")
+    provider = db.query(IntegrationProvider).filter_by(provider_key=provider_key).first()
+    if provider is None:
+        raise HTTPException(404, "M-Pesa provider is not in the catalogue")
+    assignment = db.query(OrganizationIntegrationAssignment).filter_by(
+        organization_id=membership.organization_id, provider_id=provider.id, status="assigned").first()
+    if assignment is None:
+        raise HTTPException(403, "M-Pesa integration has not been assigned to this organisation")
+    cipher = _encrypt_credentials(payload.credentials)
+    row = db.query(OrganizationIntegrationSecret).filter_by(
+        organization_id=membership.organization_id, provider_key=provider_key).with_for_update().first()
+    if row is None:
+        row = OrganizationIntegrationSecret(organization_id=membership.organization_id, provider_key=provider_key,
+            environment=payload.environment, encrypted_payload=cipher, configured_by_user_id=user.id)
+        db.add(row)
+    else:
+        row.environment, row.encrypted_payload, row.configured_by_user_id = payload.environment, cipher, user.id
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=membership.organization_id,
+        action="workspace.integration_credentials_rotated", resource_type="organization_integration",
+        resource_id=provider_key, detail="Company-owned credentials rotated; secret values redacted."))
+    db.commit()
+    return {"provider_key": provider_key, "environment": row.environment, "configured": True,
+            "secret_values_returned": False, "production_enabled": False}
+
+
+class BrandProfileIn(BaseModel):
+    display_name: str = Field(min_length=2, max_length=180)
+    logo_url: str = Field(default="", max_length=1000)
+    primary_color: str = Field(default="#1F4B99", pattern=r"^#[0-9A-Fa-f]{6}$")
+    support_email: str = Field(default="", max_length=320)
+    support_phone: str = Field(default="", max_length=32)
+    sender_name: str = Field(default="", max_length=120)
+    sender_email: str = Field(default="", max_length=320)
+    website_url: str = Field(default="", max_length=500)
+
+
+@router.get("/api/v1/workspace/communication/brand")
+def get_brand(membership=Depends(active_membership), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _org_admin(membership)
+    row = db.query(OrganizationBrandProfile).filter_by(organization_id=membership.organization_id).first()
+    if row is None:
+        return {"organization_id": membership.organization_id, "configured": False}
+    return {"organization_id": row.organization_id, "configured": True, **{
+        key: getattr(row, key) for key in ("display_name", "logo_url", "primary_color", "support_email",
+            "support_phone", "sender_name", "sender_email", "website_url")}}
+
+
+@router.put("/api/v1/workspace/communication/brand")
+def save_brand(payload: BrandProfileIn, membership=Depends(active_membership),
+    user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _org_admin(membership)
+    for field in ("logo_url", "website_url"):
+        value = getattr(payload, field).strip()
+        if value and not value.startswith("https://"):
+            raise HTTPException(422, f"{field} must use HTTPS")
+    row = db.query(OrganizationBrandProfile).filter_by(organization_id=membership.organization_id).with_for_update().first()
+    values = payload.model_dump()
+    if row is None:
+        row = OrganizationBrandProfile(organization_id=membership.organization_id, updated_by_user_id=user.id, **values)
+        db.add(row)
+    else:
+        for key, value in values.items():
+            setattr(row, key, value)
+        row.updated_by_user_id = user.id
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=membership.organization_id,
+        action="workspace.communication_brand_updated", resource_type="organization_brand",
+        resource_id=str(membership.organization_id), detail="Company messaging brand profile updated."))
+    db.commit()
+    return {"organization_id": row.organization_id, "configured": True}
+
+
+class MessageTemplateIn(BaseModel):
+    channel: str
+    template_key: str = Field(min_length=2, max_length=100, pattern=r"^[a-z][a-z0-9_.-]*$")
+    name: str = Field(min_length=2, max_length=160)
+    subject: str = Field(default="", max_length=250)
+    body: str = Field(min_length=1, max_length=10000)
+    variables: list[str] = Field(default_factory=list, max_length=40)
+
+    @field_validator("channel")
+    @classmethod
+    def valid_channel(cls, value):
+        if value not in {"email", "sms", "whatsapp"}:
+            raise ValueError("Channel must be email, sms or whatsapp")
+        return value
+
+
+def _template_variables(body: str, subject: str):
+    return sorted(set(re.findall(r"{{\\s*([a-z][a-z0-9_]*)\\s*}}", body + " " + subject)))
+
+
+@router.get("/api/v1/workspace/communication/templates")
+def list_templates(channel: str | None = Query(default=None), membership=Depends(active_membership),
+    user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _org_admin(membership)
+    query = db.query(OrganizationMessageTemplate).filter_by(organization_id=membership.organization_id)
+    if channel:
+        if channel not in {"email", "sms", "whatsapp"}:
+            raise HTTPException(422, "Unsupported channel")
+        query = query.filter_by(channel=channel)
+    rows = query.order_by(OrganizationMessageTemplate.template_key, OrganizationMessageTemplate.version.desc()).limit(500).all()
+    return [{"id": r.id, "channel": r.channel, "template_key": r.template_key, "version": r.version,
+        "name": r.name, "subject": r.subject, "body": r.body, "status": r.status, "variables": r.variables or []} for r in rows]
+
+
+@router.post("/api/v1/workspace/communication/templates", status_code=201)
+def create_template(payload: MessageTemplateIn, membership=Depends(active_membership),
+    user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _org_admin(membership)
+    detected = _template_variables(payload.body, payload.subject)
+    if set(detected) != set(payload.variables):
+        raise HTTPException(422, "Declared variables must exactly match template placeholders")
+    if payload.channel == "sms" and len(payload.body) > 1600:
+        raise HTTPException(422, "SMS template exceeds 1,600 characters")
+    latest = db.query(OrganizationMessageTemplate).filter_by(organization_id=membership.organization_id,
+        channel=payload.channel, template_key=payload.template_key).order_by(OrganizationMessageTemplate.version.desc()).first()
+    row = OrganizationMessageTemplate(organization_id=membership.organization_id, channel=payload.channel,
+        template_key=payload.template_key, version=(latest.version + 1 if latest else 1),
+        name=payload.name.strip(), subject=payload.subject, body=payload.body, status="draft",
+        variables=payload.variables, created_by_user_id=user.id)
+    db.add(row)
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=membership.organization_id,
+        action="workspace.communication_template_created", resource_type="message_template",
+        resource_id=payload.template_key, detail=f"channel={payload.channel}; version={row.version}; status=draft"))
+    db.commit()
+    return {"id": row.id, "template_key": row.template_key, "version": row.version, "status": row.status}
+
+
+@router.post("/api/v1/workspace/communication/templates/{template_id}/publish")
+def publish_template(template_id: int, membership=Depends(active_membership),
+    user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _org_admin(membership)
+    row = db.query(OrganizationMessageTemplate).filter_by(
+        id=template_id, organization_id=membership.organization_id).with_for_update().first()
+    if row is None:
+        raise HTTPException(404, "Template not found")
+    if row.status != "draft":
+        raise HTTPException(409, "Only draft templates can be published")
+    if row.channel == "whatsapp":
+        raise HTTPException(409, "WhatsApp templates require Meta/BSP approval before publication")
+    if row.channel == "email" and not db.query(OrganizationBrandProfile).filter_by(
+        organization_id=membership.organization_id).first():
+        raise HTTPException(409, "Configure company branding before publishing email templates")
+    row.status = "published"
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=membership.organization_id,
+        action="workspace.communication_template_published", resource_type="message_template",
+        resource_id=str(row.id), detail=f"channel={row.channel}; version={row.version}"))
+    db.commit()
+    return {"id": row.id, "status": row.status, "version": row.version}
