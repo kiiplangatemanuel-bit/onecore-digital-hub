@@ -37,52 +37,26 @@ def _send_sms(payload: dict[str, str], delivery_id: int) -> tuple[str, str]:
     api_key = (shared or {}).get("api_key", settings.sms_api_key).strip()
     sender_id = (shared or {}).get("sender_id", settings.sms_sender_id).strip()
     provider = (shared or {}).get("provider", settings.sms_provider).strip().lower()
-    if not (
-        settings.integration_sms_enabled
-        and settings.sms_base_url.startswith("https://")
-        and settings.sms_api_key.strip()
-        and settings.sms_sender_id.strip()
-    ):
+    configured = bool(shared) or bool(settings.integration_sms_enabled)
+    if not (configured and base_url.startswith("https://") and api_key and sender_id):
         raise ProviderDeliveryError("SMS provider is not configured", retryable=False)
     if provider == "twilio":
         if ":" not in api_key:
             raise ProviderDeliveryError("Twilio credentials are incomplete", retryable=False)
         account_sid, auth_token = api_key.split(":", 1)
-        if (
-            not auth_token.strip()
-            or not settings.sms_base_url.startswith("https://api.twilio.com/2010-04-01/Accounts/")
-            or f"/Accounts/{account_sid}/Messages.json" not in settings.sms_base_url
-        ):
+        if not auth_token.strip() or not base_url.startswith("https://api.twilio.com/2010-04-01/Accounts/") or f"/Accounts/{account_sid}/Messages.json" not in base_url:
             raise ProviderDeliveryError("Twilio endpoint does not match the configured account", retryable=False)
-        response = _provider_post(
-            base_url,
-            auth=(account_sid, auth_token),
-            data={
-                "To": payload["to"],
-                "From": sender_id,
-                "Body": payload["body"],
-                "StatusCallback": payload["callback_url"],
-            },
-            headers={"X-OneCore-Delivery-ID": str(delivery_id)},
-            timeout=REQUEST_TIMEOUT_SECONDS,
-        )
+        response = _provider_post(base_url, auth=(account_sid, auth_token), data={
+            "To": payload["to"], "From": sender_id, "Body": payload["body"],
+            "StatusCallback": payload["callback_url"],
+        }, headers={"X-OneCore-Delivery-ID": str(delivery_id)}, timeout=REQUEST_TIMEOUT_SECONDS)
     else:
-        response = _provider_post(
-            settings.sms_base_url,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-                "X-OneCore-Delivery-ID": str(delivery_id),
-            },
-            json={
-                "to": payload["to"],
-                "from": sender_id,
-                "text": payload["body"],
-                "client_reference": str(delivery_id),
-                "status_callback_url": payload["callback_url"],
-            },
-            timeout=REQUEST_TIMEOUT_SECONDS,
-        )
+        response = _provider_post(base_url, headers={
+            "Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
+            "X-OneCore-Delivery-ID": str(delivery_id),
+        }, json={"to": payload["to"], "from": sender_id, "text": payload["body"],
+                 "client_reference": str(delivery_id), "status_callback_url": payload["callback_url"]},
+           timeout=REQUEST_TIMEOUT_SECONDS)
     result = _check_provider_response(response)
     message_id = str(result.get("message_id") or result.get("id") or result.get("sid") or "")[:255]
     status = str(result.get("status") or "accepted").lower()[:40]
@@ -94,35 +68,19 @@ def _send_whatsapp(payload: dict[str, str], delivery_id: int) -> tuple[str, str]
     base_url = (shared or {}).get("base_url", settings.whatsapp_base_url).strip()
     token = (shared or {}).get("access_token", (shared or {}).get("token", settings.whatsapp_token)).strip()
     phone_number_id = (shared or {}).get("phone_number_id", settings.whatsapp_phone_number_id).strip()
-    if not (
-        settings.integration_whatsapp_enabled
-        and settings.whatsapp_base_url.startswith("https://graph.facebook.com/")
-        and settings.whatsapp_token.strip()
-        and settings.whatsapp_phone_number_id.strip()
-    ):
+    configured = bool(shared) or bool(settings.integration_whatsapp_enabled)
+    if not (configured and base_url.startswith("https://graph.facebook.com/") and token and phone_number_id):
         raise ProviderDeliveryError("WhatsApp provider is not configured", retryable=False)
     base = base_url.rstrip("/")
-    endpoint = base if base.endswith("/messages") else (
-        f"{base}/{phone_number_id}/messages"
-    )
-    response = _provider_post(
-        endpoint,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-            "X-OneCore-Delivery-ID": str(delivery_id),
-        },
-        json={
-            "messaging_product": "whatsapp",
-            "to": payload["to"].lstrip("+"),
-            "type": "text",
-            "text": {"body": payload["body"]},
-            # Meta echoes this value in its status webhook, binding the receipt
-            # to the OneCore delivery without exposing tenant identifiers.
-            "biz_opaque_callback_data": payload["callback_token"],
-        },
-        timeout=REQUEST_TIMEOUT_SECONDS,
-    )
+    endpoint = base if base.endswith("/messages") else f"{base}/{phone_number_id}/messages"
+    response = _provider_post(endpoint, headers={
+        "Authorization": f"Bearer {token}", "Content-Type": "application/json",
+        "X-OneCore-Delivery-ID": str(delivery_id),
+    }, json={
+        "messaging_product": "whatsapp", "to": payload["to"].lstrip("+"),
+        "type": "text", "text": {"body": payload["body"]},
+        "biz_opaque_callback_data": payload["callback_token"],
+    }, timeout=REQUEST_TIMEOUT_SECONDS)
     result = _check_provider_response(response)
     messages = result.get("messages") if isinstance(result.get("messages"), list) else []
     message_id = str((messages[0] or {}).get("id") or result.get("message_id") or "")[:255] if messages else str(result.get("message_id") or "")[:255]
