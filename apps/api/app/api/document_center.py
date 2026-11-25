@@ -94,12 +94,17 @@ EDUCATION_DOCUMENT_CATEGORIES = {
 FINANCIAL_INSTITUTION_DOCUMENT_CATEGORIES = {
     "sacco_member_statement", "loan_agreement", "loan_statement",
 }
+HEALTHCARE_DOCUMENT_CATEGORIES = {
+    "patient_discharge_summary", "clinical_note", "lab_report", "prescription", "insurance_claim",
+}
 HR_MANAGED_CATEGORIES = SENSITIVE_CATEGORIES | {"leave_approval", "policy", "procedure"}
 
 
 def _require_document_access(membership, user, row, db=None):
     data = row.data or {}
-    if data.get("source_category") == "healthcare_management" or data.get("clinical_access_required"):
+    if (data.get("source_category") == "healthcare_management"
+            or data.get("clinical_access_required")
+            or data.get("category") in HEALTHCARE_DOCUMENT_CATEGORIES):
         patient_id = data.get("source_patient_id")
         if not db or not patient_id:
             raise HTTPException(404, "Clinical document not found")
