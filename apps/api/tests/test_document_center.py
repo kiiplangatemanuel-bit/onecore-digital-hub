@@ -65,6 +65,7 @@ def test_document_centre_and_logo_routes_are_mounted():
     from app.main import app
 
     paths = set(app.openapi()["paths"])
+    assert "/api/v1/workspace/documents/identity" in paths
     assert "/api/v1/workspace/documents/templates" in paths
     assert "/api/v1/workspace/documents/{document_id}/submit-review" in paths
     assert "/api/v1/workspace/documents/{document_id}/publish" in paths
