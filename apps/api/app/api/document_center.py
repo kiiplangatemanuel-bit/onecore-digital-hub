@@ -4,12 +4,15 @@ This module deliberately reuses the existing organisation membership, branch sco
 Record/audit tables, ManagedFile storage and workflow engine.
 """
 from datetime import datetime, timezone
+import io
 import re
 import uuid
+import zipfile
 from xml.sax.saxutils import escape
 
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
+from fastapi import Query
 from pydantic import BaseModel, Field
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
@@ -228,6 +231,10 @@ class DocumentVersionIn(BaseModel):
     values: dict = Field(default_factory=dict)
 
 
+class BulkExportIn(BaseModel):
+    document_ids: list[int] = Field(min_length=1, max_length=25)
+
+
 class SignedFileIn(BaseModel):
     file_id: int = Field(gt=0)
     signer_name: str = Field(min_length=2, max_length=180)
@@ -386,6 +393,7 @@ def publish_template(template_id: int, membership=Depends(active_membership),
 
 @router.get("")
 def list_documents(membership=Depends(active_membership), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    # Backwards-compatible unfiltered register endpoint.
     require_permission(membership, "read")
     rows = db.query(Record).filter_by(
         organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
@@ -401,6 +409,63 @@ def list_documents(membership=Depends(active_membership), user: User = Depends(c
             continue
         visible.append(_document_view(row))
     return visible
+
+
+@router.get("/search")
+def search_documents(
+    q: str = Query(default="", max_length=160),
+    category: str | None = Query(default=None, max_length=80),
+    status: str | None = Query(default=None, max_length=40),
+    branch_id: str | None = Query(default=None, max_length=100),
+    created_from: datetime | None = None,
+    created_to: datetime | None = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=100),
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Search only records visible to this member, before computing totals or pages."""
+    require_permission(membership, "read")
+    if created_from and created_to and created_from > created_to:
+        raise HTTPException(422, "created_from must be earlier than created_to")
+    query = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+        record_type=DOCUMENT_TYPE,
+    ).order_by(Record.id.desc()).limit(2000)
+    rows = query.all()
+    needle = q.strip().casefold()
+    visible = []
+    for row in rows:
+        if not can_access_branch(membership, row.branch_id):
+            continue
+        if branch_id and str(row.branch_id or "") != branch_id:
+            continue
+        data = row.data or {}
+        if category and data.get("category") != category:
+            continue
+        if status and data.get("status") != status:
+            continue
+        created = row.created_at
+        if created_from and created and created < created_from:
+            continue
+        if created_to and created and created > created_to:
+            continue
+        if needle and needle not in " ".join(str(data.get(key, "")) for key in ("title", "category", "document_key")).casefold():
+            continue
+        try:
+            _require_document_access(membership, user, row)
+        except HTTPException:
+            continue
+        visible.append(row)
+    total = len(visible)
+    start = (page - 1) * page_size
+    selected = visible[start:start + page_size]
+    return {
+        "items": [_document_view(row) for row in selected],
+        "page": page, "page_size": page_size, "total": total,
+        "has_more": start + page_size < total,
+    }
 
 
 @router.post("", status_code=201)
@@ -681,9 +746,7 @@ def download_signed_document(document_id: int, membership=Depends(active_members
             "version_id": version_id, "version_number": data.get("signed_file_version_number")}
 
 
-@router.get("/{document_id}/pdf")
-def download_document_pdf(document_id: int, membership=Depends(active_membership),
-                          user: User = Depends(current_user), db: Session = Depends(get_db)):
+def _render_document_pdf(document_id: int, membership, user: User, db: Session):
     require_permission(membership, "read")
     row = _record(db, membership, document_id, DOCUMENT_TYPE)
     _require_document_access(membership, user, row)
@@ -693,7 +756,7 @@ def download_document_pdf(document_id: int, membership=Depends(active_membership
     body = data.get("template_body") or ""
     values = data.get("values") or {}
     rendered = PLACEHOLDER.sub(lambda match: str(values.get(match.group(1), "")), body)
-    output = __import__("io").BytesIO()
+    output = io.BytesIO()
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle("DocumentTitle", parent=styles["Title"], fontSize=16, leading=20)
     story = [Paragraph(_pdf_escape(data.get("title", "Document")), title_style), Spacer(1, 6 * mm)]
@@ -701,16 +764,120 @@ def download_document_pdf(document_id: int, membership=Depends(active_membership
         story.append(Paragraph(_pdf_escape(line) or " ", styles["BodyText"]))
         story.append(Spacer(1, 2 * mm))
     page_brand = organization_pdf_page(db, membership.organization_id)
-    document = SimpleDocTemplate(
+    pdf = SimpleDocTemplate(
         output, pagesize=A4, rightMargin=18 * mm, leftMargin=18 * mm,
         topMargin=24 * mm, bottomMargin=20 * mm,
-        title=str(data.get("title", "Organisation document")),
-        author="Organisation",
+        title=str(data.get("title", "Organisation document")), author="Organisation",
     )
-    document.build(story, onFirstPage=page_brand, onLaterPages=page_brand)
+    pdf.build(story, onFirstPage=page_brand, onLaterPages=page_brand)
     output.seek(0)
     safe_name = re.sub(r"[^A-Za-z0-9_-]+", "-", str(data.get("title", "document"))).strip("-")[:60] or "document"
+    return row, output, safe_name
+
+
+def _pdf_response(row, output, safe_name, inline: bool):
+    data = row.data or {}
+    disposition = "inline" if inline else "attachment"
     return StreamingResponse(output, media_type="application/pdf", headers={
-        "Content-Disposition": f'attachment; filename="{safe_name}-v{data.get("version", 1)}.pdf"',
+        "Content-Disposition": f'{disposition}; filename="{safe_name}-v{data.get("version", 1)}.pdf"',
+        "Cache-Control": "private, no-store",
+        "Pragma": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox",
+    })
+
+
+@router.get("/{document_id}/preview")
+def preview_document_pdf(
+    document_id: int,
+    purpose: str = Query(default="preview", pattern="^(preview|print)$"),
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    row, output, safe_name = _render_document_pdf(document_id, membership, user, db)
+    action = "document.print_initiated" if purpose == "print" else "document.previewed"
+    _audit(db, user, membership.organization_id, action, "document", row.id,
+           f"version={(row.data or {}).get('version', 1)}")
+    db.commit()
+    return _pdf_response(row, output, safe_name, inline=True)
+
+
+@router.get("/{document_id}/download")
+def download_document_pdf(
+    document_id: int,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    row, output, safe_name = _render_document_pdf(document_id, membership, user, db)
+    _audit(db, user, membership.organization_id, "document.downloaded", "document", row.id,
+           f"version={(row.data or {}).get('version', 1)}")
+    db.commit()
+    return _pdf_response(row, output, safe_name, inline=False)
+
+
+@router.get("/{document_id}/pdf")
+def download_document_pdf_legacy(
+    document_id: int,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Backward-compatible PDF route retained for existing clients."""
+    row, output, safe_name = _render_document_pdf(document_id, membership, user, db)
+    _audit(db, user, membership.organization_id, "document.downloaded", "document", row.id,
+           f"version={(row.data or {}).get('version', 1)}")
+    db.commit()
+    return _pdf_response(row, output, safe_name, inline=False)
+
+
+@router.post("/bulk-export")
+def bulk_export_documents(
+    payload: BulkExportIn,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Create a bounded ZIP only after every requested item passes the same access checks."""
+    require_permission(membership, "read")
+    if len(set(payload.document_ids)) != len(payload.document_ids):
+        raise HTTPException(422, "Duplicate document IDs are not allowed")
+    rows = db.query(Record).filter(
+        Record.id.in_(payload.document_ids),
+        Record.organization_id == membership.organization_id,
+        Record.module_key == DOCUMENT_MODULE,
+        Record.record_type == DOCUMENT_TYPE,
+    ).all()
+    by_id = {row.id: row for row in rows}
+    if len(by_id) != len(payload.document_ids):
+        raise HTTPException(404, "One or more requested documents were not found")
+    output = io.BytesIO()
+    used_names = set()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for document_id in payload.document_ids:
+            row = by_id[document_id]
+            if not can_access_branch(membership, row.branch_id):
+                raise HTTPException(404, "One or more requested documents were not found")
+            _require_document_access(membership, user, row)
+            data = row.data or {}
+            if data.get("status") not in {"published", "in_review"}:
+                raise HTTPException(409, "Bulk export includes a document that is not eligible for rendering")
+            # Reuse the exact same branded renderer and access policy as single-document downloads.
+            rendered_row, pdf_buffer, safe_name = _render_document_pdf(document_id, membership, user, db)
+            filename = f"{safe_name}-v{(rendered_row.data or {}).get('version', 1)}.pdf"
+            candidate = filename
+            suffix = 2
+            while candidate.casefold() in used_names:
+                candidate = f"{safe_name}-{suffix}.pdf"
+                suffix += 1
+            used_names.add(candidate.casefold())
+            archive.writestr(candidate, pdf_buffer.getvalue())
+            _audit(db, user, membership.organization_id, "document.bulk_exported", "document",
+                   row.id, f"version={data.get('version', 1)}")
+    output.seek(0)
+    db.commit()
+    return StreamingResponse(output, media_type="application/zip", headers={
+        "Content-Disposition": 'attachment; filename="onecore-documents.zip"',
         "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
     })
