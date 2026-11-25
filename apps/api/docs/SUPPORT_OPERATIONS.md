@@ -37,11 +37,11 @@ For attachments, the existing API service also needs private object-storage cred
 
 ## Acceptance evidence required
 
-Before declaring public support production-verified, run the public ticket submit, email verification, access-key tracking, public reply, staff reply, attachment authorization, feedback and reopening flows against staging. Verify token expiry/reuse, rate limits, tenant/branch isolation, private notes, notification read state, outbox retry and SLA escalation. Confirm the email provider accepts a real test message and that the worker can access support tables under its dedicated runtime role.
+Before declaring public support production-verified, run the public ticket submit, email verification, access-key tracking, public reply, staff reply, attachment authorization, feedback and reopening flows against staging. Verify token expiry/reuse, rate limits, tenant/branch isolation, private notes, notification read state, outbox retry and SLA escalation. Confirm the email provider accepts a real test message and that the API-hosted dispatcher can access support tables under its dedicated runtime role.
 
 A missing provider key or staging credential does not justify leaving code paths unimplemented. It does mean real provider delivery and staging execution must remain marked implemented-but-not-verified until the environment is configured.
 
 
 ## Support administrator access
 
-The `support_admin` platform role has `support.read` and `support.manage` API permissions. Migration `0122_support_worker_permissions` adds corresponding narrowly scoped RLS policies for ticket inbox/detail reads and updates, staff replies/internal notes, event history, verification resend, attachment handling, email outbox retry and support notifications. The normal API permission checks and `onecore_api` branch-scope restrictive policies still apply. The support worker role is separately granted only the operational columns needed for outbox delivery and SLA processing.
+The `support_admin` platform role has `support.read` and `support.manage` API permissions. Migration `0122_support_worker_permissions` adds corresponding narrowly scoped RLS policies for ticket inbox/detail reads and updates, staff replies/internal notes, event history, verification resend, attachment handling, email outbox retry and support notifications. The normal API permission checks and `onecore_api` branch-scope restrictive policies still apply. The email dispatcher role is separately granted only the operational columns needed for outbox delivery and SLA processing.
