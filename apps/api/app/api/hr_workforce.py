@@ -186,6 +186,8 @@ class OfferCreateIn(BaseModel):
 
 
 class OfferAcceptanceIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    terms_accepted: bool
     acceptance_note: str = Field(min_length=3, max_length=1000)
     acceptance_reference: str = Field(min_length=3, max_length=240)
 
@@ -1286,6 +1288,8 @@ def list_my_candidate_offers(membership=Depends(active_membership),user: User=De
 @router.post("/self-service/offers/{offer_id}/accept")
 def accept_candidate_offer(offer_id: int,payload: OfferAcceptanceIn,
     membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
+    if payload.terms_accepted is not True:
+        raise HTTPException(422, "You must accept the employment contract terms and conditions before continuing")
     offer=db.query(HROffer).filter_by(id=offer_id,organization_id=membership.organization_id).with_for_update().first()
     if not offer or not can_access_branch(membership,offer.branch_id): raise HTTPException(404,"Offer not found")
     if offer.status!="pending_acceptance": raise HTTPException(409,"Offer is no longer awaiting acceptance")
@@ -1303,7 +1307,7 @@ def accept_candidate_offer(offer_id: int,payload: OfferAcceptanceIn,
     offer.acceptance_note=payload.acceptance_note;offer.acceptance_reference=payload.acceptance_reference
     offer.updated_at=datetime.now(timezone.utc);candidate.status="offer_accepted";candidate.updated_by=user.id;candidate.updated_at=datetime.now(timezone.utc)
     _audit(db,user,membership.organization_id,"hr.candidate.offer_accepted","hr_job_offer",offer.id,
-        "candidate_id="+str(candidate.id)+";acceptance_reference="+payload.acceptance_reference)
+        "candidate_id="+str(candidate.id)+";terms_accepted=true;terms_version=employment-terms-v1;accepted_at="+offer.accepted_at.isoformat()+";acceptance_reference="+payload.acceptance_reference)
     db.commit();db.refresh(offer)
     return {"offer_id":offer.id,"candidate_id":candidate.id,"status":"accepted",
         "message":"Offer acceptance recorded; HR must complete hiring and onboarding separately"}
