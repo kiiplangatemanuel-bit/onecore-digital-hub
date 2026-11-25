@@ -74,6 +74,7 @@ def _enqueue(
     body: str,
     expires_at: datetime,
     attachments: list[dict[str, str]] | None = None,
+    sender_name: str = "",
 ) -> IdentityEmailDelivery:
     if purpose not in {"email_verification", "password_reset", "workflow_assignment", "workflow_escalation", "organization_registration", "payroll_payslip"}:
         raise ValueError("Unsupported identity email purpose")
@@ -85,6 +86,7 @@ def _enqueue(
         "recipient_email": recipient_email.strip().lower(),
         "subject": subject,
         "body": body,
+        "sender_name": str(sender_name or "")[:120],
     }
     if attachments:
         if len(attachments) > 1 or any(
@@ -319,6 +321,9 @@ def queue_workflow_email(
     step_index: int,
     kind: str,
     due_at: str,
+    subject_override: str | None = None,
+    body_override: str | None = None,
+    sender_name: str = "",
 ) -> IdentityEmailDelivery:
     """Queue an idempotent encrypted workflow assignment or overdue reminder."""
     if kind not in {"workflow_assignment", "workflow_escalation"}:
@@ -351,7 +356,8 @@ def queue_workflow_email(
         purpose=kind,
         token_hash=token_hash,
         recipient_email=email,
-        subject=subject,
-        body=body,
+        subject=subject_override or subject,
+        body=body_override or body,
+        sender_name=sender_name,
         expires_at=datetime.now(timezone.utc) + timedelta(days=30),
     )
