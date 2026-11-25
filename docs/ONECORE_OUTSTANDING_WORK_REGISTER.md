@@ -204,3 +204,10 @@ For every completed item, add: commit/PR, changed paths, test commands, test res
 - No production service, production database, production secrets or live provider endpoint has been changed or contacted.
 
 **Next gate:** obtain Co-operative Bank's official API onboarding pack and SHA sandbox account/API collection; complete the missing SHA claims lifecycle and bank adapter; run all backend suites on isolated PostgreSQL with the repository's disposable-PostgreSQL CI workflow; then run browser/API acceptance with two test organizations and multiple branches. Production remains blocked until the evidence is recorded and explicitly approved.
+
+## 2026-11-25 — PR #484 HR leave migration repair
+
+- Rebased the HR leave migration repair onto the current `main` branch so the change retains all intervening repository updates.
+- Corrected the PL/pgSQL append-only trigger function in `apps/api/migrations/versions/0153_hr_leave_entitlement_ledger.py` to use PostgreSQL's paired `$$` dollar-quote delimiters.
+- Updated `apps/api/tests/test_alembic_revision_heads.py` to assert the current single Alembic head (`0159_bos_category_core_requirements`), verify the four-parent `0158` merge, and check the HR leave, tax, email receipt, payroll evidence, SACCO and healthcare ancestry.
+- Migration execution and PostgreSQL upgrade/downgrade acceptance remain pending in isolated staging. This code change does not authorize or perform a production migration or deployment.
