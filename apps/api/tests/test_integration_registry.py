@@ -230,3 +230,38 @@ def test_integration_credentials_migration_is_additive_and_preserves_existing_ro
     assert 'down_revision = "0158_merge_sacco_workforce_healthcare_heads"' in migration
     assert 'sa.Column("credentials_ciphertext", sa.Text(), nullable=True)' in migration
     assert "op.drop_column" in migration
+
+def test_platform_and_tenant_credentials_are_encrypted(monkeypatch):
+    from cryptography.fernet import Fernet
+    from app.core.config import settings
+    from app.api.integration_registry import _encrypt_credentials, _credential_cipher
+    key = Fernet.generate_key().decode("ascii")
+    monkeypatch.setattr(settings, "integration_credentials_encryption_key", key)
+    secret = "daraja-consumer-secret"
+    ciphertext = _encrypt_credentials({"consumer_secret": secret, "consumer_key": "public-id"})
+    assert secret not in ciphertext
+    assert secret in _credential_cipher().decrypt(ciphertext.encode()).decode()
+
+
+def test_template_variable_extraction_is_deterministic():
+    from app.api.integration_registry import _template_variables
+    assert _template_variables("Hello {{first_name}}, invoice {{invoice_no}}", "Reminder {{invoice_no}}") == ["first_name", "invoice_no"]
+
+
+def test_shared_provider_ownership_is_distinct_from_tenant_mpesa():
+    from app.api.integration_registry import _PLATFORM_SHARED_PROVIDERS, _TENANT_SECRET_PROVIDERS
+    assert _PLATFORM_SHARED_PROVIDERS == {"email_provider", "sms_provider", "whatsapp_cloud", "ai_provider"}
+    assert _TENANT_SECRET_PROVIDERS == {"mpesa_daraja"}
+    assert "mpesa_daraja" not in _PLATFORM_SHARED_PROVIDERS
+
+
+def test_shared_integration_migration_adds_rls_and_encrypted_secret_columns():
+    from pathlib import Path
+    migration = (Path(__file__).parents[1] / "migrations" / "versions" / "0161_shared_integrations_branding.py").read_text()
+    for table in ("platform_integration_credentials", "organization_integration_secrets",
+                  "organization_brand_profiles", "organization_message_templates"):
+        assert table in migration
+    assert "ENABLE ROW LEVEL SECURITY" in migration
+    assert "FORCE ROW LEVEL SECURITY" in migration
+    assert "encrypted_payload" in migration
+    assert 'down_revision = "0159_bos_category_core_requirements"' in migration

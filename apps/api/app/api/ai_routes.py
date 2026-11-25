@@ -52,9 +52,18 @@ class ChatIn(BaseModel):
     task: Literal["chat", "summarize", "explain", "analyze", "draft", "code"] = "chat"
 
 def _configured_providers():
+    from app.services.platform_provider_runtime import get_platform_shared_credentials
     providers = []
+    shared = get_platform_shared_credentials("ai_provider")
+    if shared:
+        label = shared.get("provider", settings.ai_provider.strip().lower() or "openai")
+        base_url = shared.get("base_url", settings.ai_base_url)
+        api_key = shared.get("api_key", "")
+        model = shared.get("model", settings.ai_model)
+        if base_url and api_key and model:
+            providers.append({"name": label, "base_url": base_url.rstrip("/"), "api_key": api_key, "model": model})
     for label, enabled, base_url, api_key, model in (
-        (settings.ai_provider.strip().lower() or "openai", settings.integration_ai_enabled, settings.ai_base_url, settings.ai_api_key, settings.ai_model),
+        (settings.ai_provider.strip().lower() or "openai", settings.integration_ai_enabled and not shared, settings.ai_base_url, settings.ai_api_key, settings.ai_model),
         ("fallback", settings.integration_ai_fallback_enabled, settings.ai_fallback_base_url,
          settings.ai_fallback_api_key, settings.ai_fallback_model),
         ("tertiary", settings.integration_ai_tertiary_enabled, settings.ai_tertiary_base_url,
