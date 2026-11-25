@@ -2155,6 +2155,7 @@ def school_bank_reconciliation(m=Depends(active_membership),db:Session=Depends(g
 
 
 def _school_pdf(title: str, lines: list[str]) -> bytes:
+    from app.core.pdf_branding import draw_organization_pdf_footer
     output=BytesIO()
     pdf=canvas.Canvas(output,pagesize=A4)
     width,height=A4
@@ -2165,8 +2166,10 @@ def _school_pdf(title: str, lines: list[str]) -> bytes:
     for line in lines:
         text_line=str(line).encode("latin-1","replace").decode("latin-1")
         if y<55:
+            draw_organization_pdf_footer(pdf, None)
             pdf.showPage();y=height-55;pdf.setFont("Helvetica",10)
         pdf.drawString(48,y,text_line[:115]);y-=17
+    draw_organization_pdf_footer(pdf, None)
     pdf.save()
     return output.getvalue()
 
