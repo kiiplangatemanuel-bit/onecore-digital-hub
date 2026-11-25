@@ -86,6 +86,8 @@ def organization_pdf_page(db, organization_id: int):
         _clean_text(identity.get("city"), 60),
         _clean_text(identity.get("postal_code"), 24),
         _clean_text(identity.get("country"), 40),
+        _clean_text("Reg: " + identity.get("registration_number", "") if identity.get("registration_number") else "", 60),
+        _clean_text("KRA PIN: " + identity.get("tax_pin", "") if identity.get("tax_pin") else "", 60),
         _clean_text(identity.get("contact_email") or (profile.support_email if profile else ""), 90),
         _clean_text(identity.get("contact_phone") or (profile.support_phone if profile else ""), 40),
         _clean_text(identity.get("website_url") or (profile.website_url if profile else ""), 90),
