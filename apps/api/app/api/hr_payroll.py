@@ -1363,8 +1363,9 @@ def download_payroll_payslips_pdf(
             ),
         ])
 
-    from app.core.pdf_branding import draw_organization_pdf_footer
-    document.build(story, onFirstPage=draw_organization_pdf_footer, onLaterPages=draw_organization_pdf_footer)
+    from app.core.pdf_branding import organization_pdf_page
+    page_brand = organization_pdf_page(db, membership.organization_id)
+    document.build(story, onFirstPage=page_brand, onLaterPages=page_brand)
     output.seek(0)
     return StreamingResponse(
         output, media_type="application/pdf",
@@ -1376,7 +1377,7 @@ def download_payroll_payslips_pdf(
     )
 
 
-def _render_single_payslip_pdf(organization, run, slip) -> bytes:
+def _render_single_payslip_pdf(organization, run, slip, db=None) -> bytes:
     """Render one employee's PDF from the immutable approved payslip snapshot."""
     from io import BytesIO
     from xml.sax.saxutils import escape
@@ -1434,8 +1435,12 @@ def _render_single_payslip_pdf(organization, run, slip) -> bytes:
                                      ("LEFTPADDING",(0,0),(-1,-1),8),("TOPPADDING",(0,0),(-1,-1),5),
                                      ("BOTTOMPADDING",(0,0),(-1,-1),5)]))
         story.append(details)
-    from app.core.pdf_branding import draw_organization_pdf_footer
-    document.build(story, onFirstPage=draw_organization_pdf_footer, onLaterPages=draw_organization_pdf_footer)
+    from app.core.pdf_branding import organization_pdf_page
+    page_brand = organization_pdf_page(db, organization.id) if db is not None and organization is not None else None
+    if page_brand:
+        document.build(story, onFirstPage=page_brand, onLaterPages=page_brand)
+    else:
+        document.build(story)
     return output.getvalue()
 
 
@@ -1496,7 +1501,7 @@ def send_payroll_payslips(
                 deliveries.append({"payslip_id": slip.id, "employee_name": slip.employee_name,
                                    "email": account.email, "status": existing_status, "delivery_id": existing.id})
                 continue
-            pdf = _render_single_payslip_pdf(organization, run, slip)
+            pdf = _render_single_payslip_pdf(organization, run, slip, db)
             delivery = queue_payroll_payslip_email(
                 db, user_id=account.id, email=account.email, employee_name=slip.employee_name,
                 organization_name=organization.name if organization else "your organisation",
