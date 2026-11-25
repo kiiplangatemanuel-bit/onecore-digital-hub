@@ -313,7 +313,6 @@ def list_documents(membership=Depends(active_membership), user: User = Depends(c
 @router.post("", status_code=201)
 def create_document(payload: DocumentCreateIn, membership=Depends(active_membership),
                     user: User = Depends(current_user), db: Session = Depends(get_db)):
-    require_permission(membership, "create")
     template = _record(db, membership, payload.template_id, TEMPLATE_TYPE)
     template_data = template.data or {}
     if template_data.get("status") != "published":
@@ -328,8 +327,11 @@ def create_document(payload: DocumentCreateIn, membership=Depends(active_members
         raise HTTPException(404, "Branch not found")
     category = template_data["category"]
     role = (membership.role or "").lower()
-    if category in SENSITIVE_CATEGORIES and role not in {"org_admin", "hr_admin", "hr_manager", "payroll_manager"}:
-        raise HTTPException(403, "HR-authorised role required for this document category")
+    if category in SENSITIVE_CATEGORIES:
+        if role not in {"org_admin", "hr_admin", "hr_manager"}:
+            raise HTTPException(403, "HR-authorised role required for this document category")
+    else:
+        require_permission(membership, "create")
     data = {
         "document_key": str(uuid.uuid4()), "version": 1, "template_id": template.id,
         "template_version": template_data.get("version", 1), "title": payload.title.strip(),
