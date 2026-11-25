@@ -55,7 +55,9 @@ def _validate_delivery_configuration(db=None) -> None:
     # never open a second connection while an outbox transaction is in flight.
     shared_ready = False
     if db is not None:
-        db.execute(text("SELECT set_config('app.integration_worker', 'true', true)"))
+        bind = getattr(db, "bind", None)
+        if bind is not None and bind.dialect.name == "postgresql":
+            db.execute(text("SELECT set_config('app.integration_worker', 'true', true)"))
         shared_ready = db.query(PlatformIntegrationCredential).filter_by(
             provider_key="email_provider", enabled=True
         ).first() is not None
