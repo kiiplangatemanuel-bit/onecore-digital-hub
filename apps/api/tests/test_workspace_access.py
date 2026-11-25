@@ -336,7 +336,9 @@ def test_workspace_catalog_groups_configured_capabilities_into_nine_solutions(mo
 
     monkeypatch.setattr(workspace_access, "_has_active_module_entitlement", lambda _db, _org, _key: True)
     monkeypatch.setattr(workspace_access, "has_effective_permission", lambda _db, _membership, _key, _action: True)
+    from app.main import app
     result = workspace_access.get_organization_module_catalog(
+        request=SimpleNamespace(app=app),
         membership=SimpleNamespace(organization_id=71, role="org_admin"),
         db=DB(),
     )
@@ -355,8 +357,9 @@ def test_workspace_catalog_groups_configured_capabilities_into_nine_solutions(mo
     assert capabilities
     assert all(item["available"] for item in capabilities)
     assert all(item["workspace_path"] == f"/app/{item['key']}" for item in capabilities)
-    from app.main import app
     route_paths = [getattr(route, "path", "") for route in app.routes]
     for item in capabilities:
-        assert module_for_request_path(item["api_prefix"]) == item["key"]
-        assert any(path == item["api_prefix"] or path.startswith(item["api_prefix"] + "/") for path in route_paths), item["api_prefix"]
+        assert item["api_operations"]
+        for operation in item["api_operations"]:
+            assert module_for_request_path(operation["path"]) == item["key"]
+            assert operation["path"] in route_paths
