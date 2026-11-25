@@ -337,20 +337,35 @@ function OrganizationPermissionControls({members}:{members:Member[]}) {
 
 
 type OrganizationBrand = { organization_id:number; configured:boolean; display_name?:string; logo_file_id?:number|null; logo_url?:string; primary_color?:string; support_email?:string; support_phone?:string; website_url?:string };
+type CompanyIdentity = { legal_name:string; trading_name:string; registration_number:string; tax_pin:string; address_line1:string; address_line2:string; city:string; postal_code:string; country:string; contact_email:string; contact_phone:string; website_url:string; currency:string; timezone:string };
 function OrganizationBrandPanel() {
   const token = getAccessToken();
   const orgId = getActiveOrganizationId();
   const client = useQueryClient();
   const brand = useQuery({queryKey:["organization-brand",orgId],queryFn:()=>apiRequest<OrganizationBrand>("/workspace/communication/brand"),enabled:!!token&&!!orgId,retry:false});
+  const identity = useQuery({queryKey:["company-document-identity",orgId],queryFn:()=>apiRequest<CompanyIdentity>("/workspace/documents/identity"),enabled:!!token&&!!orgId,retry:false});
   const [displayName,setDisplayName] = useState("");
   const [supportEmail,setSupportEmail] = useState("");
   const [supportPhone,setSupportPhone] = useState("");
   const [websiteUrl,setWebsiteUrl] = useState("");
   const [primaryColor,setPrimaryColor] = useState("#1F4B99");
+  const [legalName,setLegalName] = useState("");
+  const [tradingName,setTradingName] = useState("");
+  const [registrationNumber,setRegistrationNumber] = useState("");
+  const [taxPin,setTaxPin] = useState("");
+  const [addressLine1,setAddressLine1] = useState("");
+  const [addressLine2,setAddressLine2] = useState("");
+  const [city,setCity] = useState("");
+  const [postalCode,setPostalCode] = useState("");
+  const [country,setCountry] = useState("Kenya");
+  const [currency,setCurrency] = useState("KES");
+  const [timezone,setTimezone] = useState("Africa/Nairobi");
   useEffect(()=>{if(brand.data){setDisplayName(brand.data.display_name??"");setSupportEmail(brand.data.support_email??"");setSupportPhone(brand.data.support_phone??"");setWebsiteUrl(brand.data.website_url??"");setPrimaryColor(brand.data.primary_color??"#1F4B99");}},[brand.data]);
+  useEffect(()=>{if(identity.data){setLegalName(identity.data.legal_name??"");setTradingName(identity.data.trading_name??"");setRegistrationNumber(identity.data.registration_number??"");setTaxPin(identity.data.tax_pin??"");setAddressLine1(identity.data.address_line1??"");setAddressLine2(identity.data.address_line2??"");setCity(identity.data.city??"");setPostalCode(identity.data.postal_code??"");setCountry(identity.data.country??"Kenya");setCurrency(identity.data.currency??"KES");setTimezone(identity.data.timezone??"Africa/Nairobi");}},[identity.data]);
   const preview = useQuery({queryKey:["organization-logo-preview",orgId,brand.data?.logo_file_id],queryFn:()=>apiRequest<{url:string}>("/workspace/communication/brand/logo"),enabled:!!token&&!!brand.data?.logo_file_id,retry:false});
   const upload = useMutation({mutationFn:(file:File)=>apiUpload<{file_id:number}>("/workspace/communication/brand/logo",file),onSuccess:()=>{toast.success("Company logo uploaded securely");void client.invalidateQueries({queryKey:["organization-brand",orgId]});},onError:e=>toast.error(describeApiError(e))});
   const save = useMutation({mutationFn:()=>apiRequest("/workspace/communication/brand",{method:"PUT",body:{display_name:displayName.trim(),logo_url:brand.data?.logo_file_id?("managed-file:"+brand.data.logo_file_id):(brand.data?.logo_url??""),primary_color:primaryColor,support_email:supportEmail.trim(),support_phone:supportPhone.trim(),sender_name:displayName.trim(),sender_email:supportEmail.trim(),website_url:websiteUrl.trim()}}),onSuccess:()=>{toast.success("Company document identity saved");void client.invalidateQueries({queryKey:["organization-brand",orgId]});},onError:e=>toast.error(describeApiError(e))});
+  const saveIdentity = useMutation({mutationFn:()=>apiRequest("/workspace/documents/identity",{method:"PUT",body:{legal_name:legalName.trim(),trading_name:tradingName.trim(),registration_number:registrationNumber.trim(),tax_pin:taxPin.trim(),address_line1:addressLine1.trim(),address_line2:addressLine2.trim(),city:city.trim(),postal_code:postalCode.trim(),country:country.trim(),contact_email:supportEmail.trim(),contact_phone:supportPhone.trim(),website_url:websiteUrl.trim(),currency:currency.trim().toUpperCase(),timezone:timezone.trim()}}),onSuccess:()=>{toast.success("Legal company identity saved");void client.invalidateQueries({queryKey:["company-document-identity",orgId]});},onError:e=>toast.error(describeApiError(e))});
   return <section className="rounded-xl border bg-card p-5">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">Company identity and document branding</h2><p className="mt-1 text-sm text-muted-foreground">Upload a private company logo and set the identity used on official PDFs. Every organisation PDF includes the Powered by OneCore Technologies Ltd footer.</p></div><Link to="/app/document-center" className="text-sm font-medium text-primary underline">Open Document Centre</Link></div>
     {brand.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(brand.error)}</p>:null}
@@ -368,7 +383,20 @@ function OrganizationBrandPanel() {
         <label className="text-sm font-medium">Support email<input type="email" value={supportEmail} onChange={e=>setSupportEmail(e.target.value)} maxLength={320} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
         <label className="text-sm font-medium">Telephone<input value={supportPhone} onChange={e=>setSupportPhone(e.target.value)} maxLength={32} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
         <label className="text-sm font-medium sm:col-span-2">Website<input type="url" value={websiteUrl} onChange={e=>setWebsiteUrl(e.target.value)} maxLength={500} placeholder="https://" className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
-        <div className="sm:col-span-2"><Button disabled={save.isPending||!brand.isSuccess||displayName.trim().length<2} onClick={()=>save.mutate()}>{save.isPending?"Saving…":"Save company identity"}</Button></div>
+        <div className="sm:col-span-2 mt-2 rounded-lg border p-3"><h3 className="font-semibold">Legal identity for contracts and official documents</h3><p className="mt-1 text-xs text-muted-foreground">These details appear in the header of generated company PDFs.</p><div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="text-sm font-medium">Legal registered name<input value={legalName} onChange={e=>setLegalName(e.target.value)} maxLength={180} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+          <label className="text-sm font-medium">Trading name<input value={tradingName} onChange={e=>setTradingName(e.target.value)} maxLength={180} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+          <label className="text-sm font-medium">Company registration number<input value={registrationNumber} onChange={e=>setRegistrationNumber(e.target.value)} maxLength={100} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+          <label className="text-sm font-medium">KRA PIN / tax reference<input value={taxPin} onChange={e=>setTaxPin(e.target.value)} maxLength={80} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+          <label className="text-sm font-medium sm:col-span-2">Address line 1<input value={addressLine1} onChange={e=>setAddressLine1(e.target.value)} maxLength={180} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+          <label className="text-sm font-medium sm:col-span-2">Address line 2<input value={addressLine2} onChange={e=>setAddressLine2(e.target.value)} maxLength={180} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+          <label className="text-sm font-medium">City / town<input value={city} onChange={e=>setCity(e.target.value)} maxLength={100} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+          <label className="text-sm font-medium">Postal code<input value={postalCode} onChange={e=>setPostalCode(e.target.value)} maxLength={32} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+          <label className="text-sm font-medium">Country<input value={country} onChange={e=>setCountry(e.target.value)} maxLength={80} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+          <label className="text-sm font-medium">Default currency<input value={currency} onChange={e=>setCurrency(e.target.value.toUpperCase())} maxLength={3} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+          <label className="text-sm font-medium">Timezone<input value={timezone} onChange={e=>setTimezone(e.target.value)} maxLength={80} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+        </div><Button className="mt-3" disabled={saveIdentity.isPending||!identity.isSuccess} onClick={()=>saveIdentity.mutate()}>{saveIdentity.isPending?"Saving…":"Save legal identity"}</Button></div>
+        <div className="sm:col-span-2"><Button disabled={save.isPending||!brand.isSuccess||displayName.trim().length<2} onClick={()=>save.mutate()}>{save.isPending?"Saving…":"Save company branding"}</Button></div>
       </div>
     </div>
   </section>;
