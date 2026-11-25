@@ -43,6 +43,11 @@ ALLOWED_CATEGORIES = {
 PLACEHOLDER = re.compile(r"{{\s*([a-zA-Z][a-zA-Z0-9_]*)\s*}}")
 
 
+def _pdf_escape(value):
+    safe = str(value or "").encode("latin-1", "replace").decode("latin-1")
+    return escape(safe)
+
+
 def _now():
     return datetime.now(timezone.utc)
 
@@ -691,9 +696,9 @@ def download_document_pdf(document_id: int, membership=Depends(active_membership
     output = __import__("io").BytesIO()
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle("DocumentTitle", parent=styles["Title"], fontSize=16, leading=20)
-    story = [Paragraph(escape(str(data.get("title", "Document"))), title_style), Spacer(1, 6 * mm)]
+    story = [Paragraph(_pdf_escape(data.get("title", "Document")), title_style), Spacer(1, 6 * mm)]
     for line in rendered.splitlines():
-        story.append(Paragraph(escape(line) or " ", styles["BodyText"]))
+        story.append(Paragraph(_pdf_escape(line) or " ", styles["BodyText"]))
         story.append(Spacer(1, 2 * mm))
     page_brand = organization_pdf_page(db, membership.organization_id)
     document = SimpleDocTemplate(
