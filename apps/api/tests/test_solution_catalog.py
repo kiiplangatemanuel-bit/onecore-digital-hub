@@ -112,6 +112,8 @@ def test_valid_category_price_covers_all_active_capabilities_for_publication_rea
                 currency="KES", is_current=True,
                 effective_from=datetime.now(timezone.utc) - timedelta(days=1),
                 created_by_user_id=actor.id, change_reason="Approved category subscription price",
+                approval_status="approved", approved_by_user_id=actor.id,
+                approved_at=datetime.now(timezone.utc), approval_reason="Approved for catalogue",
             ))
             db.commit()
             result = {item["key"]: item for item in list_solution_categories(db)}
