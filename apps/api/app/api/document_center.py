@@ -430,6 +430,11 @@ def attach_signed_document(document_id: int, payload: SignedFileIn,
     ).first()
     if signed_file is None:
         raise HTTPException(404, "Signed PDF not found in this organisation's private restricted files")
+    signed_version = db.query(ManagedFileVersion).filter_by(
+        file_id=signed_file.id, organization_id=membership.organization_id, scan_status="clean",
+    ).order_by(ManagedFileVersion.version_number.desc()).first()
+    if signed_version is None:
+        raise HTTPException(404, "A verified signed PDF version is required")
     try:
         from app.api.platform_commerce import _s3
         from app.core.config import settings
@@ -445,7 +450,8 @@ def attach_signed_document(document_id: int, payload: SignedFileIn,
     if not can_access_branch(membership, row.branch_id):
         raise HTTPException(404, "Document not found")
     data.update({
-        "signed_file_id": signed_file.id, "signer_name": payload.signer_name.strip(),
+        "signed_file_id": signed_file.id, "signed_file_version_id": signed_version.id,
+        "signed_file_version_number": signed_version.version_number, "signer_name": payload.signer_name.strip(),
         "signed_at": (payload.signed_at or _now()).isoformat(),
         "signature_reference": payload.signature_reference.strip(),
         "signed_uploaded_by_user_id": user.id,
@@ -455,6 +461,41 @@ def attach_signed_document(document_id: int, payload: SignedFileIn,
            "document", row.id, f"signed_file={signed_file.id};signer={payload.signer_name.strip()}")
     db.commit(); db.refresh(row)
     return _document_view(row)
+
+
+@router.get("/{document_id}/signed-file")
+def download_signed_document(document_id: int, membership=Depends(active_membership),
+                             user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    row = _record(db, membership, document_id, DOCUMENT_TYPE)
+    _require_document_access(membership, user, row)
+    data = row.data or {}
+    file_id = data.get("signed_file_id")
+    version_id = data.get("signed_file_version_id")
+    if not file_id or not version_id:
+        raise HTTPException(404, "No signed PDF is attached to this document")
+    file_row = db.query(ManagedFile).filter_by(
+        id=file_id, organization_id=membership.organization_id, is_folder=False,
+        deleted_at=None, scan_status="clean", classification="restricted",
+        content_type="application/pdf",
+    ).first()
+    version = db.query(ManagedFileVersion).filter_by(
+        id=version_id, file_id=file_id, organization_id=membership.organization_id,
+        scan_status="clean", content_type="application/pdf",
+    ).first()
+    if not file_row or not version:
+        raise HTTPException(404, "Signed PDF version is no longer available")
+    try:
+        from app.api.platform_commerce import _s3
+        from app.core.config import settings
+        url = _s3().generate_presigned_url(
+            "get_object", Params={"Bucket": settings.s3_bucket, "Key": version.object_key},
+            ExpiresIn=300,
+        )
+    except Exception:
+        raise HTTPException(502, "Private storage could not issue the signed PDF link")
+    return {"url": url, "expires_in": 300, "file_id": file_id,
+            "version_id": version_id, "version_number": data.get("signed_file_version_number")}
 
 
 @router.get("/{document_id}/pdf")
