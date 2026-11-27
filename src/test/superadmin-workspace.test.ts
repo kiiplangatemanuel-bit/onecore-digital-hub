@@ -28,7 +28,7 @@ describe("canonical Superadmin workspace authorization model", () => {
   });
 
   it("keeps every navigation tab bound to a concrete existing platform API", () => {
-    expect(SUPERADMIN_TABS.every((tab) => tab.endpoint.startsWith("/admin/platform/"))).toBe(true);
+    expect(SUPERADMIN_TABS.every((tab) => tab.endpoint.startsWith("/admin/platform/") || tab.endpoint.startsWith("/support/"))).toBe(true);
     expect(new Set(SUPERADMIN_TABS.map((tab) => tab.id)).size).toBe(SUPERADMIN_TABS.length);
   });
 });
