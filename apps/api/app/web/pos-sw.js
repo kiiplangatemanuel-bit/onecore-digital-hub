@@ -71,9 +71,15 @@ async function syncOfflineQueue() {
     if (!keyRecord || !keyRecord.value || !sessionRecord) return;
     const session = await decrypt(sessionRecord, keyRecord.value);
     if (!session.token || !session.org || !session.branch || !session.expires_at || session.expires_at <= Date.now()) return;
-    const items = await getAll(db, "queue");
-    for (const item of items) {
+    const storedItems = await getAll(db, "queue");
+    const items = [];
+    for (const item of storedItems) {
       const sale = await decrypt(item, keyRecord.value);
+      items.push({item, sale, createdAt: Date.parse(sale.offline_created_at) || 0});
+    }
+    items.sort((a, b) => a.createdAt - b.createdAt || a.item.id.localeCompare(b.item.id));
+    for (const entry of items) {
+      const {item, sale} = entry;
       const headers = {"Authorization": "Bearer " + session.token, "X-Organization-ID": String(session.org), "Content-Type": "application/json"};
       if (session.deviceToken) headers["X-POS-Device-Token"] = session.deviceToken;
       let response;

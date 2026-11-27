@@ -100,6 +100,10 @@ jobs:
       - name: Install backend dependencies
         id: install_backend
         run: python -m pip install --upgrade pip 2>&1 | tee /tmp/onecore-backend-install.log && pip install -r requirements.txt 2>&1 | tee -a /tmp/onecore-backend-install.log
+      - name: Install Chromium for real-browser acceptance tests
+        run: python -m playwright install --with-deps chromium
+      - name: Run real Chromium POS offline recovery and replay tests
+        run: python -m pytest -q tests/test_pos_browser_recovery.py
       - name: Run the production least-privilege role provisioning script
         run: |
           python - <<'PY'
