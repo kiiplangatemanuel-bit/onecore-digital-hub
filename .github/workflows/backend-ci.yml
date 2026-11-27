@@ -242,6 +242,9 @@ jobs:
           done
           cat /tmp/onecore-api.log
           exit 1
+      - name: Run API liveness, readiness, security-header and anonymous-access smoke checks
+        id: smoke_check
+        run: python scripts/smoke_check.py --base-url http://127.0.0.1:8000
       - name: Install frontend client dependencies
         working-directory: apps/web
         run: bun install --frozen-lockfile
@@ -263,7 +266,7 @@ jobs:
             echo "| PostgreSQL downgrade and re-upgrade | ${{ steps.migration_roundtrip.outcome }} |"
             echo "| Backend and tenant-isolation tests | ${{ steps.backend_tests.outcome }} |"
             echo "| PostgreSQL backup and restore rehearsal | ${{ steps.postgres_restore.outcome }} |"
-            echo "| Live API integration test | ${{ steps.live_api_test.outcome }} |"
+            echo "| API smoke checks | ${{ steps.smoke_check.outcome }} |"\n            echo "| Live API integration test | ${{ steps.live_api_test.outcome }} |"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload backend diagnostic logs
         if: always()
