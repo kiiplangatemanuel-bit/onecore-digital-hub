@@ -11,10 +11,12 @@
 ## OneCore BOS strategy and baseline
 - [OneCore BOS Master Implementation Blueprint](./ONECORE_BOS_MASTER_IMPLEMENTATION_BLUEPRINT.md) — target architecture, preservation decisions, connected business lifecycles, phased roadmap and release gates.
 - [OneCore BOS Baseline Assessment](./ONECORE_BOS_BASELINE_ASSESSMENT.md) — source-backed repository findings, P0 blockers and architecture decisions as assessed on 23 November 2026.
+- [Phase 5 — Enterprise Operations](./PHASE_5_ENTERPRISE_OPERATIONS.md) — mobile/accessibility, offline POS, physical hardware, performance/security, disaster recovery and customer acceptance gates.
 
 ## Setup and operations
 - [System Setup and Operations](./OPERATIONS_SETUP.md) — hosting, environment configuration, migrations, monitoring, backups and rollback.
 - [Hardware Integration](./HARDWARE_INTEGRATION.md) — printers, local bridges, Bluetooth/USB/network devices and payment terminals.
+- [PostgreSQL Backup and Restore Runbook](./POSTGRES_BACKUP_RESTORE_RUNBOOK.md) — safe backup verification, isolated restore and post-restore checks.
 
 ## End users
 - [User Guide](./USER_GUIDE.md) — sign-in, workspace, HR/payroll, POS, payments, printers and troubleshooting.
