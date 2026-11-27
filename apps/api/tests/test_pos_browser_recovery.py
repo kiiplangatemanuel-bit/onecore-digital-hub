@@ -260,16 +260,20 @@ def test_lost_response_replays_same_idempotency_key_without_duplicate_sale(pos_b
     page, state, context = pos_browser["page"], pos_browser["state"], pos_browser["context"]
     context.set_offline(True)
     _queue_sale(page)
-    accepted = set()
+    created_sales = {}
     attempts = []
+    replayed_sale_ids = []
 
     def drop_first_response(route, sale, shared):
         transaction_id = sale["client_transaction_id"]
         attempts.append(transaction_id)
-        accepted.add(transaction_id)  # Server committed before the response was lost.
+        # The fixture commits the first request before dropping its response. A
+        # replay with the same client ID resolves to the already-created sale.
+        sale_id = created_sales.setdefault(transaction_id, 901)
+        replayed_sale_ids.append(sale_id)
         if len(attempts) == 1:
             return route.abort()
-        return route.fulfill(json={"id": 901, "payments": []})
+        return route.fulfill(json={"id": sale_id, "payments": []})
 
     state["sync_behavior"] = drop_first_response
     context.set_offline(False)
@@ -279,7 +283,8 @@ def test_lost_response_replays_same_idempotency_key_without_duplicate_sale(pos_b
     page.wait_for_function("document.querySelector('#queueCount').textContent.startsWith('0 transactions')")
     assert len(attempts) == 2
     assert attempts[0] == attempts[1]
-    assert len(accepted) == 1
+    assert len(created_sales) == 1
+    assert replayed_sale_ids == [901, 901]
 
 
 def test_conflict_stops_fifo_replay_and_preserves_conflicted_and_later_sales(pos_browser):
