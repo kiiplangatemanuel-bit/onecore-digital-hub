@@ -759,3 +759,34 @@ def test_superadmin_organization_profile_patch_route_is_registered_once():
     ]
     assert len(routes) == 1
     assert routes[0].endpoint is platform_admin.update_platform_organization
+
+def test_support_queue_permissions_are_limited_to_root_and_support_admin():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.core.database import Base
+    from app.core.identity_models import PlatformPermissionOverride
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[PlatformPermissionOverride.__table__])
+    try:
+        with Session(engine) as db:
+            read_queue = require_platform_permission("support.read")
+            manage_queue = require_platform_permission("support.manage")
+            root = SimpleNamespace(id=1, platform_role="root_superadmin")
+            support = SimpleNamespace(id=2, platform_role="support_admin")
+            platform = SimpleNamespace(id=3, platform_role="platform_admin")
+            cms = SimpleNamespace(id=4, platform_role="cms_admin")
+            customer = SimpleNamespace(id=5, platform_role="customer")
+            assert read_queue(user=root, db=db) is root
+            assert manage_queue(user=root, db=db) is root
+            assert read_queue(user=support, db=db) is support
+            assert manage_queue(user=support, db=db) is support
+            for user in (platform, cms, customer):
+                with pytest.raises(HTTPException) as read_denied:
+                    read_queue(user=user, db=db)
+                assert read_denied.value.status_code == 403
+                with pytest.raises(HTTPException) as manage_denied:
+                    manage_queue(user=user, db=db)
+                assert manage_denied.value.status_code == 403
+    finally:
+        engine.dispose()

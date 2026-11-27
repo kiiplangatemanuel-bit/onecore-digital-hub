@@ -42,7 +42,8 @@ const [evaluationForm,setEvaluationForm]=useState({recommendation:"yes",feedback
 const [offerForm,setOfferForm]=useState({position:"",department:"",salary:"",currency:"KES",employment_type:"permanent",valid_until:"",benefits:"",contract_file_id:"",terms_version:"employment-v1",terms_text:""});
  const [checklistDraft,setChecklistDraft]=useState({title:"",assigned_user_id:"",due_date:""});
  const [contractSignature,setContractSignature]=useState({signed_contract_url:"",signed_at:"",signed_by:""});
- const [onboardingForm,setOnboardingForm]=useState({phone:"",date_of_birth:"",residential_address:"",emergency_contact_name:"",emergency_contact_phone:""});\n const [bankForm,setBankForm]=useState({bank_name:"",branch_name:"",account_number:"",account_holder_name:"",bank_email:"",payslip_email:"",payslip_email_enabled:null as boolean|null});\n const [bankVerification,setBankVerification]=useState({decision:"verified",evidence_reference:"",note:""});
+ const [onboardingForm,setOnboardingForm]=useState({phone:"",date_of_birth:"",residential_address:"",emergency_contact_name:"",emergency_contact_phone:""});
+ const [bankForm,setBankForm]=useState({bank_name:"",branch_name:"",account_number:"",account_holder_name:"",bank_email:"",payslip_email:"",payslip_email_enabled:null as boolean|null});\n const [bankVerification,setBankVerification]=useState({decision:"verified",evidence_reference:"",note:""});
 
 
  const activeOrgId=getActiveOrganizationId()??"";
