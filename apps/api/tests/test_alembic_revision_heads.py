@@ -10,10 +10,28 @@ def test_alembic_migrations_have_one_merged_head():
     config.set_main_option("script_location", str(api_root / "migrations"))
     script = ScriptDirectory.from_config(config)
 
-    assert script.get_heads() == ["0163_hr_onboarding_document_rls"]
+    # 0164 is the latest document-lifecycle revision. 0163 is a merge
+    # revision that must retain both the HR-onboarding and shared-integration
+    # histories before 0164 can be applied.
+    assert script.get_heads() == ["0164_document_lifecycle_email_purpose"]
 
     hr_onboarding = script.get_revision("0160_hr_offer_and_employee_onboarding")
     assert hr_onboarding.down_revision == "0159_bos_category_core_requirements"
+
+    integration_merge = script.get_revision("0162_merge_provider_and_shared_integrations")
+    assert set(integration_merge.down_revision) == {
+        "0160_integration_awaiting_configuration",
+        "0161_shared_integrations_branding",
+    }
+
+    onboarding_merge = script.get_revision("0163_hr_onboarding_document_rls")
+    assert set(onboarding_merge.down_revision) == {
+        "0160_hr_offer_and_employee_onboarding",
+        "0162_merge_provider_and_shared_integrations",
+    }
+
+    lifecycle = script.get_revision("0164_document_lifecycle_email_purpose")
+    assert lifecycle.down_revision == "0163_hr_onboarding_document_rls"
 
     current = script.get_revision("0159_bos_category_core_requirements")
     assert current.down_revision == "0158_merge_sacco_workforce_healthcare_heads"
@@ -53,9 +71,12 @@ def test_alembic_migrations_have_one_merged_head():
 def test_employee_onboarding_document_table_has_forced_tenant_and_branch_rls():
     migration = (
         Path(__file__).resolve().parents[1]
-        / "migrations" / "versions" / "0163_hr_onboarding_document_rls.py"
+        / "migrations"
+        / "versions"
+        / "0163_hr_onboarding_document_rls.py"
     ).read_text(encoding="utf-8")
     assert 'revision = "0163_hr_onboarding_document_rls"' in migration
+    assert 'down_revision = (' in migration
     assert '"0160_hr_offer_and_employee_onboarding"' in migration
     assert '"0162_merge_provider_and_shared_integrations"' in migration
     assert "ALTER TABLE public.hr_employee_onboarding_documents ENABLE ROW LEVEL SECURITY" in migration
