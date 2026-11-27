@@ -41,3 +41,43 @@ def test_platform_shared_credentials_use_dedicated_fernet_key(monkeypatch):
         assert exc.status_code == 503
     else:
         raise AssertionError("Missing platform encryption key must fail closed")
+
+
+def test_platform_runtime_decrypts_shared_credentials_with_platform_key(monkeypatch):
+    import json
+    from cryptography.fernet import Fernet
+    from app.core import database
+    from app.core.config import settings
+    from app.services import platform_provider_runtime
+
+    platform_key = Fernet.generate_key()
+    legacy_tenant_key = "ab" * 32
+    payload = {"api_key": "runtime-test-secret"}
+    encrypted = Fernet(platform_key).encrypt(json.dumps(payload).encode()).decode("ascii")
+
+    class Query:
+        def filter_by(self, **kwargs):
+            assert kwargs == {"provider_key": "email_provider", "enabled": True}
+            return self
+
+        def first(self):
+            return type("Credential", (), {"encrypted_payload": encrypted})()
+
+    class FakeSession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, statement):
+            assert "app.integration_worker" in str(statement)
+
+        def query(self, model):
+            return Query()
+
+    monkeypatch.setattr(settings, "platform_integration_credentials_encryption_key", platform_key.decode("ascii"))
+    monkeypatch.setattr(settings, "integration_credentials_encryption_key", legacy_tenant_key)
+    monkeypatch.setattr(database, "SessionLocal", FakeSession)
+
+    assert platform_provider_runtime.get_platform_shared_credentials("email_provider") == payload
