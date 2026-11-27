@@ -116,7 +116,7 @@ def pos_browser(tmp_path):
     page.locator('#login input[name="password"]').fill("not-a-real-password")
     page.locator('#login input[name="org"]').fill("1")
     page.locator('#login input[name="branch"]').fill("branch-a")
-    page.locator('#login button[type="submit"]').click()
+    page.locator('#login button').click()
     page.get_by_text("Signed in. POS catalogue and shift loaded.").wait_for()
     page.locator("#openShift").click()
     page.get_by_text("Cashier shift opened.").wait_for()
@@ -137,11 +137,12 @@ def pos_browser(tmp_path):
 
 
 def _queue_sale(page, quantity="1"):
+    current_count = int(page.locator("#queueCount").inner_text().split()[0])
+    expected = f"{current_count + 1} transactions waiting to sync."
     page.locator('#sale select[name="product_id"]').select_option("11")
     page.locator('#sale input[name="quantity"]').fill(quantity)
     page.locator("#addToCart").click()
     page.locator("#checkout").click()
-    expected = "1 transactions waiting to sync."
     page.wait_for_function(
         "(expected) => document.querySelector('#queueCount').textContent === expected",
         arg=expected,
@@ -251,11 +252,12 @@ def test_foreground_sync_sends_encrypted_queue_in_fifo_order(pos_browser):
       return decoded.sort((a,b)=>Date.parse(a.offline_created_at)-Date.parse(b.offline_created_at))
         .map(sale=>sale.client_transaction_id);
     }""")
-    assert second == [first, second[1]]
+    assert len(second) == 2 and second[0] == first
+    second_id = second[1]
     context.set_offline(False)
     page.locator("#sync").click()
     page.wait_for_function("document.querySelector('#queueCount').textContent.startsWith('0 transactions')")
-    assert state["sync_requests"] == [first, second[1]]
+    assert state["sync_requests"] == [first, second_id]
 
 
 def test_lost_response_replays_same_idempotency_key_without_duplicate_sale(pos_browser):
