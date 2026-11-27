@@ -95,3 +95,20 @@ def test_organization_notice_and_read_history_routes_registered():
     assert "/api/v1/notices/history" in paths
     assert "/api/v1/notices/{notice_id}/read" in paths
     assert "/api/v1/notices/read-all" in paths
+
+
+
+def test_notice_approval_requires_a_different_administrator():
+    import pytest
+    from fastapi import HTTPException
+    from types import SimpleNamespace
+    from app.api.platform_routes import _require_independent_notice_approver
+
+    notice = SimpleNamespace(created_by=41)
+    author = SimpleNamespace(id=41)
+    reviewer = SimpleNamespace(id=42)
+
+    with pytest.raises(HTTPException) as self_approval:
+        _require_independent_notice_approver(notice, author)
+    assert self_approval.value.status_code == 403
+    assert _require_independent_notice_approver(notice, reviewer) is None
