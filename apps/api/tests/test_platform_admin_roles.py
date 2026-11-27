@@ -252,6 +252,9 @@ def test_persisted_permission_overrides_are_enforced_and_audited():
             )
             db.refresh(cms)
             assert "notices.publish" not in platform_permissions_for_user(cms, db)
+            with pytest.raises(HTTPException) as revoked_publish:
+                require_platform_permission("notices.publish")(user=cms, db=db)
+            assert revoked_publish.value.status_code == 403
 
             set_user_platform_permission_override(
                 cms.id,

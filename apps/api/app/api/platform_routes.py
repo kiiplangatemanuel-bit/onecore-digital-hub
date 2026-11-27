@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, EmailStr
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import CustomDomain, SystemNotice, NoticeDismissal, Organization, Membership, OrganizationInvitation, User, AuditEvent, Branch
-from app.core.security import current_user, require_platform_admin, require_platform_roles, require_root_superadmin, set_verified_user_context
+from app.core.security import current_user, require_platform_admin, require_platform_roles, require_root_superadmin, require_platform_permission, set_verified_user_context
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, ROLE_PERMISSIONS
 
@@ -141,7 +141,7 @@ def remove_domain(domain_id:int,membership=Depends(active_membership),user:User=
     _audit(db,user.id,membership.organization_id,"domain.removed","custom_domain",domain_id,host)
 
 @router.get("/admin/notices")
-def list_admin_notices(user:User=Depends(require_platform_roles("cms_admin")),db:Session=Depends(get_db)):
+def list_admin_notices(user:User=Depends(require_platform_permission("notices.read")),db:Session=Depends(get_db)):
     rows=db.query(SystemNotice).order_by(SystemNotice.created_at.desc()).limit(250).all()
     return [{
         "id":row.id,"title":row.title,"message":row.message,"severity":row.severity,
@@ -151,7 +151,7 @@ def list_admin_notices(user:User=Depends(require_platform_roles("cms_admin")),db
     } for row in rows]
 
 @router.post("/admin/notices",status_code=201)
-def create_notice(payload:NoticeIn,user:User=Depends(require_platform_roles("cms_admin")),db:Session=Depends(get_db)):
+def create_notice(payload:NoticeIn,user:User=Depends(require_platform_permission("notices.create")),db:Session=Depends(get_db)):
     starts=payload.starts_at or datetime.now(timezone.utc)
     expires=payload.expires_at
     if starts.tzinfo is None: starts=starts.replace(tzinfo=timezone.utc)
@@ -160,18 +160,17 @@ def create_notice(payload:NoticeIn,user:User=Depends(require_platform_roles("cms
         raise HTTPException(422,"Expiry must be after publication time")
     if payload.organization_id and not db.get(Organization,payload.organization_id):
         raise HTTPException(404,"Organization not found")
-    # Superadmin notice creation is a direct publication action. A global notice
-    # (organization_id=None, empty audience filters) is visible to every signed-in user.
+    # Authors create drafts; a different privileged user must approve publication.
     row=SystemNotice(title=payload.title,message=payload.message,severity=payload.severity,
-        audience=payload.audience,organization_id=payload.organization_id,status="published",
-        starts_at=starts,expires_at=expires,created_by=user.id,approved_by=user.id)
+        audience=payload.audience,organization_id=payload.organization_id,status="draft",
+        starts_at=starts,expires_at=expires,created_by=user.id,approved_by=None)
     db.add(row);db.flush()
-    _audit(db,user.id,payload.organization_id,"notice.created_and_published","system_notice",row.id)
+    _audit(db,user.id,payload.organization_id,"notice.created","system_notice",row.id)
     db.commit();db.refresh(row)
-    return {"id":row.id,"status":row.status,"starts_at":row.starts_at.isoformat(),"published_by":user.id}
+    return {"id":row.id,"status":row.status,"starts_at":row.starts_at.isoformat(),"created_by":user.id}
 
 @router.put("/admin/notices/{notice_id}")
-def edit_notice(notice_id:int,payload:NoticeIn,user:User=Depends(require_platform_roles("cms_admin")),db:Session=Depends(get_db)):
+def edit_notice(notice_id:int,payload:NoticeIn,user:User=Depends(require_platform_permission("notices.create")),db:Session=Depends(get_db)):
     row=db.get(SystemNotice,notice_id)
     if not row: raise HTTPException(404,"Notice not found")
     if row.status!="draft": raise HTTPException(409,"Only draft notices can be edited")
@@ -188,11 +187,16 @@ def edit_notice(notice_id:int,payload:NoticeIn,user:User=Depends(require_platfor
     _audit(db,user.id,row.organization_id,"notice.edited","system_notice",row.id)
     return {"id":row.id,"status":row.status}
 
+def _require_independent_notice_approver(notice: SystemNotice, user: User) -> None:
+    if notice.created_by == user.id:
+        raise HTTPException(status_code=403, detail="A different administrator must approve this notice")
+
+
 @router.post("/admin/notices/{notice_id}/publish")
-def publish_notice(notice_id:int,user:User=Depends(require_platform_roles("cms_admin")),db:Session=Depends(get_db)):
+def publish_notice(notice_id:int,user:User=Depends(require_platform_permission("notices.publish")),db:Session=Depends(get_db)):
     row=db.get(SystemNotice,notice_id)
     if not row or row.status!="draft": raise HTTPException(404,"Draft notice not found")
-    # Legacy drafts can also be published directly by an authorized CMS administrator.
+    _require_independent_notice_approver(row, user)
     row.status="published";row.approved_by=user.id
     _audit(db,user.id,row.organization_id,"notice.published","system_notice",row.id)
     return {"id":row.id,"status":row.status,"approved_by":user.id}
@@ -325,7 +329,7 @@ def mark_all_notices_read(
 
 
 @router.post("/admin/notices/{notice_id}/withdraw")
-def withdraw_notice(notice_id:int,user:User=Depends(require_platform_roles("cms_admin")),db:Session=Depends(get_db)):
+def withdraw_notice(notice_id:int,user:User=Depends(require_platform_permission("notices.publish")),db:Session=Depends(get_db)):
     row=db.get(SystemNotice,notice_id)
     if not row: raise HTTPException(404,"Notice not found")
     row.status="withdrawn"

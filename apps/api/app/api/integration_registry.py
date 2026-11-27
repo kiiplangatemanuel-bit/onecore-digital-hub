@@ -618,7 +618,7 @@ _TENANT_SECRET_PROVIDERS = {"mpesa_daraja"}
 
 def _credential_cipher():
     from app.core.config import settings
-    key = settings.integration_credentials_encryption_key.strip()
+    key = settings.platform_integration_credentials_encryption_key.strip()
     if not key:
         raise HTTPException(503, "Integration credential encryption is not configured")
     try:
@@ -694,7 +694,15 @@ def save_tenant_credentials(provider_key: str, payload: CredentialWriteIn,
         organization_id=membership.organization_id, provider_id=provider.id, status="assigned").first()
     if assignment is None:
         raise HTTPException(403, "M-Pesa integration has not been assigned to this organisation")
-    cipher = _encrypt_credentials(payload.credentials)
+    try:
+        tenant_credentials = validate_integration_credentials(payload.credentials)
+        cipher = encrypt_integration_credentials(
+            tenant_credentials, membership.organization_id, provider_key
+        )
+    except (TypeError, ValueError, RuntimeError) as exc:
+        raise HTTPException(422, "Tenant integration credentials are invalid") from exc
+    if not cipher:
+        raise HTTPException(422, "Tenant integration credentials are required")
     row = db.query(OrganizationIntegrationSecret).filter_by(
         organization_id=membership.organization_id, provider_key=provider_key).with_for_update().first()
     if row is None:
