@@ -85,8 +85,7 @@ export function SupportInbox({ canManage = false }: { canManage?: boolean }) {
   }
   async function retryEmail(id:number){
     if (!canManage) { toast.error("Your support role is read-only."); return; }try{await apiRequest(`/support/admin/email-outbox/${id}/retry`,{method:"POST"});toast.success("Email requeued");await refresh();}catch(error){toast.error(describeApiError(error));}}
-  async function markRead(id:number){
-    if (!canManage) { toast.error("Your support role is read-only."); return; }try{await apiRequest(`/support/admin/notifications/${id}/read`,{method:"POST"});await qc.invalidateQueries({queryKey:["superadmin-support-notifications"]});}catch(error){toast.error(describeApiError(error));}}
+  async function markRead(id:number){try{await apiRequest(`/support/admin/notifications/${id}/read`,{method:"POST"});await qc.invalidateQueries({queryKey:["superadmin-support-notifications"]});}catch(error){toast.error(describeApiError(error));}}
   async function changeStatus(status:string){
     if (!canManage) { toast.error("Your support role is read-only."); return; }
     if(!selected)return;
@@ -107,7 +106,7 @@ export function SupportInbox({ canManage = false }: { canManage?: boolean }) {
       </div>
       {report.data&&<div className="mt-3 grid grid-cols-2 gap-2"><div className="rounded border p-2 text-xs">Total: <strong>{report.data.total_tickets}</strong></div><div className="rounded border p-2 text-xs">Open: <strong>{report.data.open_tickets}</strong></div><div className="rounded border p-2 text-xs">Response breaches: <strong>{report.data.first_response_sla_breaches}</strong></div><div className="rounded border p-2 text-xs">Resolution breaches: <strong>{report.data.resolution_sla_breaches}</strong></div></div>}
       {!!failedEmails.data?.length&&<div className="mt-3 rounded border border-destructive/30 p-3"><p className="text-sm font-semibold">Failed emails</p>{failedEmails.data.map(item=><div key={item.id} className="mt-2 flex items-center justify-between gap-2 text-xs"><span>{item.recipient_email} · {item.last_error}</span>{canManage&&<Button size="sm" variant="outline" onClick={()=>retryEmail(Number(item.id))}>Retry</Button>}</div>)}</div>}
-      {!!notifications.data?.unread_count&&<div className="mt-3 rounded border p-3"><p className="text-sm font-semibold">{notifications.data.unread_count} unread notifications</p>{notifications.data.items.filter(item=>!item.is_read).slice(0,5).map(item=><div key={item.id} className="mt-2 flex justify-between gap-2 text-xs"><span>{item.title}: {item.message}</span>{canManage&&<button className="underline" onClick={()=>markRead(Number(item.id))}>Mark read</button>}</div>)}</div>}
+      {!!notifications.data?.unread_count&&<div className="mt-3 rounded border p-3"><p className="text-sm font-semibold">{notifications.data.unread_count} unread notifications</p>{notifications.data.items.filter(item=>!item.is_read).slice(0,5).map(item=><div key={item.id} className="mt-2 flex justify-between gap-2 text-xs"><span>{item.title}: {item.message}</span><button className="underline" onClick={()=>markRead(Number(item.id))}>Mark read</button></div>)}</div>}
       <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Support ticket source">
         {sources.map(item=><button key={item.id} role="tab" aria-selected={source===item.id} onClick={()=>{setSource(item.id);setSelected("");}} className={"rounded-md border px-3 py-2 text-xs "+(source===item.id?"border-primary bg-primary text-primary-foreground":"bg-background")}>{item.label}</button>)}
       </div>
