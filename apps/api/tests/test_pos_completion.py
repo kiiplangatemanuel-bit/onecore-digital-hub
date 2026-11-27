@@ -75,6 +75,19 @@ def test_pos_service_worker_uses_safe_background_sync():
     assert "Preserve FIFO order until a supervisor resolves this transaction" in worker
     assert 'payment.method === "mpesa"' in worker
 
+
+def test_pos_workspace_supports_mobile_reflow_and_touch_accessibility():
+    from pathlib import Path
+
+    page = (Path(__file__).parents[1] / "app" / "web" / "pos.html").read_text(encoding="utf-8")
+    assert '<meta name="viewport" content="width=device-width,initial-scale=1">' in page
+    assert "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap" in page
+    assert "min-height:44px" in page
+    assert "#receiptOutput{max-width:100%;overflow-x:auto" in page
+    assert "#receiptOutput table{width:100%;min-width:720px;border-collapse:collapse}" in page
+    assert "@media(max-width:480px)" in page
+    assert "button:focus-visible,input:focus-visible,select:focus-visible" in page
+
 def test_pos_database_guards_prevent_duplicate_open_device_and_customer_phone():
     from app.core.models import POSShift
     from app.core.pos_completion_models import POSCustomer
