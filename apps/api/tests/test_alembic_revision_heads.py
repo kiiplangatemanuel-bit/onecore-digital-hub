@@ -13,7 +13,10 @@ def test_alembic_migrations_have_one_merged_head():
     # 0164 is the latest document-lifecycle revision. 0163 is a merge
     # revision that must retain both the HR-onboarding and shared-integration
     # histories before 0164 can be applied.
-    assert script.get_heads() == ["0164_document_lifecycle_email_purpose"]
+    assert script.get_heads() == ["0165_platform_integration_permission_rls"]
+
+    integration_rls = script.get_revision("0165_platform_integration_permission_rls")
+    assert integration_rls.down_revision == "0164_document_lifecycle_email_purpose"
 
     hr_onboarding = script.get_revision("0160_hr_offer_and_employee_onboarding")
     assert hr_onboarding.down_revision == "0159_bos_category_core_requirements"
