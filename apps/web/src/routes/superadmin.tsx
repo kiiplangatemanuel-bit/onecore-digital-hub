@@ -315,7 +315,7 @@ export function Superadmin() {
 
   async function setStatus(kind:"organizations"|"users",row:Row){
     const id=Number(row.id);const isActive=Boolean(row.is_active);
-    if(kind==="users" && (!isActive && id===Number(me.data?.id))){toast.error("You cannot suspend your own administrator account.");return;}
+    if(kind==="users" && isActive && id===Number(me.data?.id)){toast.error("You cannot suspend your own administrator account.");return;}
     if(kind==="users" && row.platform_role==="root_superadmin"){toast.error("Root Superadmin accounts are protected from ordinary suspension.");return;}
     if(kind==="users" && row.platform_role==="platform_admin" && me.data?.platform_role!=="root_superadmin"){toast.error("Only Root Superadmin can suspend another platform administrator.");return;}
     const entered=window.prompt(`Reason to ${isActive?"suspend":"reactivate"} ${kind==="users"?String(row.email):String(row.name)} (minimum 3 characters):`);
