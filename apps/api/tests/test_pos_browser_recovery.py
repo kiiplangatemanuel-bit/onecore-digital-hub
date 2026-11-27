@@ -165,22 +165,17 @@ def test_offline_queue_and_encrypted_session_survive_full_browser_restart(pos_br
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
-      const tx = db.transaction(['keys', 'queue', 'cache'], 'readonly');
-      const key = await new Promise((resolve, reject) => {
-        const request = tx.objectStore('keys').get('aes');
-        request.onsuccess = () => resolve(request.result.value);
-        request.onerror = () => reject(request.error);
-      });
-      const items = await new Promise((resolve, reject) => {
-        const request = tx.objectStore('queue').getAll();
+      const read = (store, operation) => new Promise((resolve, reject) => {
+        const request = operation(db.transaction(store, 'readonly').objectStore(store));
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
-      const session = await new Promise((resolve, reject) => {
-        const request = tx.objectStore('cache').get('session');
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
+      const [keyRecord, items, session] = await Promise.all([
+        read('keys', store => store.get('aes')),
+        read('queue', store => store.getAll()),
+        read('cache', store => store.get('session')),
+      ]);
+      const key = keyRecord.value;
       return {
         keyExtractable: key.extractable,
         queueHasCiphertext: items.length === 1 && Array.isArray(items[0].cipher) && Array.isArray(items[0].iv),
@@ -215,15 +210,15 @@ def test_foreground_sync_sends_encrypted_queue_in_fifo_order(pos_browser):
         const r = indexedDB.open('onecore-pos-v1', 1);
         r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error);
       });
-      const tx = db.transaction(['keys', 'queue'], 'readonly');
-      const key = await new Promise((resolve, reject) => {
-        const r = tx.objectStore('keys').get('aes');
-        r.onsuccess = () => resolve(r.result.value); r.onerror = () => reject(r.error);
-      });
-      const records = await new Promise((resolve, reject) => {
-        const r = tx.objectStore('queue').getAll();
+      const read = (store, operation) => new Promise((resolve, reject) => {
+        const r = operation(db.transaction(store, 'readonly').objectStore(store));
         r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error);
       });
+      const [keyRecord, records] = await Promise.all([
+        read('keys', store => store.get('aes')),
+        read('queue', store => store.getAll()),
+      ]);
+      const key = keyRecord.value;
       const plain = await crypto.subtle.decrypt(
         {name:'AES-GCM', iv:new Uint8Array(records[0].iv)}, key, new Uint8Array(records[0].cipher));
       return JSON.parse(new TextDecoder().decode(plain)).client_transaction_id;
@@ -234,15 +229,15 @@ def test_foreground_sync_sends_encrypted_queue_in_fifo_order(pos_browser):
         const r = indexedDB.open('onecore-pos-v1', 1);
         r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error);
       });
-      const tx = db.transaction(['keys', 'queue'], 'readonly');
-      const key = await new Promise((resolve, reject) => {
-        const r = tx.objectStore('keys').get('aes');
-        r.onsuccess = () => resolve(r.result.value); r.onerror = () => reject(r.error);
-      });
-      const records = await new Promise((resolve, reject) => {
-        const r = tx.objectStore('queue').getAll();
+      const read = (store, operation) => new Promise((resolve, reject) => {
+        const r = operation(db.transaction(store, 'readonly').objectStore(store));
         r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error);
       });
+      const [keyRecord, records] = await Promise.all([
+        read('keys', store => store.get('aes')),
+        read('queue', store => store.getAll()),
+      ]);
+      const key = keyRecord.value;
       const decoded = [];
       for (const record of records) {
         const plain = await crypto.subtle.decrypt(
@@ -295,15 +290,15 @@ def test_conflict_stops_fifo_replay_and_preserves_conflicted_and_later_sales(pos
         const r = indexedDB.open('onecore-pos-v1', 1);
         r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error);
       });
-      const tx = db.transaction(['keys', 'queue'], 'readonly');
-      const key = await new Promise((resolve, reject) => {
-        const r = tx.objectStore('keys').get('aes');
-        r.onsuccess = () => resolve(r.result.value); r.onerror = () => reject(r.error);
-      });
-      const records = await new Promise((resolve, reject) => {
-        const r = tx.objectStore('queue').getAll();
+      const read = (store, operation) => new Promise((resolve, reject) => {
+        const r = operation(db.transaction(store, 'readonly').objectStore(store));
         r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error);
       });
+      const [keyRecord, records] = await Promise.all([
+        read('keys', store => store.get('aes')),
+        read('queue', store => store.getAll()),
+      ]);
+      const key = keyRecord.value;
       const values = [];
       for (const record of records) {
         const plain = await crypto.subtle.decrypt(
