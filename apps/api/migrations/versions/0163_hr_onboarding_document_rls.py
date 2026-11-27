@@ -4,7 +4,10 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "0163_hr_onboarding_document_rls"
-down_revision = (\n    "0160_hr_offer_and_employee_onboarding",\n    "0162_merge_provider_and_shared_integrations",\n)
+down_revision = (
+    "0160_hr_offer_and_employee_onboarding",
+    "0162_merge_provider_and_shared_integrations",
+)
 branch_labels = None
 depends_on = None
 
