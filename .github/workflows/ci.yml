@@ -140,7 +140,13 @@ jobs:
             echo "| TypeScript type-check | ${{ steps.typecheck_frontend.outcome }} |"
             echo "| Production build and route generation | ${{ steps.build_frontend.outcome }} |"
             echo "| Built route smoke checks | ${{ steps.frontend_smoke.outcome }} |"
-            echo "| Deployed frontend tests | ${{ steps.frontend_tests.outcome }} |"\n            echo "| Canonical source install | ${{ steps.install_canonical.outcome }} |"\n            echo "| Canonical source formatting | ${{ steps.format_canonical.outcome }} |"\n            echo "| Canonical source lint | ${{ steps.lint_canonical.outcome }} |"\n            echo "| Canonical source type-check | ${{ steps.typecheck_canonical.outcome }} |"\n            echo "| Canonical source build | ${{ steps.build_canonical.outcome }} |"\n            echo "| Canonical source unit tests | ${{ steps.tests_canonical.outcome }} |"
+            echo "| Deployed frontend tests | ${{ steps.frontend_tests.outcome }} |"
+            echo "| Canonical source install | ${{ steps.install_canonical.outcome }} |"
+            echo "| Canonical source formatting | ${{ steps.format_canonical.outcome }} |"
+            echo "| Canonical source lint | ${{ steps.lint_canonical.outcome }} |"
+            echo "| Canonical source type-check | ${{ steps.typecheck_canonical.outcome }} |"
+            echo "| Canonical source build | ${{ steps.build_canonical.outcome }} |"
+            echo "| Canonical source unit tests | ${{ steps.tests_canonical.outcome }} |"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload frontend diagnostic logs
         if: always()
