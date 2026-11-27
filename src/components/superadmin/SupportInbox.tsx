@@ -69,13 +69,17 @@ export function SupportInbox({ canManage = false }: { canManage?: boolean }) {
   async function changePriority(priority:string){
     if (!canManage) { toast.error("Your support role is read-only."); return; }
     if(!selected||!ticket.data)return;
-    try{await apiRequest(`/support/admin/tickets/${encodeURIComponent(selected)}`,{method:"PATCH",body:{status:ticket.data.status,priority,reason:"Priority updated from support inbox"}});toast.success("Ticket priority updated");await refresh();}
+    const entered=window.prompt("Reason for priority change (minimum four characters):");
+    if(!entered||entered.trim().length<4){toast.error("A meaningful reason is required.");return;}
+    try{await apiRequest(`/support/admin/tickets/${encodeURIComponent(selected)}`,{method:"PATCH",body:{status:ticket.data.status,priority,reason:entered.trim()}});toast.success("Ticket priority updated");await refresh();}
     catch(error){toast.error(describeApiError(error));}
   }
   async function assignTicket(){
     if (!canManage) { toast.error("Your support role is read-only."); return; }
     if(!selected||!assignee.trim())return;
-    try{await apiRequest(`/support/admin/tickets/${encodeURIComponent(selected)}`,{method:"PATCH",body:{status:ticket.data?.status,assigned_to_user_id:Number(assignee),reason:"Assigned from support inbox"}});toast.success("Ticket assigned");await refresh();}
+    const entered=window.prompt("Reason for ticket assignment (minimum four characters):");
+    if(!entered||entered.trim().length<4){toast.error("A meaningful reason is required.");return;}
+    try{await apiRequest(`/support/admin/tickets/${encodeURIComponent(selected)}`,{method:"PATCH",body:{status:ticket.data?.status,assigned_to_user_id:Number(assignee),reason:entered.trim()}});toast.success("Ticket assigned");await refresh();}
     catch(error){toast.error(describeApiError(error));}
   }
   async function retryEmail(id:number){
