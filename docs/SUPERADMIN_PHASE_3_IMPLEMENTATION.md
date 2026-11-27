@@ -28,7 +28,7 @@
 - Existing backend tests in `apps/api/tests/test_platform_admin_roles.py` cover the platform role catalogue, MFA requirement, Root-only role assignment, role-change audit/session invalidation, self/root reassignment denial, explicit least-privilege role grants, and persisted permission grant/revoke enforcement.
 - Existing backend tests in `apps/api/tests/test_platform_commerce.py` cover organization status persistence/audit and user suspension, auth-version increment, self-suspension denial and Root Superadmin protection.
 - Existing support tests and PostgreSQL RLS tests cover support route registration, internal-note isolation, support-specific RLS, and support-admin authorization boundaries.
-- These tests still require a successful CI run on this branch before the implementation can be marked accepted.
+- These tests still require a successful CI run on this branch before the implementation can be marked accepted. The first Vercel build inspected was from commit `901f64d` and failed on an existing escaped-newline syntax error in `apps/web/src/routes/app.hr-workforce.tsx`; that exact literal escape was repaired without replacing the app-only route. Subsequent Vercel status checks report a build-rate-limit failure, so the repaired latest source has not yet been built by Vercel.
 
 ## Repository constraints preserved
 
@@ -40,7 +40,7 @@
 ## Remaining Phase 3 acceptance work
 
 - Complete structured workflows for subscriptions, integrations, incidents, security case queues and the remaining platform operations sections; these still use the existing read views.
-- Reconcile and safely synchronize the canonical root frontend with the independently divergent `apps/web` copy.
+- Finish reconciliation of the independently divergent `apps/web` Superadmin implementation with the canonical root workspace. The deployed app copy already had a richer Superadmin route; this increment preserves it and applies targeted support-permission and lifecycle-safety fixes rather than overwriting it.
 - Run frontend lint, typecheck, build, unit tests and browser E2E against this complete management increment.
 - Obtain a successful backend authorization/RLS test run for every management endpoint, including negative tests for non-platform roles, revoked permissions, and cross-tenant access.
 - Validate the existing privileged login/MFA and session revocation flow in a test environment.
