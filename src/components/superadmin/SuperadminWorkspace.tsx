@@ -25,6 +25,7 @@ export const SUPERADMIN_TABS: Tab[] = [
   { id: "integrations", label: "Integrations", permission: "integrations.read", endpoint: "/admin/platform/integrations/overview" },
   { id: "audit", label: "Audit Logs", permission: "audit.read", endpoint: "/admin/platform/audit" },
   { id: "operations", label: "Incidents & Operations", permission: "incidents.read", endpoint: "/admin/platform/incidents" },
+  { id: "support", label: "Support Queue", permission: "support.read", endpoint: "/support/admin/tickets" },
 ];
 
 const PLATFORM_ROLES = new Set([
