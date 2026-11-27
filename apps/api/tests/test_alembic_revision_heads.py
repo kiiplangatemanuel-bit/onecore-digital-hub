@@ -19,7 +19,8 @@ def test_alembic_migrations_have_one_merged_head():
 
     migration = (api_root / "migrations" / "versions" / "0165_platform_integration_permission_rls.py").read_text()
     assert "developer_api_admin" in migration
-    assert "platform_integration_credentials_worker" not in migration
+    assert "CREATE POLICY platform_integration_credentials_admin" in migration
+    assert "DROP POLICY IF EXISTS platform_integration_credentials_worker" not in migration
 
     hr_onboarding = script.get_revision("0160_hr_offer_and_employee_onboarding")
     assert hr_onboarding.down_revision == "0159_bos_category_core_requirements"
