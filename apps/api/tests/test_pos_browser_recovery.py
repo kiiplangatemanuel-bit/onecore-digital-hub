@@ -255,7 +255,6 @@ def test_foreground_sync_sends_encrypted_queue_in_fifo_order(pos_browser):
     assert len(second) == 2 and second[0] == first
     second_id = second[1]
     context.set_offline(False)
-    page.locator("#sync").click()
     page.wait_for_function("document.querySelector('#queueCount').textContent.startsWith('0 transactions')")
     assert state["sync_requests"] == [first, second_id]
 
@@ -277,7 +276,6 @@ def test_lost_response_replays_same_idempotency_key_without_duplicate_sale(pos_b
 
     state["sync_behavior"] = drop_first_response
     context.set_offline(False)
-    page.locator("#sync").click()
     page.get_by_text("Sync paused for", exact=False).wait_for()
     assert _queue_count(page).startswith("1 transactions")
     page.locator("#sync").click()
@@ -319,7 +317,6 @@ def test_conflict_stops_fifo_replay_and_preserves_conflicted_and_later_sales(pos
         status=409, json={"detail": "stock conflict; supervisor review required"}
     )
     context.set_offline(False)
-    page.locator("#sync").click()
     page.get_by_text("Sync paused for", exact=False).wait_for()
     assert state["sync_requests"] == [first_two[0]]
     assert _queue_count(page).startswith("2 transactions")
