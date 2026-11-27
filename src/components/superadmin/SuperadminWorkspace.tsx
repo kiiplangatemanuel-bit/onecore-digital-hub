@@ -42,6 +42,9 @@ export function visibleSuperadminTabs(permissions: string[]): Tab[] {
   const effective = new Set(permissions);
   return SUPERADMIN_TABS.filter((tab) => effective.has("*") || effective.has(tab.permission));
 }
+export function canManagePlatformArea(permissions: string[], permission: string): boolean {
+  return permissions.includes("*") || permissions.includes(permission);
+}
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiNotConfiguredError) return "The OneCore API is not connected. Configure VITE_ONECORE_API_URL to enable administration.";
