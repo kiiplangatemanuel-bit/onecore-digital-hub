@@ -129,6 +129,8 @@ def pos_browser(tmp_path):
 
     try:
         context.close()
+    except Exception:
+        pass
     finally:
         playwright.stop()
         server.shutdown()
