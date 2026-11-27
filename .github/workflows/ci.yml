@@ -71,9 +71,35 @@ jobs:
       - name: Lint
         id: lint_frontend
         run: bun run lint 2>&1 | tee /tmp/onecore-frontend-lint.log
+      - name: Type-check frontend source
+        id: typecheck_frontend
+        run: bunx tsc --noEmit 2>&1 | tee /tmp/onecore-frontend-typecheck.log
       - name: Build and generate route tree
         id: build_frontend
         run: bun run build 2>&1 | tee /tmp/onecore-frontend-build.log
+      - name: Smoke-test built public and private route responses
+        id: frontend_smoke
+        run: |
+          set -euo pipefail
+          bun run preview -- --host 127.0.0.1 --port 4173 > /tmp/onecore-frontend-preview.log 2>&1 &
+          preview_pid=$!
+          trap 'kill "$preview_pid" 2>/dev/null || true' EXIT
+          ready=0
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --output /tmp/onecore-homepage.html http://127.0.0.1:4173/; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [[ "$ready" -ne 1 ]]; then
+            cat /tmp/onecore-frontend-preview.log
+            exit 1
+          fi
+          test -s /tmp/onecore-homepage.html
+          curl --fail --silent --show-error --output /tmp/onecore-admin-login.html http://127.0.0.1:4173/admin/login
+          test -s /tmp/onecore-admin-login.html
+          echo "Public homepage and private administrator login route returned non-empty HTTP 200 responses."
       - name: Run frontend tests
         id: frontend_tests
         run: bun run test 2>&1 | tee /tmp/onecore-frontend-tests.log
@@ -86,8 +112,8 @@ jobs:
             echo "|---|---|"
             echo "| Dependency installation | ${{ steps.install_frontend.outcome }} |"
             echo "| Prettier check | ${{ steps.format_frontend.outcome }} |"
-            echo "| Lint | ${{ steps.lint_frontend.outcome }} |"
-            echo "| Production build and route generation | ${{ steps.build_frontend.outcome }} |"
+            echo "| Lint | ${{ steps.lint_frontend.outcome }} |"\n            echo "| TypeScript type-check | ${{ steps.typecheck_frontend.outcome }} |"
+            echo "| Production build and route generation | ${{ steps.build_frontend.outcome }} |"\n            echo "| Built route smoke checks | ${{ steps.frontend_smoke.outcome }} |"
             echo "| Frontend tests | ${{ steps.frontend_tests.outcome }} |"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload frontend diagnostic logs
