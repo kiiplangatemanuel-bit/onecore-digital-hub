@@ -618,7 +618,7 @@ _TENANT_SECRET_PROVIDERS = {"mpesa_daraja"}
 
 def _credential_cipher():
     from app.core.config import settings
-    key = settings.integration_credentials_encryption_key.strip()
+    key = settings.platform_integration_credentials_encryption_key.strip()
     if not key:
         raise HTTPException(503, "Integration credential encryption is not configured")
     try:
