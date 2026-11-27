@@ -180,11 +180,11 @@ export function SuperadminWorkspace() {
         <Metric label="Audit events in range" value={overview.recent_audit_events} icon={ShieldCheck} />
       </div>}
       {dataError && <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm">{dataError}</div>}
-      {activeTab === "organizations" ? <OrganizationsPanel canManage={permissions.permissions.includes("*") || permissions.permissions.includes("organizations.manage")} /> :
-        activeTab === "users" ? <UsersPanel canManage={permissions.permissions.includes("*") || permissions.permissions.includes("identity.users.manage")} isRoot={permissions.root} /> :
+      {activeTab === "organizations" ? <OrganizationsPanel canManage={canManagePlatformArea(permissions.permissions, "organizations.manage")} /> :
+        activeTab === "users" ? <UsersPanel canManage={canManagePlatformArea(permissions.permissions, "identity.users.manage")} isRoot={permissions.root} /> :
         activeTab === "roles" ? <RolesPanel /> :
         activeTab === "audit" ? <AuditPanel /> :
-        activeTab === "support" ? <SupportInbox canManage={permissions.permissions.includes("*") || permissions.permissions.includes("support.manage")} /> :
+        activeTab === "support" ? <SupportInbox canManage={canManagePlatformArea(permissions.permissions, "support.manage")} /> :
         (dataLoading ? <div role="status" className="rounded-lg border p-6 text-sm text-muted-foreground">Loading live platform data…</div> : data !== null ? <DataView value={data} /> : !dataError ? <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">No data returned.</div> : null)}
     </section>
   </SuperadminWorkspaceShell>;
