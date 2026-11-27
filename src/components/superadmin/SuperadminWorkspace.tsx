@@ -4,6 +4,8 @@ import { Activity, AlertTriangle, Building2, RefreshCw, ShieldCheck, Users } fro
 import { ApiError, ApiNotConfiguredError, api, apiRequest, getAccessToken, setActiveOrganizationId } from "@/lib/api";
 import type { CurrentUser } from "@/lib/api";
 import { SuperadminWorkspaceShell } from "@/components/superadmin/SuperadminWorkspaceShell";
+import { AuditPanel, OrganizationsPanel, RolesPanel, UsersPanel } from "@/components/superadmin/SuperadminManagement";
+import { SupportInbox } from "@/components/superadmin/SupportInbox";
 
 type PermissionSnapshot = { platform_role: string; permissions: string[]; root: boolean };
 type MfaSnapshot = { enabled: boolean; setup_pending: boolean; recovery_codes_remaining: number; session_management_available: boolean };
@@ -178,7 +180,12 @@ export function SuperadminWorkspace() {
         <Metric label="Audit events in range" value={overview.recent_audit_events} icon={ShieldCheck} />
       </div>}
       {dataError && <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm">{dataError}</div>}
-      {dataLoading ? <div role="status" className="rounded-lg border p-6 text-sm text-muted-foreground">Loading live platform data…</div> : data !== null ? <DataView value={data} /> : !dataError ? <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">No data returned.</div> : null}
+      {activeTab === "organizations" ? <OrganizationsPanel canManage={permissions.permissions.includes("*") || permissions.permissions.includes("organizations.manage")} /> :
+        activeTab === "users" ? <UsersPanel canManage={permissions.permissions.includes("*") || permissions.permissions.includes("identity.users.manage")} isRoot={permissions.root} /> :
+        activeTab === "roles" ? <RolesPanel /> :
+        activeTab === "audit" ? <AuditPanel /> :
+        activeTab === "support" ? <SupportInbox /> :
+        (dataLoading ? <div role="status" className="rounded-lg border p-6 text-sm text-muted-foreground">Loading live platform data…</div> : data !== null ? <DataView value={data} /> : !dataError ? <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">No data returned.</div> : null)}
     </section>
   </SuperadminWorkspaceShell>;
 }
