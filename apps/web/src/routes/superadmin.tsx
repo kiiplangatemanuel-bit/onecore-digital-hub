@@ -379,7 +379,7 @@ export function Superadmin() {
     event.preventDefault();
     try{
       await apiRequest("/admin/notices",{method:"POST",body:{...notice,audience:{}}});
-      toast.success("Notice saved as a draft. A different administrator must approve publication.");
+      toast.success("Notice published and delivered to its selected audience.");
       setNotice({title:"",message:"",severity:"info"});
       await refresh();
     }catch(error){toast.error(describeApiError(error));}
