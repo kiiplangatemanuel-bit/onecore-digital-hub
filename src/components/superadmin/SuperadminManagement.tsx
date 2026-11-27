@@ -63,7 +63,8 @@ export function UsersPanel({ canManage, isRoot, currentUserId }: { canManage: bo
   const [roles, setRoles] = useState<Row[]>([]);
   const [profileName, setProfileName] = useState("");
   const [profilePhone, setProfilePhone] = useState("");
-  const [reason, setReason] = useState("");\n  const [selectedRole, setSelectedRole] = useState("");
+  const [reason, setReason] = useState("");
+  const [selectedRole, setSelectedRole] = useState("");
   const [permission, setPermission] = useState("");
   const [effect, setEffect] = useState("grant");
   const [overrideReason, setOverrideReason] = useState("");
