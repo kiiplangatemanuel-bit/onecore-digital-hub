@@ -17,6 +17,8 @@ describe("canonical Superadmin workspace authorization model", () => {
       .toEqual(["overview", "organizations"]);
     expect(visibleSuperadminTabs(["identity.users.read"]).map((tab) => tab.id))
       .toEqual(["users"]);
+    expect(visibleSuperadminTabs(["support.read"]).map((tab) => tab.id))
+      .toEqual(["support"]);
   });
 
   it("supports the root wildcard without broadening non-root permissions", () => {
