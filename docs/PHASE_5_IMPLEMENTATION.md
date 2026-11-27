@@ -54,10 +54,40 @@ The restore report also includes the archive SHA-256. Existing safeguards remain
 - Workload-bound tests reject invalid request counts, worker counts and timeouts.
 - Existing backup restore tests continue to exercise checksum verification, empty-target refusal and restore schema smoke checks; the successful restore case now verifies timing and archive metadata.
 
+### 4. Real-browser offline POS recovery and replay
+
+The existing POS implementation is exercised in Chromium using the production
+`apps/api/app/web/pos.html` and `pos-sw.js` files (not a rewritten test UI).
+The browser suite is `apps/api/tests/test_pos_browser_recovery.py`; CI installs
+Chromium through Playwright and runs the suite against an isolated local HTTP
+fixture. API responses are deterministic test fixtures, and no production API,
+database, payment provider or customer data is contacted.
+
+Coverage includes:
+
+- A full persistent-browser-context close and relaunch using the same browser
+  profile, with the POS shell served from the service-worker cache while offline.
+- Recovery of the encrypted cashier session, open-shift snapshot and queued sale.
+  Assertions inspect IndexedDB to verify AES-GCM ciphertext storage and a
+  non-extractable CryptoKey; sale/session fields are not stored as plaintext.
+- FIFO foreground replay of two queued sales. Queue ordering is based on the
+  encrypted sale's monotonic `offline_created_at`, not IndexedDB's UUID key order.
+  The service worker applies the same decrypt-and-sort rule before Background Sync.
+- Lost-response replay: the fixture models a server commit followed by a dropped
+  response, then verifies the browser retries the same client transaction ID.
+- Conflict handling: a 409 response stops replay at the first conflicted item and
+  preserves both that item and later queued sales for review.
+
+This is repeatable browser acceptance against the actual browser implementation,
+but the API is fixture-backed. It does not replace PostgreSQL-backed concurrent
+idempotency tests, multi-device/network fault testing, real device entitlement
+expiry, or staging/customer UAT. The CI result must be inspected on the exact PR
+head before calling the suite passed.
+
 ## Not implemented or certified by this increment
 
 - No new mobile layouts, screen-reader remediation or real-device accessibility certification.
-- No replacement offline POS queue; existing queue/sync/conflict implementation remains the source of truth and requires browser/device acceptance tests.
+- The existing encrypted offline POS queue now has real Chromium browser-restart, ciphertext/session recovery, FIFO replay, lost-response duplicate replay and conflict-stop coverage. Fixture-backed browser tests do not replace PostgreSQL-backed idempotency, device/network fault testing or staging/customer UAT.
 - No new printer driver or acquirer-specific payment integration; real hardware/provider certification remains required.
 - No production load test, database saturation benchmark, approved numeric SLO or production RPO/RTO.
 - No live backup/restore against production, deployment, schema migration or secret change.
