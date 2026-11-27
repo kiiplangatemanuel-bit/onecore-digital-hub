@@ -35,7 +35,7 @@ def get_platform_shared_credentials(provider_key: str) -> dict[str, str] | None:
     from sqlalchemy import text
     from app.core.database import SessionLocal
     from app.core.integration_registry_models import PlatformIntegrationCredential
-    key = settings.integration_credentials_encryption_key.strip()
+    key = settings.platform_integration_credentials_encryption_key.strip()
     if not key:
         return None
     with SessionLocal() as db:
