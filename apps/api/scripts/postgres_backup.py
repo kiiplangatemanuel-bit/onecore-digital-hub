@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from sqlalchemy.engine import make_url
@@ -52,12 +53,14 @@ def backup(args):
         raise SystemExit(f"Refusing to overwrite existing backup: {target}")
     manifest_path = target.with_suffix(target.suffix + ".manifest.json")
     temporary_manifest = manifest_path.with_suffix(manifest_path.suffix + ".tmp")
+    started = time.perf_counter()
     try:
         run(["pg_dump", *conn, "--format=custom", "--no-owner", "--file", str(target)], env)
         run(["pg_restore", "--list", str(target)], env)
         digest = sha256(target)
         manifest = {"format":"onecore-postgresql-custom-v1","database":database,
                     "created_at":datetime.now(timezone.utc).isoformat(),
+                    "backup_duration_seconds":round(time.perf_counter() - started, 3),
                     "file":target.name,"size_bytes":target.stat().st_size,"sha256":digest,
                     "verified_archive_listing":True}
         temporary_manifest.write_text(json.dumps(manifest, indent=2)+"\n", encoding="utf-8")
@@ -96,9 +99,20 @@ def restore(args):
     if args.confirm_target != database:
         raise SystemExit("--confirm-target must exactly match the database name in ONECORE_RESTORE_DATABASE_URL")
     archive = Path(args.archive).resolve()
+    restore_started_at = datetime.now(timezone.utc)
+    restore_started = time.perf_counter()
     # Keep restore output machine-readable: verification is an internal gate,
     # not a second JSON document on stdout.
-    verify(argparse.Namespace(archive=str(archive)), emit=False)
+    verified = verify(argparse.Namespace(archive=str(archive)), emit=False)
+    manifest_path = archive.with_suffix(archive.suffix + ".manifest.json")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    created_at = manifest.get("created_at")
+    recovery_point_age_seconds = None
+    if created_at:
+        backup_time = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+        if backup_time.tzinfo is None:
+            backup_time = backup_time.replace(tzinfo=timezone.utc)
+        recovery_point_age_seconds = round(max(0.0, (restore_started_at - backup_time).total_seconds()), 3)
     # Deliberately do not use --clean/--if-exists. Check the destination first
     # and only restore into an empty, isolated database.
     probe = subprocess.run(["psql", *conn, "--tuples-only", "--no-align", "--command",
@@ -114,7 +128,10 @@ def restore(args):
     if smoke.stdout.strip() != "ok":
         raise SystemExit("Restore smoke test failed: required OneCore core tables are missing")
     print(json.dumps({"restored":True,"smoke_test":"passed","target_database":database,
-                      "warning":"Keep the restored target isolated until application-level validation and recovery approval."}))
+                      "archive_sha256":verified["sha256"],
+                      "restore_duration_seconds":round(time.perf_counter() - restore_started, 3),
+                      "recovery_point_age_seconds":recovery_point_age_seconds,
+                      "warning":"Restore duration is a measured technical RTO component, not full service RTO. Recovery-point age is measured from this archive timestamp, not proof that it is the latest backup. Keep the restored target isolated until application-level validation and recovery approval."}))
 
 
 def main():

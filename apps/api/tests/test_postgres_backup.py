@@ -103,6 +103,9 @@ def test_restore_verifies_archive_empty_target_and_core_schema(tmp_path, monkeyp
     postgres_backup.restore(args)
     output=json.loads(capsys.readouterr().out)
     assert output["restored"] is True and output["smoke_test"]=="passed"
+    assert output["archive_sha256"] == manifest["sha256"]
+    assert output["restore_duration_seconds"] >= 0
+    assert output["recovery_point_age_seconds"] is None
     restore_commands=[command for command in calls if command[0]=="pg_restore" and "--exit-on-error" in command]
     assert len(restore_commands)==1 and "--no-acl" not in restore_commands[0]
     assert "--no-owner" in restore_commands[0]

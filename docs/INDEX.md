@@ -12,6 +12,7 @@
 - [OneCore BOS Master Implementation Blueprint](./ONECORE_BOS_MASTER_IMPLEMENTATION_BLUEPRINT.md) — target architecture, preservation decisions, connected business lifecycles, phased roadmap and release gates.
 - [OneCore BOS Baseline Assessment](./ONECORE_BOS_BASELINE_ASSESSMENT.md) — source-backed repository findings, P0 blockers and architecture decisions as assessed on 23 November 2026.
 - [Phase 5 — Enterprise Operations](./PHASE_5_ENTERPRISE_OPERATIONS.md) — mobile/accessibility, offline POS, physical hardware, performance/security, disaster recovery and customer acceptance gates.
+- [Phase 5 Implementation](./PHASE_5_IMPLEMENTATION.md) — implemented API performance probe, CI measurements, backup/restore timing and verification boundaries.
 
 ## Setup and operations
 - [System Setup and Operations](./OPERATIONS_SETUP.md) — hosting, environment configuration, migrations, monitoring, backups and rollback.
