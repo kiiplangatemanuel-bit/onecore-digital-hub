@@ -245,6 +245,9 @@ jobs:
       - name: Run API liveness, readiness, security-header and anonymous-access smoke checks
         id: smoke_check
         run: python scripts/smoke_check.py --base-url http://127.0.0.1:8000
+      - name: Measure bounded read-only API latency baseline
+        id: performance_baseline
+        run: python scripts/performance_check.py --base-url http://127.0.0.1:8000 --requests 90 --concurrency 10 --report /tmp/onecore-api-performance.json
       - name: Install frontend client dependencies
         working-directory: apps/web
         run: bun install --frozen-lockfile
@@ -267,6 +270,7 @@ jobs:
             echo "| Backend and tenant-isolation tests | ${{ steps.backend_tests.outcome }} |"
             echo "| PostgreSQL backup and restore rehearsal | ${{ steps.postgres_restore.outcome }} |"
             echo "| API smoke checks | ${{ steps.smoke_check.outcome }} |"
+            echo "| Read-only API latency baseline | ${{ steps.performance_baseline.outcome }} |"
             echo "| Live API integration test | ${{ steps.live_api_test.outcome }} |"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload backend diagnostic logs
@@ -277,5 +281,6 @@ jobs:
           path: |
             /tmp/onecore-backend-*.log
             /tmp/onecore-api.log
+            /tmp/onecore-api-performance.json
           if-no-files-found: warn
           retention-days: 7
