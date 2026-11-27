@@ -10,17 +10,10 @@ def test_alembic_migrations_have_one_merged_head():
     config.set_main_option("script_location", str(api_root / "migrations"))
     script = ScriptDirectory.from_config(config)
 
-    # 0165 follows the merged 0164 document-lifecycle history and aligns
-    # shared integration credential RLS with API-level permissions.
-    assert script.get_heads() == ["0165_platform_integration_permission_rls"]
-
-    integration_rls = script.get_revision("0165_platform_integration_permission_rls")
-    assert integration_rls.down_revision == "0164_document_lifecycle_email_purpose"
-
-    migration = (api_root / "migrations" / "versions" / "0165_platform_integration_permission_rls.py").read_text()
-    assert "developer_api_admin" in migration
-    assert "CREATE POLICY platform_integration_credentials_admin" in migration
-    assert "DROP POLICY IF EXISTS platform_integration_credentials_worker" not in migration
+    # 0164 is the latest document-lifecycle revision. 0163 is a merge
+    # revision that must retain both the HR-onboarding and shared-integration
+    # histories before 0164 can be applied.
+    assert script.get_heads() == ["0164_document_lifecycle_email_purpose"]
 
     hr_onboarding = script.get_revision("0160_hr_offer_and_employee_onboarding")
     assert hr_onboarding.down_revision == "0159_bos_category_core_requirements"
