@@ -184,7 +184,7 @@ export function SuperadminWorkspace() {
       </div>}
       {dataError && <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm">{dataError}</div>}
       {activeTab === "organizations" ? <OrganizationsPanel canManage={canManagePlatformArea(permissions.permissions, "organizations.manage")} /> :
-        activeTab === "users" ? <UsersPanel canManage={canManagePlatformArea(permissions.permissions, "identity.users.manage")} isRoot={permissions.root} /> :
+        activeTab === "users" ? <UsersPanel canManage={canManagePlatformArea(permissions.permissions, "identity.users.manage")} isRoot={permissions.root} currentUserId={user.id} /> :
         activeTab === "roles" ? <RolesPanel /> :
         activeTab === "audit" ? <AuditPanel /> :
         activeTab === "support" ? <SupportInbox canManage={canManagePlatformArea(permissions.permissions, "support.manage")} /> :
