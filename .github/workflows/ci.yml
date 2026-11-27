@@ -112,8 +112,10 @@ jobs:
             echo "|---|---|"
             echo "| Dependency installation | ${{ steps.install_frontend.outcome }} |"
             echo "| Prettier check | ${{ steps.format_frontend.outcome }} |"
-            echo "| Lint | ${{ steps.lint_frontend.outcome }} |"\n            echo "| TypeScript type-check | ${{ steps.typecheck_frontend.outcome }} |"
-            echo "| Production build and route generation | ${{ steps.build_frontend.outcome }} |"\n            echo "| Built route smoke checks | ${{ steps.frontend_smoke.outcome }} |"
+            echo "| Lint | ${{ steps.lint_frontend.outcome }} |"
+            echo "| TypeScript type-check | ${{ steps.typecheck_frontend.outcome }} |"
+            echo "| Production build and route generation | ${{ steps.build_frontend.outcome }} |"
+            echo "| Built route smoke checks | ${{ steps.frontend_smoke.outcome }} |"
             echo "| Frontend tests | ${{ steps.frontend_tests.outcome }} |"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload frontend diagnostic logs
