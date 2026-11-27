@@ -68,7 +68,7 @@ def run_smoke_checks(base_url: str, timeout: float = 8.0) -> list[str]:
         health = json.loads(body)
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise SmokeCheckError("/health: response was not valid JSON.") from None
-    if health.get("status") != "ok" or health.get("service") != "onecore-api":
+    if not isinstance(health, dict) or health.get("status") != "ok" or health.get("service") != "onecore-api":
         raise SmokeCheckError("/health: service identity or liveness payload did not match.")
     for name, expected in (
         ("x-content-type-options", "nosniff"),
@@ -89,7 +89,7 @@ def run_smoke_checks(base_url: str, timeout: float = 8.0) -> list[str]:
         ready = json.loads(body)
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise SmokeCheckError("/ready: response was not valid JSON.") from None
-    if ready.get("status") != "ready" or ready.get("service") != "onecore-api":
+    if not isinstance(ready, dict) or ready.get("status") != "ready" or ready.get("service") != "onecore-api":
         raise SmokeCheckError("/ready: database/security readiness payload did not match.")
     passed.append("Database and tenant-security readiness")
 
