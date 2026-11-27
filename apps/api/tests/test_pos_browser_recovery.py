@@ -102,7 +102,7 @@ def pos_browser(tmp_path):
 
     def launch():
         context = playwright.chromium.launch_persistent_context(
-            str(profile), headless=True, args=["--no-sandbox"]
+            str(profile), headless=True, args=["--no-sandbox", "--disable-features=BackgroundSync"]
         )
         context.route("**/api/v1/**", lambda route: _api_payload(route, state))
         return context
@@ -111,7 +111,7 @@ def pos_browser(tmp_path):
     page = context.new_page()
     base_url = f"http://127.0.0.1:{server.server_port}"
     page.goto(base_url + "/pos")
-    page.evaluate("navigator.serviceWorker.ready")
+    page.evaluate("() => navigator.serviceWorker.ready.then(() => true)")
     page.locator('#login input[name="email"]').fill("cashier@example.test")
     page.locator('#login input[name="password"]').fill("not-a-real-password")
     page.locator('#login input[name="org"]').fill("1")
