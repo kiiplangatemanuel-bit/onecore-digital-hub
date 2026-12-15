@@ -1,42 +1,46 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { ArrowRight, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { CtaBand, PageHero, Section } from "@/components/site/blocks";
-import { api, isApiConfigured } from "@/lib/api";
-import { pageHead } from "@/lib/site";
-import { PublicCatalogueState } from "@/components/site/PublicCatalogueState";
+import { offerings, pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/products/")({
-  head: () => pageHead({
-    title: "Products and services",
-    description: "Explore OneCore products published for public discovery, with clear capabilities and service information.",
-    path: "/products",
-  }),
+  head: () =>
+    pageHead({
+      title: "Products and services",
+      description: "Integrated OneCore business systems for finance, people, inventory, sales, education, healthcare, hospitality, financial institutions and platform intelligence.",
+      path: "/products",
+    }),
   component: Products,
 });
 
 function Products() {
-  const configured = isApiConfigured();
-  const catalogue = useQuery({
-    queryKey: ["public-product-catalogue"],
-    queryFn: ({ signal }) => api.listPublicProducts(signal),
-    enabled: configured,
-    staleTime: 60_000,
-    retry: 1,
-  });
-
   return (
     <SiteLayout>
-      <PageHero eyebrow="Products" title="A connected catalogue for the work that matters." intro="Explore OneCore products made available for public discovery. Each listing is published by our platform team and contains only approved public information." />
-      <Section eyebrow="Public catalogue" title="Published products">
-        <PublicCatalogueState configured={configured} loading={catalogue.isPending} error={catalogue.error} products={catalogue.data} onRetry={() => catalogue.refetch()} />
+      <PageHero eyebrow="Products" title="Products built as integrated business systems." intro="Choose the solution categories your organisation needs. Every category shares OneCore identity, data, finance, workflows, permissions and reporting rather than operating as a disconnected application." />
+      <Section>
+        <div className="space-y-6">
+          {offerings.map((o) => (
+            <article key={o.slug} className="grid gap-8 rounded-xl border bg-card p-6 shadow-elevated md:grid-cols-[1fr_1.2fr] md:p-10">
+              <div>
+                <o.icon className="size-7 text-primary" />
+                <h2 className="mt-4 text-2xl font-semibold">{o.name}</h2>
+                <p className="mt-3 text-muted-foreground">{o.summary}</p>
+                <Button variant="outline" className="mt-6" asChild>
+                  <Link to="/products/$slug" params={{ slug: o.slug }}>View details <ArrowRight /></Link>
+                </Button>
+              </div>
+              <ul className="grid content-start gap-2.5 sm:grid-cols-2">
+                {o.capabilities.map((c) => (
+                  <li key={c} className="flex items-start gap-2 text-sm"><Check className="mt-0.5 size-4 shrink-0 text-primary" />{c}</li>
+                ))}
+              </ul>
+            </article>
+          ))}
+        </div>
       </Section>
-      <Section eyebrow="Built to work together" title="A joined-up approach">
-        <p className="max-w-3xl text-sm leading-7 text-muted-foreground">OneCore brings infrastructure, security, applications, data and financial integrations together. Public catalogue entries show approved product information; customer-specific plans, licences and entitlements remain private inside the authenticated workspace.</p>
-        <div className="mt-6 flex flex-wrap gap-3"><Button asChild><Link to="/solutions">Explore solutions</Link></Button><Button variant="outline" asChild><Link to="/pricing">View engagement models</Link></Button></div>
-      </Section>
-      <CtaBand title="Need help choosing?" body="Tell us what you are trying to achieve and we will help scope the right combination of services." />
+      <CtaBand title="One organisation. Connected operations." body="Your enabled solution categories share the same customer, employee, supplier, document, finance and audit foundations." />
     </SiteLayout>
   );
 }
