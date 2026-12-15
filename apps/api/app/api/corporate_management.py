@@ -1,0 +1,342 @@
+"""Platform-admin-only corporate CRM and delivery operations."""
+from datetime import datetime, timezone
+from decimal import Decimal
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import func, or_
+from sqlalchemy.orm import Session
+from app.core.database import get_db
+from app.core.models import User, SupportTicket, AuditEvent
+from app.core.security import current_user, require_platform_admin, MFA_REQUIRED_PLATFORM_ROLES
+from app.core.corporate_management_models import (
+    CorporateStaff, CorporateLead, CorporateCustomer, CorporateContract,
+    CorporateProject, CorporateProjectAssignment, CorporateFollowUp, CorporateDocument,
+)
+
+router = APIRouter(prefix="/api/v1/corporate", tags=["OneCore corporate management"])
+STAGES = {"new", "qualified", "proposal", "negotiation", "won", "lost"}
+
+def _audit(db, user, action, kind, record_id):
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=None, action=action,
+                      resource_type=kind, resource_id=str(record_id)))
+
+def _staff_user(db, user_id):
+    row = db.query(CorporateStaff).filter_by(user_id=user_id, is_active=True).first()
+    if not row:
+        raise HTTPException(422, "Assignee must be an active Corporate Staff member")
+    return row
+
+class LeadIn(BaseModel):
+    company_name: str = Field(min_length=2, max_length=200)
+    contact_name: str = Field(min_length=2, max_length=180)
+    email: str = Field(min_length=5, max_length=320)
+    phone: str = Field(default="", max_length=40)
+    service_interest: str = Field(default="", max_length=160)
+    source: str = Field(default="manual", max_length=40)
+    estimated_value: Decimal = Field(default=Decimal("0"), ge=0)
+    currency: str = Field(default="KES", min_length=3, max_length=3)
+    assigned_to: int | None = None
+    next_follow_up_at: datetime | None = None
+    notes: str = Field(default="", max_length=5000)
+
+class StageIn(BaseModel):
+    stage: str
+    notes: str | None = None
+
+class StaffIn(BaseModel):
+    user_id: int
+    team: str = Field(default="sales", max_length=32)
+    job_title: str = Field(default="", max_length=120)
+
+class CustomerIn(BaseModel):
+    lead_id: int | None = None
+    legal_name: str = Field(min_length=2, max_length=200)
+    contact_name: str = Field(default="", max_length=180)
+    email: str = Field(default="", max_length=320)
+    phone: str = Field(default="", max_length=40)
+    country: str = Field(default="KE", min_length=2, max_length=2)
+    account_owner_id: int | None = None
+    notes: str = Field(default="", max_length=5000)
+
+class ContractIn(BaseModel):
+    customer_id: int
+    contract_number: str = Field(min_length=2, max_length=60)
+    title: str = Field(min_length=2, max_length=180)
+    value: Decimal = Field(default=Decimal("0"), ge=0)
+    currency: str = Field(default="KES", min_length=3, max_length=3)
+    start_date: datetime | None = None
+    end_date: datetime | None = None
+    renewal_date: datetime | None = None
+    document_key: str = Field(default="", max_length=500)
+    terms_summary: str = Field(default="", max_length=10000)
+
+class ProjectIn(BaseModel):
+    customer_id: int
+    contract_id: int | None = None
+    name: str = Field(min_length=2, max_length=180)
+    description: str = Field(default="", max_length=5000)
+    project_manager_id: int | None = None
+    start_date: datetime | None = None
+    due_date: datetime | None = None
+    budget: Decimal = Field(default=Decimal("0"), ge=0)
+    currency: str = Field(default="KES", min_length=3, max_length=3)
+
+class AssignmentIn(BaseModel):
+    staff_user_id: int
+    responsibility: str = Field(default="", max_length=120)
+
+class FollowUpIn(BaseModel):
+    lead_id: int
+    assigned_to: int | None = None
+    due_at: datetime
+    channel: str = Field(default="call", max_length=24)
+    subject: str = Field(default="Lead follow-up", max_length=180)
+    notes: str = Field(default="", max_length=3000)
+
+class DocumentIn(BaseModel):
+    customer_id: int | None = None
+    project_id: int | None = None
+    contract_id: int | None = None
+    name: str = Field(min_length=2, max_length=180)
+    category: str = Field(default="general", max_length=40)
+    private_storage_key: str = Field(min_length=3, max_length=500)
+    content_type: str = Field(default="application/octet-stream", max_length=120)
+
+@router.get("/dashboard")
+def dashboard(user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+    stage_counts = {stage: db.query(func.count(CorporateLead.id)).filter_by(stage=stage).scalar() or 0 for stage in sorted(STAGES)}
+    open_pipeline = db.query(func.coalesce(func.sum(CorporateLead.estimated_value), 0)).filter(CorporateLead.stage.notin_(["won","lost"])).scalar()
+    won_value = db.query(func.coalesce(func.sum(CorporateLead.estimated_value), 0)).filter_by(stage="won").scalar()
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "leads_total": db.query(func.count(CorporateLead.id)).scalar() or 0,
+        "stage_counts": stage_counts, "open_pipeline_value": str(open_pipeline or 0),
+        "won_pipeline_value": str(won_value or 0),
+        "customers": db.query(func.count(CorporateCustomer.id)).scalar() or 0,
+        "active_contracts": db.query(func.count(CorporateContract.id)).filter_by(status="active").scalar() or 0,
+        "active_projects": db.query(func.count(CorporateProject.id)).filter_by(status="active").scalar() or 0,
+        "active_staff": db.query(func.count(CorporateStaff.id)).filter_by(is_active=True).scalar() or 0,
+        "open_followups": db.query(func.count(CorporateFollowUp.id)).filter_by(status="pending").scalar() or 0,
+        "open_support_tickets": db.query(func.count(SupportTicket.id)).filter(SupportTicket.status.notin_(["resolved","closed"])).scalar() or 0,
+    }
+
+@router.get("/leads")
+def list_leads(stage: str | None = None, q: str | None = Query(default=None, max_length=120),
+               user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+    query = db.query(CorporateLead)
+    if stage: query = query.filter(CorporateLead.stage == stage)
+    if q: query = query.filter(or_(CorporateLead.company_name.ilike(f"%{q}%"), CorporateLead.contact_name.ilike(f"%{q}%"), CorporateLead.email.ilike(f"%{q}%")))
+    return [_lead_dict(x) for x in query.order_by(CorporateLead.created_at.desc()).limit(500).all()]
+
+def _lead_dict(x):
+    return {"id":x.id,"company_name":x.company_name,"contact_name":x.contact_name,"email":x.email,"phone":x.phone,
+            "service_interest":x.service_interest,"source":x.source,"stage":x.stage,"estimated_value":str(x.estimated_value),
+            "currency":x.currency,"assigned_to":x.assigned_to,"next_follow_up_at":x.next_follow_up_at.isoformat() if x.next_follow_up_at else None,
+            "notes":x.notes,"created_at":x.created_at.isoformat()}
+
+@router.post("/leads", status_code=201)
+def create_lead(payload: LeadIn, user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+    assigned = payload.assigned_to
+    if assigned is not None: _staff_user(db, assigned)
+    else:
+        staff = db.query(CorporateStaff).filter_by(team="sales", is_active=True).all()
+        if staff:
+            counts = [(db.query(func.count(CorporateLead.id)).filter_by(assigned_to=s.user_id).filter(CorporateLead.stage.notin_(["won","lost"])).scalar() or 0, s.user_id) for s in staff]
+            assigned = sorted(counts)[0][1]
+    row = CorporateLead(**payload.model_dump(exclude={"assigned_to"}), assigned_to=assigned)
+    db.add(row); db.flush()
+    if payload.next_follow_up_at:
+        db.add(CorporateFollowUp(lead_id=row.id, assigned_to=assigned, due_at=payload.next_follow_up_at,
+                                 subject=f"Follow up: {row.company_name}", channel="email"))
+    _audit(db,user,"corporate.lead.created","corporate_lead",row.id); db.commit(); db.refresh(row)
+    return _lead_dict(row)
+
+@router.patch("/leads/{lead_id}")
+def update_lead(lead_id: int, payload: StageIn, user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+    if payload.stage not in STAGES: raise HTTPException(422,"Invalid sales pipeline stage")
+    row=db.get(CorporateLead,lead_id)
+    if not row: raise HTTPException(404,"Lead not found")
+    if row.stage in {"won","lost"} and payload.stage != row.stage: raise HTTPException(409,"Closed leads cannot be reopened through this endpoint")
+    row.stage=payload.stage
+    if payload.notes is not None: row.notes=payload.notes
+    _audit(db,user,"corporate.lead.stage_changed","corporate_lead",row.id); db.commit(); db.refresh(row)
+    return _lead_dict(row)
+
+@router.get("/staff")
+def list_staff(user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+    rows=db.query(CorporateStaff,User).join(User,User.id==CorporateStaff.user_id).order_by(User.full_name).all()
+    return [{"id":s.id,"user_id":u.id,"name":u.full_name,"email":u.email,"platform_role":u.platform_role,"team":s.team,"job_title":s.job_title,"is_active":s.is_active} for s,u in rows]
+
+@router.post("/staff",status_code=201)
+def add_staff(payload: StaffIn,user: User=Depends(require_platform_admin),db: Session=Depends(get_db)):
+    account=db.get(User,payload.user_id)
+    if not account or not account.is_active: raise HTTPException(404,"Active OneCore user not found")
+    if account.platform_role not in MFA_REQUIRED_PLATFORM_ROLES: raise HTTPException(422,"User must have an approved privileged OneCore staff role")
+    if db.query(CorporateStaff).filter_by(user_id=account.id).first(): raise HTTPException(409,"User is already in the corporate staff directory")
+    row=CorporateStaff(user_id=account.id,team=payload.team,job_title=payload.job_title);db.add(row);db.flush()
+    _audit(db,user,"corporate.staff.added","corporate_staff",row.id);db.commit()
+    return {"id":row.id,"user_id":row.user_id,"team":row.team,"job_title":row.job_title,"is_active":row.is_active}
+
+@router.patch("/staff/{staff_id}/status")
+def staff_status(staff_id:int,is_active:bool,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    row=db.get(CorporateStaff,staff_id)
+    if not row: raise HTTPException(404,"Staff record not found")
+    row.is_active=is_active;_audit(db,user,"corporate.staff.status_changed","corporate_staff",row.id);db.commit()
+    return {"id":row.id,"is_active":row.is_active}
+
+@router.get("/customers")
+def customers(user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    return [{"id":x.id,"legal_name":x.legal_name,"email":x.email,"phone":x.phone,"country":x.country,"status":x.status,"account_owner_id":x.account_owner_id,"lead_id":x.lead_id} for x in db.query(CorporateCustomer).order_by(CorporateCustomer.created_at.desc()).limit(500).all()]
+
+@router.post("/customers",status_code=201)
+def create_customer(payload:CustomerIn,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    if payload.lead_id and not db.get(CorporateLead,payload.lead_id): raise HTTPException(404,"Lead not found")
+    if payload.account_owner_id is not None:_staff_user(db,payload.account_owner_id)
+    row=CorporateCustomer(**payload.model_dump());db.add(row);db.flush()
+    _audit(db,user,"corporate.customer.created","corporate_customer",row.id);db.commit()
+    return {"id":row.id,"legal_name":row.legal_name,"status":row.status}
+
+@router.get("/contracts")
+def contracts(user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    return [{"id":x.id,"customer_id":x.customer_id,"contract_number":x.contract_number,"title":x.title,"status":x.status,"value":str(x.value),"currency":x.currency,"start_date":x.start_date.isoformat() if x.start_date else None,"end_date":x.end_date.isoformat() if x.end_date else None,"renewal_date":x.renewal_date.isoformat() if x.renewal_date else None,"document_key":x.document_key} for x in db.query(CorporateContract).order_by(CorporateContract.created_at.desc()).limit(500).all()]
+
+@router.post("/contracts",status_code=201)
+def create_contract(payload:ContractIn,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    if not db.get(CorporateCustomer,payload.customer_id):raise HTTPException(404,"Customer not found")
+    if payload.end_date and payload.start_date and payload.end_date < payload.start_date:raise HTTPException(422,"Contract end date must follow start date")
+    row=CorporateContract(**payload.model_dump(),created_by=user.id);db.add(row);db.flush()
+    _audit(db,user,"corporate.contract.created","corporate_contract",row.id);db.commit()
+    return {"id":row.id,"contract_number":row.contract_number,"status":row.status}
+
+@router.patch("/contracts/{contract_id}/status")
+def contract_status(contract_id:int,status:str,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    if status not in {"draft","sent","active","expired","terminated"}:raise HTTPException(422,"Invalid contract status")
+    row=db.get(CorporateContract,contract_id)
+    if not row:raise HTTPException(404,"Contract not found")
+    row.status=status;_audit(db,user,"corporate.contract.status_changed","corporate_contract",row.id);db.commit()
+    return {"id":row.id,"status":row.status}
+
+@router.get("/projects")
+def projects(user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    return [{"id":x.id,"customer_id":x.customer_id,"contract_id":x.contract_id,"name":x.name,"description":x.description,"status":x.status,"project_manager_id":x.project_manager_id,"start_date":x.start_date.isoformat() if x.start_date else None,"due_date":x.due_date.isoformat() if x.due_date else None,"budget":str(x.budget),"currency":x.currency} for x in db.query(CorporateProject).order_by(CorporateProject.created_at.desc()).limit(500).all()]
+
+@router.post("/projects",status_code=201)
+def create_project(payload:ProjectIn,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    if not db.get(CorporateCustomer,payload.customer_id):raise HTTPException(404,"Customer not found")
+    if payload.contract_id and not db.get(CorporateContract,payload.contract_id):raise HTTPException(404,"Contract not found")
+    if payload.project_manager_id is not None:_staff_user(db,payload.project_manager_id)
+    row=CorporateProject(**payload.model_dump(),created_by=user.id);db.add(row);db.flush()
+    _audit(db,user,"corporate.project.created","corporate_project",row.id);db.commit()
+    return {"id":row.id,"name":row.name,"status":row.status}
+
+@router.post("/projects/{project_id}/assignments",status_code=201)
+def assign_project(project_id:int,payload:AssignmentIn,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    if not db.get(CorporateProject,project_id):raise HTTPException(404,"Project not found")
+    _staff_user(db,payload.staff_user_id)
+    row=CorporateProjectAssignment(project_id=project_id,staff_user_id=payload.staff_user_id,responsibility=payload.responsibility,assigned_by=user.id)
+    db.add(row);db.flush();_audit(db,user,"corporate.project.staff_assigned","corporate_project_assignment",row.id);db.commit()
+    return {"id":row.id,"project_id":project_id,"staff_user_id":row.staff_user_id,"status":row.status}
+
+@router.get("/followups")
+def followups(status:str="pending",user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    return [{"id":x.id,"lead_id":x.lead_id,"assigned_to":x.assigned_to,"due_at":x.due_at.isoformat(),"channel":x.channel,"subject":x.subject,"status":x.status,"notes":x.notes} for x in db.query(CorporateFollowUp).filter_by(status=status).order_by(CorporateFollowUp.due_at).limit(500).all()]
+
+@router.post("/followups",status_code=201)
+def create_followup(payload:FollowUpIn,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    if not db.get(CorporateLead,payload.lead_id):raise HTTPException(404,"Lead not found")
+    if payload.assigned_to is not None:_staff_user(db,payload.assigned_to)
+    row=CorporateFollowUp(**payload.model_dump());db.add(row);db.flush()
+    _audit(db,user,"corporate.followup.created","corporate_followup",row.id);db.commit()
+    return {"id":row.id,"status":row.status,"due_at":row.due_at.isoformat()}
+
+@router.post("/followups/{followup_id}/complete")
+def complete_followup(followup_id:int,notes:str="",user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    row=db.get(CorporateFollowUp,followup_id)
+    if not row:raise HTTPException(404,"Follow-up not found")
+    row.status="completed";row.completed_at=datetime.now(timezone.utc);row.notes=notes or row.notes
+    _audit(db,user,"corporate.followup.completed","corporate_followup",row.id);db.commit()
+    return {"id":row.id,"status":row.status,"completed_at":row.completed_at.isoformat()}
+
+@router.get("/documents")
+def documents(customer_id:int|None=None,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    query=db.query(CorporateDocument)
+    if customer_id is not None:query=query.filter_by(customer_id=customer_id)
+    return [{"id":x.id,"customer_id":x.customer_id,"project_id":x.project_id,"contract_id":x.contract_id,"name":x.name,"category":x.category,"content_type":x.content_type,"created_at":x.created_at.isoformat()} for x in query.order_by(CorporateDocument.created_at.desc()).limit(500).all()]
+
+@router.post("/documents",status_code=201)
+def add_document(payload:DocumentIn,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    if not any([payload.customer_id,payload.project_id,payload.contract_id]):raise HTTPException(422,"Link a document to a customer, project or contract")
+    if payload.customer_id and not db.get(CorporateCustomer,payload.customer_id):raise HTTPException(404,"Customer not found")
+    if payload.project_id and not db.get(CorporateProject,payload.project_id):raise HTTPException(404,"Project not found")
+    if payload.contract_id and not db.get(CorporateContract,payload.contract_id):raise HTTPException(404,"Contract not found")
+    row=CorporateDocument(**payload.model_dump(),uploaded_by=user.id);db.add(row);db.flush()
+    _audit(db,user,"corporate.document.registered","corporate_document",row.id);db.commit()
+    return {"id":row.id,"name":row.name,"category":row.category}
+
+@router.get("/support-tickets")
+def support_tickets(status:str|None=None,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    query=db.query(SupportTicket)
+    if status:query=query.filter(SupportTicket.status==status)
+    rows=query.order_by(SupportTicket.created_at.desc()).limit(500).all()
+    return [{"id":x.id,"ticket_number":x.ticket_number,"subject":x.subject,"category":x.category,"status":x.status,"priority":x.priority,"contact_name":x.contact_name,"contact_email":x.contact_email,"assigned_to_user_id":x.assigned_to_user_id,"created_at":x.created_at.isoformat(),"sla_due_at":x.sla_due_at.isoformat() if x.sla_due_at else None} for x in rows]
+
+
+@router.post("/support-tickets/{ticket_id}/convert-to-lead",status_code=201)
+def convert_support_ticket(ticket_id:int,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    ticket=db.get(SupportTicket,ticket_id)
+    if not ticket: raise HTTPException(404,"Support enquiry not found")
+    existing=db.query(CorporateLead).filter(func.lower(CorporateLead.email)==ticket.contact_email.lower()).first()
+    if existing: raise HTTPException(409,"A corporate lead already exists for this email address")
+    staff=db.query(CorporateStaff).filter_by(team="sales",is_active=True).all()
+    assigned=None
+    if staff:
+        counts=[(db.query(func.count(CorporateLead.id)).filter_by(assigned_to=s.user_id).filter(CorporateLead.stage.notin_(["won","lost"])).scalar() or 0,s.user_id) for s in staff]
+        assigned=sorted(counts)[0][1]
+    lead=CorporateLead(company_name=ticket.contact_name or ticket.contact_email,contact_name=ticket.contact_name or "Website enquiry",
+        email=ticket.contact_email,phone=ticket.contact_phone or "",service_interest=ticket.category or ticket.module_key or "",
+        source="support_enquiry",stage="new",assigned_to=assigned,notes=f"Converted from support ticket {ticket.ticket_number}: {ticket.subject}")
+    db.add(lead);db.flush()
+    due=datetime.now(timezone.utc)
+    db.add(CorporateFollowUp(lead_id=lead.id,assigned_to=assigned,due_at=due,channel="call",
+        subject=f"Respond to enquiry: {ticket.ticket_number}",notes="Automatically created when converting a website/support enquiry."))
+    if assigned is not None: ticket.assigned_to_user_id=assigned
+    _audit(db,user,"corporate.support_enquiry.converted","corporate_lead",lead.id);db.commit();db.refresh(lead)
+    return _lead_dict(lead)
+
+@router.get("/reports")
+def corporate_reports(user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    contract_value=db.query(func.coalesce(func.sum(CorporateContract.value),0)).filter(CorporateContract.status.in_(["active","sent"])).scalar()
+    won_value=db.query(func.coalesce(func.sum(CorporateLead.estimated_value),0)).filter_by(stage="won").scalar()
+    project_budget=db.query(func.coalesce(func.sum(CorporateProject.budget),0)).filter(CorporateProject.status.in_(["planned","active","on_hold"])).scalar()
+    overdue=db.query(func.count(CorporateFollowUp.id)).filter(CorporateFollowUp.status=="pending",CorporateFollowUp.due_at<datetime.now(timezone.utc)).scalar()
+    return {"generated_at":datetime.now(timezone.utc).isoformat(),"won_sales_value":str(won_value or 0),
+        "active_and_sent_contract_value":str(contract_value or 0),"active_project_budget":str(project_budget or 0),
+        "overdue_followups":overdue or 0,"lead_conversion":{"total":db.query(func.count(CorporateLead.id)).scalar() or 0,
+        "won":db.query(func.count(CorporateLead.id)).filter_by(stage="won").scalar() or 0,
+        "lost":db.query(func.count(CorporateLead.id)).filter_by(stage="lost").scalar() or 0}}
+
+
+@router.post("/leads/{lead_id}/convert-to-customer",status_code=201)
+def convert_lead_to_customer(lead_id:int,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    lead=db.get(CorporateLead,lead_id)
+    if not lead: raise HTTPException(404,"Lead not found")
+    if lead.stage!="won": raise HTTPException(409,"Only a won lead can be converted to a customer")
+    if db.query(CorporateCustomer).filter_by(lead_id=lead.id).first(): raise HTTPException(409,"Lead is already linked to a customer")
+    row=CorporateCustomer(lead_id=lead.id,legal_name=lead.company_name,contact_name=lead.contact_name,email=lead.email,
+        phone=lead.phone,country="KE",status="active",account_owner_id=lead.assigned_to,notes=lead.notes)
+    db.add(row);db.flush();_audit(db,user,"corporate.lead.converted_to_customer","corporate_customer",row.id);db.commit()
+    return {"id":row.id,"lead_id":lead.id,"legal_name":row.legal_name,"status":row.status}
+
+@router.patch("/projects/{project_id}/status")
+def project_status(project_id:int,status:str,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    if status not in {"planned","active","on_hold","completed","cancelled"}: raise HTTPException(422,"Invalid project status")
+    row=db.get(CorporateProject,project_id)
+    if not row: raise HTTPException(404,"Project not found")
+    row.status=status;_audit(db,user,"corporate.project.status_changed","corporate_project",row.id);db.commit()
+    return {"id":row.id,"status":row.status}
+
+@router.get("/projects/{project_id}/assignments")
+def project_assignments(project_id:int,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    if not db.get(CorporateProject,project_id): raise HTTPException(404,"Project not found")
+    rows=db.query(CorporateProjectAssignment,User).join(User,User.id==CorporateProjectAssignment.staff_user_id).filter(CorporateProjectAssignment.project_id==project_id).all()
+    return [{"id":a.id,"staff_user_id":u.id,"staff_name":u.full_name,"responsibility":a.responsibility,"status":a.status,"assigned_at":a.assigned_at.isoformat()} for a,u in rows]

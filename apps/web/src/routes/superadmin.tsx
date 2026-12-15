@@ -510,6 +510,7 @@ export function Superadmin() {
         <nav aria-label="Superadmin navigation" className="min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-4">
           <div><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.14em] text-slate-400">Main</p>
             <button type="button" onClick={()=>{setTab("overview");setSidebarOpen(false);}} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition ${tab==="overview"?"bg-[#d92332] font-semibold text-white shadow-sm":"text-slate-700 hover:bg-slate-100"}`}><LayoutDashboard className="size-4"/>Dashboard</button>
+            <Link to="/admin/corporate" onClick={()=>setSidebarOpen(false)} className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-slate-700 transition hover:bg-rose-50 hover:text-[#b91c2b]"><Building2 className="size-4"/>Corporate Management Suite<span className="ml-auto rounded-full bg-rose-50 px-2 py-0.5 text-[9px] font-bold uppercase text-[#b91c2b]">New</span></Link>
           </div>
           {SUPERADMIN_SIDEBAR_GROUPS.map(group=>{
             const entries=group.items.filter(item=>visibleTabs.some(visible=>visible.id===item.id))
