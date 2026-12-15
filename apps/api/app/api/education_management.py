@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, EmailStr, Field, model_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -33,6 +33,21 @@ STUDY_MODES = {"full_time", "part_time", "distance", "online", "blended"}
 STUDENT_STATUSES = {"active", "deferred", "suspended", "withdrawn", "completed", "graduated"}
 ADMISSION_DECISIONS = {"approve", "reject", "waitlist", "request_information"}
 ADMIN_ROLES = {"org_admin", "branch_admin", "manager", "school_admin", "registrar", "university_admin"}
+ADMISSION_DOCUMENT_TYPES = {
+    "national_id", "passport", "academic_certificate", "transcript",
+    "birth_certificate", "passport_photo", "other",
+}
+
+
+def _validate_admission_requirements(value: dict[str, Any] | None):
+    if value is None:
+        return value
+    required = value.get("required_documents", [])
+    if not isinstance(required, list) or any(item not in ADMISSION_DOCUMENT_TYPES for item in required):
+        raise ValueError("required_documents must contain supported admission document types")
+    return value
+
+
 
 
 def _now() -> datetime:
@@ -152,7 +167,7 @@ def _validate_admission_evidence(db: Session, membership, applicant: EducationAp
     programme = _programme(db, membership, applicant.programme_id)
     requirements = programme.admission_requirements or {}
     required = requirements.get("required_documents", [])
-    if not isinstance(required, list) or any(not isinstance(item, str) for item in required):
+    if not isinstance(required, list) or any(item not in ADMISSION_DOCUMENT_TYPES for item in required):
         raise HTTPException(409, "Programme required_documents configuration must be a list of document types")
     documents = db.query(EducationApplicantDocument).filter_by(
         organization_id=membership.organization_id, applicant_id=applicant.id
@@ -190,6 +205,11 @@ class DepartmentCreate(BaseModel):
 
 
 class ProgrammeCreate(BaseModel):
+    @field_validator("admission_requirements")
+    @classmethod
+    def validate_required_documents(cls, value):
+        return _validate_admission_requirements(value)
+
     code: str = Field(min_length=2, max_length=40, pattern=r"^[A-Za-z0-9._/-]+$")
     name: str = Field(min_length=2, max_length=220)
     department_id: int = Field(gt=0)
@@ -203,6 +223,11 @@ class ProgrammeCreate(BaseModel):
 
 
 class ProgrammeUpdate(BaseModel):
+    @field_validator("admission_requirements")
+    @classmethod
+    def validate_required_documents(cls, value):
+        return _validate_admission_requirements(value)
+
     name: str | None = Field(default=None, min_length=2, max_length=220)
     award_type: str | None = Field(default=None, pattern=r"^(certificate|diploma|bachelor|postgraduate_diploma|masters|doctorate|other)$")
     study_mode: str | None = Field(default=None, pattern=r"^(full_time|part_time|distance|online|blended)$")
