@@ -61,11 +61,11 @@ def upgrade() -> None:
                 FOREACH policy_role IN ARRAY ARRAY['onecore_api', 'onecore_ci_runtime'] LOOP
                     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = policy_role) THEN
                         EXECUTE format(
-                            'CREATE POLICY education_applicant_documents_tenant_scope ON public.education_applicant_documents AS PERMISSIVE FOR ALL TO %I USING (organization_id = NULLIF(current_setting(''app.organization_id'', true), '''')::bigint) WITH CHECK (organization_id = NULLIF(current_setting(''app.organization_id'', true), '''')::bigint)',
+                            'CREATE POLICY onecore_tenant_scope ON public.education_applicant_documents AS PERMISSIVE FOR ALL TO %I USING (organization_id = NULLIF(current_setting(''app.organization_id'', true), '''')::bigint) WITH CHECK (organization_id = NULLIF(current_setting(''app.organization_id'', true), '''')::bigint)',
                             policy_role
                         );
                         EXECUTE format(
-                            'CREATE POLICY education_applicant_documents_branch_scope ON public.education_applicant_documents AS RESTRICTIVE FOR ALL TO %I USING (branch_id IS NULL OR current_setting(''app.branch_scope'', true) = ''*'' OR branch_id::text = ANY(string_to_array(current_setting(''app.branch_scope'', true), '',''))) WITH CHECK (branch_id IS NULL OR current_setting(''app.branch_scope'', true) = ''*'' OR branch_id::text = ANY(string_to_array(current_setting(''app.branch_scope'', true), '','')))',
+                            'CREATE POLICY onecore_branch_scope_restrictive ON public.education_applicant_documents AS RESTRICTIVE FOR ALL TO %I USING (branch_id IS NULL OR current_setting(''app.branch_scope'', true) = ''*'' OR branch_id::text = ANY(string_to_array(current_setting(''app.branch_scope'', true), '',''))) WITH CHECK (branch_id IS NULL OR current_setting(''app.branch_scope'', true) = ''*'' OR branch_id::text = ANY(string_to_array(current_setting(''app.branch_scope'', true), '','')))',
                             policy_role
                         );
                     END IF;
