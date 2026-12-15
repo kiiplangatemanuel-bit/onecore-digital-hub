@@ -108,9 +108,11 @@ from app.core import sacco_models  # noqa: F401 - register SACCO membership tabl
 from app.core import sacco_loan_models  # noqa: F401 - register SACCO loan tables
 from app.core import platform_commerce_models  # noqa: F401 - register subscription and document tables
 from app.core import integration_registry_models  # noqa: F401 - register integration registry tables
+from app.core import corporate_management_models  # noqa: F401 - register OneCore corporate management tables
 from app.api.finance_payroll_ops import router as finance_payroll_ops_router
 from app.api.sacco import router as sacco_router
 from app.api.sacco_loans import router as sacco_loans_router
+from app.api.corporate_management import router as corporate_management_router
 from app.workers.workflow_escalation_delivery import run_due_workflow_escalations
 from app.workers.document_lifecycle import run_document_lifecycle_reminders
 from app.workers.identity_email_delivery import run_identity_email_worker
@@ -386,6 +388,7 @@ app.include_router(hr_leave_completion_router)
 app.include_router(finance_payroll_ops_router)
 app.include_router(sacco_router)
 app.include_router(sacco_loans_router)
+app.include_router(corporate_management_router)
 app.include_router(support_router)
 app.include_router(auth_workflows_router)
 app.include_router(organization_registration_router)
