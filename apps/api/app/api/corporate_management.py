@@ -7,7 +7,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import User, SupportTicket, AuditEvent
-from app.core.security import current_user, require_platform_admin
+from app.core.security import current_user, require_platform_admin, MFA_REQUIRED_PLATFORM_ROLES
 from app.core.corporate_management_models import (
     CorporateStaff, CorporateLead, CorporateCustomer, CorporateContract,
     CorporateProject, CorporateProjectAssignment, CorporateFollowUp, CorporateDocument,
@@ -171,6 +171,7 @@ def list_staff(user: User = Depends(require_platform_admin), db: Session = Depen
 def add_staff(payload: StaffIn,user: User=Depends(require_platform_admin),db: Session=Depends(get_db)):
     account=db.get(User,payload.user_id)
     if not account or not account.is_active: raise HTTPException(404,"Active OneCore user not found")
+    if account.platform_role not in MFA_REQUIRED_PLATFORM_ROLES: raise HTTPException(422,"User must have an approved privileged OneCore staff role")
     if db.query(CorporateStaff).filter_by(user_id=account.id).first(): raise HTTPException(409,"User is already in the corporate staff directory")
     row=CorporateStaff(user_id=account.id,team=payload.team,job_title=payload.job_title);db.add(row);db.flush()
     _audit(db,user,"corporate.staff.added","corporate_staff",row.id);db.commit()
