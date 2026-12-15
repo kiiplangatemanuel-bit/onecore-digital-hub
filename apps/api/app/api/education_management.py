@@ -173,7 +173,8 @@ def _validate_admission_evidence(db: Session, membership, applicant: EducationAp
         organization_id=membership.organization_id, applicant_id=applicant.id
     ).all()
     pending = [item for item in documents if item.status == "pending"]
-    file_ids = [item.managed_file_id for item in documents]
+    verified_documents = [item for item in documents if item.status == "verified"]
+    file_ids = [item.managed_file_id for item in verified_documents]
     files = db.query(ManagedFile).filter(
         ManagedFile.organization_id == membership.organization_id,
         ManagedFile.id.in_(file_ids or [-1]),
@@ -185,11 +186,8 @@ def _validate_admission_evidence(db: Session, membership, applicant: EducationAp
         if (item.scan_status or "").lower() == "clean"
         and (item.classification or "").lower() in {"internal", "confidential", "restricted"}
     }
-    invalid_evidence = [item for item in documents if item.managed_file_id not in safe_file_ids]
-    verified_types = {
-        item.document_type for item in documents
-        if item.status == "verified" and item.managed_file_id in safe_file_ids
-    }
+    invalid_evidence = [item for item in verified_documents if item.managed_file_id not in safe_file_ids]
+    verified_types = {item.document_type for item in verified_documents if item.managed_file_id in safe_file_ids}
     missing = sorted(set(required) - verified_types)
     if pending:
         raise HTTPException(409, "All uploaded admission documents must be reviewed before approval")
