@@ -43,7 +43,8 @@ const [offerForm,setOfferForm]=useState({position:"",department:"",salary:"",cur
  const [checklistDraft,setChecklistDraft]=useState({title:"",assigned_user_id:"",due_date:""});
  const [contractSignature,setContractSignature]=useState({signed_contract_url:"",signed_at:"",signed_by:""});
  const [onboardingForm,setOnboardingForm]=useState({phone:"",date_of_birth:"",residential_address:"",emergency_contact_name:"",emergency_contact_phone:""});
- const [bankForm,setBankForm]=useState({bank_name:"",branch_name:"",account_number:"",account_holder_name:"",bank_email:"",payslip_email:"",payslip_email_enabled:null as boolean|null});\n const [bankVerification,setBankVerification]=useState({decision:"verified",evidence_reference:"",note:""});
+ const [bankForm,setBankForm]=useState({bank_name:"",branch_name:"",account_number:"",account_holder_name:"",bank_email:"",payslip_email:"",payslip_email_enabled:null as boolean|null});
+ const [bankVerification,setBankVerification]=useState({decision:"verified",evidence_reference:"",note:""});
 
 
  const activeOrgId=getActiveOrganizationId()??"";
