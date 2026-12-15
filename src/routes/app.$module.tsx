@@ -314,7 +314,7 @@ const modules: Record<string, ModuleConfig> = {
     resource("plans","Subscription Plans","/admin/platform/subscription-plans","/admin/platform/subscription-plans",{code:"standard",name:"Standard",description:"Standard plan",amount:"2500",currency:"KES",interval:"monthly",entitlements:{modules:["crm","finance"],max_users:10},is_active:true}),
     resource("audit","Platform Audit Log","/admin/platform/audit")
   ]},
-  school: { title:"School Management", description:"Admissions, student records, class registers, fees, assessments, timetables and guardian communications.", resources:[
+  school: { title:"Education Management", description:"Integrated school and higher-education operations: admissions, student information, academic records, examinations, fees and student services.", resources:[
     resource("students","Students","/school/learners",undefined,{admission_number:"ADM-001",first_name:"Student",last_name:"Name",date_of_birth:"2015-01-01",gender:"unspecified",class_id:1,guardian_name:"Guardian",guardian_phone:"+254700000000"}),
     resource("admissions","Admissions","/school/dashboard","/school/admissions",{applicant_name:"Applicant Name",date_of_birth:"2015-01-01",entry_class:"Grade 1",guardian_name:"Guardian",guardian_phone:"+254700000000"},[]),
     resource("classes","Classes & Streams","/school/classes","/school/classes",{name:"Grade 1",stream:"A",academic_year:"2027",capacity:40,teacher_id:1}),
@@ -331,7 +331,21 @@ const modules: Record<string, ModuleConfig> = {
     resource("curriculum","Curriculum & Learning Outcomes","/school/curriculum/nodes","/school/curriculum/nodes",{code:"MATH-G1",name:"Number concepts",level:"Grade 1",parent_id:null}),
     resource("competencies","Learner Competencies","/school/dashboard","/school/competencies",{learner_id:1,competency_code:"NUM-01",level:"achieved",assessed_on:"2027-03-10",evidence:"Assessment rubric"}),
     resource("dashboard","School Operations Dashboard","/school/dashboard"),
-    resource("reconciliation","School Fee Reconciliation","/school/reconciliation")
+    resource("reconciliation","School Fee Reconciliation","/school/reconciliation"),
+    resource("university-departments","University Departments","/education/departments","/education/departments",{code:"COMPUTING",name:"School of Computing",description:"Academic department",branch_id:null,parent_department_id:null}),
+    resource("university-programmes","University Programmes","/education/programmes","/education/programmes",{code:"BSC-IT",name:"Bachelor of Science in Information Technology",department_id:1,branch_id:null,award_type:"bachelor",study_mode:"full_time",duration_value:4,duration_unit:"years",total_credits:null,admission_requirements:{minimum_entry:"Configure institutional requirements"}},[
+      {label:"Deactivate or reactivate programme (enter programme ID)",method:"PATCH",path:"/education/programmes/{id}",body:json({is_active:false})}
+    ]),
+    resource("university-admissions","University Admissions","/education/admissions","/education/admissions",{programme_id:1,branch_id:null,first_name:"Applicant",middle_name:"",last_name:"Name",email:"applicant@example.test",phone:"+254700000000",date_of_birth:"2005-01-01",nationality:"Kenyan",intake_code:"2027-JAN",academic_year:2027,study_mode:"full_time"},[
+      {label:"Approve application (enter application ID)",path:"/education/admissions/{id}/decision",body:json({decision:"approve",reason:"Admission requirements verified"})},
+      {label:"Request information (enter application ID)",path:"/education/admissions/{id}/decision",body:json({decision:"request_information",reason:"Additional admission information required"})},
+      {label:"Waitlist application (enter application ID)",path:"/education/admissions/{id}/decision",body:json({decision:"waitlist",reason:"Programme intake capacity reached"})},
+      {label:"Reject application (enter application ID)",path:"/education/admissions/{id}/decision",body:json({decision:"reject",reason:"Admission requirements not met"})},
+      {label:"Enrol approved applicant (enter application ID)",path:"/education/admissions/{id}/enrol"}
+    ]),
+    resource("university-students","University Student Profiles","/education/students",undefined,undefined,[
+      {label:"Link existing OneCore student account (enter student record ID)",path:"/education/students/{id}/link-account",body:json({user_id:1})}
+    ])
   ]},
   hospital: { title:"Hospital Operations", description:"Patient registration, appointments, encounters, clinical orders, admissions, wards, billing and discharge workflows.", resources:[
     resource("patients","Patient Registry","/healthcare/patients","/healthcare/patients",{patient_number:"PAT-001",first_name:"Patient",last_name:"Name",date_of_birth:"1990-01-01",sex:"unspecified",phone:"+254700000000",emergency_contact_name:"Contact",emergency_contact_phone:"+254700000000"}),
