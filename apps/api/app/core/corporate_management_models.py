@@ -1,0 +1,119 @@
+"""Internal OneCore corporate operations; deliberately separate from tenant CRM."""
+from datetime import datetime, timezone
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Numeric, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+from app.core.database import Base
+
+def _now():
+    return datetime.now(timezone.utc)
+
+class CorporateStaff(Base):
+    __tablename__ = "corporate_staff"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), unique=True, index=True)
+    team: Mapped[str] = mapped_column(String(32), default="sales")
+    job_title: Mapped[str] = mapped_column(String(120), default="")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+class CorporateLead(Base):
+    __tablename__ = "corporate_leads"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_name: Mapped[str] = mapped_column(String(200))
+    contact_name: Mapped[str] = mapped_column(String(180))
+    email: Mapped[str] = mapped_column(String(320), index=True)
+    phone: Mapped[str] = mapped_column(String(40), default="")
+    service_interest: Mapped[str] = mapped_column(String(160), default="")
+    source: Mapped[str] = mapped_column(String(40), default="website")
+    stage: Mapped[str] = mapped_column(String(24), default="new", index=True)
+    estimated_value: Mapped[float] = mapped_column(Numeric(18,2), default=0)
+    currency: Mapped[str] = mapped_column(String(3), default="KES")
+    assigned_to: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    next_follow_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+    __table_args__ = (Index("ix_corporate_leads_stage_created", "stage", "created_at"),)
+
+class CorporateCustomer(Base):
+    __tablename__ = "corporate_customers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    lead_id: Mapped[int | None] = mapped_column(ForeignKey("corporate_leads.id"), nullable=True, unique=True)
+    legal_name: Mapped[str] = mapped_column(String(200))
+    contact_name: Mapped[str] = mapped_column(String(180), default="")
+    email: Mapped[str] = mapped_column(String(320), default="", index=True)
+    phone: Mapped[str] = mapped_column(String(40), default="")
+    country: Mapped[str] = mapped_column(String(2), default="KE")
+    status: Mapped[str] = mapped_column(String(24), default="prospect")
+    account_owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+class CorporateContract(Base):
+    __tablename__ = "corporate_contracts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[int] = mapped_column(ForeignKey("corporate_customers.id", ondelete="RESTRICT"), index=True)
+    contract_number: Mapped[str] = mapped_column(String(60), unique=True)
+    title: Mapped[str] = mapped_column(String(180))
+    status: Mapped[str] = mapped_column(String(24), default="draft", index=True)
+    value: Mapped[float] = mapped_column(Numeric(18,2), default=0)
+    currency: Mapped[str] = mapped_column(String(3), default="KES")
+    start_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    end_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    renewal_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    document_key: Mapped[str] = mapped_column(String(500), default="")
+    terms_summary: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+class CorporateProject(Base):
+    __tablename__ = "corporate_projects"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[int] = mapped_column(ForeignKey("corporate_customers.id", ondelete="RESTRICT"), index=True)
+    contract_id: Mapped[int | None] = mapped_column(ForeignKey("corporate_contracts.id"), nullable=True)
+    name: Mapped[str] = mapped_column(String(180))
+    description: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(24), default="planned", index=True)
+    project_manager_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    start_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    due_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    budget: Mapped[float] = mapped_column(Numeric(18,2), default=0)
+    currency: Mapped[str] = mapped_column(String(3), default="KES")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+class CorporateProjectAssignment(Base):
+    __tablename__ = "corporate_project_assignments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("corporate_projects.id", ondelete="CASCADE"), index=True)
+    staff_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    responsibility: Mapped[str] = mapped_column(String(120), default="")
+    status: Mapped[str] = mapped_column(String(20), default="active")
+    assigned_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+class CorporateFollowUp(Base):
+    __tablename__ = "corporate_followups"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    lead_id: Mapped[int] = mapped_column(ForeignKey("corporate_leads.id", ondelete="CASCADE"), index=True)
+    assigned_to: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    channel: Mapped[str] = mapped_column(String(24), default="call")
+    subject: Mapped[str] = mapped_column(String(180), default="Lead follow-up")
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+class CorporateDocument(Base):
+    __tablename__ = "corporate_documents"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[int | None] = mapped_column(ForeignKey("corporate_customers.id", ondelete="CASCADE"), nullable=True, index=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("corporate_projects.id", ondelete="CASCADE"), nullable=True, index=True)
+    contract_id: Mapped[int | None] = mapped_column(ForeignKey("corporate_contracts.id", ondelete="CASCADE"), nullable=True, index=True)
+    name: Mapped[str] = mapped_column(String(180))
+    category: Mapped[str] = mapped_column(String(40), default="general")
+    private_storage_key: Mapped[str] = mapped_column(String(500))
+    content_type: Mapped[str] = mapped_column(String(120), default="application/octet-stream")
+    uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
