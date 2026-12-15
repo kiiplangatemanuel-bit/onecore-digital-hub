@@ -10,11 +10,12 @@ depends_on = None
 def upgrade():
     op.create_table("corporate_staff",
         sa.Column("id",sa.Integer(),primary_key=True),
-        sa.Column("user_id",sa.Integer(),sa.ForeignKey("users.id",ondelete="RESTRICT"),nullable=False,unique=True),
+        sa.Column("user_id",sa.Integer(),sa.ForeignKey("users.id",ondelete="RESTRICT"),nullable=False),
         sa.Column("team",sa.String(32),nullable=False,server_default="sales"),
         sa.Column("job_title",sa.String(120),nullable=False,server_default=""),
         sa.Column("is_active",sa.Boolean(),nullable=False,server_default=sa.true()),
-        sa.Column("created_at",sa.DateTime(timezone=True),nullable=False,server_default=sa.func.now()))
+        sa.Column("created_at",sa.DateTime(timezone=True),nullable=False,server_default=sa.func.now()),
+        sa.UniqueConstraint("user_id",name="uq_corporate_staff_user_id"))
     op.create_table("corporate_leads",
         sa.Column("id",sa.Integer(),primary_key=True),sa.Column("company_name",sa.String(200),nullable=False),
         sa.Column("contact_name",sa.String(180),nullable=False),sa.Column("email",sa.String(320),nullable=False),
@@ -73,8 +74,8 @@ def upgrade():
         sa.Column("private_storage_key",sa.String(500),nullable=False),sa.Column("content_type",sa.String(120),nullable=False,server_default="application/octet-stream"),
         sa.Column("uploaded_by",sa.Integer(),sa.ForeignKey("users.id"),nullable=False),sa.Column("created_at",sa.DateTime(timezone=True),nullable=False,server_default=sa.func.now()))
     for table, cols in {
-        "corporate_staff":["user_id"],"corporate_leads":["email","stage","assigned_to","next_follow_up_at","created_at"],
-        "corporate_customers":["lead_id","email"],"corporate_contracts":["customer_id","status"],
+        "corporate_staff":[],"corporate_leads":["email","stage","assigned_to","next_follow_up_at","created_at"],
+        "corporate_customers":["email"],"corporate_contracts":["customer_id","status"],
         "corporate_projects":["customer_id","contract_id","status"],"corporate_project_assignments":["project_id","staff_user_id"],
         "corporate_followups":["lead_id","assigned_to","due_at","status"],"corporate_documents":["customer_id","project_id","contract_id"]
     }.items():
@@ -109,7 +110,7 @@ def downgrade():
         ("corporate_project_assignments",["project_id","staff_user_id"]),
         ("corporate_projects",["customer_id","contract_id","status"]),
         ("corporate_contracts",["customer_id","status"]),
-        ("corporate_customers",["lead_id","email"]),
+        ("corporate_customers",["email"]),
         ("corporate_leads",["email","stage","assigned_to","next_follow_up_at","created_at"]),
         ("corporate_staff",["user_id"])]:
         for col in cols: op.drop_index(f"ix_{table}_{col}",table_name=table)
