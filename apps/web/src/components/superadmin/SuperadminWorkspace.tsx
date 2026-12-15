@@ -7,6 +7,7 @@ import { SuperadminWorkspaceShell } from "@/components/superadmin/SuperadminWork
 import { AuditPanel, OrganizationsPanel, RolesPanel, UsersPanel } from "@/components/superadmin/SuperadminManagement";
 import { SupportInbox } from "@/components/superadmin/SupportInbox";
 import { PublicWebsitePanel } from "@/components/superadmin/PublicWebsitePanel";
+import { HomepageMediaPanel } from "@/components/superadmin/HomepageMediaPanel";
 
 type PermissionSnapshot = { platform_role: string; permissions: string[]; root: boolean };
 type MfaSnapshot = { enabled: boolean; setup_pending: boolean; recovery_codes_remaining: number; session_management_available: boolean };
@@ -190,7 +191,7 @@ export function SuperadminWorkspace() {
         activeTab === "roles" ? <RolesPanel /> :
         activeTab === "audit" ? <AuditPanel /> :
         activeTab === "support" ? <SupportInbox canManage={canManagePlatformArea(permissions.permissions, "support.manage")} /> :
-        activeTab === "website" ? <PublicWebsitePanel /> :
+        activeTab === "website" ? <div className="space-y-6"><HomepageMediaPanel canManage={canManagePlatformArea(permissions.permissions, "global_config.manage")} /><PublicWebsitePanel /></div> :
         (dataLoading ? <div role="status" className="rounded-lg border p-6 text-sm text-muted-foreground">Loading live platform data…</div> : data !== null ? <DataView value={data} /> : !dataError ? <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">No data returned.</div> : null)}
     </section>
   </SuperadminWorkspaceShell>;
