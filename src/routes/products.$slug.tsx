@@ -2,6 +2,7 @@ import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { ArrowRight, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
+import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
 import { CtaBand, PageHero, Section } from "@/components/site/blocks";
 import { getOffering, pageHead, solutions } from "@/lib/site";
 
@@ -58,6 +59,7 @@ function Product() {
           <Button variant="link" className="mt-4 px-0" asChild><Link to="/solutions">All solutions <ArrowRight /></Link></Button>
         </Section>
       )}
+      <PublicSiteContentSlot sections={["products"]} slug={slug} />
       <CtaBand title={`Talk to us about ${o.name.toLowerCase()}.`} body="Share your requirements and we'll respond with a scoped proposal." />
     </SiteLayout>
   );
