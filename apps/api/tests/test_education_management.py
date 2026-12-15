@@ -22,7 +22,7 @@ def test_higher_education_models_are_separate_from_k12_school_records():
     assert EducationApplicant.__tablename__ == "education_applicants"
     assert EducationStudent.__tablename__ == "education_students"
     assert "school_learners" != EducationStudent.__tablename__
-    assert "users" in {fk.target_fullname for fk in EducationStudent.__table__.c.user_id.foreign_keys}
+    assert "users.id" in {fk.target_fullname for fk in EducationStudent.__table__.c.user_id.foreign_keys}
     assert "password_hash" not in EducationStudent.__table__.c
 
 
