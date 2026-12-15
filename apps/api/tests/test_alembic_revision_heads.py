@@ -10,10 +10,15 @@ def test_alembic_migrations_have_one_merged_head():
     config.set_main_option("script_location", str(api_root / "migrations"))
     script = ScriptDirectory.from_config(config)
 
-    # 0164 is the latest document-lifecycle revision. 0163 is a merge
-    # revision that must retain both the HR-onboarding and shared-integration
-    # histories before 0164 can be applied.
-    assert script.get_heads() == ["0164_document_lifecycle_email_purpose"]
+    # 0071 merges the pre-existing SACCO, pricing-approval and document-lifecycle
+    # heads before adding the OneCore corporate-management tables.
+    assert script.get_heads() == ["0071_corporate_management_suite"]
+    corporate = script.get_revision("0071_corporate_management_suite")
+    assert set(corporate.down_revision) == {
+        "0070_sacco_loan_repayments",
+        "0151_versioned_price_approval",
+        "0164_document_lifecycle_email_purpose",
+    }
 
     hr_onboarding = script.get_revision("0160_hr_offer_and_employee_onboarding")
     assert hr_onboarding.down_revision == "0159_bos_category_core_requirements"
