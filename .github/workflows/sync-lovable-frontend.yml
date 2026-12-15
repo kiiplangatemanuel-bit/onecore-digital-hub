@@ -1,4 +1,4 @@
-name: Sync Lovable frontend into apps/web
+name: Sync canonical frontend into apps/web
 
 on:
   push:
@@ -34,64 +34,33 @@ jobs:
         with:
           ref: ${{ github.ref_name }}
           fetch-depth: 0
-      - name: Mirror changed root frontend files without overwriting divergent app files
+      - name: Mirror canonical root frontend into apps/web
         shell: bash
         run: |
           set -euo pipefail
-          git fetch origin main --depth=1
-          BASE="${{ github.event.before }}"
-          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then
-            BASE="$(git merge-base origin/main "$GITHUB_SHA")"
+          mkdir -p apps/web/src
+          cp -a src/. apps/web/src/
+          if [[ -d public ]]; then
+            mkdir -p apps/web/public
+            cp -a public/. apps/web/public/
           fi
-          changed_files="$(git diff --name-only "$BASE" "$GITHUB_SHA" -- src public .env.example .prettierignore .prettierrc bun.lock bunfig.toml components.json eslint.config.js package.json tsconfig.json vite.config.ts vitest.config.ts)"
-          if [[ -z "$changed_files" ]]; then
-            echo "No root frontend files changed in this push."
-            exit 0
+          for file in .env.example .prettierignore .prettierrc bun.lock bunfig.toml components.json eslint.config.js package.json tsconfig.json vite.config.ts vitest.config.ts; do
+            if [[ -f "$file" ]]; then cp "$file" "apps/web/$file"; fi
+          done
+
+          node -e 'const fs = require("node:fs"); const p = "apps/web/package.json"; const pkg = JSON.parse(fs.readFileSync(p, "utf8")); pkg.name = "@onecore/web"; fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");'
+          if [[ -f apps/web/bun.lock ]]; then
+            node -e 'const fs = require("node:fs"); const p = "apps/web/bun.lock"; const lock = fs.readFileSync(p, "utf8"); const q = String.fromCharCode(34); const oldName = q + "name" + q + ": " + q + "tanstack_start_ts" + q; const newName = q + "name" + q + ": " + q + "@onecore/web" + q; const updated = lock.replace(oldName, newName); if (updated === lock && !lock.includes(newName)) throw new Error("Could not update copied Bun workspace name"); fs.writeFileSync(p, updated);'
           fi
-
-          mkdir -p apps/web
-          skipped=0
-          while IFS= read -r source; do
-            [[ -n "$source" ]] || continue
-            destination="apps/web/$source"
-
-            if [[ ! -f "$source" ]]; then
-              echo "::notice::Root file was deleted; preserving destination for manual review: $source"
-              skipped=$((skipped + 1))
-              continue
-            fi
-
-            if git cat-file -e "$BASE:$destination" 2>/dev/null; then
-              git show "$BASE:$destination" > /tmp/onecore-base-destination
-              if [[ -f "$destination" ]] && ! cmp -s "$destination" /tmp/onecore-base-destination; then
-                echo "::notice::Skipping divergent app file; reconcile explicitly before mirroring: $destination"
-                skipped=$((skipped + 1))
-                continue
-              fi
-            elif [[ -e "$destination" ]]; then
-              echo "::notice::Skipping app-only file with a matching root path; destination was added independently: $destination"
-              skipped=$((skipped + 1))
-              continue
-            fi
-
-            mkdir -p "$(dirname "$destination")"
-            cp "$source" "$destination"
-
-            if [[ "$source" == "package.json" ]]; then
-              node -e 'const fs = require("node:fs"); const p = "apps/web/package.json"; const pkg = JSON.parse(fs.readFileSync(p, "utf8")); pkg.name = "@onecore/web"; fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");'
-            elif [[ "$source" == "bun.lock" ]]; then
-              node -e 'const fs = require("node:fs"); const p = "apps/web/bun.lock"; const lock = fs.readFileSync(p, "utf8"); const q = String.fromCharCode(34); const oldName = q + "name" + q + ": " + q + "tanstack_start_ts" + q; const newName = q + "name" + q + ": " + q + "@onecore/web" + q; const updated = lock.replace(oldName, newName); if (updated === lock && !lock.includes(newName)) throw new Error("Could not update copied Bun workspace name"); fs.writeFileSync(p, updated);'
-            fi
-          done <<< "$changed_files"
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add apps/web
           if git diff --cached --quiet; then
-            echo "No safe mirror updates were needed; skipped $skipped divergent or deleted file(s)."
+            echo "apps/web already matches the canonical frontend."
             exit 0
           fi
-          git commit -m "Safely sync changed Lovable frontend files into apps/web"
+          git commit -m "Reconcile apps/web with canonical frontend source"
           git fetch origin "${GITHUB_REF_NAME}"
           git rebase "origin/${GITHUB_REF_NAME}"
           git push origin "HEAD:${GITHUB_REF_NAME}"

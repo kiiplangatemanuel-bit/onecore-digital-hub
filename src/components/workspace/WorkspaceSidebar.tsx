@@ -42,7 +42,7 @@ export function WorkspaceSidebar() {
          </summary>
          <div className="grid gap-1 border-t p-2">
            {entitledModules.map(slug => (
-             <a key={slug} href={slug === "support" ? "/support" : `/app/${slug}`}
+             <a key={slug} href={slug === "support" ? "/support" : slug === "crm" ? "/app/crm" : slug === "hr" ? "/app/hr-workforce" : slug === "developer" ? "/developers/portal" : `/app/${slug}`}
                className="block rounded-lg px-3 py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
                {moduleLabel(slug)}
              </a>

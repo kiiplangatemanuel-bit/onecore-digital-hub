@@ -5,6 +5,7 @@ import { apiRequest, getAccessToken } from "@/lib/api";
 import { ArrowRight, ArrowUpRight, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
+import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
 import { CtaBand, Section } from "@/components/site/blocks";
 import { getOffering, offerings, pageHead } from "@/lib/site";
 import hero from "@/assets/hero-infrastructure.jpg";
@@ -198,6 +199,7 @@ function Home() {
         </div>
       </Section>
 
+      <PublicSiteContentSlot sections={["homepage","testimonials","awards"]} />
       <CtaBand title="Tell us what you need to build or fix." body="We'll come back with a clear scope, timeline and quote." />
     </SiteLayout>
   );

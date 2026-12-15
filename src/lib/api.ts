@@ -141,6 +141,50 @@ async function publicJsonRequest<T>(path: string, body: unknown): Promise<T> {
   }));
 }
 
+export async function apiDownload(path: string): Promise<Blob> {
+  const base = getApiBaseUrl();
+  if (!base) throw new ApiNotConfiguredError();
+  const headers: Record<string,string> = { Accept: "application/pdf" };
+  const token = getAccessToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const organizationId = getActiveOrganizationId();
+  if (organizationId) headers["X-Organization-ID"] = organizationId;
+  const branchId = getActiveBranchId();
+  if (branchId) headers["X-Branch-ID"] = branchId;
+  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
+  const response = await fetch(`${base}${requestPath}`, { headers, cache: "no-store" });
+  if (!response.ok) {
+    await parseResponse<never>(response);
+    throw new ApiError("The requested document could not be downloaded.", response.status);
+  }
+  if (!response.headers.get("content-type")?.toLowerCase().includes("application/pdf")) {
+    throw new ApiError("The server returned an unexpected document type.", 502);
+  }
+  return response.blob();
+}
+
+export async function apiDownloadAsset(path: string): Promise<Blob> {
+  const base = getApiBaseUrl();
+  if (!base) throw new ApiNotConfiguredError();
+  const headers: Record<string, string> = { Accept: "image/*" };
+  const token = getAccessToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const organizationId = getActiveOrganizationId();
+  if (organizationId) headers["X-Organization-ID"] = organizationId;
+  const branchId = getActiveBranchId();
+  if (branchId) headers["X-Branch-ID"] = branchId;
+  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
+  const response = await fetch(`${base}${requestPath}`, { headers, cache: "no-store" });
+  if (!response.ok) {
+    await parseResponse<never>(response);
+    throw new ApiError("The requested image could not be loaded.", response.status);
+  }
+  if (!response.headers.get("content-type")?.toLowerCase().startsWith("image/")) {
+    throw new ApiError("The server returned an unexpected image type.", 502);
+  }
+  return response.blob();
+}
+
 export async function apiUpload<T>(path: string, file: File, fields: Record<string, string> = {}): Promise<T> {
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
@@ -226,11 +270,21 @@ export const api = {
   workspaceAccess: () => apiRequest<WorkspaceAccess>("/workspace/access"),
   workspaceDashboard: () => apiRequest<WorkspaceDashboard>("/workspace/dashboard"),
   myPortalRecords: (portal: "careers" | "partners", recordType: "applicant_profile" | "application" | "partner_profile") => apiRequest<PortalRecord[]>(`/portals/${portal}/records?record_type=${recordType}`),
+  myPartnerApplications: () => apiRequest<{application:PortalRecord}>("/portals/partners/workspace").then(result => [result.application]),
+  partnerWorkspace: () => apiRequest<{application:PortalRecord;organization:{id:number;name:string;currency:string}|null;membership:{role:string;is_active:boolean}|null}>("/portals/partners/workspace"),
+  partnerRecords: (recordType:"referral"|"lead"|"commission"|"payout",organizationId:number) => apiRequest<PortalRecord[]>(`/portals/partners/records?record_type=${encodeURIComponent(recordType)}&organization_id=${organizationId}`),
+  partnerTeam: () => apiRequest<Array<{user_id:number;name:string;email:string;role:string;is_active:boolean}>>("/portals/partners/team"),
+  partnerInvitations: () => apiRequest<Array<{id:number;email:string;role:string;expires_at:string;accepted_at:string|null;revoked_at:string|null}>>("/portals/partners/team/invitations"),
+  createPartnerRecord: (recordType:"referral"|"lead"|"payout",organizationId:number,payload:Record<string,unknown>) => apiRequest<PortalRecord>(`/portals/partners/records/${recordType}`,{method:"POST",body:{organization_id:organizationId,visibility:"organization",payload}}),
+  createPartnerInvitation: (email:string,role:"partner_manager"|"partner_staff") => apiRequest<{id:number;email:string;role:string;expires_at:string;invitation_token:string;acceptance_endpoint:string;delivery:string}>("/portals/partners/team/invitations",{method:"POST",body:{email,role}}),
+  revokePartnerInvitation: (invitationId:number) => apiRequest<{status:string;id:number}>(`/portals/partners/team/invitations/${invitationId}`,{method:"DELETE"}),
   registerPartner: (body: { name: string; organization: string; email: string; password: string; partnerType: "referral" | "reseller" | "implementation" | "integration" | "technology"; website?: string; overview: string }) => apiRequest<{ status: string; message: string }>("/auth/register-partner", { method: "POST", body: { full_name: body.name.trim(), organization_name: body.organization.trim(), email: body.email.trim().toLowerCase(), password: body.password, partner_type: body.partnerType, website: body.website?.trim() || null, overview: body.overview.trim() } }),
   registerApplicant: (body: { name: string; email: string; password: string }) => apiRequest<{ status: string; message: string }>("/auth/register-applicant", { method: "POST", body: { full_name: body.name.trim(), email: body.email.trim().toLowerCase(), password: body.password } }),
   listPublicVacancies: () => rootRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/api/v1/portals/careers/public/vacancy"),
   myCareerApplications: () => apiRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/portals/careers/records?record_type=application"),
   applyForCareer: (body: { vacancy_id: number; cover_letter: string }) => apiRequest<{id:number;status:string}>("/portals/careers/records/application", {method:"POST",body:{organization_id:null,visibility:"private",payload:body}}),
+  registrationPaymentDetails: (token:string) => publicApiRequest<{status:string;organization_name:string;phone_masked:string;amount:string;currency:string;billing_interval:string;modules:Array<{module_name:string;product_name:string;amount:string;currency:string}>;expires_at:string;checkout_request_id:string|null;message:string}>("/organization-registration/"+encodeURIComponent(token)),
+  initiateRegistrationPayment: (token:string) => publicApiRequest<{status:string;checkout_request_id?:string;customer_message?:string;message?:string}>("/organization-registration/"+encodeURIComponent(token)+"/stk-push",{method:"POST",body:{}}),
   registrationOptions: (solutionCategories: string[] = []) => publicApiRequest<{ products: Array<Record<string, unknown>>; solutions: Array<{key:string;name:string;available:boolean;settings?:{enabled?:boolean;starter_included?:boolean;enterprise_included?:boolean};modules:Array<{module_key:string;name:string;monthly_amount:string;annual_amount:string}>}>; plans: Array<{code:string;name:string;description:string;monthly_amount:string;annual_amount:string;solution_categories:string[];category_names:string[];module_keys:string[]}> }>("/catalog/registration-options" + (solutionCategories.length ? "?solution_categories=" + encodeURIComponent(solutionCategories.join(",")) : "")),
   register: (body: { name: string; organization: string; email: string; password: string; phone: string; companyRegistrationNumber: string; planCode: "starter" | "custom" | "enterprise"; solutionCategories: string[]; billingInterval: "monthly" | "annual"; industry: string; country: string; timezone: string }) => apiRequest<{ status: string; message: string; payment_url: string; organization: { name: string; slug: string }; amount: string; currency: string; billing_interval: string }>("/auth/register-organization", { method: "POST", body: {
     organization_name: body.organization.trim(), organization_slug: slugify(body.organization), company_registration_number: body.companyRegistrationNumber.trim(), full_name: body.name.trim(),

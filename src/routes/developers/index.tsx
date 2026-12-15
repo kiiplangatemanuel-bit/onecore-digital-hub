@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { KeyRound, Webhook, Braces, GitBranch, ShieldCheck, Gauge } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
@@ -25,6 +25,8 @@ const principles = [
 ];
 
 function Developers() {
+  const pathname=useRouterState({select:state=>state.location.pathname});
+  if(pathname!=="/developers"&&pathname!=="/developers/")return <Outlet/>;
   return (
     <SiteLayout>
       <PageHero eyebrow="Developers" title="Build on OneCore." intro="Connect your applications to OneCore payments, statutory integrations and platform services through one versioned API.">
@@ -52,7 +54,7 @@ function Developers() {
         </ol>
         <div className="mt-8 flex flex-wrap gap-3">
           <Button asChild><a href="/developers/register">Create developer account</a></Button>
-          <Button variant="outline" asChild><a href="/developers/login">Developer sign in</a></Button>
+          <Button variant="outline" asChild><a href="/developers/login">Developer sign in</a></Button><Button variant="ghost" asChild><a href="/developers/portal">Developer console</a></Button>
           <Button variant="ghost" asChild><Link to="/docs">Read the documentation</Link></Button>
         </div>
       </Section>

@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowRight, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
+import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
 import { CtaBand, PageHero, Section } from "@/components/site/blocks";
 import { offerings, pageHead } from "@/lib/site";
 
@@ -40,6 +41,7 @@ function Products() {
           ))}
         </div>
       </Section>
+      <PublicSiteContentSlot sections={["products"]} />
       <CtaBand title="One organisation. Connected operations." body="Your enabled solution categories share the same customer, employee, supplier, document, finance and audit foundations." />
     </SiteLayout>
   );
