@@ -55,7 +55,7 @@ class ContentPatch(BaseModel):
 def _out(row):
     payload = row.payload or {}
     return {"id": row.id, "section": payload.get("section"), "title": payload.get("title"),
-            "slug": payload.get("slug"), "summary": payload.get("summary", ""), "sort_order": payload.get("sort_order", 100), "sort_order": payload.get("sort_order", 100),
+            "slug": payload.get("slug"), "summary": payload.get("summary", ""), "sort_order": payload.get("sort_order", 100),
             "body": payload.get("body", ""), "image_url": ("/api/v1/public-site/media/" + payload["media_id"] if payload.get("media_id") else payload.get("image_url")), "media_id": payload.get("media_id"),
             "audience": payload.get("audience", "public"), "seo_title": payload.get("seo_title", ""),
             "seo_description": payload.get("seo_description", ""), "status": row.status,
@@ -439,6 +439,7 @@ def public_content(section: str, db: Session = Depends(get_db), slug: str | None
         output.append({
             "id": row.id, "section": payload.get("section"), "title": payload.get("title"),
             "slug": payload.get("slug"), "summary": payload.get("summary", ""),
+            "sort_order": payload.get("sort_order", 100),
             "body": payload.get("body", ""), "image_url": ("/api/v1/public-site/media/" + payload["media_id"] if payload.get("media_id") else payload.get("image_url")),
             "seo_title": payload.get("seo_title", ""),
             "seo_description": payload.get("seo_description", ""),
