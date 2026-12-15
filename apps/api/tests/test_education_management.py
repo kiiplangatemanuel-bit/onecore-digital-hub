@@ -67,6 +67,8 @@ def test_admission_payload_and_maker_checker_decision_validation():
     assert ApplicantDocumentCreate(managed_file_id=3, document_type="academic_certificate").document_type == "academic_certificate"
     assert ApplicantDocumentReview(status="verified", reason="Document checked").status == "verified"
     with pytest.raises(ValidationError):
+        ApplicantDocumentReview(status="pending", reason="Not a review decision")
+    with pytest.raises(ValidationError):
         ApplicantDocumentCreate(managed_file_id=3, document_type="bank_statement")
     with pytest.raises(ValidationError):
         AdmissionDecision(decision="approve", reason="x")
