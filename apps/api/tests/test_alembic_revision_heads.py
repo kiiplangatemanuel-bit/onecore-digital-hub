@@ -12,7 +12,7 @@ def test_alembic_migrations_have_one_merged_head():
 
     # 0071 merges the pricing-approval and document-lifecycle heads; the
     # university Education Management increment is the current single head.
-    assert script.get_heads() == ["0165_education_student_information"]
+    assert script.get_heads() == ["0166_education_applicant_documents"]
     corporate = script.get_revision("0071_corporate_management_suite")
     assert set(corporate.down_revision) == {
         "0151_versioned_price_approval",
@@ -21,6 +21,8 @@ def test_alembic_migrations_have_one_merged_head():
 
     education = script.get_revision("0165_education_student_information")
     assert education.down_revision == "0071_corporate_management_suite"
+    evidence = script.get_revision("0166_education_applicant_documents")
+    assert evidence.down_revision == "0165_education_student_information"
 
     hr_onboarding = script.get_revision("0160_hr_offer_and_employee_onboarding")
     assert hr_onboarding.down_revision == "0159_bos_category_core_requirements"
