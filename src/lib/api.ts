@@ -270,7 +270,7 @@ export const api = {
   workspaceAccess: () => apiRequest<WorkspaceAccess>("/workspace/access"),
   workspaceDashboard: () => apiRequest<WorkspaceDashboard>("/workspace/dashboard"),
   myPortalRecords: (portal: "careers" | "partners", recordType: "applicant_profile" | "application" | "partner_profile") => apiRequest<PortalRecord[]>(`/portals/${portal}/records?record_type=${recordType}`),
-  myPartnerApplications: () => apiRequest<PortalRecord[]>("/portals/partners/records?record_type=partner_profile"),
+  myPartnerApplications: () => apiRequest<{application:PortalRecord}>("/portals/partners/workspace").then(result => [result.application]),
   partnerWorkspace: () => apiRequest<{application:PortalRecord;organization:{id:number;name:string;currency:string}|null;membership:{role:string;is_active:boolean}|null}>("/portals/partners/workspace"),
   partnerRecords: (recordType:"referral"|"lead"|"commission"|"payout",organizationId:number) => apiRequest<PortalRecord[]>(`/portals/partners/records?record_type=${encodeURIComponent(recordType)}&organization_id=${organizationId}`),
   partnerTeam: () => apiRequest<Array<{user_id:number;name:string;email:string;role:string;is_active:boolean}>>("/portals/partners/team"),
