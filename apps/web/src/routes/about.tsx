@@ -24,7 +24,7 @@ function About() {
   return (
     <SiteLayout>
       <PageHero eyebrow="About OneCore" title="Technology that businesses can depend on." intro="OneCore Technologies Ltd brings infrastructure, security, mobile development, data and financial integrations together under one roof — so our clients deal with one partner instead of five." />
-      <Section eyebrow="Our focus" title="Technology that connects the whole operation" intro="We work across the infrastructure, applications, data and financial systems that organisations rely on every day. The goal is not technology for its own sake; it is a secure, maintainable system that supports real work.">
+      <Section eyebrow="What we do" title={`${offerings.length} disciplines, one company`}>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           {offerings.map((o) => (
             <div key={o.slug} className="rounded-xl border bg-card p-5">

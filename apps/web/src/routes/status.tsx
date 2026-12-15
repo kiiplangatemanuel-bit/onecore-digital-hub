@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { EmptyNotice, PageHero, Section } from "@/components/site/blocks";
-import { api, describeApiError, isApiConfigured, type PlatformStatus, type PublicIncident } from "@/lib/api";
+import { api, describeApiError, isApiConfigured, type PlatformStatus } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { cn } from "@/lib/utils";
 
@@ -29,7 +29,6 @@ const dot: Record<PlatformStatus["overall"], string> = {
 
 function Status() {
   const configured = isApiConfigured();
-  const incidents = useQuery({ queryKey: ["public-status-incidents"], queryFn: ({ signal }) => api.listPublicIncidents(signal), enabled: configured, retry: 1, refetchInterval: 60_000 });
   const q = useQuery({
     queryKey: ["platform-status"],
     queryFn: ({ signal }) => api.status(signal),
@@ -40,7 +39,7 @@ function Status() {
 
   return (
     <SiteLayout>
-      <PageHero eyebrow="System status" title="Platform availability." intro="Live API and database readiness checks, alongside published service incidents. Status data refreshes every minute." />
+      <PageHero eyebrow="System status" title="Platform availability." intro="Live API and database readiness checks, refreshed every minute. Historical incidents and uptime reporting are not yet connected." />
       <Section>
         {!configured ? (
           <EmptyNotice title="Live status feed not connected" body="The status page will show API and database readiness once the OneCore API URL is configured. No status is shown until then." />
@@ -67,21 +66,6 @@ function Status() {
                 ))}
               </ul>
             )}
-          </div>
-        )}
-        {configured && (
-          <div className="mt-10 space-y-4">
-            <div><p className="eyebrow text-primary">Service updates</p><h2 className="mt-2 text-2xl font-semibold">Published incidents</h2><p className="mt-2 text-sm text-muted-foreground">Updates published by the OneCore operations team.</p></div>
-            {incidents.isPending ? <div className="h-20 animate-pulse rounded-xl bg-muted"/> :
-              incidents.isError ? <p className="rounded-lg border p-4 text-sm text-muted-foreground">Incident updates are temporarily unavailable. The live health checks above remain separate.</p> :
-              incidents.data?.length ? <div className="space-y-3">{incidents.data.map((incident: PublicIncident) => {
-                const p = incident.payload;
-                const title = String(p.title ?? "Service incident");
-                const service = String(p.service ?? "OneCore platform");
-                const severity = String(p.severity ?? "information");
-                const summary = String(p.summary ?? p.description ?? "");
-                return <article key={incident.id} className="rounded-xl border bg-card p-5"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{title}</h3><span className="rounded-full border px-3 py-1 text-xs capitalize">{incident.status.replaceAll("_", " ")} · {severity}</span></div><p className="mt-1 text-xs text-muted-foreground">{service} · Updated {new Date(incident.updated_at).toLocaleString()}</p>{summary && <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">{summary}</p>}</article>;
-              })}</div> : <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">No published service incidents.</p>}
           </div>
         )}
       </Section>

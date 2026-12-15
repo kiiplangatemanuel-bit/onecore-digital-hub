@@ -4,17 +4,19 @@ import { apiRequest, apiUpload, apiDownloadAsset, describeApiError } from "@/lib
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 
-type Content = {id:number;section:string;title:string;slug:string;summary:string;body:string;status:string;scheduled_at?:string|null;seo_title?:string;seo_description?:string;media_id?:string|null;image_url?:string|null};
+type Content = {id:number;section:string;title:string;slug:string;summary:string;body:string;status:string;sort_order?:number;scheduled_at?:string|null;seo_title?:string;seo_description?:string;media_id?:string|null;image_url?:string|null};
 type Media = {media_id:string;filename:string;content_type:string;created_at:string;preview_url:string};
-type Draft = {section:string;title:string;slug:string;summary:string;body:string;seo_title:string;seo_description:string;media_id:string};
-const emptyDraft:Draft={section:"news",title:"",slug:"",summary:"",body:"",seo_title:"",seo_description:"",media_id:""};
-const sections=["homepage","products","solutions","testimonials","awards","news","pages","community","events","careers","docs","partners","developers","trust","status","maintenance"];
+type Revision = {version:number;changed_at:string;changed_by:number;snapshot:Record<string,unknown>;restored_from?:number};
+type Draft = {section:string;title:string;slug:string;summary:string;body:string;seo_title:string;seo_description:string;media_id:string;sort_order:string};
+const emptyDraft:Draft={section:"news",title:"",slug:"",summary:"",body:"",seo_title:"",seo_description:"",media_id:"",sort_order:"100"};
+const sections=["homepage","products","solutions","testimonials","awards","news","faqs","pages","community","events","careers","docs","partners","developers","trust","status","maintenance"];
 
 export function PublicWebsitePanel(){
  const qc=useQueryClient();
  const [status,setStatus]=useState("all");
  const [busy,setBusy]=useState<number|null>(null);
  const [editingId,setEditingId]=useState<number|null>(null);
+ const [historyId,setHistoryId]=useState<number|null>(null);
  const [form,setForm]=useState<Draft>(emptyDraft);
  const [imageFile,setImageFile]=useState<File|null>(null);
  const [imagePreview,setImagePreview]=useState<string|null>(null);
@@ -22,6 +24,7 @@ export function PublicWebsitePanel(){
  const [schedule,setSchedule]=useState<Record<number,string>>({});
  const query=useQuery({queryKey:["superadmin-public-site-content",status],queryFn:()=>apiRequest<Content[]>("/admin/public-site/content"+(status==="all"?"":"?status="+status)),retry:false});
  const mediaQuery=useQuery({queryKey:["superadmin-public-site-media"],queryFn:()=>apiRequest<Media[]>("/admin/public-site/media"),retry:false});
+ const historyQuery=useQuery({queryKey:["superadmin-public-site-history",historyId],queryFn:()=>apiRequest<Revision[]>("/admin/public-site/content/"+historyId+"/revisions"),enabled:historyId!==null,retry:false});
  useEffect(()=>{
   if(imageFile){const url=URL.createObjectURL(imageFile);setImagePreview(url);return()=>URL.revokeObjectURL(url);}
   if(!form.media_id){setImagePreview(null);return;}
@@ -33,13 +36,13 @@ export function PublicWebsitePanel(){
  },[imageFile,form.media_id]);
  async function refresh(){await Promise.all([qc.invalidateQueries({queryKey:["superadmin-public-site-content"]}),qc.invalidateQueries({queryKey:["superadmin-public-site-media"]})]);}
  function resetEditor(){setEditingId(null);setForm(emptyDraft);setImageFile(null);setShowPreview(false);}
- function edit(item:Content){setEditingId(item.id);setForm({section:item.section,title:item.title,slug:item.slug,summary:item.summary??"",body:item.body,seo_title:item.seo_title??"",seo_description:item.seo_description??"",media_id:item.media_id??""});setImageFile(null);setShowPreview(false);window.scrollTo({top:0,behavior:"smooth"});}
+ function edit(item:Content){setEditingId(item.id);setForm({section:item.section,title:item.title,slug:item.slug,summary:item.summary??"",body:item.body,seo_title:item.seo_title??"",seo_description:item.seo_description??"",media_id:item.media_id??"",sort_order:String(item.sort_order??100)});setImageFile(null);setShowPreview(false);window.scrollTo({top:0,behavior:"smooth"});}
  async function save(e:FormEvent<HTMLFormElement>){
   e.preventDefault();
   try{
    let mediaId=form.media_id;
    if(imageFile){const media=await apiUpload<{media_id:string}>("/admin/public-site/media",imageFile);mediaId=media.media_id;}
-   const payload={...form,media_id:mediaId||null};
+   const payload={...form,media_id:mediaId||null,sort_order:Number(form.sort_order||100)};
    if(editingId){await apiRequest("/admin/public-site/content/"+editingId,{method:"PATCH",body:payload});toast.success("Draft changes saved");}
    else{await apiRequest("/admin/public-site/content",{method:"POST",body:payload});toast.success("Draft saved");}
    resetEditor();await refresh();
@@ -54,6 +57,7 @@ export function PublicWebsitePanel(){
   }catch(err){toast.error(describeApiError(err));}finally{setBusy(null);}
  }
  async function scheduleItem(id:number){const value=schedule[id];if(!value)return;try{await apiRequest("/admin/public-site/content/"+id+"/schedule?scheduled_at="+encodeURIComponent(new Date(value).toISOString())+"&reason="+encodeURIComponent("Scheduled by Superadmin"),{method:"POST"});toast.success("Publication scheduled");await refresh();}catch(err){toast.error(describeApiError(err));}}
+ async function restoreRevision(id:number,version:number){setBusy(id);try{await apiRequest("/admin/public-site/content/"+id+"/restore/"+version+"?reason="+encodeURIComponent("Restored from CMS revision history"),{method:"POST"});toast.success("Revision restored as a private draft");setHistoryId(null);await refresh();}catch(err){toast.error(describeApiError(err));}finally{setBusy(null);}}
  return <div className="space-y-6">
   <div><h2 className="text-lg font-semibold">Public website content</h2><p className="text-sm text-muted-foreground">Manage homepage sections, products, solutions, testimonials, awards, articles and other public pages. Drafts and uploaded media remain private until publication. Homepage and maintenance changes require a second approver.</p></div>
   <form onSubmit={save} className="space-y-4 rounded-xl border bg-card p-4">
@@ -63,6 +67,7 @@ export function PublicWebsitePanel(){
      <label className="text-xs font-medium">Section<select value={form.section} onChange={e=>setForm({...form,section:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm">{sections.map(s=><option key={s} value={s}>{s}</option>)}</select></label>
      <label className="text-xs font-medium">Title<input required minLength={2} maxLength={200} value={form.title} onChange={e=>setForm({...form,title:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"/></label>
      <label className="text-xs font-medium">URL slug<input required pattern="[a-z0-9]+(-[a-z0-9]+)*" maxLength={180} value={form.slug} onChange={e=>setForm({...form,slug:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"/></label>
+     <label className="text-xs font-medium">Display order (lower appears first)<input type="number" min="0" max="10000" value={form.sort_order} onChange={e=>setForm({...form,sort_order:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"/></label>
      <label className="text-xs font-medium">Audience<select value="public" disabled className="mt-1 h-10 w-full rounded-md border bg-muted px-3 text-sm"><option value="public">Public website</option></select></label>
     </div>
     <label className="block text-xs font-medium">Summary<input value={form.summary} onChange={e=>setForm({...form,summary:e.target.value})} maxLength={1000} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"/></label>
@@ -76,15 +81,17 @@ export function PublicWebsitePanel(){
   </form>
   <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">Publishing queue</h3><select value={status} onChange={e=>setStatus(e.target.value)} className="h-9 rounded-md border bg-background px-3 text-sm"><option value="all">All statuses</option>{["draft","pending_review","approved","scheduled","published","archived"].map(s=><option key={s} value={s}>{s.replace("_"," ")}</option>)}</select></div>
   {query.isPending?<p className="text-sm text-muted-foreground">Loading publishing queue…</p>:query.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(query.error)}</p>:(query.data??[]).map(item=><article key={item.id} className="space-y-3 rounded-xl border bg-card p-4">
-   <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="font-semibold">{item.title}</p><p className="text-xs text-muted-foreground">{item.section} · /{item.slug} · #{item.id}</p></div><span className="rounded-full border px-2 py-1 text-xs capitalize">{item.status.replace("_"," ")}</span></div>
+   <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="font-semibold">{item.title}</p><p className="text-xs text-muted-foreground">{item.section} · order {item.sort_order??100} · /{item.slug} · #{item.id}</p></div><span className="rounded-full border px-2 py-1 text-xs capitalize">{item.status.replace("_"," ")}</span></div>
    {item.summary&&<p className="text-sm text-muted-foreground">{item.summary}</p>}<p className="whitespace-pre-wrap text-sm">{item.body}</p>
    <div className="flex flex-wrap gap-2">
+    {<Button size="sm" variant="ghost" disabled={busy===item.id} onClick={()=>setHistoryId(historyId===item.id?null:item.id)}>History</Button>}
     {item.status==="draft"&&<><Button size="sm" variant="outline" disabled={busy===item.id} onClick={()=>edit(item)}>Edit</Button><Button size="sm" variant="outline" disabled={busy===item.id} onClick={()=>action(item.id,"submit")}>Submit for review</Button></>}
     {item.status==="pending_review"&&<><Button size="sm" disabled={busy===item.id} onClick={()=>action(item.id,"review")}>Approve</Button><Button size="sm" variant="destructive" disabled={busy===item.id} onClick={()=>action(item.id,"reject","Content does not meet publishing requirements")}>Reject</Button></>}
     {item.status==="approved"&&<><Button size="sm" disabled={busy===item.id} onClick={()=>action(item.id,"publish")}>Publish now</Button><input aria-label="Schedule publication" type="datetime-local" value={schedule[item.id]??""} onChange={e=>setSchedule({...schedule,[item.id]:e.target.value})} className="h-9 rounded-md border bg-background px-2 text-xs"/><Button size="sm" variant="outline" disabled={!schedule[item.id]} onClick={()=>scheduleItem(item.id)}>Schedule</Button></>}
     {["published","scheduled","approved","pending_review"].includes(item.status)&&<Button size="sm" variant="destructive" disabled={busy===item.id} onClick={()=>action(item.id,"withdraw")}>Withdraw</Button>}
     {item.status!=="archived"&&<Button size="sm" variant="outline" disabled={busy===item.id} onClick={()=>action(item.id,"archive","Archived from the public website publishing queue")}>Archive</Button>}
    </div>
+   {historyId===item.id&&<div className="space-y-2 rounded-lg border bg-background p-3"><div className="flex items-center justify-between gap-2"><p className="text-sm font-semibold">Revision history</p><Button size="sm" variant="ghost" onClick={()=>setHistoryId(null)}>Close</Button></div>{historyQuery.isPending?<p className="text-xs text-muted-foreground">Loading revisions…</p>:historyQuery.isError?<p role="alert" className="text-xs text-destructive">{describeApiError(historyQuery.error)}</p>:(historyQuery.data??[]).map(revision=><div key={revision.version} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2"><div><p className="text-sm font-medium">Version {revision.version} · {String(revision.snapshot.title??"Untitled")}</p><p className="text-xs text-muted-foreground">{new Date(revision.changed_at).toLocaleString()} · editor #{revision.changed_by}{revision.restored_from?" · restored from v"+revision.restored_from:""}</p></div><Button size="sm" variant="outline" disabled={busy===item.id||item.status==="published"||item.status==="pending_review"||item.status==="approved"||item.status==="scheduled"} onClick={()=>restoreRevision(item.id,revision.version)}>Restore</Button></div>)}</div>}
   </article>)}
   {!query.isPending&&!query.isError&&!query.data?.length&&<p className="rounded-xl border p-5 text-sm text-muted-foreground">No content in this publishing queue yet.</p>}
  </div>;

@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { SiteLayout } from "@/components/site/SiteLayout";
+import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
 import { CtaBand, PageHero, Section } from "@/components/site/blocks";
 import { getOffering, pageHead, solutions } from "@/lib/site";
 
@@ -38,6 +39,7 @@ function Solutions() {
           ))}
         </div>
       </Section>
+      <PublicSiteContentSlot sections={["solutions"]} />
       <CtaBand title="Don't see your situation?" body="Describe it to us — most of our work starts with a problem that doesn't fit a template." />
     </SiteLayout>
   );

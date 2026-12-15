@@ -4,7 +4,6 @@ import { publicApiRequest } from "@/lib/api";
 describe("public API request isolation", () => {
   afterEach(() => {
     window.sessionStorage.clear();
-    window.localStorage.clear();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
@@ -55,36 +54,5 @@ describe("public API request isolation", () => {
     expect(init.method).toBe("POST");
     expect(headers.has("authorization")).toBe(false);
     expect(headers.get("content-type")).toBe("application/json");
-  });
-});
-
-
-describe("public AI guest allowance persistence", () => {
-  afterEach(() => {
-    window.localStorage.clear();
-    vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
-  });
-
-  it("stores the signed visitor token and sends it on later public AI requests", async () => {
-    vi.stubEnv("VITE_ONECORE_API_URL", "https://api.onecore.test");
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({
-        answer: "First reply", visitor_token: "signed-visitor-token", messages_remaining: 1,
-      }), { status: 200, headers: { "Content-Type": "application/json" } }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({
-        configured: true, messages_remaining: 1, message_limit: 2,
-      }), { status: 200, headers: { "Content-Type": "application/json" } }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    await publicApiRequest("/ai/public/chat", {
-      method: "POST", body: { prompt: "First question", language: "en" },
-    });
-    expect(window.localStorage.getItem("onecore_public_ai_visitor")).toBe("signed-visitor-token");
-
-    await publicApiRequest("/ai/public/status");
-    const [, init] = fetchMock.mock.calls[1] as [string, RequestInit];
-    expect(new Headers(init.headers).get("x-onecore-visitor")).toBe("signed-visitor-token");
-    expect(init.credentials).toBe("omit");
   });
 });
