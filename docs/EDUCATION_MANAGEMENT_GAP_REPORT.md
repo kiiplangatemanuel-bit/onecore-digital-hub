@@ -123,7 +123,7 @@ The Phase 1 implementation increment is staged on `feat/education-management-uni
 
 Implemented in this increment:
 - Higher-education relational models: `EducationDepartment`, `EducationProgramme`, `EducationApplicant` and `EducationStudent`.
-- Migration `0165_education_student_information`, with organisation RLS, restrictive branch-scope RLS, unique constraints, status checks and reversible downgrade.
+- Migration `0165_education_student_information` (following the corporate-management merge head), with organisation RLS, restrictive branch-scope RLS, unique constraints, status checks and reversible downgrade.
 - Department and programme listing/creation, programme updates, admissions submission, independent decision, approved-applicant enrolment, student listing/profile retrieval, profile updates and existing OneCore account linking.
 - New `student`, `lecturer`, `registrar`, `education_finance`, `education_finance_approver` and `university_admin` role grants using the existing `school` module entitlement.
 - University admissions and student-record controls in the existing canonical Education Management workspace.
