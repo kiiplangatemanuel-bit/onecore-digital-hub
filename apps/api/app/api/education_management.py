@@ -185,7 +185,7 @@ def _validate_admission_evidence(db: Session, membership, applicant: EducationAp
     safe_file_ids = {
         item.id for item in files
         if (item.scan_status or "").lower() == "clean"
-        and _classification_allowed(membership.role, item.classification)
+        and (item.classification or "").lower() in {"internal", "confidential", "restricted"}
     }
     invalid_evidence = [item for item in verified_documents if item.managed_file_id not in safe_file_ids]
     verified_types = {item.document_type for item in verified_documents if item.managed_file_id in safe_file_ids}
