@@ -5,7 +5,7 @@ import { LogOut, Users, UserPlus, Handshake, Target, Wallet, FileText, RefreshCw
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section } from "@/components/site/blocks";
-import { api, apiRequest, describeApiError, getAccessToken } from "@/lib/api";
+import { ApiError, api, apiRequest, describeApiError, getAccessToken } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
@@ -95,6 +95,7 @@ function PartnerPortal() {
 
   const logout = () => { api.logout(); window.location.assign("/partners"); };
   const loadError = [referrals, leads, commissions, payouts].find(query => query.isError);
+  const workspaceNotFound = workspace.error instanceof ApiError && workspace.error.status === 404;
   return <SiteLayout>
     <PageHero eyebrow="Partner account" title={active ? "Partner business dashboard" : "Your partnership application"} intro={active ? "Manage your referral pipeline, track commissions, request payouts and administer your partner team." : "Track your application and review status. Partner permissions are enabled only after an authorized OneCore review."} />
     <Section eyebrow={active ? "Partner operations" : "Application status"} title={active ? workspace.data?.organization?.name ?? "Partner workspace" : "Partner programme"}>
@@ -165,7 +166,7 @@ function PartnerPortal() {
               <label className="block text-sm">Role<select className={inputClass} value={invite.role} onChange={e=>setInvite({...invite,role:e.target.value as "partner_manager"|"partner_staff"})}><option value="partner_staff">Partner staff</option><option value="partner_manager">Partner manager</option></select></label>
               <div className="flex items-end"><Button className="w-full" disabled={!invite.email.trim()||createInvite.isPending} onClick={()=>createInvite.mutate()}>Create invitation</Button></div>
             </div>}
-            {inviteToken && isManager && <div className="rounded-lg border border-primary/30 bg-card p-3 text-sm"><p className="font-medium">One-time invitation token</p><code className="mt-2 block break-all text-xs">{inviteToken}</code><Button size="sm" variant="outline" className="mt-2" onClick={()=>navigator.clipboard.writeText(inviteToken)}><Copy className="mr-2 size-3"/>Copy token</Button><p className="mt-2 text-xs text-muted-foreground">Share securely with the invited user. They must sign in using the invited email, then open <a className="underline" href="/partners/team/accept">partner team invitation acceptance</a>.</p></div>}
+            {inviteToken && isManager && <div className="rounded-lg border border-primary/30 bg-card p-3 text-sm"><p className="font-medium">One-time invitation token</p><code className="mt-2 block break-all text-xs">{inviteToken}</code><Button size="sm" variant="outline" className="mt-2" onClick={()=>navigator.clipboard.writeText(inviteToken)}><Copy className="mr-2 size-3"/>Copy token</Button><p className="mt-2 text-xs text-muted-foreground">Share securely with the invited user. They must sign in using the invited email, then open <a className="underline" href={"/accept-invitation?token="+encodeURIComponent(inviteToken)}>partner team invitation acceptance</a>.</p></div>}
             <TeamTable rows={team.data ?? []} message={team.isLoading?"Loading team members…":"No active team members yet."}/>
             {isManager && <div className="space-y-2">{(invitations.data ?? []).filter(item=>!item.accepted_at&&!item.revoked_at).map(item=><div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm"><span>{item.email} · {item.role} · expires {new Date(item.expires_at).toLocaleDateString()}</span><Button size="sm" variant="outline" onClick={()=>revokeInvite.mutate(item.id)}>Revoke</Button></div>)}</div>}
           </section>
