@@ -16,7 +16,7 @@ export const Route = createFileRoute("/partners/register")({
 
 function PartnerRegister() {
   const configured = isApiConfigured();
-  const mutation = useMutation({ mutationFn: api.registerPartner });
+  const mutation = useMutation({ mutationFn: (body:{full_name:string;organization_name:string;email:string;password:string;partner_type:string;website:string;overview:string}) => api.registerPartner({name:body.full_name,organization:body.organization_name,email:body.email,password:body.password,partnerType:body.partner_type as "referral"|"reseller"|"implementation"|"integration"|"technology",website:body.website,overview:body.overview}) });
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
