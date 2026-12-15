@@ -421,7 +421,12 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Request information (enter application ID)",path:"/education/admissions/{id}/decision",body:json({decision:"request_information",reason:"Additional admission information required"})},
       {label:"Waitlist application (enter application ID)",path:"/education/admissions/{id}/decision",body:json({decision:"waitlist",reason:"Programme intake capacity reached"})},
       {label:"Reject application (enter application ID)",path:"/education/admissions/{id}/decision",body:json({decision:"reject",reason:"Admission requirements not met"})},
+      {label:"Attach existing protected file (enter application ID)",path:"/education/admissions/{id}/documents",body:json({managed_file_id:1,document_type:"academic_certificate"})},
       {label:"Enrol approved applicant (enter application ID)",path:"/education/admissions/{id}/enrol"}
+    ]),
+    resource("university-admission-documents","University Admission Documents","/education/admission-documents",undefined,undefined,[
+      {label:"Verify document (enter document ID)",path:"/education/admission-documents/{id}/review",body:json({status:"verified",reason:"Document reviewed and verified"})},
+      {label:"Reject document (enter document ID)",path:"/education/admission-documents/{id}/review",body:json({status:"rejected",reason:"Document is incomplete or invalid"})}
     ]),
     resource("university-students","University Student Profiles","/education/students",undefined,undefined,[
       {label:"Link existing OneCore student account (enter student record ID)",path:"/education/students/{id}/link-account",body:json({user_id:1})}
