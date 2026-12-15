@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { Handshake, Plug, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
@@ -17,6 +17,8 @@ const types = [
 ];
 
 function Partners() {
+  const pathname=useRouterState({select:state=>state.location.pathname});
+  if(pathname!=="/partners"&&pathname!=="/partners/")return <Outlet/>;
   return (
     <SiteLayout>
       <PageHero eyebrow="Partners" title="Grow with OneCore." intro="We work with organisations that share our standards for quality and security." />
