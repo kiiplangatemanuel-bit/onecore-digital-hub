@@ -79,6 +79,14 @@ def _audit(db: Session, membership, user: User, action: str, resource_type: str,
     ))
 
 
+def _flush(db: Session) -> None:
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "A record with the same organisation-scoped identifier already exists")
+
+
 def _commit(db: Session) -> None:
     try:
         db.commit()
@@ -236,15 +244,15 @@ def create_department(
     user: User = Depends(current_user), db: Session = Depends(get_db),
 ):
     require_permission(membership, "manage")
-    _branch(db, membership, payload.branch_id)
+    branch_id = payload.branch_id
     if payload.parent_department_id:
         parent = _department(db, membership, payload.parent_department_id)
-        if parent.branch_id and payload.branch_id != parent.branch_id:
+        branch_id = branch_id or parent.branch_id
+        if parent.branch_id and branch_id != parent.branch_id:
             raise HTTPException(422, "A child department must use its parent department's branch")
-        if parent.id == payload.parent_department_id:
-            raise HTTPException(422, "A department cannot be its own parent")
+    _branch(db, membership, branch_id)
     row = EducationDepartment(
-        organization_id=membership.organization_id, branch_id=payload.branch_id,
+        organization_id=membership.organization_id, branch_id=branch_id,
         parent_department_id=payload.parent_department_id,
         code=payload.code.strip().upper(), name=payload.name.strip(),
         description=payload.description.strip(), created_by=user.id,
