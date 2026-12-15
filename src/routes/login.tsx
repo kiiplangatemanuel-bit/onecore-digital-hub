@@ -136,7 +136,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     if (partnerMode) { window.location.assign("/partners/portal"); return; }
     if (developerMode) {
       if (developerOrganizations.isPending || developerAccess.isPending) return;
-      if (developerAllowed) window.location.assign("/app/developer");
+      if (developerAllowed) window.location.assign("/developers/portal");
       else { setAccessMessage("Your developer account is verified and signed in. Developer API access is pending approval; your account remains active. Contact OneCore to request the Developer module."); }
       return;
     }
