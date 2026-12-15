@@ -67,6 +67,8 @@ def test_student_profile_and_identity_link_payload_validation():
     with pytest.raises(ValidationError):
         StudentUpdate(status="unknown")
     with pytest.raises(ValidationError):
+        StudentUpdate(status="graduated")
+    with pytest.raises(ValidationError):
         StudentUpdate()
 
 
