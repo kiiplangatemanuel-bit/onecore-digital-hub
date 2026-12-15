@@ -143,7 +143,7 @@ class EducationStudent(Base):
 class EducationApplicantDocument(Base):
     __tablename__ = "education_applicant_documents"
     __table_args__ = (
-        UniqueConstraint("organization_id", "applicant_id", "managed_file_id", name="uq_education_applicant_document_file"),
+        UniqueConstraint("organization_id", "managed_file_id", name="uq_education_applicant_document_file"),
         CheckConstraint(
             "document_type IN ('national_id','passport','academic_certificate','transcript','birth_certificate','passport_photo','other')",
             name="ck_education_applicant_document_type",
