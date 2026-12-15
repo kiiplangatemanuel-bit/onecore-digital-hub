@@ -19,6 +19,8 @@ export const primaryNav: NavLink[] = [
   { label: "Home", to: "/" },
   { label: "Products", to: "/products" },
   { label: "Solutions", to: "/solutions" },
+  { label: "News", to: "/news" },
+  { label: "FAQs", to: "/faqs" },
   { label: "Pricing", to: "/pricing" },
   { label: "Developers", to: "/developers" },
   { label: "Documentation", to: "/docs" },
