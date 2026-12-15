@@ -854,7 +854,8 @@ def test_hr_onboarding_review_and_readiness_routes_are_registered():
     paths = app.openapi()["paths"]
     expected = {
         "/api/v1/hr/self-service/onboarding/bank-details",
-        "/api/v1/hr/employees/onboarding/documents",\n        "/api/v1/hr/employees/{employee_id}/onboarding/bank-details",
+        "/api/v1/hr/employees/onboarding/documents",
+        "/api/v1/hr/employees/{employee_id}/onboarding/bank-details",
         "/api/v1/hr/employees/{employee_id}/onboarding/documents/{document_id}/private-download",
         "/api/v1/hr/employees/{employee_id}/onboarding/documents/{document_id}/review",
         "/api/v1/hr/employees/{employee_id}/onboarding/bank-details/verify",
