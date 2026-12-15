@@ -4,7 +4,7 @@ import { api, getAccessToken, getActiveOrganizationId, describeApiError } from "
 const moduleLabels: Record<string, string> = {
   crm: "CRM & Sales", billing: "Billing & Invoices", finance: "Finance & Accounting",
   hr: "HR & Payroll", inventory: "Inventory", procurement: "Procurement", pos: "Point of Sale",
-  school: "School Management", hospital: "Hospital Operations", pharmacy: "Pharmacy",
+  school: "Education Management", hospital: "Hospital Operations", pharmacy: "Pharmacy",
   laboratory: "Laboratory", sacco: "SACCO Operations", property: "Property Management",
   hotel: "Hotel Operations", restaurant: "Restaurant Operations", industry: "Industry Operations",
   documents: "Documents", developer: "Developer APIs", reports: "Reports & Analytics",
