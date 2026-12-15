@@ -57,3 +57,54 @@ def test_reminder_markers_are_recipient_specific():
     assert first != second
     assert first.endswith(":user:101")
     assert second.endswith(":user:202")
+
+
+from app.workers.document_lifecycle import _archive_due_document
+
+
+def test_document_is_archived_after_category_retention_period():
+    data = {
+        "status": "published", "category": "employment_contract",
+        "published_at": "2020-01-01T10:00:00+00:00",
+    }
+    policies = {"employment_contract": {
+        "retention_days": 2555, "archive_on_expiry": True,
+        "updated_at": "2026-01-01T00:00:00+00:00",
+    }}
+    result = _archive_due_document(data, policies, date(2026, 12, 1))
+    assert result["eligible_on"] == "2026-12-30"
+    assert result["archived_on"] == "2026-12-01"
+    assert result["file_versions_preserved"] is True
+
+
+def test_document_is_not_archived_before_retention_period_expires():
+    data = {"status": "published", "category": "policy", "published_at": "2026-01-01"}
+    policies = {"policy": {"retention_days": 365, "archive_on_expiry": True}}
+    assert _archive_due_document(data, policies, date(2026, 12, 31)) is None
+
+
+def test_legal_hold_blocks_automatic_archive():
+    data = {
+        "status": "published", "category": "employment_contract",
+        "published_at": "2010-01-01", "retention_hold": True,
+    }
+    policies = {"employment_contract": {"retention_days": 30, "archive_on_expiry": True}}
+    assert _archive_due_document(data, policies, date(2026, 12, 1)) is None
+
+
+def test_archive_is_idempotent_and_respects_disabled_policy():
+    data = {
+        "status": "published", "category": "policy", "published_at": "2010-01-01",
+        "archive": {"archived_on": "2026-01-01"},
+    }
+    policies = {"policy": {"retention_days": 30, "archive_on_expiry": True}}
+    assert _archive_due_document(data, policies, date(2026, 12, 1)) is None
+    data.pop("archive")
+    policies["policy"]["archive_on_expiry"] = False
+    assert _archive_due_document(data, policies, date(2026, 12, 1)) is None
+
+
+def test_only_published_or_expired_documents_are_archived():
+    data = {"status": "draft", "category": "policy", "published_at": "2010-01-01"}
+    policies = {"policy": {"retention_days": 30, "archive_on_expiry": True}}
+    assert _archive_due_document(data, policies, date(2026, 12, 1)) is None
