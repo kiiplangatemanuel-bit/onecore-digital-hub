@@ -199,6 +199,21 @@ def withdraw_content(content_id: int, reason: str = Query(min_length=3, max_leng
     _audit(db, user, row, "public_site.content.withdrawn", reason)
     db.commit(); db.refresh(row); return _out(row)
 
+
+@router.post("/api/v1/admin/public-site/content/{content_id}/archive")
+def archive_content(content_id: int, reason: str = Query(min_length=3, max_length=500),
+    user: User = Depends(require_platform_permission("notices.publish")), db: Session = Depends(get_db)):
+    row = db.query(PortalWorkflowRecord).filter_by(id=content_id, portal_key="website",
+        record_type="content", organization_id=None).with_for_update().first()
+    if not row: raise HTTPException(404, "Content not found")
+    if row.status == "archived": raise HTTPException(409, "Content is already archived")
+    row.status = "archived"
+    row.visibility = "private"
+    row.payload = {**(row.payload or {}), "archived_at": datetime.now(timezone.utc).isoformat(),
+                   "archived_by": user.id, "archive_reason": reason}
+    _audit(db, user, row, "public_site.content.archived", reason)
+    db.commit(); db.refresh(row); return _out(row)
+
 MAX_SITE_IMAGE_BYTES = 12 * 1024 * 1024
 SITE_IMAGES = {
     "image/jpeg": (b"\xff\xd8\xff",),
