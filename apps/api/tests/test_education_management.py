@@ -4,10 +4,11 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from fastapi import HTTPException
 
 from app.api.education_management import (
     AdmissionCreate, AdmissionDecision, DepartmentCreate, ProgrammeCreate,
-    ProgrammeUpdate, StudentLinkAccount, StudentUpdate,
+    ProgrammeUpdate, StudentLinkAccount, StudentUpdate, _branch,
 )
 from app.core.education_models import (
     EducationApplicant, EducationDepartment, EducationProgramme, EducationStudent,
@@ -110,3 +111,17 @@ def test_education_migration_has_tenant_and_branch_rls_and_reversible_chain():
     assert "app.organization_id" in migration
     assert "app.branch_scope" in migration
     assert "def downgrade()" in migration
+
+
+
+def test_branch_scoped_membership_cannot_create_organisation_wide_records(monkeypatch):
+    class MembershipStub:
+        organization_id = 1
+
+    monkeypatch.setattr(
+        "app.api.education_management.branch_scope_ids",
+        lambda membership: {"branch-1"},
+    )
+    with pytest.raises(HTTPException) as error:
+        _branch(None, MembershipStub(), None)
+    assert error.value.status_code == 403
