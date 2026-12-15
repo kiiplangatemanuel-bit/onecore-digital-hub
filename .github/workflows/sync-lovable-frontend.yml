@@ -80,7 +80,7 @@ jobs:
             if [[ "$source" == "package.json" ]]; then
               node -e 'const fs = require("node:fs"); const p = "apps/web/package.json"; const pkg = JSON.parse(fs.readFileSync(p, "utf8")); pkg.name = "@onecore/web"; fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");'
             elif [[ "$source" == "bun.lock" ]]; then
-              node -e 'const fs = require("node:fs"); const p = "apps/web/bun.lock"; const lock = fs.readFileSync(p, "utf8"); const updated = lock.replace("\\"name\\": \\"tanstack_start_ts\\"", "\\"name\\": \\"@onecore/web\\""); if (updated === lock && !lock.includes("\\"name\\": \\"@onecore/web\\"")) throw new Error("Could not update copied Bun workspace name"); fs.writeFileSync(p, updated);'
+              node -e 'const fs = require("node:fs"); const p = "apps/web/bun.lock"; const lock = fs.readFileSync(p, "utf8"); const q = String.fromCharCode(34); const oldName = q + "name" + q + ": " + q + "tanstack_start_ts" + q; const newName = q + "name" + q + ": " + q + "@onecore/web" + q; const updated = lock.replace(oldName, newName); if (updated === lock && !lock.includes(newName)) throw new Error("Could not update copied Bun workspace name"); fs.writeFileSync(p, updated);'
             fi
           done <<< "$changed_files"
 
