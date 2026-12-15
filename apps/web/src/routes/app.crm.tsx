@@ -110,20 +110,22 @@ function CRMWorkspace() {
     onError: (e) => toast.error(describeApiError(e)),
   });
   const createLead = useMutation({
-    mutationFn: () =>
-      apiRequest<Lead>("/crm/leads", {
+    mutationFn: () => {
+      const linkedContact = contacts.data?.find((item) => String(item.id) === lead.contact_id);
+      return apiRequest<Lead>("/crm/leads", {
         method: "POST",
         body: {
           title: lead.title,
           contact_id: lead.contact_id ? Number(lead.contact_id) : null,
-          branch_id: getActiveBranchId(),
+          branch_id: linkedContact ? linkedContact.branch_id : getActiveBranchId(),
           source: lead.source,
           stage: "new",
           estimated_value: lead.estimated_value,
           currency: lead.currency,
           next_step: lead.next_step,
         },
-      }),
+      });
+    },
     onSuccess: async () => {
       toast.success("Lead added to the sales pipeline");
       setLead({
@@ -147,7 +149,7 @@ function CRMWorkspace() {
         body: {
           contact_id: Number(quote.contact_id),
           lead_id: quote.lead_id ? Number(quote.lead_id) : null,
-          branch_id: selectedContact.branch_id ?? getActiveBranchId(),
+          branch_id: selectedContact.branch_id ?? null,
           quote_number: quote.quote_number,
           currency: quote.currency,
           issue_date: quote.issue_date,
