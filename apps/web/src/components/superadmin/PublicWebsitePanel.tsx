@@ -48,7 +48,7 @@ export function PublicWebsitePanel(){
  async function action(id:number,kind:string,reason="Reviewed and approved for publication"){
   setBusy(id);
   try{
-   const suffix=kind==="review"?"/review?decision=approve&reason="+encodeURIComponent(reason):kind==="reject"?"/review?decision=reject&reason="+encodeURIComponent(reason):kind==="publish"?"/publish?reason="+encodeURIComponent(reason):kind==="withdraw"?"/withdraw?reason="+encodeURIComponent(reason):"/submit";
+   const suffix=kind==="review"?"/review?decision=approve&reason="+encodeURIComponent(reason):kind==="reject"?"/review?decision=reject&reason="+encodeURIComponent(reason):kind==="publish"?"/publish?reason="+encodeURIComponent(reason):kind==="withdraw"?"/withdraw?reason="+encodeURIComponent(reason):kind==="archive"?"/archive?reason="+encodeURIComponent(reason):"/submit";
    await apiRequest("/admin/public-site/content/"+id+suffix,{method:"POST"});
    toast.success("Content workflow updated");await refresh();
   }catch(err){toast.error(describeApiError(err));}finally{setBusy(null);}
@@ -74,7 +74,7 @@ export function PublicWebsitePanel(){
     <p className="text-xs font-semibold uppercase tracking-wider text-primary">{form.section}</p><h2 className="text-2xl font-semibold">{form.title||"Untitled content"}</h2>{form.summary&&<p className="text-base text-muted-foreground">{form.summary}</p>}{imagePreview&&<img src={imagePreview} alt="" className="max-h-80 w-full rounded-lg object-cover"/>}<p className="whitespace-pre-wrap text-sm leading-7">{form.body||"Your content preview will appear here."}</p><div className="border-t pt-3"><p className="text-xs font-semibold">Search preview</p><p className="mt-1 text-sm text-primary">{form.seo_title||form.title||"Page title"}</p><p className="text-xs text-muted-foreground">onecore.co.ke/{form.slug||"your-page"}</p><p className="mt-1 text-xs text-muted-foreground">{form.seo_description||form.summary}</p></div>
    </article>}
   </form>
-  <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">Publishing queue</h3><select value={status} onChange={e=>setStatus(e.target.value)} className="h-9 rounded-md border bg-background px-3 text-sm"><option value="all">All statuses</option>{["draft","pending_review","approved","scheduled","published"].map(s=><option key={s} value={s}>{s.replace("_"," ")}</option>)}</select></div>
+  <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">Publishing queue</h3><select value={status} onChange={e=>setStatus(e.target.value)} className="h-9 rounded-md border bg-background px-3 text-sm"><option value="all">All statuses</option>{["draft","pending_review","approved","scheduled","published","archived"].map(s=><option key={s} value={s}>{s.replace("_"," ")}</option>)}</select></div>
   {query.isPending?<p className="text-sm text-muted-foreground">Loading publishing queue…</p>:query.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(query.error)}</p>:(query.data??[]).map(item=><article key={item.id} className="space-y-3 rounded-xl border bg-card p-4">
    <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="font-semibold">{item.title}</p><p className="text-xs text-muted-foreground">{item.section} · /{item.slug} · #{item.id}</p></div><span className="rounded-full border px-2 py-1 text-xs capitalize">{item.status.replace("_"," ")}</span></div>
    {item.summary&&<p className="text-sm text-muted-foreground">{item.summary}</p>}<p className="whitespace-pre-wrap text-sm">{item.body}</p>
@@ -83,6 +83,7 @@ export function PublicWebsitePanel(){
     {item.status==="pending_review"&&<><Button size="sm" disabled={busy===item.id} onClick={()=>action(item.id,"review")}>Approve</Button><Button size="sm" variant="destructive" disabled={busy===item.id} onClick={()=>action(item.id,"reject","Content does not meet publishing requirements")}>Reject</Button></>}
     {item.status==="approved"&&<><Button size="sm" disabled={busy===item.id} onClick={()=>action(item.id,"publish")}>Publish now</Button><input aria-label="Schedule publication" type="datetime-local" value={schedule[item.id]??""} onChange={e=>setSchedule({...schedule,[item.id]:e.target.value})} className="h-9 rounded-md border bg-background px-2 text-xs"/><Button size="sm" variant="outline" disabled={!schedule[item.id]} onClick={()=>scheduleItem(item.id)}>Schedule</Button></>}
     {["published","scheduled","approved","pending_review"].includes(item.status)&&<Button size="sm" variant="destructive" disabled={busy===item.id} onClick={()=>action(item.id,"withdraw")}>Withdraw</Button>}
+    {item.status!=="archived"&&<Button size="sm" variant="outline" disabled={busy===item.id} onClick={()=>action(item.id,"archive","Archived from the public website publishing queue")}>Archive</Button>}
    </div>
   </article>)}
   {!query.isPending&&!query.isError&&!query.data?.length&&<p className="rounded-xl border p-5 text-sm text-muted-foreground">No content in this publishing queue yet.</p>}
