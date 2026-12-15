@@ -34,7 +34,12 @@ class CorporateLead(Base):
     notes: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
-    __table_args__ = (Index("ix_corporate_leads_stage_created", "stage", "created_at"),)
+    __table_args__ = (
+        Index("ix_corporate_leads_stage_created", "stage", "created_at"),
+        Index("ix_corporate_leads_created_at", "created_at"),
+        CheckConstraint("stage IN ('new', 'qualified', 'proposal', 'negotiation', 'won', 'lost')", name="ck_corporate_lead_stage"),
+        CheckConstraint("estimated_value >= 0", name="ck_corporate_lead_value"),
+    )
 
 class CorporateCustomer(Base):
     __tablename__ = "corporate_customers"
