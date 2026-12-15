@@ -23,6 +23,7 @@ export const Route=createFileRoute("/developers/portal")({
 });
 function DeveloperPortal(){
  const [ready,setReady]=useState(false);
+ const [activeOrg,setActiveOrg]=useState(getActiveOrganizationId()??"");
  const [environment,setEnvironment]=useState<"sandbox"|"production">("sandbox");
  const [scopes,setScopes]=useState<string[]>(["organization:read"]);
  const [justification,setJustification]=useState("");
@@ -33,14 +34,14 @@ function DeveloperPortal(){
  const [usage,setUsage]=useState<Record<number,Array<{endpoint:string;method:string;status_code:number;occurred_at:string}>>>({});
  const qc=useQueryClient();
  const organizations=useQuery({queryKey:["developer-console-organizations"],queryFn:api.organizations,enabled:ready,retry:false});
- const orgId=getActiveOrganizationId();
+ const orgId=activeOrg||getActiveOrganizationId();
  useEffect(()=>{
   if(!getAccessToken()){window.location.replace("/developers/login");return;}
   setReady(true);
  },[]);
  useEffect(()=>{
   if(!organizations.data?.length)return;
-  if(!orgId||!organizations.data.some(org=>String(org.id)===orgId))setActiveOrganizationId(String(organizations.data[0].id));
+  if(!orgId||!organizations.data.some(org=>String(org.id)===orgId)){const first=String(organizations.data[0].id);setActiveOrg(first);setActiveOrganizationId(first);}
  },[organizations.data,orgId]);
  const selected=organizations.data?.find(org=>String(org.id)===orgId);
  const access=useQuery({queryKey:["developer-console-access",orgId],queryFn:()=>apiRequest<{requests:AccessRequest[];developer_api_enabled:boolean}>("/developer/access-requests?organization_id="+encodeURIComponent(orgId||"")),enabled:ready&&!!orgId,retry:false});
@@ -61,7 +62,7 @@ function DeveloperPortal(){
  return <SiteLayout><PageHero eyebrow="Developer programme" title="Developer console." intro="Request least-privilege API access, manage organisation-scoped credentials and inspect API usage. Keys are issued only after OneCore approval and active developer entitlement."/>
  <Section className="max-w-5xl">
   {!ready||organizations.isPending?<p className="text-sm text-muted-foreground">Loading developer account…</p>:organizations.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(organizations.error)}</p>:!organizations.data?.length?<div className="rounded-xl border p-5"><p className="font-semibold">An organisation account is required</p><p className="mt-2 text-sm text-muted-foreground">Developer access uses your existing OneCore organisation, membership and identity. Register or join an organisation first.</p><a href="/register" className="mt-4 inline-block text-sm font-semibold text-primary underline">Register an organisation</a></div>:<>
-   <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4"><div><p className="text-xs text-muted-foreground">Active organisation</p><p className="font-semibold">{selected?.name??"Loading…"}</p><p className="text-xs text-muted-foreground">Role: {selected?.role??"—"}</p></div><label className="text-sm">Switch organisation<select value={orgId??""} onChange={event=>setActiveOrganizationId(event.target.value)} className="mt-1 block h-10 rounded-md border bg-background px-3">{organizations.data.map(org=><option key={org.id} value={org.id}>{org.name}</option>)}</select></label></div>
+   <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4"><div><p className="text-xs text-muted-foreground">Active organisation</p><p className="font-semibold">{selected?.name??"Loading…"}</p><p className="text-xs text-muted-foreground">Role: {selected?.role??"—"}</p></div><label className="text-sm">Switch organisation<select value={orgId??""} onChange={event=>{setActiveOrg(event.target.value);setActiveOrganizationId(event.target.value);}} className="mt-1 block h-10 rounded-md border bg-background px-3">{organizations.data.map(org=><option key={org.id} value={org.id}>{org.name}</option>)}</select></label></div>
    {access.isError&&<p role="alert" className="mt-4 text-sm text-destructive">{describeApiError(access.error)}</p>}
    <div className="mt-6 rounded-xl border p-5"><div className="flex items-center gap-2"><ShieldCheck className="size-5 text-primary"/><h2 className="font-semibold">API access approval</h2></div>
     {access.isPending?<p className="mt-3 text-sm text-muted-foreground">Checking your organisation's approval…</p>:approved?<p className="mt-3 text-sm text-emerald-700">Developer API access is approved and the tenant entitlement is active.</p>:<><p className="mt-3 text-sm text-muted-foreground">{pending?"A request is awaiting OneCore review.":"Request access for the integration your organisation needs. Your organisation administrator or developer role must be active."}</p>{latest&&<p className="mt-2 text-sm">Latest request: <strong className="capitalize">{latest.status.replaceAll("_"," ")}</strong> · {latest.requested_environment} · {new Date(latest.created_at).toLocaleDateString()}</p>}{latest?.review_reason&&<p className="mt-2 text-sm text-muted-foreground">Review note: {latest.review_reason}</p>}
