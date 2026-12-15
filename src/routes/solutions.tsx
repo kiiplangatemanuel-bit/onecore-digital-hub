@@ -7,7 +7,7 @@ export const Route = createFileRoute("/solutions")({
   head: () =>
     pageHead({
       title: "Business solutions",
-      description: "Payment reconciliation, KRA and SHA compliance, mobile apps, reliable hosting, security and reporting — solutions from OneCore.",
+      description: "Integrated solutions for education, healthcare, financial institutions, agriculture, hospitality, property, corporate operations and more.",
       path: "/solutions",
     }),
   component: Solutions,
@@ -16,7 +16,7 @@ export const Route = createFileRoute("/solutions")({
 function Solutions() {
   return (
     <SiteLayout>
-      <PageHero eyebrow="Solutions" title="Start from the problem, not the product." intro="Common challenges we solve, and the services that come together to solve them." />
+      <PageHero eyebrow="Solutions" title="Industry workflows, connected end to end." intro="OneCore combines the right solution categories around your operating model, with shared records, permissions, approvals and financial controls." />
       <Section>
         <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
           {solutions.map((s) => (

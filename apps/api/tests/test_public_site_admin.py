@@ -18,6 +18,7 @@ from app.api.portal_workflows import list_public_portal_content
 from app.api.public_site_admin import (
     ContentIn, create_content, submit_content, review_content,
     publish_content, withdraw_content, public_content, publish_due_scheduled_content, update_content,
+    archive_content,
 )
 
 
@@ -33,6 +34,42 @@ def _users(db):
     db.add_all([author, reviewer])
     db.commit()
     return author, reviewer
+
+
+def test_cms_accepts_managed_products_solutions_testimonials_awards_and_homepage_sections():
+    engine = _db()
+    with Session(engine) as db:
+        author, reviewer = _users(db)
+        for section in ("products", "solutions", "testimonials", "awards", "homepage"):
+            item = create_content(ContentIn(
+                section=section, title=f"{section.title()} entry",
+                slug=f"{section}-entry", body="Published website content",
+            ), author, db)
+            assert item["section"] == section
+            assert item["status"] == "draft"
+    engine.dispose()
+
+
+def test_archive_content_removes_item_from_public_delivery():
+    engine = _db()
+    with Session(engine) as db:
+        author, reviewer = _users(db)
+        item = create_content(ContentIn(
+            section="testimonials", title="Customer story", slug="customer-story",
+            body="A public testimonial",
+        ), author, db)
+        submit_content(item["id"], author, db)
+        review_content(item["id"], "approve", "Approved", reviewer, db)
+        publish_content(item["id"], "Publish testimonial", reviewer, db)
+        assert len(public_content("testimonials", db)) == 1
+        archived = archive_content(item["id"], "Retired testimonial", reviewer, db)
+        assert archived["status"] == "archived"
+        assert public_content("testimonials", db) == []
+        audit = db.query(AuditEvent).filter_by(
+            action="public_site.content.archived", resource_id=str(item["id"]),
+        ).one()
+        assert "Retired testimonial" in audit.detail
+    engine.dispose()
 
 
 def test_public_site_content_requires_separate_review_before_publication():

@@ -9,7 +9,7 @@ export const Route = createFileRoute("/products/")({
   head: () =>
     pageHead({
       title: "Products and services",
-      description: "Cloud and infrastructure, security, mobile applications, data and analytics, and financial technology integrations from OneCore.",
+      description: "Integrated OneCore business systems for finance, people, inventory, sales, education, healthcare, hospitality, financial institutions and platform intelligence.",
       path: "/products",
     }),
   component: Products,
@@ -18,7 +18,7 @@ export const Route = createFileRoute("/products/")({
 function Products() {
   return (
     <SiteLayout>
-      <PageHero eyebrow="Products" title="Services built to work together." intro="Pick one discipline or combine several. Every service shares the same engineering, security and support standards." />
+      <PageHero eyebrow="Products" title="Products built as integrated business systems." intro="Choose the solution categories your organisation needs. Every category shares OneCore identity, data, finance, workflows, permissions and reporting rather than operating as a disconnected application." />
       <Section>
         <div className="space-y-6">
           {offerings.map((o) => (
@@ -40,7 +40,7 @@ function Products() {
           ))}
         </div>
       </Section>
-      <CtaBand title="Need more than one service?" body="Most clients combine infrastructure, security and integrations under one agreement." />
+      <CtaBand title="One organisation. Connected operations." body="Your enabled solution categories share the same customer, employee, supplier, document, finance and audit foundations." />
     </SiteLayout>
   );
 }
