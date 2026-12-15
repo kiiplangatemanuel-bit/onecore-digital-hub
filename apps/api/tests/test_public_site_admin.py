@@ -40,7 +40,7 @@ def test_cms_accepts_managed_products_solutions_testimonials_awards_and_homepage
     engine = _db()
     with Session(engine) as db:
         author, reviewer = _users(db)
-        for section in ("products", "solutions", "testimonials", "awards", "homepage"):
+        for section in ("products", "solutions", "testimonials", "awards", "homepage", "faqs"):
             item = create_content(ContentIn(
                 section=section, title=f"{section.title()} entry",
                 slug=f"{section}-entry", body="Published website content",
