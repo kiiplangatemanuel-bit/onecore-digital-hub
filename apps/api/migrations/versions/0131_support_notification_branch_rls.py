@@ -132,12 +132,6 @@ def upgrade() -> None:
         DROP POLICY IF EXISTS onecore_branch_scope_restrictive
         ON public.support_notifications
     """)
-    # Remove the policy that depends on the recipient predicate before
-    # dropping the SECURITY DEFINER function it calls.
-    op.execute("""
-        DROP POLICY IF EXISTS support_notification_api_insert
-        ON public.support_notifications
-    """)
     op.execute("""
         CREATE POLICY onecore_branch_scope_restrictive
         ON public.support_notifications
@@ -155,6 +149,12 @@ def downgrade() -> None:
 
     op.execute("""
         DROP POLICY IF EXISTS onecore_branch_scope_restrictive
+        ON public.support_notifications
+    """)
+    # Remove the policy that depends on the recipient predicate before
+    # dropping the SECURITY DEFINER function it calls.
+    op.execute("""
+        DROP POLICY IF EXISTS support_notification_api_insert
         ON public.support_notifications
     """)
     op.execute("""
