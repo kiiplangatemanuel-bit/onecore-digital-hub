@@ -71,9 +71,9 @@ def test_document_is_archived_after_category_retention_period():
         "retention_days": 2555, "archive_on_expiry": True,
         "updated_at": "2026-01-01T00:00:00+00:00",
     }}
-    result = _archive_due_document(data, policies, date(2026, 12, 1))
+    result = _archive_due_document(data, policies, date(2027, 1, 1))
     assert result["eligible_on"] == "2026-12-30"
-    assert result["archived_on"] == "2026-12-01"
+    assert result["archived_on"] == "2027-01-01"
     assert result["file_versions_preserved"] is True
 
 
