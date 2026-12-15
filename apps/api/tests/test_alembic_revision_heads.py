@@ -10,9 +10,9 @@ def test_alembic_migrations_have_one_merged_head():
     config.set_main_option("script_location", str(api_root / "migrations"))
     script = ScriptDirectory.from_config(config)
 
-    # 0071 merges the pricing-approval and document-lifecycle heads before
-    # adding the OneCore corporate-management tables.
-    assert script.get_heads() == ["0071_corporate_management_suite"]
+    # 0071 merges the pricing-approval and document-lifecycle heads; the
+    # university Education Management increment is the current single head.
+    assert script.get_heads() == ["0165_education_student_information"]
     corporate = script.get_revision("0071_corporate_management_suite")
     assert set(corporate.down_revision) == {
         "0151_versioned_price_approval",
