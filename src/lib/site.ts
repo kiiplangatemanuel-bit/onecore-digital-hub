@@ -4,7 +4,7 @@
  * Private areas (customer workspace, administration) are intentionally NOT listed here.
  */
 import type { LucideIcon } from "lucide-react";
-import { Server, ShieldCheck, Smartphone, BarChart3, Landmark } from "lucide-react";
+import { Server, ShieldCheck, Smartphone, BarChart3, Landmark, Users, Boxes, ShoppingCart, GraduationCap, HeartPulse, Building2, BrainCircuit, HandCoins, BriefcaseBusiness } from "lucide-react";
 import type { FileRoutesByTo } from "@/routeTree.gen";
 
 /** Static (non-parameterised) public paths known to the router. */
@@ -130,6 +130,87 @@ export const offerings: Offering[] = [
     ],
     outcomes: ["Automatic reconciliation", "Compliant statutory filings", "Real-time view of cash"],
   },
+  {
+    slug: "people-workforce",
+    name: "People & Workforce",
+    short: "HR, recruitment, employee self-service and payroll in one workflow",
+    summary: "Manage the employee lifecycle from recruitment and onboarding through attendance, leave, performance, payroll approvals and payslips using shared employee records and finance posting.",
+    icon: Users,
+    capabilities: ["Recruitment and applicant tracking", "Employee records and secure onboarding", "Contracts, statutory documents and acknowledgements", "Attendance, shifts, leave and overtime", "Payroll preparation, approvals and payslips", "Employee and manager self-service"],
+    outcomes: ["One trusted employee record", "Controlled payroll approvals", "Connected workforce and finance operations"],
+  },
+  {
+    slug: "inventory-supply-chain",
+    name: "Inventory & Supply Chain",
+    short: "Procurement, suppliers, warehouses, stock and fulfilment",
+    summary: "Connect purchasing, supplier management, goods receiving, warehouse stock, transfers, fulfilment and inventory valuation to sales and finance.",
+    icon: Boxes,
+    capabilities: ["Supplier and procurement management", "Purchase requisitions and approval workflows", "Purchase orders and goods receiving", "Multi-warehouse stock and transfers", "Lot, batch, serial and expiry tracking", "Reorder controls and stock valuation"],
+    outcomes: ["Traceable stock movement", "Fewer purchasing delays", "Reconciled inventory and finance"],
+  },
+  {
+    slug: "sales-customer-operations",
+    name: "Sales & Customer Operations",
+    short: "CRM, lead pipeline, quotations, orders and customer service",
+    summary: "Manage prospects, accounts, opportunities, quotations, contracts, orders, service delivery and customer support from a shared customer record.",
+    icon: ShoppingCart,
+    capabilities: ["Lead capture, assignment and qualification", "Sales pipeline and opportunity forecasting", "Customer accounts and contact history", "Quotations, proposals and contract lifecycle", "Orders, renewals and recurring services", "Customer support and service requests"],
+    outcomes: ["A complete customer view", "Visible sales performance", "Connected sales-to-cash workflows"],
+  },
+  {
+    slug: "education-management",
+    name: "Education Management",
+    short: "Academic administration, student services and fee operations",
+    summary: "Coordinate admissions, students, guardians, classes, timetables, attendance, assessments, examinations, fee accounts and parent/student self-service.",
+    icon: GraduationCap,
+    capabilities: ["Admissions and student lifecycle", "Guardian and student profiles", "Classes, subjects and timetables", "Attendance, assessments and examinations", "Fee billing, receipts and balances", "Parent/student portal and academic reports"],
+    outcomes: ["Joined-up academic administration", "Clear student account balances", "Better parent and learner access"],
+  },
+  {
+    slug: "healthcare-management",
+    name: "Healthcare Management",
+    short: "Patient administration, clinical workflows and healthcare operations",
+    summary: "Connect patient registration, appointments, encounters, admissions, pharmacy, laboratory, billing and reporting while enforcing strict clinical access controls.",
+    icon: HeartPulse,
+    capabilities: ["Patient registration and appointments", "Encounter and admission workflows", "Clinical documentation and care coordination", "Pharmacy prescriptions and dispensing", "Laboratory orders, samples and validated results", "Patient billing and controlled access"],
+    outcomes: ["Connected patient journeys", "Traceable clinical operations", "Privacy-aware healthcare administration"],
+  },
+  {
+    slug: "hospitality-property",
+    name: "Hospitality & Property",
+    short: "Property, accommodation, reservations and guest operations",
+    summary: "Manage properties, units, tenants, leases, rent, maintenance, hotel rooms, reservations, housekeeping, restaurant orders and guest settlement.",
+    icon: Building2,
+    capabilities: ["Property, unit and tenant registers", "Leases, rent billing and collections", "Maintenance requests and inspections", "Room inventory and reservations", "Guest check-in, housekeeping and folios", "Restaurant, POS and settlement integration"],
+    outcomes: ["Unified property and guest records", "Faster service operations", "Connected billing and settlement"],
+  },
+  {
+    slug: "financial-institutions",
+    name: "Financial Institutions",
+    short: "SACCO, microfinance, lending, savings and member services",
+    summary: "Operate member onboarding, KYC, savings, shares, loan applications, assessment, approvals, disbursements, repayments and member self-service.",
+    icon: HandCoins,
+    capabilities: ["Member registration and KYC workflows", "Savings, deposits, withdrawals and shares", "Loan products and applications", "Credit assessment, guarantors and approvals", "Disbursement, schedules and repayments", "Member statements and portfolio reporting"],
+    outcomes: ["Traceable member lifecycle", "Controlled lending decisions", "Connected collections and accounting"],
+  },
+  {
+    slug: "platform-intelligence",
+    name: "Platform & Intelligence",
+    short: "Shared identity, automation, analytics, documents and integrations",
+    summary: "Provide the shared capabilities that connect every OneCore solution category without creating separate apps, databases or identity systems.",
+    icon: BrainCircuit,
+    capabilities: ["Unified identity, roles and permissions", "Workflow approvals and notifications", "Documents, records and audit trails", "Business intelligence and governed reporting", "API integrations and developer services", "AI assistance with permission and approval controls"],
+    outcomes: ["One source of truth", "Consistent governance", "Connected business workflows"],
+  },
+  {
+    slug: "corporate-management",
+    name: "Corporate Management",
+    short: "Enterprise CRM, contracts, projects and service delivery",
+    summary: "Coordinate organisation-wide sales, customer relationships, contracts, project delivery, service operations, partner engagement and executive oversight.",
+    icon: BriefcaseBusiness,
+    capabilities: ["Global sales CRM and lead pipeline", "Customer relationship and contract management", "Project portfolio and delivery tracking", "Service delivery plans and work orders", "Partner and vendor relationship management", "Executive dashboards and operational reporting"],
+    outcomes: ["End-to-end customer lifecycle visibility", "Accountable service delivery", "Executive operational control"],
+  },
 ];
 
 export function getOffering(slug: string) {
@@ -174,6 +255,42 @@ export const solutions: Solution[] = [
     audience: "Leadership and operations",
     body: "Consolidate data from finance, sales and operations into dashboards and reports that update themselves.",
     uses: ["data", "fintech"],
+  },
+  {
+    title: "Run an integrated education institution",
+    audience: "Schools, colleges and universities",
+    body: "Connect admissions, student records, academic administration, attendance, assessments, fees and parent services.",
+    uses: ["education-management", "finance", "people-workforce"],
+  },
+  {
+    title: "Modernise healthcare delivery",
+    audience: "Hospitals, clinics and laboratories",
+    body: "Coordinate patient administration, clinical workflows, pharmacy, laboratory, billing and privacy-aware reporting.",
+    uses: ["healthcare-management", "inventory-supply-chain", "finance"],
+  },
+  {
+    title: "Operate a financial cooperative",
+    audience: "SACCOs, microfinance institutions and lenders",
+    body: "Manage member onboarding, KYC, savings, credit, approvals, repayments, statements and accounting in connected workflows.",
+    uses: ["financial-institutions", "finance", "sales-customer-operations"],
+  },
+  {
+    title: "Manage agriculture and production",
+    audience: "Agribusiness, dairy, manufacturing and distributors",
+    body: "Connect supplier intake, production batches, quality checks, traceability, inventory, dispatch and financial settlement.",
+    uses: ["inventory-supply-chain", "finance", "sales-customer-operations"],
+  },
+  {
+    title: "Run property and hospitality operations",
+    audience: "Property managers, hotels and restaurants",
+    body: "Bring leases, rent, reservations, rooms, housekeeping, orders, stock and customer settlement into one operational view.",
+    uses: ["hospitality-property", "inventory-supply-chain", "finance"],
+  },
+  {
+    title: "Manage enterprise customers and delivery",
+    audience: "Corporate groups and service organisations",
+    body: "Connect lead generation, sales pipeline, customer contracts, project delivery, service requests and executive reporting.",
+    uses: ["corporate-management", "sales-customer-operations", "platform-intelligence"],
   },
 ];
 
