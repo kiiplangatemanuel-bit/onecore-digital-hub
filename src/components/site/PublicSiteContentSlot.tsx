@@ -17,9 +17,19 @@ export function PublicSiteContentSlot({ sections, slug }: { sections:string[]; s
   const first=groups.flatMap(group=>group.items)[0];
   useEffect(()=>{
     if(!first)return;
-    const previous=document.title;
+    const previousTitle=document.title;
+    const description=document.querySelector('meta[name="description"]') as HTMLMetaElement|null;
+    const previousDescription=description?.content??null;
     if(first.seo_title)document.title=first.seo_title;
-    return()=>{document.title=previous;};
+    if(first.seo_description){
+      const meta=description??document.createElement("meta");
+      meta.name="description";meta.content=first.seo_description;
+      if(!description)document.head.appendChild(meta);
+    }
+    return()=>{
+      document.title=previousTitle;
+      if(description&&previousDescription!==null)description.content=previousDescription;
+    };
   },[first]);
   if(!groups.some(group=>group.items.length))return null;
   return <div className="space-y-10">
