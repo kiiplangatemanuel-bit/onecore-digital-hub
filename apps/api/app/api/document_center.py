@@ -300,6 +300,7 @@ def _document_view(row):
             for key in ("recipient_user_id", "status", "assigned_at", "due_at", "viewed_at", "acknowledged_at")
         } if data.get("recipient_assignment") else None,
         "contract_terms": data.get("contract_terms"),
+        "archive": data.get("archive"),
         "acknowledgement": {
             key: (data.get("acknowledgement") or {}).get(key)
             for key in ("recipient_user_id", "recipient_name", "accepted_at", "document_version", "content_hash")
@@ -996,6 +997,8 @@ def get_document_lifecycle(document_id: int, membership=Depends(active_membershi
         "acknowledged_at": acknowledgement.get("accepted_at"),
         "retention_hold": bool(data.get("retention_hold")),
         "retention_hold_reason": data.get("retention_hold_reason") if data.get("retention_hold") else None,
+        "archive": data.get("archive"),
+        "archived": bool((data.get("archive") or {}).get("archived_on")),
     }
 
 
