@@ -278,3 +278,38 @@ def support_tickets(status:str|None=None,user:User=Depends(require_platform_admi
     if status:query=query.filter(SupportTicket.status==status)
     rows=query.order_by(SupportTicket.created_at.desc()).limit(500).all()
     return [{"id":x.id,"ticket_number":x.ticket_number,"subject":x.subject,"category":x.category,"status":x.status,"priority":x.priority,"contact_name":x.contact_name,"contact_email":x.contact_email,"assigned_to_user_id":x.assigned_to_user_id,"created_at":x.created_at.isoformat(),"sla_due_at":x.sla_due_at.isoformat() if x.sla_due_at else None} for x in rows]
+
+
+@router.post("/support-tickets/{ticket_id}/convert-to-lead",status_code=201)
+def convert_support_ticket(ticket_id:int,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    ticket=db.get(SupportTicket,ticket_id)
+    if not ticket: raise HTTPException(404,"Support enquiry not found")
+    existing=db.query(CorporateLead).filter(func.lower(CorporateLead.email)==ticket.contact_email.lower()).first()
+    if existing: raise HTTPException(409,"A corporate lead already exists for this email address")
+    staff=db.query(CorporateStaff).filter_by(team="sales",is_active=True).all()
+    assigned=None
+    if staff:
+        counts=[(db.query(func.count(CorporateLead.id)).filter_by(assigned_to=s.user_id).filter(CorporateLead.stage.notin_(["won","lost"])).scalar() or 0,s.user_id) for s in staff]
+        assigned=sorted(counts)[0][1]
+    lead=CorporateLead(company_name=ticket.contact_name or ticket.contact_email,contact_name=ticket.contact_name or "Website enquiry",
+        email=ticket.contact_email,phone=ticket.contact_phone or "",service_interest=ticket.category or ticket.module_key or "",
+        source="support_enquiry",stage="new",assigned_to=assigned,notes=f"Converted from support ticket {ticket.ticket_number}: {ticket.subject}")
+    db.add(lead);db.flush()
+    due=datetime.now(timezone.utc)
+    db.add(CorporateFollowUp(lead_id=lead.id,assigned_to=assigned,due_at=due,channel="call",
+        subject=f"Respond to enquiry: {ticket.ticket_number}",notes="Automatically created when converting a website/support enquiry."))
+    if assigned is not None: ticket.assigned_to_user_id=assigned
+    _audit(db,user,"corporate.support_enquiry.converted","corporate_lead",lead.id);db.commit();db.refresh(lead)
+    return _lead_dict(lead)
+
+@router.get("/reports")
+def corporate_reports(user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    contract_value=db.query(func.coalesce(func.sum(CorporateContract.value),0)).filter(CorporateContract.status.in_(["active","sent"])).scalar()
+    won_value=db.query(func.coalesce(func.sum(CorporateLead.estimated_value),0)).filter_by(stage="won").scalar()
+    project_budget=db.query(func.coalesce(func.sum(CorporateProject.budget),0)).filter(CorporateProject.status.in_(["planned","active","on_hold"])).scalar()
+    overdue=db.query(func.count(CorporateFollowUp.id)).filter(CorporateFollowUp.status=="pending",CorporateFollowUp.due_at<datetime.now(timezone.utc)).scalar()
+    return {"generated_at":datetime.now(timezone.utc).isoformat(),"won_sales_value":str(won_value or 0),
+        "active_and_sent_contract_value":str(contract_value or 0),"active_project_budget":str(project_budget or 0),
+        "overdue_followups":overdue or 0,"lead_conversion":{"total":db.query(func.count(CorporateLead.id)).scalar() or 0,
+        "won":db.query(func.count(CorporateLead.id)).filter_by(stage="won").scalar() or 0,
+        "lost":db.query(func.count(CorporateLead.id)).filter_by(stage="lost").scalar() or 0}}
