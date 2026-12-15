@@ -18,9 +18,10 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.education_models import (
-    EducationApplicant, EducationDepartment, EducationProgramme, EducationStudent,
+    EducationApplicant, EducationApplicantDocument, EducationDepartment, EducationProgramme, EducationStudent,
 )
 from app.core.models import AuditEvent, Branch, Membership, User
+from app.core.platform_commerce_models import ManagedFile
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import branch_scope_ids, can_access_branch, require_permission
@@ -131,6 +132,40 @@ def _applicant_out(row: EducationApplicant) -> dict[str, Any]:
     }
 
 
+def _applicant_document_out(row: EducationApplicantDocument, managed_file: ManagedFile | None = None) -> dict[str, Any]:
+    return {
+        "id": row.id, "applicant_id": row.applicant_id,
+        "managed_file_id": row.managed_file_id, "document_type": row.document_type,
+        "status": row.status, "uploaded_by": row.uploaded_by,
+        "reviewed_by": row.reviewed_by, "review_reason": row.review_reason,
+        "reviewed_at": row.reviewed_at.isoformat() if row.reviewed_at else None,
+        "created_at": row.created_at.isoformat(),
+        "file_name": managed_file.file_name if managed_file else None,
+        "mime_type": managed_file.mime_type if managed_file else None,
+        "size_bytes": managed_file.size_bytes if managed_file else None,
+        "classification": managed_file.classification if managed_file else None,
+        "scan_status": managed_file.scan_status if managed_file else None,
+    }
+
+
+def _validate_admission_evidence(db: Session, membership, applicant: EducationApplicant) -> None:
+    programme = _programme(db, membership, applicant.programme_id)
+    requirements = programme.admission_requirements or {}
+    required = requirements.get("required_documents", [])
+    if not isinstance(required, list) or any(not isinstance(item, str) for item in required):
+        raise HTTPException(409, "Programme required_documents configuration must be a list of document types")
+    documents = db.query(EducationApplicantDocument).filter_by(
+        organization_id=membership.organization_id, applicant_id=applicant.id
+    ).all()
+    pending = [item for item in documents if item.status == "pending"]
+    verified_types = {item.document_type for item in documents if item.status == "verified"}
+    missing = sorted(set(required) - verified_types)
+    if pending:
+        raise HTTPException(409, "All uploaded admission documents must be reviewed before approval")
+    if missing:
+        raise HTTPException(409, "Required admission documents are missing or not verified: " + ", ".join(missing))
+
+
 def _student_out(row: EducationStudent) -> dict[str, Any]:
     return {
         "id": row.id, "student_number": row.student_number,
@@ -207,6 +242,16 @@ class AdmissionCreate(BaseModel):
 
 class AdmissionDecision(BaseModel):
     decision: str = Field(pattern=r"^(approve|reject|waitlist|request_information)$")
+    reason: str = Field(min_length=3, max_length=1200)
+
+
+class ApplicantDocumentCreate(BaseModel):
+    managed_file_id: int = Field(gt=0)
+    document_type: str = Field(pattern=r"^(national_id|passport|academic_certificate|transcript|birth_certificate|passport_photo|other)$")
+
+
+class ApplicantDocumentReview(BaseModel):
+    status: str = Field(pattern=r"^(verified|rejected)$")
     reason: str = Field(min_length=3, max_length=1200)
 
 
@@ -409,6 +454,8 @@ def decide_admission(
         raise HTTPException(403, "The application creator cannot decide their own application")
     if row.status not in {"submitted", "under_review", "information_requested", "waitlisted"}:
         raise HTTPException(409, "Application is not in a reviewable state")
+    if payload.decision == "approve":
+        _validate_admission_evidence(db, membership, row)
     row.status = {
         "approve": "approved", "reject": "rejected",
         "waitlist": "waitlisted", "request_information": "information_requested",
@@ -580,3 +627,130 @@ def link_student_account(
            student.id, f"user_id={account.id}")
     _commit(db)
     return _student_out(student)
+
+
+@router.post("/admissions/{application_id}/documents", status_code=201)
+def attach_admission_document(
+    application_id: int, payload: ApplicantDocumentCreate,
+    membership=Depends(active_membership), user: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    require_permission(membership, "create")
+    if (membership.role or "").lower() not in ADMIN_ROLES:
+        raise HTTPException(403, "Admission evidence can only be attached by authorised institutional staff")
+    applicant = db.query(EducationApplicant).filter_by(
+        id=application_id, organization_id=membership.organization_id
+    ).first()
+    if not applicant or not can_access_branch(membership, applicant.branch_id):
+        raise HTTPException(404, "Admission application not found")
+    _branch(db, membership, applicant.branch_id)
+    managed_file = db.query(ManagedFile).filter_by(
+        id=payload.managed_file_id, organization_id=membership.organization_id,
+        is_folder=False,
+    ).filter(ManagedFile.deleted_at.is_(None)).first()
+    if not managed_file:
+        raise HTTPException(404, "Document file not found in this organisation")
+    if (managed_file.scan_status or "").lower() != "clean":
+        raise HTTPException(409, "Document must pass the shared file security scan before it can be attached")
+    if (managed_file.classification or "").lower() not in {"internal", "confidential", "restricted"}:
+        raise HTTPException(422, "Admission evidence must use a protected document classification")
+    existing = db.query(EducationApplicantDocument).filter_by(
+        organization_id=membership.organization_id, applicant_id=applicant.id,
+        managed_file_id=managed_file.id,
+    ).first()
+    if existing:
+        raise HTTPException(409, "This file is already attached to the admission application")
+    row = EducationApplicantDocument(
+        organization_id=membership.organization_id, branch_id=applicant.branch_id,
+        applicant_id=applicant.id, managed_file_id=managed_file.id,
+        document_type=payload.document_type, status="pending", uploaded_by=user.id,
+    )
+    db.add(row)
+    _flush(db)
+    _audit(db, membership, user, "education.admission.document_attached",
+           "education_applicant_document", row.id, payload.document_type)
+    _commit(db)
+    db.refresh(row)
+    return _applicant_document_out(row, managed_file)
+
+
+@router.get("/admissions/{application_id}/documents")
+def list_admission_documents(
+    application_id: int, membership=Depends(active_membership), db: Session=Depends(get_db),
+):
+    require_permission(membership, "read")
+    if (membership.role or "").lower() not in ADMIN_ROLES:
+        raise HTTPException(403, "Admission evidence is restricted to authorised institutional staff")
+    applicant = db.query(EducationApplicant).filter_by(
+        id=application_id, organization_id=membership.organization_id
+    ).first()
+    if not applicant or not can_access_branch(membership, applicant.branch_id):
+        raise HTTPException(404, "Admission application not found")
+    rows = db.query(EducationApplicantDocument).filter_by(
+        organization_id=membership.organization_id, applicant_id=applicant.id
+    ).order_by(EducationApplicantDocument.created_at.desc()).all()
+    files = {
+        item.id: item for item in db.query(ManagedFile).filter(
+            ManagedFile.organization_id == membership.organization_id,
+            ManagedFile.id.in_([row.managed_file_id for row in rows] or [-1]),
+        ).all()
+    }
+    return [_applicant_document_out(row, files.get(row.managed_file_id)) for row in rows]
+
+
+@router.get("/admission-documents")
+def list_admission_documents_for_review(
+    status: str | None = Query(default=None, pattern=r"^(pending|verified|rejected)$"),
+    application_id: int | None = Query(default=None, gt=0),
+    membership=Depends(active_membership), db: Session=Depends(get_db),
+):
+    require_permission(membership, "read")
+    if (membership.role or "").lower() not in ADMIN_ROLES:
+        raise HTTPException(403, "Admission evidence is restricted to authorised institutional staff")
+    query = db.query(EducationApplicantDocument).filter_by(
+        organization_id=membership.organization_id
+    )
+    if status:
+        query = query.filter(EducationApplicantDocument.status == status)
+    if application_id:
+        query = query.filter(EducationApplicantDocument.applicant_id == application_id)
+    rows = [row for row in query.order_by(EducationApplicantDocument.created_at.desc()).all()
+            if can_access_branch(membership, row.branch_id)]
+    files = {
+        item.id: item for item in db.query(ManagedFile).filter(
+            ManagedFile.organization_id == membership.organization_id,
+            ManagedFile.id.in_([row.managed_file_id for row in rows] or [-1]),
+        ).all()
+    }
+    return [_applicant_document_out(row, files.get(row.managed_file_id)) for row in rows]
+
+
+@router.post("/admission-documents/{document_id}/review")
+def review_admission_document(
+    document_id: int, payload: ApplicantDocumentReview,
+    membership=Depends(active_membership), user: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    require_permission(membership, "manage")
+    if (membership.role or "").lower() not in ADMIN_ROLES:
+        raise HTTPException(403, "Admission evidence review is restricted to authorised institutional staff")
+    row = db.query(EducationApplicantDocument).filter_by(
+        id=document_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not row or not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Admission document not found")
+    if row.uploaded_by == user.id:
+        raise HTTPException(403, "The document uploader cannot review their own evidence")
+    if row.status != "pending":
+        raise HTTPException(409, "Only pending admission documents can be reviewed")
+    row.status = payload.status
+    row.reviewed_by = user.id
+    row.review_reason = payload.reason.strip()
+    row.reviewed_at = _now()
+    _audit(db, membership, user, f"education.admission.document.{payload.status}",
+           "education_applicant_document", row.id, payload.reason)
+    _commit(db)
+    managed_file = db.query(ManagedFile).filter_by(
+        id=row.managed_file_id, organization_id=membership.organization_id
+    ).first()
+    return _applicant_document_out(row, managed_file)
