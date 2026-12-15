@@ -1,6 +1,6 @@
 """Internal OneCore corporate operations; deliberately separate from tenant CRM."""
 from datetime import datetime, timezone
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
@@ -10,11 +10,12 @@ def _now():
 class CorporateStaff(Base):
     __tablename__ = "corporate_staff"
     id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     team: Mapped[str] = mapped_column(String(32), default="sales")
     job_title: Mapped[str] = mapped_column(String(120), default="")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    __table_args__ = (UniqueConstraint("user_id", name="uq_corporate_staff_user_id"),)
 
 class CorporateLead(Base):
     __tablename__ = "corporate_leads"
@@ -65,6 +66,7 @@ class CorporateContract(Base):
     terms_summary: Mapped[str] = mapped_column(Text, default="")
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    __table_args__ = (CheckConstraint("value >= 0", name="ck_corporate_contract_value"),)
 
 class CorporateProject(Base):
     __tablename__ = "corporate_projects"
@@ -81,6 +83,10 @@ class CorporateProject(Base):
     currency: Mapped[str] = mapped_column(String(3), default="KES")
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    __table_args__ = (
+        CheckConstraint("status IN ('planned', 'active', 'on_hold', 'completed', 'cancelled')", name="ck_corporate_project_status"),
+        CheckConstraint("budget >= 0", name="ck_corporate_project_budget"),
+    )
 
 class CorporateProjectAssignment(Base):
     __tablename__ = "corporate_project_assignments"
@@ -105,6 +111,7 @@ class CorporateFollowUp(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     notes: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    __table_args__ = (CheckConstraint("status IN ('pending', 'completed', 'cancelled')", name="ck_corporate_followup_status"),)
 
 class CorporateDocument(Base):
     __tablename__ = "corporate_documents"
