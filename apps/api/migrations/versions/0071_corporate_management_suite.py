@@ -80,6 +80,7 @@ def upgrade():
     }.items():
         for col in cols:
             op.create_index(f"ix_{table}_{col}",table,[col])
+    op.create_index("ix_corporate_leads_stage_created","corporate_leads",["stage","created_at"])
     bind=op.get_bind()
     if bind.dialect.name=="postgresql":
         for table in ("corporate_staff","corporate_leads","corporate_customers","corporate_contracts","corporate_projects","corporate_project_assignments","corporate_followups","corporate_documents"):
@@ -101,6 +102,7 @@ def downgrade():
             op.execute(f"DROP POLICY IF EXISTS {table}_platform_admin_only ON public.{table}")
             op.execute(f"ALTER TABLE public.{table} NO FORCE ROW LEVEL SECURITY")
             op.execute(f"ALTER TABLE public.{table} DISABLE ROW LEVEL SECURITY")
+    op.drop_index("ix_corporate_leads_stage_created",table_name="corporate_leads")
     for table, cols in [
         ("corporate_documents",["customer_id","project_id","contract_id"]),
         ("corporate_followups",["lead_id","assigned_to","due_at","status"]),
