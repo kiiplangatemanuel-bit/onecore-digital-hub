@@ -3,7 +3,8 @@ from decimal import Decimal
 
 from app.main import app
 from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, OfferCreateIn, OfferAcceptanceIn, OfferContractIn, EmployeeOnboardingProfileIn, EmployeeBankDetailsIn, OnboardingDocumentReviewIn, BankDetailsVerificationIn, _encrypt_hr_onboarding_profile, _decrypt_hr_onboarding_profile, HireFromAcceptedOfferIn, issue_candidate_offer, attach_offer_contract, accept_candidate_offer, hire_candidate, OffboardingRequestIn, OffboardingDecisionIn, OffboardingCompletionIn, EmployeeResignationIn
-from app.core.hr_workforce_models import HRWorkforceRecord, HROffer, HROnboardingTask, HREmployeeOnboardingDocument\nfrom app.core.hr_payroll_models import HREmployee
+from app.core.hr_workforce_models import HRWorkforceRecord, HROffer, HROnboardingTask, HREmployeeOnboardingDocument
+from app.core.hr_payroll_models import HREmployee
 from app.core.models import Organization, User, Membership, AuditEvent
 
 
@@ -853,7 +854,8 @@ def test_hr_onboarding_review_and_readiness_routes_are_registered():
     paths = app.openapi()["paths"]
     expected = {
         "/api/v1/hr/self-service/onboarding/bank-details",
-        "/api/v1/hr/employees/onboarding/documents",\n        "/api/v1/hr/employees/{employee_id}/onboarding/bank-details",
+        "/api/v1/hr/employees/onboarding/documents",
+        "/api/v1/hr/employees/{employee_id}/onboarding/bank-details",
         "/api/v1/hr/employees/{employee_id}/onboarding/documents/{document_id}/private-download",
         "/api/v1/hr/employees/{employee_id}/onboarding/documents/{document_id}/review",
         "/api/v1/hr/employees/{employee_id}/onboarding/bank-details/verify",
