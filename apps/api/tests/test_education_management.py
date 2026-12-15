@@ -1,0 +1,110 @@
+from datetime import date, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from app.api.education_management import (
+    AdmissionCreate, AdmissionDecision, DepartmentCreate, ProgrammeCreate,
+    ProgrammeUpdate, StudentLinkAccount, StudentUpdate,
+)
+from app.core.education_models import (
+    EducationApplicant, EducationDepartment, EducationProgramme, EducationStudent,
+)
+from app.core.authorization import ROLE_MODULES, ROLE_PERMISSIONS, module_for_request_path
+from app.main import app
+
+
+def test_higher_education_models_are_separate_from_k12_school_records():
+    assert EducationDepartment.__tablename__ == "education_departments"
+    assert EducationProgramme.__tablename__ == "education_programmes"
+    assert EducationApplicant.__tablename__ == "education_applicants"
+    assert EducationStudent.__tablename__ == "education_students"
+    assert "school_learners" != EducationStudent.__tablename__
+    assert "users" in {fk.target_fullname for fk in EducationStudent.__table__.c.user_id.foreign_keys}
+    assert "password_hash" not in EducationStudent.__table__.c
+
+
+def test_department_and_programme_payload_validation():
+    department = DepartmentCreate(code="COMP", name="School of Computing")
+    assert department.code == "COMP"
+    programme = ProgrammeCreate(
+        code="BSC-IT", name="Bachelor of Science in IT", department_id=1,
+        award_type="bachelor", duration_value=4, duration_unit="years",
+        total_credits=Decimal("480.00"),
+    )
+    assert programme.award_type == "bachelor"
+    assert programme.total_credits == Decimal("480.00")
+    with pytest.raises(ValidationError):
+        ProgrammeCreate(code="BAD", name="Invalid programme", department_id=1,
+                        award_type="unrecognised")
+    with pytest.raises(ValidationError):
+        ProgrammeCreate(code="BAD", name="Invalid programme", department_id=1,
+                        award_type="bachelor", duration_value=0)
+
+
+def test_admission_payload_and_maker_checker_decision_validation():
+    application = AdmissionCreate(
+        programme_id=1, first_name="Ada", last_name="Student",
+        email="ada@example.test", intake_code="2027-JAN", academic_year=2027,
+    )
+    assert application.study_mode == "full_time"
+    with pytest.raises(ValidationError):
+        AdmissionCreate(
+            programme_id=1, first_name="Ada", last_name="Student",
+            email="ada@example.test", date_of_birth=date.today(),
+            intake_code="2027-JAN", academic_year=2027,
+        )
+    assert AdmissionDecision(decision="approve", reason="Requirements verified").decision == "approve"
+    with pytest.raises(ValidationError):
+        AdmissionDecision(decision="approve", reason="x")
+
+
+def test_student_profile_and_identity_link_payload_validation():
+    assert StudentLinkAccount(user_id=9).user_id == 9
+    assert StudentUpdate(phone="+254700000000").phone == "+254700000000"
+    with pytest.raises(ValidationError):
+        StudentUpdate(status="unknown")
+    with pytest.raises(ValidationError):
+        StudentUpdate()
+
+
+def test_university_education_api_routes_are_registered():
+    paths = app.openapi()["paths"]
+    expected = {
+        "/api/v1/education/departments",
+        "/api/v1/education/programmes",
+        "/api/v1/education/programmes/{programme_id}",
+        "/api/v1/education/admissions",
+        "/api/v1/education/admissions/{application_id}/decision",
+        "/api/v1/education/admissions/{application_id}/enrol",
+        "/api/v1/education/students",
+        "/api/v1/education/students/me",
+        "/api/v1/education/students/{student_id}",
+        "/api/v1/education/students/{student_id}/link-account",
+    }
+    assert expected.issubset(paths)
+
+
+def test_university_roles_use_existing_education_entitlement_and_least_privilege():
+    assert ROLE_PERMISSIONS["student"] == {"read"}
+    assert "manage" in ROLE_PERMISSIONS["registrar"]
+    assert "manage" in ROLE_PERMISSIONS["university_admin"]
+    assert ROLE_MODULES["student"] == {"school", "documents", "workflows"}
+    assert "school" in ROLE_MODULES["registrar"]
+    assert module_for_request_path("/api/v1/education/students/me") == "school"
+
+
+def test_education_migration_has_tenant_and_branch_rls_and_reversible_chain():
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations" / "versions" / "0165_education_student_information.py"
+    ).read_text(encoding="utf-8")
+    assert 'revision = "0165_education_student_information"' in migration
+    assert 'down_revision = "0164_document_lifecycle_email_purpose"' in migration
+    assert "ENABLE ROW LEVEL SECURITY" in migration
+    assert "FORCE ROW LEVEL SECURITY" in migration
+    assert "app.organization_id" in migration
+    assert "app.branch_scope" in migration
+    assert "def downgrade()" in migration
