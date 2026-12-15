@@ -54,26 +54,49 @@ def upgrade() -> None:
     if bind.dialect.name == "postgresql":
         op.execute("ALTER TABLE public.education_applicant_documents ENABLE ROW LEVEL SECURITY")
         op.execute("ALTER TABLE public.education_applicant_documents FORCE ROW LEVEL SECURITY")
-        op.execute("""
-            DO $$
-            DECLARE policy_role text;
-            BEGIN
-                FOREACH policy_role IN ARRAY ARRAY['onecore_api', 'onecore_ci_runtime'] LOOP
-                    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = policy_role) THEN
-                        EXECUTE format(
-                            'CREATE POLICY onecore_tenant_scope ON public.education_applicant_documents AS PERMISSIVE FOR ALL TO %I USING (organization_id = NULLIF(current_setting(''app.organization_id'', true), '''')::bigint) WITH CHECK (organization_id = NULLIF(current_setting(''app.organization_id'', true), '''')::bigint)',
-                            policy_role
-                        );
-                        EXECUTE format(
-                            'CREATE POLICY onecore_branch_scope_restrictive ON public.education_applicant_documents AS RESTRICTIVE FOR ALL TO %I USING (branch_id IS NULL OR current_setting(''app.branch_scope'', true) = ''*'' OR branch_id::text = ANY(string_to_array(current_setting(''app.branch_scope'', true), '',''))) WITH CHECK (branch_id IS NULL OR current_setting(''app.branch_scope'', true) = ''*'' OR branch_id::text = ANY(string_to_array(current_setting(''app.branch_scope'', true), '','')))',
-                            policy_role
-                        );
-                    END IF;
-                END LOOP;
-            END $$;
-        """)
-        op.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.education_applicant_documents TO onecore_api, onecore_ci_runtime")
-        op.execute("GRANT USAGE, SELECT ON SEQUENCE public.education_applicant_documents_id_seq TO onecore_api, onecore_ci_runtime")
+        roles = [
+            row[0] for row in bind.execute(sa.text(
+                "SELECT rolname FROM pg_roles WHERE rolname IN ('onecore_api', 'onecore_ci_runtime')"
+            )).all()
+        ]
+        if roles:
+            policy_roles = ", ".join('"' + role.replace('"', '""') + '"' for role in roles)
+            op.execute(f"""
+                CREATE POLICY onecore_tenant_scope ON public.education_applicant_documents
+                FOR ALL TO {policy_roles}
+                USING (
+                    organization_id = NULLIF(current_setting('app.organization_id', true), '')::bigint
+                )
+                WITH CHECK (
+                    organization_id = NULLIF(current_setting('app.organization_id', true), '')::bigint
+                )
+            """)
+            op.execute(f"""
+                CREATE POLICY onecore_branch_scope_restrictive ON public.education_applicant_documents
+                AS RESTRICTIVE FOR ALL TO {policy_roles}
+                USING (
+                    branch_id IS NULL
+                    OR NULLIF(current_setting('app.branch_scope', true), '') = '*'
+                    OR (
+                        NULLIF(current_setting('app.branch_scope', true), '') IS NOT NULL
+                        AND branch_id::text = ANY(string_to_array(current_setting('app.branch_scope', true), ','))
+                    )
+                )
+                WITH CHECK (
+                    branch_id IS NULL
+                    OR NULLIF(current_setting('app.branch_scope', true), '') = '*'
+                    OR (
+                        NULLIF(current_setting('app.branch_scope', true), '') IS NOT NULL
+                        AND branch_id::text = ANY(string_to_array(current_setting('app.branch_scope', true), ','))
+                    )
+                )
+            """)
+            op.execute(
+                f"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.education_applicant_documents TO {policy_roles}"
+            )
+            op.execute(
+                f"GRANT USAGE, SELECT ON SEQUENCE public.education_applicant_documents_id_seq TO {policy_roles}"
+            )
 
 
 def downgrade() -> None:
