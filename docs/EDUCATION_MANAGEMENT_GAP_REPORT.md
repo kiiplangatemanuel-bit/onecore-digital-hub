@@ -115,3 +115,32 @@ Every new table must have organisation RLS and branch-scope RLS in PostgreSQL. E
 ## Acceptance definition
 
 A phase is complete only when its API, persistence, permissions, audit, frontend and automated tests work together against real OneCore services. A route, generic JSON record form or dashboard mock alone does not satisfy acceptance.
+
+
+## Phase 1 implementation record — feature branch
+
+The Phase 1 implementation increment is staged on `feat/education-management-university-foundation` and tracked in draft PR #518.
+
+Implemented in this increment:
+- Higher-education relational models: `EducationDepartment`, `EducationProgramme`, `EducationApplicant` and `EducationStudent`.
+- Migration `0165_education_student_information`, with organisation RLS, restrictive branch-scope RLS, unique constraints, status checks and reversible downgrade.
+- Department and programme listing/creation, programme updates, admissions submission, independent decision, approved-applicant enrolment, student listing/profile retrieval, profile updates and existing OneCore account linking.
+- New `student`, `lecturer`, `registrar`, `education_finance`, `education_finance_approver` and `university_admin` role grants using the existing `school` module entitlement.
+- University admissions and student-record controls in the existing canonical Education Management workspace.
+- Automated schema, route registration, role/entitlement and migration contract tests.
+
+Security and data integrity choices:
+- Higher-education student records are separate from K–12 `SchoolLearner` records.
+- A student login is linked to an existing OneCore `User` and active `Membership`; no separate password or identity store is created.
+- Account linking requires an existing student-role membership in the same organisation and an exact email match.
+- Admission creators cannot decide their own applications.
+- Student record reads are limited to students viewing their own linked record or authorised institutional staff; lecturers do not receive unrestricted registry access.
+- Generic student profile updates cannot set `completed` or `graduated`; those statuses are reserved for future progression and clearance workflows.
+
+Not yet implemented in Phase 1:
+- Admission document upload and independent evidence review for university applicants.
+- Student account invitation/provisioning flow; linking currently requires the OneCore student membership to exist first.
+- Self-service application submission and the full student portal.
+- University academic calendar, semester, units, course registration and progression.
+
+**Validation state:** GitHub Actions are being used to validate the branch, including PostgreSQL migration upgrade/downgrade, backend tests, tenant isolation, frontend lint/type-check/build and frontend tests. The phase must remain unmerged and undeployed until all checks and staging acceptance pass.
