@@ -6,6 +6,7 @@ import type { CurrentUser } from "@/lib/api";
 import { SuperadminWorkspaceShell } from "@/components/superadmin/SuperadminWorkspaceShell";
 import { AuditPanel, OrganizationsPanel, RolesPanel, UsersPanel } from "@/components/superadmin/SuperadminManagement";
 import { SupportInbox } from "@/components/superadmin/SupportInbox";
+import { PublicWebsitePanel } from "@/components/superadmin/PublicWebsitePanel";
 
 type PermissionSnapshot = { platform_role: string; permissions: string[]; root: boolean };
 type MfaSnapshot = { enabled: boolean; setup_pending: boolean; recovery_codes_remaining: number; session_management_available: boolean };
@@ -28,6 +29,7 @@ export const SUPERADMIN_TABS: Tab[] = [
   { id: "audit", label: "Audit Logs", permission: "audit.read", endpoint: "/admin/platform/audit" },
   { id: "operations", label: "Incidents & Operations", permission: "incidents.read", endpoint: "/admin/platform/incidents" },
   { id: "support", label: "Support Queue", permission: "support.read", endpoint: "/support/admin/tickets" },
+  { id: "website", label: "Public Website CMS", permission: "notices.read", endpoint: "/admin/public-site/content" },
 ];
 
 const PLATFORM_ROLES = new Set([
@@ -188,6 +190,7 @@ export function SuperadminWorkspace() {
         activeTab === "roles" ? <RolesPanel /> :
         activeTab === "audit" ? <AuditPanel /> :
         activeTab === "support" ? <SupportInbox canManage={canManagePlatformArea(permissions.permissions, "support.manage")} /> :
+        activeTab === "website" ? <PublicWebsitePanel /> :
         (dataLoading ? <div role="status" className="rounded-lg border p-6 text-sm text-muted-foreground">Loading live platform data…</div> : data !== null ? <DataView value={data} /> : !dataError ? <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">No data returned.</div> : null)}
     </section>
   </SuperadminWorkspaceShell>;
