@@ -8,7 +8,7 @@ type Content = {id:number;section:string;title:string;slug:string;summary:string
 type Media = {media_id:string;filename:string;content_type:string;created_at:string;preview_url:string};
 type Draft = {section:string;title:string;slug:string;summary:string;body:string;seo_title:string;seo_description:string;media_id:string};
 const emptyDraft:Draft={section:"news",title:"",slug:"",summary:"",body:"",seo_title:"",seo_description:"",media_id:""};
-const sections=["homepage","pages","news","community","events","careers","docs","partners","developers","trust","status","maintenance"];
+const sections=["homepage","products","solutions","testimonials","awards","news","pages","community","events","careers","docs","partners","developers","trust","status","maintenance"];
 
 export function PublicWebsitePanel(){
  const qc=useQueryClient();
@@ -55,7 +55,7 @@ export function PublicWebsitePanel(){
  }
  async function scheduleItem(id:number){const value=schedule[id];if(!value)return;try{await apiRequest("/admin/public-site/content/"+id+"/schedule?scheduled_at="+encodeURIComponent(new Date(value).toISOString())+"&reason="+encodeURIComponent("Scheduled by Superadmin"),{method:"POST"});toast.success("Publication scheduled");await refresh();}catch(err){toast.error(describeApiError(err));}}
  return <div className="space-y-6">
-  <div><h2 className="text-lg font-semibold">Public website content</h2><p className="text-sm text-muted-foreground">Manage global public content in OneCore's existing database and object storage. Drafts and uploaded media remain private until publication. Homepage and maintenance changes require a second approver.</p></div>
+  <div><h2 className="text-lg font-semibold">Public website content</h2><p className="text-sm text-muted-foreground">Manage homepage sections, products, solutions, testimonials, awards, articles and other public pages. Drafts and uploaded media remain private until publication. Homepage and maintenance changes require a second approver.</p></div>
   <form onSubmit={save} className="space-y-4 rounded-xl border bg-card p-4">
    <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{editingId?"Edit content draft":"Create content draft"}</h3><Button type="button" size="sm" variant="outline" onClick={()=>setShowPreview(v=>!v)}>{showPreview?"Back to editor":"Preview"}</Button></div>
    {!showPreview?<>
