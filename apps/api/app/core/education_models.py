@@ -4,7 +4,8 @@ These entities complement (and do not replace) the existing K-12 School* models.
 Identity remains in users/memberships; finance, documents, workflow and audit remain
 shared OneCore services.
 """
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal
 
 from sqlalchemy import (
     Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer,
@@ -60,7 +61,7 @@ class EducationProgramme(Base):
     study_mode: Mapped[str] = mapped_column(String(24), nullable=False, default="full_time", server_default="full_time")
     duration_value: Mapped[int] = mapped_column(Integer, nullable=False, default=4, server_default="4")
     duration_unit: Mapped[str] = mapped_column(String(16), nullable=False, default="years", server_default="years")
-    total_credits: Mapped[object | None] = mapped_column(Numeric(9, 2), nullable=True)
+    total_credits: Mapped[Decimal | None] = mapped_column(Numeric(9, 2), nullable=True)
     admission_requirements: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict, server_default=text("'{}'"))
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"))
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
@@ -87,7 +88,7 @@ class EducationApplicant(Base):
     last_name: Mapped[str] = mapped_column(String(100), nullable=False)
     email: Mapped[str] = mapped_column(String(320), nullable=False)
     phone: Mapped[str] = mapped_column(String(32), nullable=False, default="", server_default="")
-    date_of_birth: Mapped[datetime | None] = mapped_column(Date, nullable=True)
+    date_of_birth: Mapped[date | None] = mapped_column(Date, nullable=True)
     nationality: Mapped[str] = mapped_column(String(80), nullable=False, default="", server_default="")
     intake_code: Mapped[str] = mapped_column(String(40), nullable=False)
     academic_year: Mapped[int] = mapped_column(Integer, nullable=False)
