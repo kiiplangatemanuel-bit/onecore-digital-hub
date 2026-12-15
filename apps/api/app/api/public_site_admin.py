@@ -21,7 +21,7 @@ from fastapi.responses import Response
 from app.core.security import require_platform_permission
 
 router = APIRouter(tags=["public website governance"])
-SECTIONS = {"pages", "homepage", "products", "solutions", "testimonials", "awards", "news", "community", "events", "careers", "docs",
+SECTIONS = {"pages", "homepage", "products", "solutions", "testimonials", "awards", "news", "faqs", "community", "events", "careers", "docs",
             "partners", "developers", "trust", "status", "maintenance"}
 
 class ContentIn(BaseModel):
