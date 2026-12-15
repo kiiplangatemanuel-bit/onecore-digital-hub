@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LogOut, Users, UserPlus, Handshake, Target, Wallet, FileText, RefreshCw, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section } from "@/components/site/blocks";
-import { ApiError, api, apiRequest, describeApiError, getAccessToken } from "@/lib/api";
+import { ApiError, api, apiRequest, describeApiError, getAccessToken, setActiveOrganizationId, getActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
@@ -31,7 +32,14 @@ function PartnerPortal() {
   const qc = useQueryClient();
   const workspace = useQuery({ queryKey: ["partner-workspace"], queryFn: api.partnerWorkspace, enabled: ready, retry: false });
   const organizationId = workspace.data?.organization?.id ?? 0;
-  const active = !!organizationId;
+  const [tenantReady,setTenantReady]=useState(false);
+  useEffect(()=>{
+    if(!organizationId)return;
+    const selected=String(organizationId);
+    if(getActiveOrganizationId()!==selected)setActiveOrganizationId(selected);
+    setTenantReady(true);
+  },[organizationId]);
+  const active = !!organizationId && tenantReady && getActiveOrganizationId()===String(organizationId);
   const role = workspace.data?.membership?.role ?? "";
   const isManager = role === "partner_manager";
   const applications = useQuery({ queryKey: ["my-partner-applications"], queryFn: api.myPartnerApplications, enabled: ready && !active && !workspace.isError, retry: false });
