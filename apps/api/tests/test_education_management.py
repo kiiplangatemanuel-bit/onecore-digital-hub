@@ -44,6 +44,11 @@ def test_department_and_programme_payload_validation():
     with pytest.raises(ValidationError):
         ProgrammeCreate(code="BAD", name="Invalid programme", department_id=1,
                         award_type="bachelor", duration_value=0)
+    with pytest.raises(ValidationError):
+        ProgrammeCreate(
+            code="BAD", name="Invalid programme", department_id=1,
+            award_type="bachelor", admission_requirements={"required_documents": ["bank_statement"]},
+        )
 
 
 def test_admission_payload_and_maker_checker_decision_validation():
