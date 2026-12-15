@@ -192,6 +192,22 @@ def downgrade() -> None:
             )
         )
     """)
+    # Remove the policy that calls the SECURITY DEFINER function before
+    # dropping that function. Restore the original insert policy from 0114 so
+    # the downgrade returns the schema to its pre-0131 authorization state.
+    op.execute("""
+        DROP POLICY IF EXISTS support_notification_api_insert
+        ON public.support_notifications
+    """)
+    op.execute("""
+        CREATE POLICY support_notification_insert ON public.support_notifications
+        FOR INSERT WITH CHECK (
+            EXISTS (SELECT 1 FROM public.users u WHERE u.id = recipient_user_id AND u.is_active = true
+                    AND u.platform_role IN ('root_superadmin','platform_admin'))
+            OR EXISTS (SELECT 1 FROM public.support_tickets t
+                       WHERE t.id = ticket_id AND t.created_by_user_id = recipient_user_id)
+        )
+    """)
     op.execute("""
         DROP FUNCTION IF EXISTS public.onecore_support_notification_recipient_allowed(bigint, bigint)
     """)
