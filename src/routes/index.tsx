@@ -12,9 +12,9 @@ import hero from "@/assets/hero-infrastructure.jpg";
 export const Route = createFileRoute("/")({
   head: () =>
     pageHead({
-      title: "OneCore Technologies — Infrastructure, security, mobile, data and fintech",
+      title: "OneCore Technologies — Integrated business software and digital solutions",
       description:
-        "OneCore Technologies Ltd builds and runs the systems Kenyan businesses depend on: hosting, security, mobile apps, data and M-Pesa, KRA eTIMS and SHA integrations.",
+        "OneCore connects finance, people, inventory, sales, education, healthcare, hospitality and financial services through one integrated, secure business platform.",
       path: "/",
     }),
   component: Home,
@@ -109,17 +109,17 @@ function Home() {
         <div className="container-page relative py-20 md:py-32">
           <p className="eyebrow animate-rise text-primary">OneCore Technologies Ltd</p>
           <h1 className="animate-rise mt-5 max-w-2xl text-4xl font-semibold leading-[1.05] md:text-6xl lg:text-7xl">
-            One partner for the systems your business runs on.
+            One connected platform for every part of your organisation.
           </h1>
           <p className="animate-rise mt-6 max-w-xl text-base text-ink-muted md:text-lg">
-            Hosting, security, mobile apps, data and financial integrations — designed, built and operated by one accountable team.
+            Manage customers, employees, finance, inventory and industry operations through shared data, one identity and connected workflows.
           </p>
           <div className="animate-rise mt-9 flex flex-wrap gap-3">
             <Button variant="hero" size="lg" asChild>
               <Link to="/register">Get Started <ArrowRight /></Link>
             </Button>
             <Button variant="ink" size="lg" asChild>
-              <Link to="/products">Explore services</Link>
+              <Link to="/products">Explore products</Link>
             </Button>
           </div>
           <ul className="animate-rise mt-14 flex flex-wrap gap-x-6 gap-y-2 text-sm text-ink-muted">
@@ -133,7 +133,7 @@ function Home() {
         </div>
       </section>
 
-      <Section eyebrow="What we deliver" title="Five disciplines. One accountable technology partner." intro="From the first architecture decision to ongoing operations, OneCore brings the people, engineering and integrations together around measurable business needs.">
+      <Section eyebrow="One integrated platform" title="Nine solution categories. One source of truth." intro="Each solution category is one integrated business system. Shared identity, approvals, documents, finance, reporting and integrations connect operations without disconnected apps or duplicate databases.">
         <div className="grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-3">
           {offerings.map((o) => (
             <Link
@@ -191,7 +191,7 @@ function Home() {
         </ol>
       </Section>
 
-      <Section eyebrow="One workspace" title="Everything about your account, in one place." intro="Customers manage services, billing, team access, support tickets and reports from a single OneCore workspace on onecore.co.ke.">
+      <Section eyebrow="One workspace" title="One workspace for your organisation." intro="Authorised users access the modules enabled for their organisation, branch, role and subscription from the same OneCore workspace.">
         <div className="flex flex-wrap gap-3">
           <Button variant="outline" asChild><Link to="/login">Log in to your workspace</Link></Button>
           <Button variant="ghost" asChild><Link to="/trust">How we protect your data <ArrowRight /></Link></Button>
