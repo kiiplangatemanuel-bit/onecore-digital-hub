@@ -36,6 +36,7 @@ class ContentIn(BaseModel):
     seo_description: str = Field(default="", max_length=320)
     expires_at: datetime | None = None
     media_id: str | None = Field(default=None, max_length=64)
+    sort_order: int = Field(default=100, ge=0, le=10000)
 
 class ContentPatch(BaseModel):
     title: str | None = Field(default=None, min_length=2, max_length=200)
@@ -49,11 +50,12 @@ class ContentPatch(BaseModel):
     section: str | None = Field(default=None, min_length=2, max_length=32)
     slug: str | None = Field(default=None, min_length=1, max_length=180, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
     media_id: str | None = Field(default=None, max_length=64)
+    sort_order: int | None = Field(default=None, ge=0, le=10000)
 
 def _out(row):
     payload = row.payload or {}
     return {"id": row.id, "section": payload.get("section"), "title": payload.get("title"),
-            "slug": payload.get("slug"), "summary": payload.get("summary", ""),
+            "slug": payload.get("slug"), "summary": payload.get("summary", ""), "sort_order": payload.get("sort_order", 100), "sort_order": payload.get("sort_order", 100),
             "body": payload.get("body", ""), "image_url": ("/api/v1/public-site/media/" + payload["media_id"] if payload.get("media_id") else payload.get("image_url")), "media_id": payload.get("media_id"),
             "audience": payload.get("audience", "public"), "seo_title": payload.get("seo_title", ""),
             "seo_description": payload.get("seo_description", ""), "status": row.status,
@@ -442,4 +444,5 @@ def public_content(section: str, db: Session = Depends(get_db), slug: str | None
             "seo_description": payload.get("seo_description", ""),
             "published_at": payload.get("published_at"), "updated_at": row.updated_at.isoformat(),
         })
+    output.sort(key=lambda item: (item.get("sort_order", 100), item.get("published_at") or ""))
     return output
