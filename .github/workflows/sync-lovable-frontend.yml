@@ -34,10 +34,22 @@ jobs:
         with:
           ref: ${{ github.ref_name }}
           fetch-depth: 0
-      - name: Mirror canonical root frontend into apps/web
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install canonical frontend formatter
+        run: bun install --frozen-lockfile
+      - name: Format changed canonical source and mirror it into apps/web
         shell: bash
         run: |
           set -euo pipefail
+          git fetch origin main
+          BASE="$(git merge-base origin/main HEAD)"
+          mapfile -t changed_src < <(git diff --name-only --diff-filter=ACMR "$BASE" HEAD -- src | grep -E '\.(ts|tsx)$' || true)
+          if (("${#changed_src[@]}" > 0)); then
+            bunx prettier --write "${changed_src[@]}"
+          fi
+
           mkdir -p apps/web/src
           cp -a src/. apps/web/src/
           if [[ -d public ]]; then
@@ -55,12 +67,12 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add apps/web
+          git add src apps/web
           if git diff --cached --quiet; then
-            echo "apps/web already matches the canonical frontend."
+            echo "Canonical source and deployment mirror are already synchronized."
             exit 0
           fi
-          git commit -m "Reconcile apps/web with canonical frontend source"
+          git commit -m "Format and synchronize canonical frontend source"
           git fetch origin "${GITHUB_REF_NAME}"
           git rebase "origin/${GITHUB_REF_NAME}"
           git push origin "HEAD:${GITHUB_REF_NAME}"
