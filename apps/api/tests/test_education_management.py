@@ -48,13 +48,13 @@ def test_department_and_programme_payload_validation():
 def test_admission_payload_and_maker_checker_decision_validation():
     application = AdmissionCreate(
         programme_id=1, first_name="Ada", last_name="Student",
-        email="ada@example.test", intake_code="2027-JAN", academic_year=2027,
+        email="ada@example.com", intake_code="2027-JAN", academic_year=2027,
     )
     assert application.study_mode == "full_time"
     with pytest.raises(ValidationError):
         AdmissionCreate(
             programme_id=1, first_name="Ada", last_name="Student",
-            email="ada@example.test", date_of_birth=date.today(),
+            email="ada@example.com", date_of_birth=date.today(),
             intake_code="2027-JAN", academic_year=2027,
         )
     assert AdmissionDecision(decision="approve", reason="Requirements verified").decision == "approve"
