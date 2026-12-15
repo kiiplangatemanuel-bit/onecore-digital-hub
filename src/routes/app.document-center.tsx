@@ -147,7 +147,7 @@ function DocumentCentre() {
   };
   if(!token)return <SiteLayout><Section><p className="text-sm text-muted-foreground">Sign in to access your organisation's Document Centre.</p><Link to="/login" className="mt-3 inline-block text-primary underline">Sign in</Link></Section></SiteLayout>;
   return <SiteLayout>
-    <PageHero eyebrow="Organisation administration" title="Document Centre" intro="Create controlled document templates, issue official company documents, collect independent approvals and retain signed PDFs."/>
+    <PageHero eyebrow="Organisation administration" title="Document Centre" intro="Create controlled documents, collect independent approvals, apply retention policies and legal holds, and retrieve archived records."/>
     <Section>
       <div className="mb-5 flex flex-wrap gap-3"><Link to="/app/organization-admin" className="text-sm text-primary underline">Company identity and logo settings</Link><Link to="/app/workflows" className="text-sm text-primary underline">Approval workflows</Link></div>
       <section className="mt-6 rounded-xl border bg-card p-5">
