@@ -212,7 +212,7 @@ def test_branch_scoped_journals_require_and_inherit_branch_and_hide_foreign_bran
                    {"account_id": income.id, "branch_id": "branch-b", "debit": "0", "credit": "10"}],
         )
         accounting_routes.post_accounting_journal(other_branch_journal, unrestricted, user, db)
-        visible = accounting_routes.list_accounting_journals(scoped, db)
+        visible = accounting_routes.list_accounting_journals(scoped, db, 100)
         assert len(visible) == 1
         assert visible[0]["id"] == created["id"]
     engine.dispose()

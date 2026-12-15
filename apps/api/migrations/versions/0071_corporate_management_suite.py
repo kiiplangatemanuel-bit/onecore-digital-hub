@@ -111,7 +111,7 @@ def downgrade():
         ("corporate_projects",["customer_id","contract_id","status"]),
         ("corporate_contracts",["customer_id","status"]),
         ("corporate_customers",["email"]),
-        ("corporate_leads",["email","stage","assigned_to","next_follow_up_at","created_at"]),
-        ("corporate_staff",["user_id"])]:
+        ("corporate_staff",[]),
+        ("corporate_leads",["email","stage","assigned_to","next_follow_up_at","created_at"])]:
         for col in cols: op.drop_index(f"ix_{table}_{col}",table_name=table)
         op.drop_table(table)

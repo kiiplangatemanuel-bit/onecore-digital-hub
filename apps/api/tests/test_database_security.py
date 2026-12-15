@@ -102,10 +102,6 @@ def test_production_database_boundary_accepts_nobypassrls_role_and_forced_polici
     ))
 
 
-@pytest.mark.parametrize("role", [
-    {"role_name": "postgres", "is_superuser": True, "bypasses_rls": True},
-    {"role_name": "unsafe_runtime", "is_superuser": False, "bypasses_rls": True},
-])
 def test_production_readiness_rejects_missing_audit_insert_policy():
     from app.main import _verify_rls_database_boundary
     with pytest.raises(RuntimeError, match="audit_events INSERT RLS policy"):
@@ -133,6 +129,10 @@ def test_production_readiness_rejects_replica_only_audit_immutability_trigger():
         ))
 
 
+@pytest.mark.parametrize("role", [
+    {"role_name": "postgres", "is_superuser": True, "bypasses_rls": True},
+    {"role_name": "unsafe_runtime", "is_superuser": False, "bypasses_rls": True},
+])
 def test_production_database_boundary_rejects_privileged_roles(role):
     from app.main import _verify_rls_database_boundary
     with pytest.raises(RuntimeError, match="NOBYPASSRLS"):

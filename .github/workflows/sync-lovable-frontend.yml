@@ -84,7 +84,7 @@ jobs:
               const pkg = JSON.parse(fs.readFileSync(packagePath, "utf8"));
               pkg.name = "@onecore/web";
               fs.writeFileSync(packagePath, JSON.stringify(pkg, null, 2) + "\n");
-              NODE
+          NODE
             elif [[ "$source" == "bun.lock" ]]; then
               node - <<'NODE'
               const fs = require("node:fs");
@@ -95,7 +95,7 @@ jobs:
                 throw new Error("Could not update the copied Bun workspace name");
               }
               fs.writeFileSync(lockPath, updated);
-              NODE
+          NODE
             fi
           done <<< "$changed_files"
 

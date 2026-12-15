@@ -108,3 +108,12 @@ def test_only_published_or_expired_documents_are_archived():
     data = {"status": "draft", "category": "policy", "published_at": "2010-01-01"}
     policies = {"policy": {"retention_days": 30, "archive_on_expiry": True}}
     assert _archive_due_document(data, policies, date(2026, 12, 1)) is None
+
+
+def test_archive_uses_creation_date_when_publish_date_is_unavailable():
+    data = {"status": "expired", "category": "policy", "created_at": "2020-03-01T08:30:00+00:00"}
+    policies = {"policy": {"retention_days": 365, "archive_on_expiry": True}}
+    result = _archive_due_document(data, policies, date(2026, 12, 1))
+    assert result["retention_start_date"] == "2020-03-01"
+    assert result["file_versions_preserved"] is True
+    assert "archive" not in data
