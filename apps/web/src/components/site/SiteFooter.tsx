@@ -42,7 +42,7 @@ function Column({ title, links }: { title: string; links: { label: string; to: s
 }
 
 export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
-  if (minimal) return <footer className="surface-ink border-t border-ink-border"><div className="container-page py-5 text-center text-xs text-ink-muted>© 2026 All Rights Reserved</div></footer>;
+  if (minimal) return <footer className="surface-ink border-t border-ink-border"><div className="container-page py-5 text-center text-xs text-ink-muted">© 2026 All Rights Reserved</div></footer>;
   return (
     <footer className="surface-ink">
       <div className="container-page grid gap-10 py-16 md:grid-cols-2 lg:grid-cols-6">
