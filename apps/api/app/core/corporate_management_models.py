@@ -1,6 +1,6 @@
 """Internal OneCore corporate operations; deliberately separate from tenant CRM."""
 from datetime import datetime, timezone
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Numeric, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
@@ -91,6 +91,7 @@ class CorporateProjectAssignment(Base):
     status: Mapped[str] = mapped_column(String(20), default="active")
     assigned_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    __table_args__ = (UniqueConstraint("project_id", "staff_user_id", name="uq_corporate_project_staff"),)
 
 class CorporateFollowUp(Base):
     __tablename__ = "corporate_followups"
