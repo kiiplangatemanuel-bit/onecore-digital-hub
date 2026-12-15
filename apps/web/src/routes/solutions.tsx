@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { SiteLayout } from "@/components/site/SiteLayout";
+import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
 import { CtaBand, PageHero, Section } from "@/components/site/blocks";
 import { getOffering, pageHead, solutions } from "@/lib/site";
 
@@ -7,7 +8,7 @@ export const Route = createFileRoute("/solutions")({
   head: () =>
     pageHead({
       title: "Business solutions",
-      description: "Payment reconciliation, KRA and SHA compliance, mobile apps, reliable hosting, security and reporting — solutions from OneCore.",
+      description: "Integrated solutions for education, healthcare, financial institutions, agriculture, hospitality, property, corporate operations and more.",
       path: "/solutions",
     }),
   component: Solutions,
@@ -16,8 +17,8 @@ export const Route = createFileRoute("/solutions")({
 function Solutions() {
   return (
     <SiteLayout>
-      <PageHero eyebrow="Solutions" title="Start from the problem, not the product." intro="Common challenges we solve, and the services that come together to solve them." />
-      <Section eyebrow="Business outcomes" title="Start with the outcome you need" intro="Each solution combines the relevant OneCore capabilities around a practical business challenge. Select a capability to explore the service behind it.">
+      <PageHero eyebrow="Solutions" title="Industry workflows, connected end to end." intro="OneCore combines the right solution categories around your operating model, with shared records, permissions, approvals and financial controls." />
+      <Section>
         <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
           {solutions.map((s) => (
             <article key={s.title} className="flex flex-col rounded-xl border bg-card p-6 shadow-elevated">
@@ -38,6 +39,7 @@ function Solutions() {
           ))}
         </div>
       </Section>
+      <PublicSiteContentSlot sections={["solutions"]} />
       <CtaBand title="Don't see your situation?" body="Describe it to us — most of our work starts with a problem that doesn't fit a template." />
     </SiteLayout>
   );

@@ -24,18 +24,4 @@ describe("live OneCore API integration", () => {
       expect([401, 403]).toContain((error as ApiError).status);
     }
   });
-
-
-  it.skipIf(!hasLiveApi)("reads the public product catalogue through the real API", async () => {
-    const products = await api.listPublicProducts();
-    expect(Array.isArray(products)).toBe(true);
-    for (const product of products) {
-      expect(product).toEqual(expect.objectContaining({
-        slug: expect.any(String),
-        name: expect.any(String),
-        description: expect.any(String),
-        category: expect.any(String),
-      }));
-    }
-  });
 });

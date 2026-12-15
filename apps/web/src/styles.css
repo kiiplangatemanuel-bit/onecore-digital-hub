@@ -228,3 +228,309 @@
 @utility animate-rise {
   animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
+
+
+/* --------------------------------------------------------------------------
+   OneCore enterprise refresh — shared visual language for public and workspace
+   -------------------------------------------------------------------------- */
+:root {
+  --radius: 0.8rem;
+  --background: oklch(0.982 0.004 250);
+  --foreground: oklch(0.22 0.025 255);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.22 0.025 255);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.22 0.025 255);
+  --primary: oklch(0.49 0.19 25.5);
+  --primary-foreground: oklch(0.99 0.002 90);
+  --secondary: oklch(0.955 0.012 250);
+  --secondary-foreground: oklch(0.27 0.035 255);
+  --muted: oklch(0.955 0.012 250);
+  --muted-foreground: oklch(0.49 0.025 255);
+  --accent: oklch(0.945 0.025 25);
+  --accent-foreground: oklch(0.39 0.15 25);
+  --destructive: oklch(0.54 0.21 25);
+  --destructive-foreground: oklch(0.99 0.002 90);
+  --success: oklch(0.59 0.14 155);
+  --warning: oklch(0.74 0.14 75);
+  --border: oklch(0.91 0.012 250);
+  --input: oklch(0.88 0.016 250);
+  --ring: oklch(0.58 0.15 250);
+  --ink: oklch(0.19 0.035 255);
+  --ink-raised: oklch(0.24 0.04 255);
+  --ink-foreground: oklch(0.98 0.004 250);
+  --ink-muted: oklch(0.76 0.02 250);
+  --ink-border: oklch(1 0 0 / 12%);
+  --gradient-ink:
+    radial-gradient(90% 90% at 90% 0%, oklch(0.38 0.09 255 / 42%) 0%, transparent 58%),
+    linear-gradient(135deg, oklch(0.19 0.035 255) 0%, oklch(0.14 0.03 255) 100%);
+  --gradient-fade: linear-gradient(90deg, var(--ink) 22%, transparent 100%);
+  --shadow-elevated: 0 1px 2px oklch(0.2 0.02 255 / 4%), 0 14px 38px -18px oklch(0.2 0.03 255 / 22%);
+  --shadow-glow: 0 10px 28px -12px color-mix(in oklab, var(--primary) 38%, transparent);
+  --chart-1: oklch(0.55 0.17 255);
+  --chart-2: oklch(0.58 0.16 25);
+  --chart-3: oklch(0.62 0.13 155);
+  --chart-4: oklch(0.72 0.13 75);
+  --chart-5: oklch(0.57 0.12 300);
+  --sidebar: oklch(0.975 0.006 250);
+  --sidebar-foreground: oklch(0.22 0.025 255);
+  --sidebar-primary: oklch(0.49 0.19 25.5);
+  --sidebar-primary-foreground: oklch(0.99 0.002 90);
+  --sidebar-accent: oklch(0.94 0.016 250);
+  --sidebar-accent-foreground: oklch(0.22 0.025 255);
+  --sidebar-border: oklch(0.91 0.012 250);
+  --sidebar-ring: oklch(0.58 0.15 250);
+}
+
+.dark {
+  --background: oklch(0.17 0.025 255);
+  --foreground: oklch(0.96 0.008 250);
+  --card: oklch(0.205 0.028 255);
+  --card-foreground: oklch(0.96 0.008 250);
+  --popover: oklch(0.205 0.028 255);
+  --popover-foreground: oklch(0.96 0.008 250);
+  --primary: oklch(0.66 0.17 25.5);
+  --primary-foreground: oklch(0.16 0.025 255);
+  --secondary: oklch(0.25 0.03 255);
+  --secondary-foreground: oklch(0.94 0.008 250);
+  --muted: oklch(0.25 0.03 255);
+  --muted-foreground: oklch(0.72 0.02 250);
+  --accent: oklch(0.29 0.06 25);
+  --accent-foreground: oklch(0.88 0.08 25);
+  --destructive: oklch(0.67 0.19 25);
+  --destructive-foreground: oklch(0.16 0.025 255);
+  --success: oklch(0.7 0.14 155);
+  --warning: oklch(0.8 0.14 75);
+  --border: oklch(1 0 0 / 11%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.68 0.12 250);
+  --ink: oklch(0.13 0.025 255);
+  --ink-raised: oklch(0.2 0.03 255);
+  --sidebar: oklch(0.19 0.028 255);
+  --sidebar-foreground: oklch(0.96 0.008 250);
+  --sidebar-accent: oklch(0.26 0.03 255);
+  --sidebar-accent-foreground: oklch(0.96 0.008 250);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --shadow-elevated: 0 1px 2px oklch(0 0 0 / 28%), 0 16px 42px -18px oklch(0 0 0 / 60%);
+}
+
+@layer base {
+  html {
+    scroll-padding-top: 5rem;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    min-width: 320px;
+    background-image: radial-gradient(ellipse at 50% -24rem, oklch(0.91 0.025 250 / 30%), transparent 42rem);
+  }
+  button, input, textarea, select {
+    font: inherit;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--primary) 22%, transparent);
+  }
+}
+
+@layer components {
+  [class~="rounded-xl"][class~="border"][class~="bg-card"],
+  [class~="rounded-2xl"][class~="border"][class~="bg-card"] {
+    box-shadow: var(--shadow-elevated);
+    transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+  }
+  [class~="rounded-xl"][class~="border"][class~="bg-card"]:hover,
+  [class~="rounded-2xl"][class~="border"][class~="bg-card"]:hover {
+    border-color: color-mix(in oklab, var(--primary) 24%, var(--border));
+  }
+  input:not([type="checkbox"]):not([type="radio"]),
+  textarea,
+  select {
+    border-radius: calc(var(--radius) - 0.15rem);
+  }
+  table {
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+  thead th {
+    color: var(--muted-foreground);
+    font-size: 0.72rem;
+    font-weight: 650;
+    letter-spacing: 0.045em;
+    text-transform: uppercase;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+
+/* OneCore operations surfaces: dashboards, module workbenches and admin consoles */
+@layer components {
+  .container-page {
+    width: min(calc(100% - 2rem), 90rem);
+    margin-inline: auto;
+  }
+
+  main#main, main[role="main"] {
+    min-width: 0;
+  }
+
+  [class*="rounded-xl"][class*="border"][class*="bg-card"],
+  [class*="rounded-2xl"][class*="border"][class*="bg-card"] {
+    border-color: color-mix(in oklab, var(--border) 88%, var(--foreground) 12%);
+    box-shadow: var(--shadow-elevated);
+  }
+
+  [class*="rounded-xl"][class*="border"][class*="bg-card"] h2,
+  [class*="rounded-2xl"][class*="border"][class*="bg-card"] h2 {
+    letter-spacing: -0.018em;
+  }
+
+  [aria-label="Platform administration sections"] {
+    position: sticky;
+    top: 4.5rem;
+    z-index: 20;
+    max-width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding: 0.65rem;
+    border: 1px solid var(--border);
+    border-radius: 1rem;
+    background: color-mix(in oklab, var(--background) 90%, transparent);
+    backdrop-filter: blur(16px);
+    scrollbar-width: thin;
+  }
+
+  [aria-label="Platform administration sections"] button {
+    flex: 0 0 auto;
+    min-height: 2.5rem;
+    border-radius: 0.7rem;
+    font-weight: 550;
+    transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+  }
+
+  form label {
+    color: var(--foreground);
+    font-weight: 550;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  textarea,
+  select {
+    min-height: 2.65rem;
+    border-color: var(--input);
+    background-color: var(--card);
+    transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):focus,
+  textarea:focus,
+  select:focus {
+    border-color: var(--ring);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 16%, transparent);
+    outline: none;
+  }
+
+  input[type="checkbox"], input[type="radio"] {
+    accent-color: var(--primary);
+  }
+
+  table {
+    min-width: 100%;
+    font-variant-numeric: tabular-nums;
+  }
+
+  thead th {
+    padding-block: 0.8rem;
+    background: var(--muted);
+    border-bottom: 1px solid var(--border);
+  }
+
+  tbody td {
+    padding-block: 0.75rem;
+    border-bottom: 1px solid color-mix(in oklab, var(--border) 72%, transparent);
+  }
+
+  tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  pre {
+    max-width: 100%;
+    overflow: auto;
+    border: 1px solid var(--border);
+  }
+
+  [role="alert"] {
+    overflow-wrap: anywhere;
+  }
+
+  .workspace-metric {
+    position: relative;
+    overflow: hidden;
+    border-radius: 1rem;
+    background:
+      radial-gradient(ellipse at 100% 0%, color-mix(in oklab, var(--primary) 9%, transparent), transparent 58%),
+      var(--card);
+  }
+
+  .workspace-metric::after {
+    position: absolute;
+    inset: auto 1rem 0;
+    height: 2px;
+    content: "";
+    background: linear-gradient(90deg, color-mix(in oklab, var(--primary) 55%, transparent), transparent);
+  }
+}
+
+@media (min-width: 1024px) {
+  .container-page {
+    width: min(calc(100% - 3.5rem), 90rem);
+  }
+}
+
+@media (max-width: 767px) {
+  .container-page {
+    width: min(calc(100% - 1.25rem), 90rem);
+  }
+
+  [aria-label="Platform administration sections"] {
+    top: 4rem;
+    margin-inline: -0.25rem;
+    border-radius: 0.8rem;
+  }
+
+  [aria-label="Platform administration sections"] button {
+    min-height: 2.75rem;
+    padding-inline: 0.9rem;
+  }
+
+  table {
+    font-size: 0.78rem;
+  }
+
+  [class*="grid-cols-"] {
+    min-width: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-metric,
+  [class*="rounded-xl"][class*="border"][class*="bg-card"] {
+    transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+  }
+
+  .workspace-metric:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-elevated), var(--shadow-glow);
+  }
+}

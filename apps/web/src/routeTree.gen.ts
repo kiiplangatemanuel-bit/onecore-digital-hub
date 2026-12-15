@@ -11,57 +11,35 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AboutRouteImport } from './routes/about'
-import { Route as AdminRouteImport } from './routes/admin'
-import { Route as AppRouteImport } from './routes/app'
 import { Route as CareersRouteImport } from './routes/careers'
 import { Route as CommunityRouteImport } from './routes/community'
-import { Route as CompleteRegistrationRouteImport } from './routes/complete-registration'
 import { Route as DevelopersRouteImport } from './routes/developers'
 import { Route as DocsRouteImport } from './routes/docs'
 import { Route as EventsRouteImport } from './routes/events'
-import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
 import { Route as LoginRouteImport } from './routes/login'
-import { Route as MfaSetupRouteImport } from './routes/mfa-setup'
+import { Route as AdminRouteImport } from './routes/admin'
+import { Route as AdminLoginRouteImport } from './routes/admin.login'
 import { Route as PartnersRouteImport } from './routes/partners'
 import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as ProductsRouteImport } from './routes/products'
 import { Route as RegisterRouteImport } from './routes/register'
-import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SearchRouteImport } from './routes/search'
 import { Route as SolutionsRouteImport } from './routes/solutions'
 import { Route as StatusRouteImport } from './routes/status'
-import { Route as SuperadminRouteImport } from './routes/superadmin'
-import { Route as SuperadminAiUsageRouteImport } from './routes/superadmin-ai-usage'
-import { Route as SuperadminApiManagementRouteImport } from './routes/superadmin-api-management'
-import { Route as SuperadminDeveloperAccessRouteImport } from './routes/superadmin-developer-access'
-import { Route as SuperadminKnowledgeBaseRouteImport } from './routes/superadmin-knowledge-base'
-import { Route as SuperadminWhiteLabelRouteImport } from './routes/superadmin-white-label'
 import { Route as SupportRouteImport } from './routes/support'
-import { Route as TrustRouteImport } from './routes/trust'
-import { Route as VerifyEmailRouteImport } from './routes/verify-email'
-import { Route as AccountSecurityRouteImport } from './routes/account.security'
-import { Route as AdminIndexRouteImport } from './routes/admin.index'
-import { Route as AdminLoginRouteImport } from './routes/admin.login'
-import { Route as AppModuleRouteImport } from './routes/app.$module'
-import { Route as AppAiRouteImport } from './routes/app.ai'
-import { Route as AppCustomerAdminRouteImport } from './routes/app.customer-admin'
-import { Route as AppHrWorkforceRouteImport } from './routes/app.hr-workforce'
-import { Route as AppKnowledgeBaseRouteImport } from './routes/app.knowledge-base'
-import { Route as AppPermissionsRouteImport } from './routes/app.permissions'
+import { Route as AppRouteImport } from './routes/app'
 import { Route as AppSupportRouteImport } from './routes/app.support'
+import { Route as AppOrganizationAdminRouteImport } from './routes/app.organization-admin'
+import { Route as AppDocumentCenterRouteImport } from './routes/app.document-center'
 import { Route as AppWorkflowsRouteImport } from './routes/app.workflows'
+import { Route as AcceptInvitationRouteImport } from './routes/accept-invitation'
+import { Route as TrustRouteImport } from './routes/trust'
+import { Route as ProductsIndexRouteImport } from './routes/products.index'
+import { Route as ProductsSlugRouteImport } from './routes/products.$slug'
 import { Route as CareersLoginRouteImport } from './routes/careers.login'
-import { Route as CareersPortalRouteImport } from './routes/careers.portal'
 import { Route as CareersRegisterRouteImport } from './routes/careers.register'
 import { Route as DevelopersLoginRouteImport } from './routes/developers.login'
 import { Route as DevelopersRegisterRouteImport } from './routes/developers.register'
-import { Route as PartnersLoginRouteImport } from './routes/partners.login'
-import { Route as PartnersPortalRouteImport } from './routes/partners.portal'
-import { Route as PartnersRegisterRouteImport } from './routes/partners.register'
-import { Route as ProductsIndexRouteImport } from './routes/products.index'
-import { Route as ProductsSlugRouteImport } from './routes/products.$slug'
-import { Route as SupportVerifyRouteImport } from './routes/support.verify'
-import { Route as PartnersTeamAcceptRouteImport } from './routes/partners.team.accept'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -73,16 +51,6 @@ const AboutRoute = AboutRouteImport.update({
   path: '/about',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AdminRoute = AdminRouteImport.update({
-  id: '/admin',
-  path: '/admin',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppRoute = AppRouteImport.update({
-  id: '/app',
-  path: '/app',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const CareersRoute = CareersRouteImport.update({
   id: '/careers',
   path: '/careers',
@@ -91,11 +59,6 @@ const CareersRoute = CareersRouteImport.update({
 const CommunityRoute = CommunityRouteImport.update({
   id: '/community',
   path: '/community',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const CompleteRegistrationRoute = CompleteRegistrationRouteImport.update({
-  id: '/complete-registration',
-  path: '/complete-registration',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DevelopersRoute = DevelopersRouteImport.update({
@@ -113,21 +76,13 @@ const EventsRoute = EventsRouteImport.update({
   path: '/events',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ForgotPasswordRoute = ForgotPasswordRouteImport.update({
-  id: '/forgot-password',
-  path: '/forgot-password',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
-const MfaSetupRoute = MfaSetupRouteImport.update({
-  id: '/mfa-setup',
-  path: '/mfa-setup',
-  getParentRoute: () => rootRouteImport,
-} as any)
+const AdminRoute = AdminRouteImport.update({ id: '/admin', path: '/admin', getParentRoute: () => rootRouteImport } as any)
+const AdminLoginRoute = AdminLoginRouteImport.update({ id: '/admin/login', path: '/admin/login', getParentRoute: () => rootRouteImport } as any)
 const PartnersRoute = PartnersRouteImport.update({
   id: '/partners',
   path: '/partners',
@@ -148,11 +103,6 @@ const RegisterRoute = RegisterRouteImport.update({
   path: '/register',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ResetPasswordRoute = ResetPasswordRouteImport.update({
-  id: '/reset-password',
-  path: '/reset-password',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const SearchRoute = SearchRouteImport.update({
   id: '/search',
   path: '/search',
@@ -168,37 +118,12 @@ const StatusRoute = StatusRouteImport.update({
   path: '/status',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SuperadminRoute = SuperadminRouteImport.update({
-  id: '/superadmin',
-  path: '/superadmin',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SuperadminAiUsageRoute = SuperadminAiUsageRouteImport.update({
-  id: '/superadmin-ai-usage',
-  path: '/superadmin-ai-usage',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SuperadminApiManagementRoute = SuperadminApiManagementRouteImport.update({
-  id: '/superadmin-api-management',
-  path: '/superadmin-api-management',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SuperadminDeveloperAccessRoute =
-  SuperadminDeveloperAccessRouteImport.update({
-    id: '/superadmin-developer-access',
-    path: '/superadmin-developer-access',
-    getParentRoute: () => rootRouteImport,
-  } as any)
-const SuperadminKnowledgeBaseRoute = SuperadminKnowledgeBaseRouteImport.update({
-  id: '/superadmin-knowledge-base',
-  path: '/superadmin-knowledge-base',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SuperadminWhiteLabelRoute = SuperadminWhiteLabelRouteImport.update({
-  id: '/superadmin-white-label',
-  path: '/superadmin-white-label',
-  getParentRoute: () => rootRouteImport,
-} as any)
+const AppRoute = AppRouteImport.update({ id: '/app', path: '/app', getParentRoute: () => rootRouteImport } as any)
+const AppSupportRoute = AppSupportRouteImport.update({ id: '/app/support', path: '/app/support', getParentRoute: () => rootRouteImport } as any)
+const AppOrganizationAdminRoute = AppOrganizationAdminRouteImport.update({ id: '/app/organization-admin', path: '/app/organization-admin', getParentRoute: () => rootRouteImport } as any)
+const AppDocumentCenterRoute = AppDocumentCenterRouteImport.update({ id: '/app/document-center', path: '/app/document-center', getParentRoute: () => rootRouteImport } as any)
+const AppWorkflowsRoute = AppWorkflowsRouteImport.update({ id: '/app/workflows', path: '/app/workflows', getParentRoute: () => rootRouteImport } as any)
+const AcceptInvitationRoute = AcceptInvitationRouteImport.update({ id: '/accept-invitation', path: '/accept-invitation', getParentRoute: () => rootRouteImport } as any)
 const SupportRoute = SupportRouteImport.update({
   id: '/support',
   path: '/support',
@@ -208,106 +133,6 @@ const TrustRoute = TrustRouteImport.update({
   id: '/trust',
   path: '/trust',
   getParentRoute: () => rootRouteImport,
-} as any)
-const VerifyEmailRoute = VerifyEmailRouteImport.update({
-  id: '/verify-email',
-  path: '/verify-email',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AccountSecurityRoute = AccountSecurityRouteImport.update({
-  id: '/account/security',
-  path: '/account/security',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AdminIndexRoute = AdminIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminLoginRoute = AdminLoginRouteImport.update({
-  id: '/login',
-  path: '/login',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AppModuleRoute = AppModuleRouteImport.update({
-  id: '/$module',
-  path: '/$module',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppAiRoute = AppAiRouteImport.update({
-  id: '/ai',
-  path: '/ai',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppCustomerAdminRoute = AppCustomerAdminRouteImport.update({
-  id: '/customer-admin',
-  path: '/customer-admin',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppHrWorkforceRoute = AppHrWorkforceRouteImport.update({
-  id: '/hr-workforce',
-  path: '/hr-workforce',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppKnowledgeBaseRoute = AppKnowledgeBaseRouteImport.update({
-  id: '/knowledge-base',
-  path: '/knowledge-base',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppPermissionsRoute = AppPermissionsRouteImport.update({
-  id: '/permissions',
-  path: '/permissions',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppSupportRoute = AppSupportRouteImport.update({
-  id: '/support',
-  path: '/support',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppWorkflowsRoute = AppWorkflowsRouteImport.update({
-  id: '/workflows',
-  path: '/workflows',
-  getParentRoute: () => AppRoute,
-} as any)
-const CareersLoginRoute = CareersLoginRouteImport.update({
-  id: '/login',
-  path: '/login',
-  getParentRoute: () => CareersRoute,
-} as any)
-const CareersPortalRoute = CareersPortalRouteImport.update({
-  id: '/portal',
-  path: '/portal',
-  getParentRoute: () => CareersRoute,
-} as any)
-const CareersRegisterRoute = CareersRegisterRouteImport.update({
-  id: '/register',
-  path: '/register',
-  getParentRoute: () => CareersRoute,
-} as any)
-const DevelopersLoginRoute = DevelopersLoginRouteImport.update({
-  id: '/login',
-  path: '/login',
-  getParentRoute: () => DevelopersRoute,
-} as any)
-const DevelopersRegisterRoute = DevelopersRegisterRouteImport.update({
-  id: '/register',
-  path: '/register',
-  getParentRoute: () => DevelopersRoute,
-} as any)
-const PartnersLoginRoute = PartnersLoginRouteImport.update({
-  id: '/login',
-  path: '/login',
-  getParentRoute: () => PartnersRoute,
-} as any)
-const PartnersPortalRoute = PartnersPortalRouteImport.update({
-  id: '/portal',
-  path: '/portal',
-  getParentRoute: () => PartnersRoute,
-} as any)
-const PartnersRegisterRoute = PartnersRegisterRouteImport.update({
-  id: '/register',
-  path: '/register',
-  getParentRoute: () => PartnersRoute,
 } as any)
 const ProductsIndexRoute = ProductsIndexRouteImport.update({
   id: '/',
@@ -319,383 +144,257 @@ const ProductsSlugRoute = ProductsSlugRouteImport.update({
   path: '/$slug',
   getParentRoute: () => ProductsRoute,
 } as any)
-const SupportVerifyRoute = SupportVerifyRouteImport.update({
-  id: '/verify',
-  path: '/verify',
-  getParentRoute: () => SupportRoute,
-} as any)
-const PartnersTeamAcceptRoute = PartnersTeamAcceptRouteImport.update({
-  id: '/team/accept',
-  path: '/team/accept',
-  getParentRoute: () => PartnersRoute,
-} as any)
+const CareersLoginRoute = CareersLoginRouteImport.update({ id: '/careers/login', path: '/careers/login', getParentRoute: () => rootRouteImport } as any)
+const CareersRegisterRoute = CareersRegisterRouteImport.update({ id: '/careers/register', path: '/careers/register', getParentRoute: () => rootRouteImport } as any)
+const DevelopersLoginRoute = DevelopersLoginRouteImport.update({ id: '/developers/login', path: '/developers/login', getParentRoute: () => rootRouteImport } as any)
+const DevelopersRegisterRoute = DevelopersRegisterRouteImport.update({ id: '/developers/register', path: '/developers/register', getParentRoute: () => rootRouteImport } as any)
 
 export interface FileRoutesByFullPath {
+  '/admin': typeof AdminRoute
+  '/admin/login': typeof AdminLoginRoute
+  '/app': typeof AppRoute
+  '/accept-invitation': typeof AcceptInvitationRoute
+  '/app/organization-admin': typeof AppOrganizationAdminRoute
+  '/app/document-center': typeof AppDocumentCenterRoute
+  '/app/workflows': typeof AppWorkflowsRoute
+  '/careers/login': typeof CareersLoginRoute
+  '/careers/register': typeof CareersRegisterRoute
+  '/developers/login': typeof DevelopersLoginRoute
+  '/developers/register': typeof DevelopersRegisterRoute
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
-  '/admin': typeof AdminRouteWithChildren
-  '/app': typeof AppRouteWithChildren
-  '/careers': typeof CareersRouteWithChildren
+  '/careers': typeof CareersRoute
   '/community': typeof CommunityRoute
-  '/complete-registration': typeof CompleteRegistrationRoute
-  '/developers': typeof DevelopersRouteWithChildren
+  '/developers': typeof DevelopersRoute
   '/docs': typeof DocsRoute
   '/events': typeof EventsRoute
-  '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
-  '/mfa-setup': typeof MfaSetupRoute
-  '/partners': typeof PartnersRouteWithChildren
+  '/partners': typeof PartnersRoute
   '/pricing': typeof PricingRoute
   '/products': typeof ProductsRouteWithChildren
   '/register': typeof RegisterRoute
-  '/reset-password': typeof ResetPasswordRoute
   '/search': typeof SearchRoute
   '/solutions': typeof SolutionsRoute
   '/status': typeof StatusRoute
-  '/superadmin': typeof SuperadminRoute
-  '/superadmin-ai-usage': typeof SuperadminAiUsageRoute
-  '/superadmin-api-management': typeof SuperadminApiManagementRoute
-  '/superadmin-developer-access': typeof SuperadminDeveloperAccessRoute
-  '/superadmin-knowledge-base': typeof SuperadminKnowledgeBaseRoute
-  '/superadmin-white-label': typeof SuperadminWhiteLabelRoute
-  '/support': typeof SupportRouteWithChildren
-  '/trust': typeof TrustRoute
-  '/verify-email': typeof VerifyEmailRoute
-  '/account/security': typeof AccountSecurityRoute
-  '/admin/login': typeof AdminLoginRoute
-  '/app/$module': typeof AppModuleRoute
-  '/app/ai': typeof AppAiRoute
-  '/app/customer-admin': typeof AppCustomerAdminRoute
-  '/app/hr-workforce': typeof AppHrWorkforceRoute
-  '/app/knowledge-base': typeof AppKnowledgeBaseRoute
-  '/app/permissions': typeof AppPermissionsRoute
+  '/support': typeof SupportRoute
   '/app/support': typeof AppSupportRoute
-  '/app/workflows': typeof AppWorkflowsRoute
-  '/careers/login': typeof CareersLoginRoute
-  '/careers/portal': typeof CareersPortalRoute
-  '/careers/register': typeof CareersRegisterRoute
-  '/developers/login': typeof DevelopersLoginRoute
-  '/developers/register': typeof DevelopersRegisterRoute
-  '/partners/login': typeof PartnersLoginRoute
-  '/partners/portal': typeof PartnersPortalRoute
-  '/partners/register': typeof PartnersRegisterRoute
+  '/trust': typeof TrustRoute
   '/products/$slug': typeof ProductsSlugRoute
-  '/support/verify': typeof SupportVerifyRoute
-  '/admin/': typeof AdminIndexRoute
   '/products/': typeof ProductsIndexRoute
-  '/partners/team/accept': typeof PartnersTeamAcceptRoute
 }
 export interface FileRoutesByTo {
-  '/': typeof IndexRoute
-  '/about': typeof AboutRoute
-  '/app': typeof AppRouteWithChildren
-  '/careers': typeof CareersRouteWithChildren
-  '/community': typeof CommunityRoute
-  '/complete-registration': typeof CompleteRegistrationRoute
-  '/developers': typeof DevelopersRouteWithChildren
-  '/docs': typeof DocsRoute
-  '/events': typeof EventsRoute
-  '/forgot-password': typeof ForgotPasswordRoute
-  '/login': typeof LoginRoute
-  '/mfa-setup': typeof MfaSetupRoute
-  '/partners': typeof PartnersRouteWithChildren
-  '/pricing': typeof PricingRoute
-  '/register': typeof RegisterRoute
-  '/reset-password': typeof ResetPasswordRoute
-  '/search': typeof SearchRoute
-  '/solutions': typeof SolutionsRoute
-  '/status': typeof StatusRoute
-  '/superadmin': typeof SuperadminRoute
-  '/superadmin-ai-usage': typeof SuperadminAiUsageRoute
-  '/superadmin-api-management': typeof SuperadminApiManagementRoute
-  '/superadmin-developer-access': typeof SuperadminDeveloperAccessRoute
-  '/superadmin-knowledge-base': typeof SuperadminKnowledgeBaseRoute
-  '/superadmin-white-label': typeof SuperadminWhiteLabelRoute
-  '/support': typeof SupportRouteWithChildren
-  '/trust': typeof TrustRoute
-  '/verify-email': typeof VerifyEmailRoute
-  '/account/security': typeof AccountSecurityRoute
+  '/admin': typeof AdminRoute
   '/admin/login': typeof AdminLoginRoute
-  '/app/$module': typeof AppModuleRoute
-  '/app/ai': typeof AppAiRoute
-  '/app/customer-admin': typeof AppCustomerAdminRoute
-  '/app/hr-workforce': typeof AppHrWorkforceRoute
-  '/app/knowledge-base': typeof AppKnowledgeBaseRoute
-  '/app/permissions': typeof AppPermissionsRoute
-  '/app/support': typeof AppSupportRoute
+  '/superadmin': typeof SuperadminRoute
+  '/app': typeof AppRoute
+  '/accept-invitation': typeof AcceptInvitationRoute
+  '/app/organization-admin': typeof AppOrganizationAdminRoute
+  '/app/document-center': typeof AppDocumentCenterRoute
   '/app/workflows': typeof AppWorkflowsRoute
   '/careers/login': typeof CareersLoginRoute
-  '/careers/portal': typeof CareersPortalRoute
   '/careers/register': typeof CareersRegisterRoute
   '/developers/login': typeof DevelopersLoginRoute
   '/developers/register': typeof DevelopersRegisterRoute
-  '/partners/login': typeof PartnersLoginRoute
-  '/partners/portal': typeof PartnersPortalRoute
-  '/partners/register': typeof PartnersRegisterRoute
+  '/': typeof IndexRoute
+  '/about': typeof AboutRoute
+  '/careers': typeof CareersRoute
+  '/community': typeof CommunityRoute
+  '/developers': typeof DevelopersRoute
+  '/docs': typeof DocsRoute
+  '/events': typeof EventsRoute
+  '/login': typeof LoginRoute
+  '/partners': typeof PartnersRoute
+  '/pricing': typeof PricingRoute
+  '/register': typeof RegisterRoute
+  '/search': typeof SearchRoute
+  '/solutions': typeof SolutionsRoute
+  '/status': typeof StatusRoute
+  '/support': typeof SupportRoute
+  '/app/support': typeof AppSupportRoute
+  '/trust': typeof TrustRoute
   '/products/$slug': typeof ProductsSlugRoute
-  '/support/verify': typeof SupportVerifyRoute
-  '/admin': typeof AdminIndexRoute
   '/products': typeof ProductsIndexRoute
-  '/partners/team/accept': typeof PartnersTeamAcceptRoute
 }
 export interface FileRoutesById {
+  '/admin': typeof AdminRoute
+  '/admin/login': typeof AdminLoginRoute
+  '/superadmin': typeof SuperadminRoute
+  '/app': typeof AppRoute
+  '/accept-invitation': typeof AcceptInvitationRoute
+  '/app/organization-admin': typeof AppOrganizationAdminRoute
+  '/app/document-center': typeof AppDocumentCenterRoute
+  '/app/workflows': typeof AppWorkflowsRoute
+  '/careers/login': typeof CareersLoginRoute
+  '/careers/register': typeof CareersRegisterRoute
+  '/developers/login': typeof DevelopersLoginRoute
+  '/developers/register': typeof DevelopersRegisterRoute
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
-  '/admin': typeof AdminRouteWithChildren
-  '/app': typeof AppRouteWithChildren
-  '/careers': typeof CareersRouteWithChildren
+  '/careers': typeof CareersRoute
   '/community': typeof CommunityRoute
-  '/complete-registration': typeof CompleteRegistrationRoute
-  '/developers': typeof DevelopersRouteWithChildren
+  '/developers': typeof DevelopersRoute
   '/docs': typeof DocsRoute
   '/events': typeof EventsRoute
-  '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
-  '/mfa-setup': typeof MfaSetupRoute
-  '/partners': typeof PartnersRouteWithChildren
+  '/partners': typeof PartnersRoute
   '/pricing': typeof PricingRoute
   '/products': typeof ProductsRouteWithChildren
   '/register': typeof RegisterRoute
-  '/reset-password': typeof ResetPasswordRoute
   '/search': typeof SearchRoute
   '/solutions': typeof SolutionsRoute
   '/status': typeof StatusRoute
-  '/superadmin': typeof SuperadminRoute
-  '/superadmin-ai-usage': typeof SuperadminAiUsageRoute
-  '/superadmin-api-management': typeof SuperadminApiManagementRoute
-  '/superadmin-developer-access': typeof SuperadminDeveloperAccessRoute
-  '/superadmin-knowledge-base': typeof SuperadminKnowledgeBaseRoute
-  '/superadmin-white-label': typeof SuperadminWhiteLabelRoute
-  '/support': typeof SupportRouteWithChildren
-  '/trust': typeof TrustRoute
-  '/verify-email': typeof VerifyEmailRoute
-  '/account/security': typeof AccountSecurityRoute
-  '/admin/login': typeof AdminLoginRoute
-  '/app/$module': typeof AppModuleRoute
-  '/app/ai': typeof AppAiRoute
-  '/app/customer-admin': typeof AppCustomerAdminRoute
-  '/app/hr-workforce': typeof AppHrWorkforceRoute
-  '/app/knowledge-base': typeof AppKnowledgeBaseRoute
-  '/app/permissions': typeof AppPermissionsRoute
+  '/support': typeof SupportRoute
   '/app/support': typeof AppSupportRoute
-  '/app/workflows': typeof AppWorkflowsRoute
-  '/careers/login': typeof CareersLoginRoute
-  '/careers/portal': typeof CareersPortalRoute
-  '/careers/register': typeof CareersRegisterRoute
-  '/developers/login': typeof DevelopersLoginRoute
-  '/developers/register': typeof DevelopersRegisterRoute
-  '/partners/login': typeof PartnersLoginRoute
-  '/partners/portal': typeof PartnersPortalRoute
-  '/partners/register': typeof PartnersRegisterRoute
+  '/trust': typeof TrustRoute
   '/products/$slug': typeof ProductsSlugRoute
-  '/support/verify': typeof SupportVerifyRoute
-  '/admin/': typeof AdminIndexRoute
   '/products/': typeof ProductsIndexRoute
-  '/partners/team/accept': typeof PartnersTeamAcceptRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
+    | '/admin'
+    | '/admin/login'
+    | '/accept-invitation'
+    | '/app'
+    | '/app/organization-admin'
+    | '/app/document-center'
+    | '/app/workflows'
+    | '/careers/login'
+    | '/careers/register'
+    | '/developers/login'
+    | '/developers/register'
     | '/'
     | '/about'
-    | '/admin'
-    | '/app'
     | '/careers'
     | '/community'
-    | '/complete-registration'
     | '/developers'
     | '/docs'
     | '/events'
-    | '/forgot-password'
     | '/login'
-    | '/mfa-setup'
     | '/partners'
     | '/pricing'
     | '/products'
     | '/register'
-    | '/reset-password'
     | '/search'
     | '/solutions'
     | '/status'
-    | '/superadmin'
-    | '/superadmin-ai-usage'
-    | '/superadmin-api-management'
-    | '/superadmin-developer-access'
-    | '/superadmin-knowledge-base'
-    | '/superadmin-white-label'
     | '/support'
-    | '/trust'
-    | '/verify-email'
-    | '/account/security'
-    | '/admin/login'
-    | '/app/$module'
-    | '/app/ai'
-    | '/app/customer-admin'
-    | '/app/hr-workforce'
-    | '/app/knowledge-base'
-    | '/app/permissions'
     | '/app/support'
-    | '/app/workflows'
-    | '/careers/login'
-    | '/careers/portal'
-    | '/careers/register'
-    | '/developers/login'
-    | '/developers/register'
-    | '/partners/login'
-    | '/partners/portal'
-    | '/partners/register'
+    | '/trust'
     | '/products/$slug'
-    | '/support/verify'
-    | '/admin/'
     | '/products/'
-    | '/partners/team/accept'
   fileRoutesByTo: FileRoutesByTo
   to:
-    | '/'
-    | '/about'
-    | '/app'
-    | '/careers'
-    | '/community'
-    | '/complete-registration'
-    | '/developers'
-    | '/docs'
-    | '/events'
-    | '/forgot-password'
-    | '/login'
-    | '/mfa-setup'
-    | '/partners'
-    | '/pricing'
-    | '/register'
-    | '/reset-password'
-    | '/search'
-    | '/solutions'
-    | '/status'
-    | '/superadmin'
-    | '/superadmin-ai-usage'
-    | '/superadmin-api-management'
-    | '/superadmin-developer-access'
-    | '/superadmin-knowledge-base'
-    | '/superadmin-white-label'
-    | '/support'
-    | '/trust'
-    | '/verify-email'
-    | '/account/security'
+    | '/admin'
     | '/admin/login'
-    | '/app/$module'
-    | '/app/ai'
-    | '/app/customer-admin'
-    | '/app/hr-workforce'
-    | '/app/knowledge-base'
-    | '/app/permissions'
-    | '/app/support'
+    | '/superadmin'
+    | '/accept-invitation'
+    | '/app/organization-admin'
+    | '/app/document-center'
     | '/app/workflows'
     | '/careers/login'
-    | '/careers/portal'
     | '/careers/register'
     | '/developers/login'
     | '/developers/register'
-    | '/partners/login'
-    | '/partners/portal'
-    | '/partners/register'
+    | '/'
+    | '/about'
+    | '/careers'
+    | '/community'
+    | '/developers'
+    | '/docs'
+    | '/events'
+    | '/login'
+    | '/partners'
+    | '/pricing'
+    | '/register'
+    | '/search'
+    | '/solutions'
+    | '/status'
+    | '/support'
+    | '/app/support'
+    | '/trust'
     | '/products/$slug'
-    | '/support/verify'
-    | '/admin'
     | '/products'
-    | '/partners/team/accept'
   id:
+    | '/admin'
+    | '/admin/login'
+    | '/superadmin'
+    | '/accept-invitation'
+    | '/app/organization-admin'
+    | '/app/document-center'
+    | '/app/workflows'
+    | '/careers/login'
+    | '/careers/register'
+    | '/developers/login'
+    | '/developers/register'
     | '__root__'
     | '/'
     | '/about'
-    | '/admin'
-    | '/app'
     | '/careers'
     | '/community'
-    | '/complete-registration'
     | '/developers'
     | '/docs'
     | '/events'
-    | '/forgot-password'
     | '/login'
-    | '/mfa-setup'
     | '/partners'
     | '/pricing'
     | '/products'
     | '/register'
-    | '/reset-password'
     | '/search'
     | '/solutions'
     | '/status'
-    | '/superadmin'
-    | '/superadmin-ai-usage'
-    | '/superadmin-api-management'
-    | '/superadmin-developer-access'
-    | '/superadmin-knowledge-base'
-    | '/superadmin-white-label'
     | '/support'
-    | '/trust'
-    | '/verify-email'
-    | '/account/security'
-    | '/admin/login'
-    | '/app/$module'
-    | '/app/ai'
-    | '/app/customer-admin'
-    | '/app/hr-workforce'
-    | '/app/knowledge-base'
-    | '/app/permissions'
     | '/app/support'
-    | '/app/workflows'
-    | '/careers/login'
-    | '/careers/portal'
-    | '/careers/register'
-    | '/developers/login'
-    | '/developers/register'
-    | '/partners/login'
-    | '/partners/portal'
-    | '/partners/register'
+    | '/trust'
     | '/products/$slug'
-    | '/support/verify'
-    | '/admin/'
     | '/products/'
-    | '/partners/team/accept'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
+  AdminRoute: typeof AdminRoute
+  AdminLoginRoute: typeof AdminLoginRoute
+  AppRoute: typeof AppRoute
+  AcceptInvitationRoute: typeof AcceptInvitationRoute
+  AppOrganizationAdminRoute: typeof AppOrganizationAdminRoute
+  AppDocumentCenterRoute: typeof AppDocumentCenterRoute
+  AppWorkflowsRoute: typeof AppWorkflowsRoute
+  CareersLoginRoute: typeof CareersLoginRoute
+  CareersRegisterRoute: typeof CareersRegisterRoute
+  DevelopersLoginRoute: typeof DevelopersLoginRoute
+  DevelopersRegisterRoute: typeof DevelopersRegisterRoute
   IndexRoute: typeof IndexRoute
   AboutRoute: typeof AboutRoute
-  AdminRoute: typeof AdminRouteWithChildren
-  AppRoute: typeof AppRouteWithChildren
-  CareersRoute: typeof CareersRouteWithChildren
+  CareersRoute: typeof CareersRoute
   CommunityRoute: typeof CommunityRoute
-  CompleteRegistrationRoute: typeof CompleteRegistrationRoute
-  DevelopersRoute: typeof DevelopersRouteWithChildren
+  DevelopersRoute: typeof DevelopersRoute
   DocsRoute: typeof DocsRoute
   EventsRoute: typeof EventsRoute
-  ForgotPasswordRoute: typeof ForgotPasswordRoute
   LoginRoute: typeof LoginRoute
-  MfaSetupRoute: typeof MfaSetupRoute
-  PartnersRoute: typeof PartnersRouteWithChildren
+  PartnersRoute: typeof PartnersRoute
   PricingRoute: typeof PricingRoute
   ProductsRoute: typeof ProductsRouteWithChildren
   RegisterRoute: typeof RegisterRoute
-  ResetPasswordRoute: typeof ResetPasswordRoute
   SearchRoute: typeof SearchRoute
   SolutionsRoute: typeof SolutionsRoute
   StatusRoute: typeof StatusRoute
-  SuperadminRoute: typeof SuperadminRoute
-  SuperadminAiUsageRoute: typeof SuperadminAiUsageRoute
-  SuperadminApiManagementRoute: typeof SuperadminApiManagementRoute
-  SuperadminDeveloperAccessRoute: typeof SuperadminDeveloperAccessRoute
-  SuperadminKnowledgeBaseRoute: typeof SuperadminKnowledgeBaseRoute
-  SuperadminWhiteLabelRoute: typeof SuperadminWhiteLabelRoute
-  SupportRoute: typeof SupportRouteWithChildren
+  SupportRoute: typeof SupportRoute
+  AppSupportRoute: typeof AppSupportRoute
   TrustRoute: typeof TrustRoute
-  VerifyEmailRoute: typeof VerifyEmailRoute
-  AccountSecurityRoute: typeof AccountSecurityRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/careers/login': { id: '/careers/login'; path: '/careers/login'; fullPath: '/careers/login'; preLoaderRoute: typeof CareersLoginRouteImport; parentRoute: typeof rootRouteImport }
+    '/careers/register': { id: '/careers/register'; path: '/careers/register'; fullPath: '/careers/register'; preLoaderRoute: typeof CareersRegisterRouteImport; parentRoute: typeof rootRouteImport }
+    '/developers/login': { id: '/developers/login'; path: '/developers/login'; fullPath: '/developers/login'; preLoaderRoute: typeof DevelopersLoginRouteImport; parentRoute: typeof rootRouteImport }
+    '/developers/register': { id: '/developers/register'; path: '/developers/register'; fullPath: '/developers/register'; preLoaderRoute: typeof DevelopersRegisterRouteImport; parentRoute: typeof rootRouteImport }
+    '/accept-invitation': { id: '/accept-invitation'; path: '/accept-invitation'; fullPath: '/accept-invitation'; preLoaderRoute: typeof AcceptInvitationRouteImport; parentRoute: typeof rootRouteImport }
+    '/app': { id: '/app'; path: '/app'; fullPath: '/app'; preLoaderRoute: typeof AppRouteImport; parentRoute: typeof rootRouteImport }
+    '/app/support': { id: '/app/support'; path: '/app/support'; fullPath: '/app/support'; preLoaderRoute: typeof AppSupportRouteImport; parentRoute: typeof rootRouteImport }
+    '/app/organization-admin': { id: '/app/organization-admin'; path: '/app/organization-admin'; fullPath: '/app/organization-admin'; preLoaderRoute: typeof AppOrganizationAdminRouteImport; parentRoute: typeof rootRouteImport }
+    '/app/document-center': { id: '/app/document-center'; path: '/app/document-center'; fullPath: '/app/document-center'; preLoaderRoute: typeof AppDocumentCenterRouteImport; parentRoute: typeof rootRouteImport }
+    '/app/workflows': { id: '/app/workflows'; path: '/app/workflows'; fullPath: '/app/workflows'; preLoaderRoute: typeof AppWorkflowsRouteImport; parentRoute: typeof rootRouteImport }
     '/': {
       id: '/'
       path: '/'
@@ -710,20 +409,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AboutRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/admin': {
-      id: '/admin'
-      path: '/admin'
-      fullPath: '/admin'
-      preLoaderRoute: typeof AdminRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/app': {
-      id: '/app'
-      path: '/app'
-      fullPath: '/app'
-      preLoaderRoute: typeof AppRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/careers': {
       id: '/careers'
       path: '/careers'
@@ -736,13 +421,6 @@ declare module '@tanstack/react-router' {
       path: '/community'
       fullPath: '/community'
       preLoaderRoute: typeof CommunityRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/complete-registration': {
-      id: '/complete-registration'
-      path: '/complete-registration'
-      fullPath: '/complete-registration'
-      preLoaderRoute: typeof CompleteRegistrationRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/developers': {
@@ -766,25 +444,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof EventsRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/forgot-password': {
-      id: '/forgot-password'
-      path: '/forgot-password'
-      fullPath: '/forgot-password'
-      preLoaderRoute: typeof ForgotPasswordRouteImport
-      parentRoute: typeof rootRouteImport
-    }
+    '/admin': { id: '/admin'; path: '/admin'; fullPath: '/admin'; preLoaderRoute: typeof AdminRouteImport; parentRoute: typeof rootRouteImport }
+    '/admin/login': { id: '/admin/login'; path: '/admin/login'; fullPath: '/admin/login'; preLoaderRoute: typeof AdminLoginRouteImport; parentRoute: typeof rootRouteImport }
     '/login': {
       id: '/login'
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/mfa-setup': {
-      id: '/mfa-setup'
-      path: '/mfa-setup'
-      fullPath: '/mfa-setup'
-      preLoaderRoute: typeof MfaSetupRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/partners': {
@@ -815,13 +481,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RegisterRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/reset-password': {
-      id: '/reset-password'
-      path: '/reset-password'
-      fullPath: '/reset-password'
-      preLoaderRoute: typeof ResetPasswordRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/search': {
       id: '/search'
       path: '/search'
@@ -843,48 +502,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StatusRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/superadmin': {
-      id: '/superadmin'
-      path: '/superadmin'
-      fullPath: '/superadmin'
-      preLoaderRoute: typeof SuperadminRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/superadmin-ai-usage': {
-      id: '/superadmin-ai-usage'
-      path: '/superadmin-ai-usage'
-      fullPath: '/superadmin-ai-usage'
-      preLoaderRoute: typeof SuperadminAiUsageRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/superadmin-api-management': {
-      id: '/superadmin-api-management'
-      path: '/superadmin-api-management'
-      fullPath: '/superadmin-api-management'
-      preLoaderRoute: typeof SuperadminApiManagementRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/superadmin-developer-access': {
-      id: '/superadmin-developer-access'
-      path: '/superadmin-developer-access'
-      fullPath: '/superadmin-developer-access'
-      preLoaderRoute: typeof SuperadminDeveloperAccessRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/superadmin-knowledge-base': {
-      id: '/superadmin-knowledge-base'
-      path: '/superadmin-knowledge-base'
-      fullPath: '/superadmin-knowledge-base'
-      preLoaderRoute: typeof SuperadminKnowledgeBaseRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/superadmin-white-label': {
-      id: '/superadmin-white-label'
-      path: '/superadmin-white-label'
-      fullPath: '/superadmin-white-label'
-      preLoaderRoute: typeof SuperadminWhiteLabelRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/support': {
       id: '/support'
       path: '/support'
@@ -898,146 +515,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/trust'
       preLoaderRoute: typeof TrustRouteImport
       parentRoute: typeof rootRouteImport
-    }
-    '/verify-email': {
-      id: '/verify-email'
-      path: '/verify-email'
-      fullPath: '/verify-email'
-      preLoaderRoute: typeof VerifyEmailRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/account/security': {
-      id: '/account/security'
-      path: '/account/security'
-      fullPath: '/account/security'
-      preLoaderRoute: typeof AccountSecurityRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/admin/': {
-      id: '/admin/'
-      path: '/'
-      fullPath: '/admin/'
-      preLoaderRoute: typeof AdminIndexRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/login': {
-      id: '/admin/login'
-      path: '/login'
-      fullPath: '/admin/login'
-      preLoaderRoute: typeof AdminLoginRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/app/$module': {
-      id: '/app/$module'
-      path: '/$module'
-      fullPath: '/app/$module'
-      preLoaderRoute: typeof AppModuleRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/app/ai': {
-      id: '/app/ai'
-      path: '/ai'
-      fullPath: '/app/ai'
-      preLoaderRoute: typeof AppAiRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/app/customer-admin': {
-      id: '/app/customer-admin'
-      path: '/customer-admin'
-      fullPath: '/app/customer-admin'
-      preLoaderRoute: typeof AppCustomerAdminRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/app/hr-workforce': {
-      id: '/app/hr-workforce'
-      path: '/hr-workforce'
-      fullPath: '/app/hr-workforce'
-      preLoaderRoute: typeof AppHrWorkforceRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/app/knowledge-base': {
-      id: '/app/knowledge-base'
-      path: '/knowledge-base'
-      fullPath: '/app/knowledge-base'
-      preLoaderRoute: typeof AppKnowledgeBaseRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/app/permissions': {
-      id: '/app/permissions'
-      path: '/permissions'
-      fullPath: '/app/permissions'
-      preLoaderRoute: typeof AppPermissionsRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/app/support': {
-      id: '/app/support'
-      path: '/support'
-      fullPath: '/app/support'
-      preLoaderRoute: typeof AppSupportRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/app/workflows': {
-      id: '/app/workflows'
-      path: '/workflows'
-      fullPath: '/app/workflows'
-      preLoaderRoute: typeof AppWorkflowsRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/careers/login': {
-      id: '/careers/login'
-      path: '/login'
-      fullPath: '/careers/login'
-      preLoaderRoute: typeof CareersLoginRouteImport
-      parentRoute: typeof CareersRoute
-    }
-    '/careers/portal': {
-      id: '/careers/portal'
-      path: '/portal'
-      fullPath: '/careers/portal'
-      preLoaderRoute: typeof CareersPortalRouteImport
-      parentRoute: typeof CareersRoute
-    }
-    '/careers/register': {
-      id: '/careers/register'
-      path: '/register'
-      fullPath: '/careers/register'
-      preLoaderRoute: typeof CareersRegisterRouteImport
-      parentRoute: typeof CareersRoute
-    }
-    '/developers/login': {
-      id: '/developers/login'
-      path: '/login'
-      fullPath: '/developers/login'
-      preLoaderRoute: typeof DevelopersLoginRouteImport
-      parentRoute: typeof DevelopersRoute
-    }
-    '/developers/register': {
-      id: '/developers/register'
-      path: '/register'
-      fullPath: '/developers/register'
-      preLoaderRoute: typeof DevelopersRegisterRouteImport
-      parentRoute: typeof DevelopersRoute
-    }
-    '/partners/login': {
-      id: '/partners/login'
-      path: '/login'
-      fullPath: '/partners/login'
-      preLoaderRoute: typeof PartnersLoginRouteImport
-      parentRoute: typeof PartnersRoute
-    }
-    '/partners/portal': {
-      id: '/partners/portal'
-      path: '/portal'
-      fullPath: '/partners/portal'
-      preLoaderRoute: typeof PartnersPortalRouteImport
-      parentRoute: typeof PartnersRoute
-    }
-    '/partners/register': {
-      id: '/partners/register'
-      path: '/register'
-      fullPath: '/partners/register'
-      preLoaderRoute: typeof PartnersRegisterRouteImport
-      parentRoute: typeof PartnersRoute
     }
     '/products/': {
       id: '/products/'
@@ -1053,105 +530,8 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProductsSlugRouteImport
       parentRoute: typeof ProductsRoute
     }
-    '/support/verify': {
-      id: '/support/verify'
-      path: '/verify'
-      fullPath: '/support/verify'
-      preLoaderRoute: typeof SupportVerifyRouteImport
-      parentRoute: typeof SupportRoute
-    }
-    '/partners/team/accept': {
-      id: '/partners/team/accept'
-      path: '/team/accept'
-      fullPath: '/partners/team/accept'
-      preLoaderRoute: typeof PartnersTeamAcceptRouteImport
-      parentRoute: typeof PartnersRoute
-    }
   }
 }
-
-interface AdminRouteChildren {
-  AdminLoginRoute: typeof AdminLoginRoute
-  AdminIndexRoute: typeof AdminIndexRoute
-}
-
-const AdminRouteChildren: AdminRouteChildren = {
-  AdminLoginRoute: AdminLoginRoute,
-  AdminIndexRoute: AdminIndexRoute,
-}
-
-const AdminRouteWithChildren = AdminRoute._addFileChildren(AdminRouteChildren)
-
-interface AppRouteChildren {
-  AppModuleRoute: typeof AppModuleRoute
-  AppAiRoute: typeof AppAiRoute
-  AppCustomerAdminRoute: typeof AppCustomerAdminRoute
-  AppHrWorkforceRoute: typeof AppHrWorkforceRoute
-  AppKnowledgeBaseRoute: typeof AppKnowledgeBaseRoute
-  AppPermissionsRoute: typeof AppPermissionsRoute
-  AppSupportRoute: typeof AppSupportRoute
-  AppWorkflowsRoute: typeof AppWorkflowsRoute
-}
-
-const AppRouteChildren: AppRouteChildren = {
-  AppModuleRoute: AppModuleRoute,
-  AppAiRoute: AppAiRoute,
-  AppCustomerAdminRoute: AppCustomerAdminRoute,
-  AppHrWorkforceRoute: AppHrWorkforceRoute,
-  AppKnowledgeBaseRoute: AppKnowledgeBaseRoute,
-  AppPermissionsRoute: AppPermissionsRoute,
-  AppSupportRoute: AppSupportRoute,
-  AppWorkflowsRoute: AppWorkflowsRoute,
-}
-
-const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
-
-interface CareersRouteChildren {
-  CareersLoginRoute: typeof CareersLoginRoute
-  CareersPortalRoute: typeof CareersPortalRoute
-  CareersRegisterRoute: typeof CareersRegisterRoute
-}
-
-const CareersRouteChildren: CareersRouteChildren = {
-  CareersLoginRoute: CareersLoginRoute,
-  CareersPortalRoute: CareersPortalRoute,
-  CareersRegisterRoute: CareersRegisterRoute,
-}
-
-const CareersRouteWithChildren =
-  CareersRoute._addFileChildren(CareersRouteChildren)
-
-interface DevelopersRouteChildren {
-  DevelopersLoginRoute: typeof DevelopersLoginRoute
-  DevelopersRegisterRoute: typeof DevelopersRegisterRoute
-}
-
-const DevelopersRouteChildren: DevelopersRouteChildren = {
-  DevelopersLoginRoute: DevelopersLoginRoute,
-  DevelopersRegisterRoute: DevelopersRegisterRoute,
-}
-
-const DevelopersRouteWithChildren = DevelopersRoute._addFileChildren(
-  DevelopersRouteChildren,
-)
-
-interface PartnersRouteChildren {
-  PartnersLoginRoute: typeof PartnersLoginRoute
-  PartnersPortalRoute: typeof PartnersPortalRoute
-  PartnersRegisterRoute: typeof PartnersRegisterRoute
-  PartnersTeamAcceptRoute: typeof PartnersTeamAcceptRoute
-}
-
-const PartnersRouteChildren: PartnersRouteChildren = {
-  PartnersLoginRoute: PartnersLoginRoute,
-  PartnersPortalRoute: PartnersPortalRoute,
-  PartnersRegisterRoute: PartnersRegisterRoute,
-  PartnersTeamAcceptRoute: PartnersTeamAcceptRoute,
-}
-
-const PartnersRouteWithChildren = PartnersRoute._addFileChildren(
-  PartnersRouteChildren,
-)
 
 interface ProductsRouteChildren {
   ProductsSlugRoute: typeof ProductsSlugRoute
@@ -1167,49 +547,36 @@ const ProductsRouteWithChildren = ProductsRoute._addFileChildren(
   ProductsRouteChildren,
 )
 
-interface SupportRouteChildren {
-  SupportVerifyRoute: typeof SupportVerifyRoute
-}
-
-const SupportRouteChildren: SupportRouteChildren = {
-  SupportVerifyRoute: SupportVerifyRoute,
-}
-
-const SupportRouteWithChildren =
-  SupportRoute._addFileChildren(SupportRouteChildren)
-
 const rootRouteChildren: RootRouteChildren = {
+  AdminRoute: AdminRoute,
+  AdminLoginRoute: AdminLoginRoute,
+  AppRoute: AppRoute,
+  AcceptInvitationRoute: AcceptInvitationRoute,
+  AppOrganizationAdminRoute: AppOrganizationAdminRoute,
+  AppDocumentCenterRoute: AppDocumentCenterRoute,
+  AppWorkflowsRoute: AppWorkflowsRoute,
+  CareersLoginRoute: CareersLoginRoute,
+  CareersRegisterRoute: CareersRegisterRoute,
+  DevelopersLoginRoute: DevelopersLoginRoute,
+  DevelopersRegisterRoute: DevelopersRegisterRoute,
   IndexRoute: IndexRoute,
   AboutRoute: AboutRoute,
-  AdminRoute: AdminRouteWithChildren,
-  AppRoute: AppRouteWithChildren,
-  CareersRoute: CareersRouteWithChildren,
+  CareersRoute: CareersRoute,
   CommunityRoute: CommunityRoute,
-  CompleteRegistrationRoute: CompleteRegistrationRoute,
-  DevelopersRoute: DevelopersRouteWithChildren,
+  DevelopersRoute: DevelopersRoute,
   DocsRoute: DocsRoute,
   EventsRoute: EventsRoute,
-  ForgotPasswordRoute: ForgotPasswordRoute,
   LoginRoute: LoginRoute,
-  MfaSetupRoute: MfaSetupRoute,
-  PartnersRoute: PartnersRouteWithChildren,
+  PartnersRoute: PartnersRoute,
   PricingRoute: PricingRoute,
   ProductsRoute: ProductsRouteWithChildren,
   RegisterRoute: RegisterRoute,
-  ResetPasswordRoute: ResetPasswordRoute,
   SearchRoute: SearchRoute,
   SolutionsRoute: SolutionsRoute,
   StatusRoute: StatusRoute,
-  SuperadminRoute: SuperadminRoute,
-  SuperadminAiUsageRoute: SuperadminAiUsageRoute,
-  SuperadminApiManagementRoute: SuperadminApiManagementRoute,
-  SuperadminDeveloperAccessRoute: SuperadminDeveloperAccessRoute,
-  SuperadminKnowledgeBaseRoute: SuperadminKnowledgeBaseRoute,
-  SuperadminWhiteLabelRoute: SuperadminWhiteLabelRoute,
-  SupportRoute: SupportRouteWithChildren,
+  SupportRoute: SupportRoute,
+  AppSupportRoute: AppSupportRoute,
   TrustRoute: TrustRoute,
-  VerifyEmailRoute: VerifyEmailRoute,
-  AccountSecurityRoute: AccountSecurityRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
