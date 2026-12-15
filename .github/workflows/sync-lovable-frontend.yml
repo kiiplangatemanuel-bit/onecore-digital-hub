@@ -61,6 +61,21 @@ jobs:
               continue
             fi
 
+            # Preserve app-only files and files whose root/app versions were already
+            # different at the baseline commit. A root file is canonical only after
+            # the two trees have been reconciled explicitly.
+            if [[ "$source" == src/* || "$source" == public/* ]]; then
+              if git cat-file -e "$BASE:$source" 2>/dev/null && git cat-file -e "$BASE:$destination" 2>/dev/null; then
+                git show "$BASE:$source" > /tmp/onecore-base-source
+                git show "$BASE:$destination" > /tmp/onecore-base-destination
+                if ! cmp -s /tmp/onecore-base-source /tmp/onecore-base-destination; then
+                  echo "::notice::Skipping baseline-divergent root/app pair; reconcile explicitly before mirroring: $source -> $destination"
+                  skipped=$((skipped + 1))
+                  continue
+                fi
+              fi
+            fi
+
             if git cat-file -e "$BASE:$destination" 2>/dev/null; then
               git show "$BASE:$destination" > /tmp/onecore-base-destination
               if [[ -f "$destination" ]] && ! cmp -s "$destination" /tmp/onecore-base-destination; then
