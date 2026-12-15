@@ -8,7 +8,7 @@ import sqlalchemy as sa
 
 
 revision = "0165_education_student_information"
-down_revision = "0164_document_lifecycle_email_purpose"
+down_revision = "0071_corporate_management_suite"
 branch_labels = None
 depends_on = None
 
