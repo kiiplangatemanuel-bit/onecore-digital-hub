@@ -22,6 +22,7 @@ from app.core.education_models import (
 )
 from app.core.models import AuditEvent, Branch, Membership, User
 from app.core.platform_commerce_models import ManagedFile
+from app.api.platform_commerce import _classification_allowed, _require_file_access
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import branch_scope_ids, can_access_branch, require_permission
@@ -155,8 +156,8 @@ def _applicant_document_out(row: EducationApplicantDocument, managed_file: Manag
         "reviewed_by": row.reviewed_by, "review_reason": row.review_reason,
         "reviewed_at": row.reviewed_at.isoformat() if row.reviewed_at else None,
         "created_at": row.created_at.isoformat(),
-        "file_name": managed_file.file_name if managed_file else None,
-        "mime_type": managed_file.mime_type if managed_file else None,
+        "file_name": managed_file.name if managed_file else None,
+        "mime_type": managed_file.content_type if managed_file else None,
         "size_bytes": managed_file.size_bytes if managed_file else None,
         "classification": managed_file.classification if managed_file else None,
         "scan_status": managed_file.scan_status if managed_file else None,
@@ -184,7 +185,7 @@ def _validate_admission_evidence(db: Session, membership, applicant: EducationAp
     safe_file_ids = {
         item.id for item in files
         if (item.scan_status or "").lower() == "clean"
-        and (item.classification or "").lower() in {"internal", "confidential", "restricted"}
+        and _classification_allowed(membership.role, item.classification)
     }
     invalid_evidence = [item for item in verified_documents if item.managed_file_id not in safe_file_ids]
     verified_types = {item.document_type for item in verified_documents if item.managed_file_id in safe_file_ids}
@@ -693,8 +694,7 @@ def attach_admission_document(
         raise HTTPException(404, "Document file not found in this organisation")
     if (managed_file.scan_status or "").lower() != "clean":
         raise HTTPException(409, "Document must pass the shared file security scan before it can be attached")
-    if (managed_file.classification or "").lower() not in {"internal", "confidential", "restricted"}:
-        raise HTTPException(422, "Admission evidence must use a protected document classification")
+    _require_file_access(membership, managed_file)
     existing = db.query(EducationApplicantDocument).filter_by(
         organization_id=membership.organization_id, managed_file_id=managed_file.id,
     ).first()
@@ -791,7 +791,7 @@ def review_admission_document(
     if (
         not managed_file
         or (managed_file.scan_status or "").lower() != "clean"
-        or (managed_file.classification or "").lower() not in {"internal", "confidential", "restricted"}
+        or not _classification_allowed(membership.role, managed_file.classification)
     ):
         raise HTTPException(409, "Admission evidence is no longer available or does not meet document security requirements")
     row.status = payload.status
