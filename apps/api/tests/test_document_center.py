@@ -123,6 +123,7 @@ def test_retention_and_lifecycle_routes_are_registered():
     from app.main import app
 
     paths = set(app.openapi()["paths"])
+    assert "/api/v1/workspace/documents/archive" in paths
     assert "/api/v1/workspace/documents/{document_id}/lifecycle" in paths
     assert "/api/v1/workspace/documents/{document_id}/retention-hold" in paths
     assert "/api/v1/workspace/documents/retention-policy" in paths
