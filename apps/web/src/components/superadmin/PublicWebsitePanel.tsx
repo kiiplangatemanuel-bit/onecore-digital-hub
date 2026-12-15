@@ -4,10 +4,10 @@ import { apiRequest, apiUpload, apiDownloadAsset, describeApiError } from "@/lib
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 
-type Content = {id:number;section:string;title:string;slug:string;summary:string;body:string;status:string;scheduled_at?:string|null;seo_title?:string;seo_description?:string;media_id?:string|null;image_url?:string|null};
+type Content = {id:number;section:string;title:string;slug:string;summary:string;body:string;status:string;sort_order?:number;scheduled_at?:string|null;seo_title?:string;seo_description?:string;media_id?:string|null;image_url?:string|null};
 type Media = {media_id:string;filename:string;content_type:string;created_at:string;preview_url:string};
-type Draft = {section:string;title:string;slug:string;summary:string;body:string;seo_title:string;seo_description:string;media_id:string};
-const emptyDraft:Draft={section:"news",title:"",slug:"",summary:"",body:"",seo_title:"",seo_description:"",media_id:""};
+type Draft = {section:string;title:string;slug:string;summary:string;body:string;seo_title:string;seo_description:string;media_id:string;sort_order:string};
+const emptyDraft:Draft={section:"news",title:"",slug:"",summary:"",body:"",seo_title:"",seo_description:"",media_id:"",sort_order:"100"};
 const sections=["homepage","products","solutions","testimonials","awards","news","pages","community","events","careers","docs","partners","developers","trust","status","maintenance"];
 
 export function PublicWebsitePanel(){
@@ -33,13 +33,13 @@ export function PublicWebsitePanel(){
  },[imageFile,form.media_id]);
  async function refresh(){await Promise.all([qc.invalidateQueries({queryKey:["superadmin-public-site-content"]}),qc.invalidateQueries({queryKey:["superadmin-public-site-media"]})]);}
  function resetEditor(){setEditingId(null);setForm(emptyDraft);setImageFile(null);setShowPreview(false);}
- function edit(item:Content){setEditingId(item.id);setForm({section:item.section,title:item.title,slug:item.slug,summary:item.summary??"",body:item.body,seo_title:item.seo_title??"",seo_description:item.seo_description??"",media_id:item.media_id??""});setImageFile(null);setShowPreview(false);window.scrollTo({top:0,behavior:"smooth"});}
+ function edit(item:Content){setEditingId(item.id);setForm({section:item.section,title:item.title,slug:item.slug,summary:item.summary??"",body:item.body,seo_title:item.seo_title??"",seo_description:item.seo_description??"",media_id:item.media_id??"",sort_order:String(item.sort_order??100)});setImageFile(null);setShowPreview(false);window.scrollTo({top:0,behavior:"smooth"});}
  async function save(e:FormEvent<HTMLFormElement>){
   e.preventDefault();
   try{
    let mediaId=form.media_id;
    if(imageFile){const media=await apiUpload<{media_id:string}>("/admin/public-site/media",imageFile);mediaId=media.media_id;}
-   const payload={...form,media_id:mediaId||null};
+   const payload={...form,media_id:mediaId||null,sort_order:Number(form.sort_order||100)};
    if(editingId){await apiRequest("/admin/public-site/content/"+editingId,{method:"PATCH",body:payload});toast.success("Draft changes saved");}
    else{await apiRequest("/admin/public-site/content",{method:"POST",body:payload});toast.success("Draft saved");}
    resetEditor();await refresh();
@@ -63,6 +63,7 @@ export function PublicWebsitePanel(){
      <label className="text-xs font-medium">Section<select value={form.section} onChange={e=>setForm({...form,section:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm">{sections.map(s=><option key={s} value={s}>{s}</option>)}</select></label>
      <label className="text-xs font-medium">Title<input required minLength={2} maxLength={200} value={form.title} onChange={e=>setForm({...form,title:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"/></label>
      <label className="text-xs font-medium">URL slug<input required pattern="[a-z0-9]+(-[a-z0-9]+)*" maxLength={180} value={form.slug} onChange={e=>setForm({...form,slug:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"/></label>
+     <label className="text-xs font-medium">Display order (lower appears first)<input type="number" min="0" max="10000" value={form.sort_order} onChange={e=>setForm({...form,sort_order:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"/></label>
      <label className="text-xs font-medium">Audience<select value="public" disabled className="mt-1 h-10 w-full rounded-md border bg-muted px-3 text-sm"><option value="public">Public website</option></select></label>
     </div>
     <label className="block text-xs font-medium">Summary<input value={form.summary} onChange={e=>setForm({...form,summary:e.target.value})} maxLength={1000} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"/></label>
@@ -76,7 +77,7 @@ export function PublicWebsitePanel(){
   </form>
   <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">Publishing queue</h3><select value={status} onChange={e=>setStatus(e.target.value)} className="h-9 rounded-md border bg-background px-3 text-sm"><option value="all">All statuses</option>{["draft","pending_review","approved","scheduled","published","archived"].map(s=><option key={s} value={s}>{s.replace("_"," ")}</option>)}</select></div>
   {query.isPending?<p className="text-sm text-muted-foreground">Loading publishing queue…</p>:query.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(query.error)}</p>:(query.data??[]).map(item=><article key={item.id} className="space-y-3 rounded-xl border bg-card p-4">
-   <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="font-semibold">{item.title}</p><p className="text-xs text-muted-foreground">{item.section} · /{item.slug} · #{item.id}</p></div><span className="rounded-full border px-2 py-1 text-xs capitalize">{item.status.replace("_"," ")}</span></div>
+   <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="font-semibold">{item.title}</p><p className="text-xs text-muted-foreground">{item.section} · order {item.sort_order??100} · /{item.slug} · #{item.id}</p></div><span className="rounded-full border px-2 py-1 text-xs capitalize">{item.status.replace("_"," ")}</span></div>
    {item.summary&&<p className="text-sm text-muted-foreground">{item.summary}</p>}<p className="whitespace-pre-wrap text-sm">{item.body}</p>
    <div className="flex flex-wrap gap-2">
     {item.status==="draft"&&<><Button size="sm" variant="outline" disabled={busy===item.id} onClick={()=>edit(item)}>Edit</Button><Button size="sm" variant="outline" disabled={busy===item.id} onClick={()=>action(item.id,"submit")}>Submit for review</Button></>}
