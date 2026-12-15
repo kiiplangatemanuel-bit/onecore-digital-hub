@@ -33,7 +33,7 @@ export function PublicSiteContentSlot({ sections, slug }: { sections:string[]; s
   },[first]);
   if(!groups.some(group=>group.items.length))return null;
   return <div className="space-y-10">
-    {groups.map(group=>group.items.length>0&&<section key={group.section} className="container-page py-8" aria-label={group.section}>
+    {groups.map(group=>group.items.length>0&&<section key={group.section} data-cms-managed="true" className="container-page py-8" aria-label={group.section}>
       <div className="mb-5"><p className="eyebrow text-primary">{group.section==="testimonials"?"Customer stories":group.section==="awards"?"Recognition":group.section==="homepage"?"From OneCore":group.section}</p><h2 className="mt-2 text-2xl font-semibold capitalize">{group.section==="testimonials"?"What customers say":group.section==="awards"?"Awards and recognition":group.section==="homepage"?"Latest updates":group.section}</h2></div>
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         {group.items.map(item=><article key={item.id} className="rounded-xl border bg-card p-5 shadow-elevated">
