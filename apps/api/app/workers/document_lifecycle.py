@@ -11,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.core.database import SessionLocal, engine
-from app.core.models import Membership, Organization, Record, User
+from app.core.models import AuditEvent, Membership, Organization, Record, User
 from app.core.identity_models import IdentityEmailDelivery
 from app.core.security import set_verified_organization_context, set_verified_branch_scope, set_verified_user_context
 from app.services.identity_email import queue_document_lifecycle_reminder
@@ -48,6 +48,45 @@ def _events_for_document(data, today):
     return events
 
 
+def _archive_due_document(data: dict, policies: dict, today: date):
+    """Return logical-archive metadata when an unheld document reaches retention age.
+
+    Archiving never deletes or relocates the original file object or any version.
+    """
+    if data.get("retention_hold"):
+        return None
+    existing_archive = data.get("archive") or {}
+    if existing_archive.get("archived_on"):
+        return None
+    if data.get("status") not in {"published", "expired"}:
+        return None
+    category = str(data.get("category") or "").strip().lower()
+    policy = (policies or {}).get(category) or {}
+    if not policy or policy.get("archive_on_expiry") is not True:
+        return None
+    try:
+        retention_days = int(policy.get("retention_days"))
+    except (TypeError, ValueError):
+        return None
+    if retention_days < 30:
+        return None
+    retained_from = _date_value(data.get("published_at") or data.get("created_at"))
+    if retained_from is None:
+        return None
+    eligible_on = retained_from + timedelta(days=retention_days)
+    if today < eligible_on:
+        return None
+    return {
+        "archived_on": today.isoformat(),
+        "eligible_on": eligible_on.isoformat(),
+        "retention_start_date": retained_from.isoformat(),
+        "retention_days": retention_days,
+        "policy_updated_at": policy.get("updated_at"),
+        "reason": "retention_period_elapsed",
+        "archived_by": "system_retention_worker",
+        "file_versions_preserved": True,
+    }
+
 
 def _recipient_marker(event_kind, due_date, user_id):
     return f"{event_kind}:{due_date}:user:{int(user_id)}"
@@ -76,6 +115,11 @@ def run_document_lifecycle_reminders(limit_per_organization: int = 500) -> int:
                         set_verified_branch_scope(db, "*")
                         organization = db.query(Organization).filter_by(id=organization_id).one_or_none()
                         organization_name = organization.name if organization else "Your organisation"
+                        retention_row = db.query(Record).filter_by(
+                            organization_id=organization_id, module_key=DOCUMENT_MODULE,
+                            record_type="retention_policy",
+                        ).first()
+                        retention_policies = (retention_row.data or {}).get("policies", {}) if retention_row else {}
                         rows = (
                             db.query(Record)
                             .filter_by(organization_id=organization_id, module_key=DOCUMENT_MODULE,
@@ -87,6 +131,19 @@ def run_document_lifecycle_reminders(limit_per_organization: int = 500) -> int:
                         )
                         for row in rows:
                             data = dict(row.data or {})
+                            archive_metadata = _archive_due_document(data, retention_policies, today)
+                            if archive_metadata:
+                                archive_metadata["archived_at"] = datetime.now(timezone.utc).isoformat()
+                                data["archive"] = archive_metadata
+                                row.data = data
+                                db.add(AuditEvent(
+                                    actor_user_id=None, organization_id=organization_id,
+                                    action="document.retention_archived", resource_type="document",
+                                    resource_id=str(row.id),
+                                    detail=(f"category={data.get('category')};eligible_on={archive_metadata['eligible_on']};"
+                                            "file_versions_preserved=true"),
+                                ))
+                                processed += 1
                             if data.get("status") not in {"published", "expired"}:
                                 continue
                             sent = set(data.get("lifecycle_reminders_sent") or [])

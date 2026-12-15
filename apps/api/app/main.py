@@ -228,7 +228,7 @@ async def _document_lifecycle_reminder_loop():
         try:
             processed = await asyncio.to_thread(run_document_lifecycle_reminders)
             if processed:
-                logger.info("Queued %s document lifecycle reminder events", processed)
+                logger.info("Processed %s document lifecycle actions", processed)
         except asyncio.CancelledError:
             raise
         except Exception:
