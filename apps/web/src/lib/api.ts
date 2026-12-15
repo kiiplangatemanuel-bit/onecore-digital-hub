@@ -8,20 +8,9 @@ export class ApiError extends Error {
 export type AuthResponse = { access_token?: string; token_type?: string; mfa_required?: boolean; mfa_enrollment_required?: boolean; [key: string]: unknown };
 export type CurrentUser = { id: number; email: string; full_name: string; platform_role: string };
 export type Organization = { id: number; name: string; slug: string; role: string };
-
-/** Keep persisted tenant selection inside the user's current membership set. */
-export function resolveActiveOrganizationId(currentId: string | null | undefined, organizations: Organization[]): string | null {
-  if (currentId && organizations.some((organization) => String(organization.id) === currentId)) return currentId;
-  return organizations.length ? String(organizations[0].id) : null;
-}
-
-/** A saved branch is valid only while it remains in the selected membership's scope. */
-export function resolveActiveBranchId(currentId: string | null | undefined, branches: Array<{ id: string }>): string | null {
-  return currentId && branches.some((branch) => String(branch.id) === currentId) ? currentId : null;
-}
+export type PortalRecord = { id: number; status: string; payload: Record<string, unknown>; created_at?: string; updated_at?: string };
 export type WorkspaceDashboard = { organization_id: number; role: string; active_branch_id: string | null; subscription_status: string; modules: string[]; kpis: Array<{ key: string; module: string; label: string; value: number }>; pending_task_count: number; overdue_task_count: number; tasks: Array<{ id: number; title: string; module_key: string | null; due_at: string | null; branch_id: string | null; overdue: boolean }>; alerts: Array<{ key: string; severity: string; title: string; message: string; created_at: string | null; task_id?: number }>; generated_at: string };
 export type WorkspaceAccess = { organization_id: number; role: string; platform_role: string; subscription: { status: string; plan_code: string | null; ends_at: string | null }; modules: string[]; module_count: number; branch_scope: string | string[]; branches: Array<{ id: string; code: string; name: string }>; actions: string[] };
-export type WorkspaceModuleCatalog = { groups: Array<{ key: string; name: string; description: string; order: number; modules: Array<{ key: string; name: string; group: string; description: string; order: number; dependencies: string[]; platform_status: string; entitled: boolean; organization_enabled: boolean; user_can_read: boolean; available: boolean }> }>; solutions: Array<{ key: string; name: string; available_capabilities: number; capabilities: Array<{ key: string; name: string; description: string; workspace_path: string; api_operations: Array<{ path: string; methods: string[] }>; entitled: boolean; organization_enabled: boolean; user_can_read: boolean; available: boolean }> }>; access_model: { entitlement: string; organization_activation: string; user_permission: string; module_activation_grants_user_access: false } };
 export function getApiBaseUrl(): string | null {
   const raw = import.meta.env["VITE_ONECORE_API_URL"] as string | undefined;
   return raw ? raw.replace(/\/+$/, "") : null;
@@ -49,8 +38,7 @@ export function setActiveBranchId(value: string | null) {
 export function setActiveOrganizationId(value: string | null) {
   if (typeof window === "undefined") return;
   const previous = window.sessionStorage.getItem("onecore_active_organization_id");
-  // A branch ID is meaningful only inside its parent organization. Never carry
-  // a previous tenant's branch into a new organization or a different login.
+  // A branch identifier is tenant-scoped and must never survive a tenant switch.
   if (value === null || previous !== value) setActiveBranchId(null);
   if (value) window.sessionStorage.setItem("onecore_active_organization_id", value);
   else window.sessionStorage.removeItem("onecore_active_organization_id");
@@ -99,18 +87,6 @@ export async function publicApiRequest<T>(
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
   const headers: Record<string, string> = { Accept: "application/json" };
-  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
-  // The anonymous AI allowance is represented by a signed, opaque token in
-  // localStorage. It survives refreshes and browser restarts but carries no
-  // authentication, organisation, or branch authority.
-  if (requestPath.startsWith("/api/v1/ai/public/") && typeof window !== "undefined") {
-    try {
-      const visitorToken = window.localStorage.getItem("onecore_public_ai_visitor");
-      if (visitorToken) headers["X-OneCore-Visitor"] = visitorToken;
-    } catch {
-      // Storage may be disabled; the API will issue a new anonymous allowance.
-    }
-  }
   const request: RequestInit = {
     method: init.method ?? "GET",
     headers,
@@ -122,14 +98,18 @@ export async function publicApiRequest<T>(
     headers["Content-Type"] = "application/json";
     request.body = JSON.stringify(init.body);
   }
-  const result = await parseResponse<T>(await fetch(`${base}${requestPath}`, request));
-  if (requestPath === "/api/v1/ai/public/chat" && result && typeof result === "object") {
-    const visitorToken = (result as { visitor_token?: unknown }).visitor_token;
-    if (typeof visitorToken === "string" && visitorToken.length <= 256 && typeof window !== "undefined") {
-      try { window.localStorage.setItem("onecore_public_ai_visitor", visitorToken); } catch { /* best-effort persistence */ }
-    }
-  }
-  return result;
+  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
+  return parseResponse<T>(await fetch(`${base}${requestPath}`, request));
+}
+
+async function publicTicketRequest<T>(path: string, token: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const base = getApiBaseUrl();
+  if (!base) throw new ApiNotConfiguredError();
+  const headers: Record<string,string> = { Accept: "application/json", "X-Support-Access-Token": token };
+  const request: RequestInit = { method: init.method ?? "GET", headers, cache: "no-store" };
+  if (init.body !== undefined) { headers["Content-Type"] = "application/json"; request.body = JSON.stringify(init.body); }
+  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
+  return parseResponse<T>(await fetch(`${base}${requestPath}`, request));
 }
 
 export async function apiRequest<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
@@ -148,43 +128,17 @@ export async function apiRequest<T>(path: string, init: { method?: string; body?
   return parseResponse<T>(await fetch(`${base}${requestPath}`, req));
 }
 
-export async function apiUpload<T>(path: string, formData: FormData): Promise<T> {
+/** Public guest submissions must not inherit a signed-in user's bearer or tenant headers. */
+async function publicJsonRequest<T>(path: string, body: unknown): Promise<T> {
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
-  const headers: Record<string,string> = { Accept: "application/json" };
-  const token = getAccessToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const organizationId = getActiveOrganizationId();
-  if (organizationId) headers["X-Organization-ID"] = organizationId;
-  const branchId = getActiveBranchId();
-  if (branchId) headers["X-Branch-ID"] = branchId;
   const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
   return parseResponse<T>(await fetch(`${base}${requestPath}`, {
-    method: "POST", headers, body: formData, cache: "no-store",
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    cache: "no-store",
   }));
-}
-
-
-export async function apiDownload(path: string): Promise<Blob> {
-  const base = getApiBaseUrl();
-  if (!base) throw new ApiNotConfiguredError();
-  const headers: Record<string, string> = { Accept: "application/pdf" };
-  const token = getAccessToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const organizationId = getActiveOrganizationId();
-  if (organizationId) headers["X-Organization-ID"] = organizationId;
-  const branchId = getActiveBranchId();
-  if (branchId) headers["X-Branch-ID"] = branchId;
-  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
-  const response = await fetch(`${base}${requestPath}`, { headers, cache: "no-store" });
-  if (!response.ok) {
-    await parseResponse<never>(response);
-    throw new ApiError("The requested file could not be downloaded.", response.status);
-  }
-  if (!response.headers.get("content-type")?.toLowerCase().includes("application/pdf")) {
-    throw new ApiError("The server returned an unexpected file type.", 502);
-  }
-  return response.blob();
 }
 
 export async function apiDownloadAsset(path: string): Promise<Blob> {
@@ -205,28 +159,6 @@ export async function apiDownloadAsset(path: string): Promise<Blob> {
   }
   if (!response.headers.get("content-type")?.toLowerCase().startsWith("image/")) {
     throw new ApiError("The server returned an unexpected image type.", 502);
-  }
-  return response.blob();
-}
-
-export async function apiDownloadCsv(path: string): Promise<Blob> {
-  const base = getApiBaseUrl();
-  if (!base) throw new ApiNotConfiguredError();
-  const headers: Record<string, string> = { Accept: "text/csv" };
-  const token = getAccessToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const organizationId = getActiveOrganizationId();
-  if (organizationId) headers["X-Organization-ID"] = organizationId;
-  const branchId = getActiveBranchId();
-  if (branchId) headers["X-Branch-ID"] = branchId;
-  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
-  const response = await fetch(`${base}${requestPath}`, { headers, cache: "no-store" });
-  if (!response.ok) {
-    await parseResponse<never>(response);
-    throw new ApiError("The requested CSV could not be downloaded.", response.status);
-  }
-  if (!response.headers.get("content-type")?.toLowerCase().includes("text/csv")) {
-    throw new ApiError("The server returned an unexpected file type.", 502);
   }
   return response.blob();
 }
@@ -252,12 +184,8 @@ async function rootRequest<T>(path: string, signal?: AbortSignal): Promise<T> {
   if (!base) throw new ApiNotConfiguredError();
   return parseResponse<T>(await fetch(`${base}${path}`, { headers: { Accept: "application/json" }, signal, cache: "no-store", credentials: "omit" }));
 }
-/**
- * Render free instances may sleep between requests. Probe the public readiness
- * endpoint before sending credentials, so login is not lost to a cold start.
- * The login POST itself is never retried: a lost response must not create
- * duplicate authentication/MFA challenges.
- */
+
+/** Wait for the existing Render API's database-aware readiness endpoint before sending credentials. */
 async function waitForApiReady(_base: string, onStatus?: (message: string) => void): Promise<void> {
   // Do not gate credential submission on a separate readiness probe. A sleeping
   // Render instance can wake on the login POST itself, while the extra GET may
@@ -265,27 +193,11 @@ async function waitForApiReady(_base: string, onStatus?: (message: string) => vo
   // The authentication endpoint is authoritative and returns the real failure.
   onStatus?.("Connecting securely to OneCore…");
 }
-
-async function publicJsonRequest<T>(path: string, body: unknown): Promise<T> {
-  const base = getApiBaseUrl();
-  if (!base) throw new ApiNotConfiguredError();
-  return parseResponse<T>(await fetch(`${base}${path}`, {
-    method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" },
-    // Public requests must never carry browser cookies or implicit session credentials.
-    credentials: "omit",
-    body: JSON.stringify(body), cache: "no-store",
-  }));
-}
 export function describeApiError(err: unknown): string {
   if (err instanceof ApiNotConfiguredError || err instanceof ApiError) return err.message;
   if (err instanceof TypeError) return "We couldn't reach the OneCore service. Check your connection and try again.";
   return "Something went wrong. Please try again.";
 }
-export type PublicPortalRecord = { id: number; portal: string; record_type: string; payload: Record<string, unknown>; status: string; created_at: string; updated_at: string };
-export type PublicIncident = { id: number; payload: Record<string, unknown>; status: string; updated_at: string };
-export type PublicProduct = { slug: string; name: string; description: string; category: string; version: string; features: string[]; url: string };
-export type PublicSupportMessage = { id: number; author_name: string; body: string; is_staff: boolean; created_at: string };
-export type PublicSupportTicket = { ticket_number: string; subject: string; category: string; status: string; priority: string; contact_name: string; contact_email: string; created_at: string; updated_at: string; feedback_rating?:number|null; feedback_comment?:string|null; messages: PublicSupportMessage[]; attachments?:Array<{id:number;file_name:string;status:string}> };
 export type PlatformStatus = { overall: "operational" | "degraded" | "outage" | "maintenance"; updatedAt: string; components: { name: string; status: PlatformStatus["overall"] }[] };
 type Health = { status: string; service?: string };
 const slugify = (v: string) => { const slug = v.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0,118); return slug.length >= 3 ? slug : `org-${slug || "onecore"}`; };
@@ -305,22 +217,25 @@ export const api = {
     clearAccessToken();
     setActiveOrganizationId(null);
     await waitForApiReady(base, body.onStatus);
-    // Keep both authentication contracts aligned during the backend rollout:
-    // the deployed API reads the audience query parameter (workplace/admin),
-    // while the newer API reads the OAuth2 scope field (customer/admin).
-    const audience = body.audience === "admin" ? "admin" : "workplace";
-    const scope = body.audience === "admin" ? "admin" : body.audience === "developer" ? "developer" : "customer";
-    const form = new URLSearchParams({ username: body.email.trim().toLowerCase(), password: body.password, scope });
+    // FastAPI validates the OAuth2 scope; the audience query remains diagnostic metadata only.
+    const audience = body.audience ?? "customer";
+    const form = new URLSearchParams({ username: body.email.trim().toLowerCase(), password: body.password, scope: audience });
     const url = new URL(`${base}/api/v1/auth/login`);
     url.searchParams.set("audience", audience);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 90_000);
     try {
-      const res = await fetch(url.toString(), { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: form.toString(), cache: "no-store", signal: controller.signal });
+      const res = await fetch(url.toString(), {
+        method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+        body: form.toString(),
+        cache: "no-store",
+        signal: controller.signal,
+      });
       return persistAuth(await parseResponse<AuthResponse>(res));
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
-        throw new ApiError("The OneCore sign-in service did not respond within 20 seconds. Please try again.", 408);
+        throw new ApiError("The OneCore sign-in request timed out. Please try again.", 408);
       }
       throw error;
     } finally {
@@ -329,36 +244,29 @@ export const api = {
   },
   me: () => apiRequest<CurrentUser>("/auth/me"),
   organizations: () => apiRequest<Organization[]>("/organizations"),
+  websiteHostContext: () => apiRequest<{ custom_domain: boolean; organization_id?: number; organization_name?: string; brand?: { name: string; logo_url: string; primary_color: string; accent_color: string } }>("/website/host-context"),
   workspaceAccess: () => apiRequest<WorkspaceAccess>("/workspace/access"),
-  workspaceModuleCatalog: () => apiRequest<WorkspaceModuleCatalog>("/workspace/modules/catalog"),
   workspaceDashboard: () => apiRequest<WorkspaceDashboard>("/workspace/dashboard"),
+  myPortalRecords: (portal: "careers" | "partners", recordType: "applicant_profile" | "application" | "partner_profile") => apiRequest<PortalRecord[]>(`/portals/${portal}/records?record_type=${recordType}`),
+  registerPartner: (body: { name: string; organization: string; email: string; password: string; partnerType: "referral" | "reseller" | "implementation" | "integration" | "technology"; website?: string; overview: string }) => apiRequest<{ status: string; message: string }>("/auth/register-partner", { method: "POST", body: { full_name: body.name.trim(), organization_name: body.organization.trim(), email: body.email.trim().toLowerCase(), password: body.password, partner_type: body.partnerType, website: body.website?.trim() || null, overview: body.overview.trim() } }),
   registerApplicant: (body: { name: string; email: string; password: string }) => apiRequest<{ status: string; message: string }>("/auth/register-applicant", { method: "POST", body: { full_name: body.name.trim(), email: body.email.trim().toLowerCase(), password: body.password } }),
-  registerPartner: (body: { full_name: string; organization_name: string; email: string; password: string; partner_type: string; website?: string; overview: string }) => apiRequest<{ status: string; message: string }>("/auth/register-partner", { method: "POST", body: { ...body, full_name: body.full_name.trim(), organization_name: body.organization_name.trim(), email: body.email.trim().toLowerCase(), website: body.website?.trim() || null, overview: body.overview.trim() } }),
-  myPartnerApplications: () => apiRequest<Array<{ id: number; payload: Record<string, unknown>; status: string; created_at: string; updated_at: string }>>("/portals/partners/records?record_type=partner_profile"),
-
-  listPublicPortalContent: (portal: string, recordType: string, signal?: AbortSignal) => rootRequest<PublicPortalRecord[]>(`/api/v1/portals/${encodeURIComponent(portal)}/public/${encodeURIComponent(recordType)}`, signal),
-  listPublicProducts: (signal?: AbortSignal) => rootRequest<PublicProduct[]>("/api/v1/catalog/products", signal),
-  listRegistrationOptions: (solutionCategories: string[] = [], signal?: AbortSignal) => rootRequest<{products:Array<Record<string,unknown>>;solutions:Array<{key:string;name:string;available:boolean;settings?:{enabled?:boolean;starter_included?:boolean;enterprise_included?:boolean};pricing?:{enabled?:boolean;monthly_amount?:string;annual_amount?:string;currency?:string};modules:Array<{module_key:string;name:string;monthly_amount:string;annual_amount:string}>}>;plans:Array<{code:"starter"|"custom"|"enterprise"|"business";name:string;description:string;discount_percent:number;modules:Array<{module_key:string;name:string;description:string;product_key:string;product_name:string;monthly_amount:string;annual_amount:string;currency:string;solution_category?:string}>;module_keys:string[];solution_categories:string[];category_names:string[];monthly_amount:string;annual_amount:string;currency:string}>}>("/api/v1/catalog/registration-options"+(solutionCategories.length?"?solution_categories="+encodeURIComponent(solutionCategories.join(",")):""), signal),
-  registrationPaymentDetails: (token:string) => rootRequest<{status:string;organization_name:string;phone_masked:string;amount:string;currency:string;billing_interval:string;modules:Array<{module_name:string;product_name:string;amount:string;currency:string}>;expires_at:string;checkout_request_id:string|null;message:string}>(`/api/v1/organization-registration/${encodeURIComponent(token)}`),
-  initiateRegistrationPayment: (token:string) => apiRequest<{status:string;checkout_request_id?:string;customer_message?:string;message?:string}>(`/organization-registration/${encodeURIComponent(token)}/stk-push`,{method:"POST",body:{}}),
   listPublicVacancies: () => rootRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/api/v1/portals/careers/public/vacancy"),
   myCareerApplications: () => apiRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/portals/careers/records?record_type=application"),
   applyForCareer: (body: { vacancy_id: number; cover_letter: string }) => apiRequest<{id:number;status:string}>("/portals/careers/records/application", {method:"POST",body:{organization_id:null,visibility:"private",payload:body}}),
-
-  register: (body: { name: string; organization: string; email: string; phone: string; password: string; companyRegistrationNumber:string; industry:string; country:string; timezone:string; planCode:"starter"|"custom"|"enterprise"; solutionCategories:string[]; billingInterval:"monthly"|"annual" }) => apiRequest<{ status: string; message: string; payment_url: string; organization: { name: string; slug: string }; amount:string; currency:string; billing_interval:string }>("/auth/register-organization", { method: "POST", body: {
-    organization_name: body.organization.trim(), organization_slug: slugify(body.organization), company_registration_number:body.companyRegistrationNumber.trim(), full_name: body.name.trim(),
+  registrationOptions: (solutionCategories: string[] = []) => publicApiRequest<{ products: Array<Record<string, unknown>>; solutions: Array<{key:string;name:string;available:boolean;settings?:{enabled?:boolean;starter_included?:boolean;enterprise_included?:boolean};modules:Array<{module_key:string;name:string;monthly_amount:string;annual_amount:string}>}>; plans: Array<{code:string;name:string;description:string;monthly_amount:string;annual_amount:string;solution_categories:string[];category_names:string[];module_keys:string[]}> }>("/catalog/registration-options" + (solutionCategories.length ? "?solution_categories=" + encodeURIComponent(solutionCategories.join(",")) : "")),
+  register: (body: { name: string; organization: string; email: string; password: string; phone: string; companyRegistrationNumber: string; planCode: "starter" | "custom" | "enterprise"; solutionCategories: string[]; billingInterval: "monthly" | "annual"; industry: string; country: string; timezone: string }) => apiRequest<{ status: string; message: string; payment_url: string; organization: { name: string; slug: string }; amount: string; currency: string; billing_interval: string }>("/auth/register-organization", { method: "POST", body: {
+    organization_name: body.organization.trim(), organization_slug: slugify(body.organization), company_registration_number: body.companyRegistrationNumber.trim(), full_name: body.name.trim(),
     email: body.email.trim().toLowerCase(), password: body.password, phone: body.phone.trim(), industry: body.industry,
-    country: body.country, currency: "KES", timezone: body.timezone, plan_code:body.planCode,
-    solution_categories:body.solutionCategories, billing_interval:body.billingInterval,
+    country: body.country, currency: "KES", timezone: body.timezone, plan_code: body.planCode,
+    solution_categories: body.solutionCategories, billing_interval: body.billingInterval,
   }}),
-  recoverOrganizationRegistration: (email:string, organizationSlug:string) => publicJsonRequest<{status:string;message:string}>("/api/v1/auth/registration/recover",{email:email.trim().toLowerCase(),organization_slug:organizationSlug.trim().toLowerCase()}),
+  recoverOrganizationRegistration: (email: string, organizationSlug: string) => publicApiRequest<{status:string;message:string}>("/auth/registration/recover", {method:"POST",body:{email:email.trim().toLowerCase(),organization_slug:organizationSlug.trim().toLowerCase()}}),
   verifyEmail: (token: string) => apiRequest<{ status: string; message: string }>("/auth/verify-email", { method: "POST", body: { token } }),
   completeMfaChallenge: (challengeToken: string, code: string) => apiRequest<AuthResponse>("/auth/mfa/challenge", { method: "POST", body: { challenge_token: challengeToken, code } }).then(persistAuth),
   startMfaEnrollment: (password: string) => apiRequest<{ status: string; secret: string; otpauth_uri: string; expires_in: number }>("/auth/mfa/enroll", { method: "POST", body: { password } }),
   confirmMfaEnrollment: (code: string) => apiRequest<{ status: string; recovery_codes: string[]; message: string }>("/auth/mfa/confirm", { method: "POST", body: { code } }),
   requestPasswordReset: (email: string) => apiRequest<{ status: string; message: string }>("/auth/password-reset/request", { method: "POST", body: { email } }),
   confirmPasswordReset: (token: string, newPassword: string) => apiRequest<{ status: string; message: string }>("/auth/password-reset/confirm", { method: "POST", body: { token, new_password: newPassword } }),
-  listPublicIncidents: (signal?: AbortSignal) => rootRequest<PublicIncident[]>("/api/v1/portals/status/public/incident", signal),
   status: async (signal?: AbortSignal): Promise<PlatformStatus> => {
     const [health, ready] = await Promise.allSettled([rootRequest<Health>("/health", signal), rootRequest<Health>("/ready", signal)]);
     const ok = health.status === "fulfilled" && health.value.status === "ok";
@@ -366,57 +274,24 @@ export const api = {
     return { overall: ok && readyOk ? "operational" : ok ? "degraded" : "outage", updatedAt: new Date().toISOString(),
       components: [{ name: "OneCore API", status: ok ? "operational" : "outage" }, { name: "Database and security readiness", status: readyOk ? "operational" : "degraded" }] };
   },
-  getPublicSupportTicket: async (ticketNumber: string, accessToken: string) => {
-    const base = getApiBaseUrl();
-    if (!base) throw new ApiNotConfiguredError();
-    if (accessToken.trim().length < 32) throw new ApiError("Enter the private access key issued with this ticket.", 401);
-    return parseResponse<PublicSupportTicket>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticketNumber.trim())}`, {
-      headers: { Accept: "application/json", "X-Support-Access-Token": accessToken.trim() },
-      cache: "no-store",
-    }));
-  },
-  replyPublicSupportTicket: async (ticketNumber: string, accessToken: string, body: string) => {
-    const base = getApiBaseUrl();
-    if (!base) throw new ApiNotConfiguredError();
-    if (accessToken.trim().length < 32) throw new ApiError("Enter the private access key issued with this ticket.", 401);
-    return parseResponse<PublicSupportTicket>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticketNumber.trim())}/messages`, {
-      method: "POST",
-      headers: { Accept: "application/json", "Content-Type": "application/json", "X-Support-Access-Token": accessToken.trim() },
-      body: JSON.stringify({ body: body.trim() }),
-      cache: "no-store",
-    }));
-  },
-  createSupportRequest: (body: { name: string; email: string; phone?: string; topic: string; message: string; module_key?: string | null }) => publicJsonRequest<{ ticket_number: string; status: string; verification_required?: boolean; verification_expires_at?: string; verification_delivery_status?: string; access_token?: string }>("/api/v1/support/public/tickets", {
+  reopenPublicSupportTicket: (ticket_number:string, token:string, reason:string) => publicTicketRequest<Record<string,unknown>>("/support/public/tickets/"+encodeURIComponent(ticket_number)+"/reopen",token,{method:"POST",body:{reason}}),
+  submitPublicSupportFeedback: (ticket_number:string, token:string, rating:number, comment:string) => publicTicketRequest<Record<string,unknown>>("/support/public/tickets/"+encodeURIComponent(ticket_number)+"/feedback",token,{method:"POST",body:{rating,comment}}),
+  createPublicSupportAttachment: (ticket_number: string, token: string, file: File) => publicTicketRequest<{id:number;upload_url:string;method:string;required_headers:Record<string,string>}>("/support/public/tickets/" + encodeURIComponent(ticket_number) + "/attachments", token, {method:"POST",body:{file_name:file.name,content_type:file.type,size_bytes:file.size}}),
+  completePublicSupportAttachment: (ticket_number: string, token: string, id: number) => publicTicketRequest<Record<string,unknown>>("/support/public/tickets/" + encodeURIComponent(ticket_number) + "/attachments/" + id + "/complete", token, {method:"POST",body:{}}),
+  getPublicSupportAttachmentDownload: (ticket_number:string, token:string, id:number) => publicTicketRequest<{download_url:string;expires_in:number}>("/support/public/tickets/"+encodeURIComponent(ticket_number)+"/attachments/"+id+"/download",token),
+  readPublicSupportTicket: (ticket_number: string, token: string) => publicTicketRequest<Record<string, unknown>>("/support/public/tickets/" + encodeURIComponent(ticket_number), token),
+  replyPublicSupportTicket: (ticket_number: string, token: string, body: string) => publicTicketRequest<Record<string, unknown>>("/support/public/tickets/" + encodeURIComponent(ticket_number) + "/messages", token, { method: "POST", body: { body } }),
+  verifySupportTicket: (ticket_number: string, token: string) => publicJsonRequest<{ ticket_number: string; status: string; access_token: string }>("/support/public/tickets/verify", { ticket_number, token }),
+  resendSupportVerification: (ticket_number: string, email: string) => publicJsonRequest<{ message: string }>("/support/public/tickets/verification/resend", { ticket_number, email }),
+  createSupportRequest: (body: { name: string; email: string; phone?: string; topic: string; message: string; module_key?: string | null }) => publicJsonRequest<{ ticket_number: string; status: string; verification_required?: boolean; verification_delivery_status?: "queued" | "blocked_missing_encryption_key"; verification_expires_at?: string; access_token?: string }>("/support/public/tickets", {
     subject: body.topic.trim(), category: categoryFor(body.topic), message: body.message.trim(),
     contact_name: body.name.trim(), contact_email: body.email.trim().toLowerCase(), contact_phone: body.phone?.trim() ?? "", module_key: body.module_key ?? null,
   }),
   mySupportTickets: () => apiRequest<Array<Record<string, unknown>>>("/support/tickets"),
   mySupportNotifications: () => apiRequest<{unread_count:number;items:Array<Record<string,unknown>>}>("/support/tickets/notifications"),
   markMySupportNotificationRead: (id:number) => apiRequest<Record<string,unknown>>("/support/tickets/notifications/"+id+"/read",{method:"POST"}),
-  reopenMySupportTicket: (ticket_number:string,reason:string) => apiRequest<Record<string,unknown>>("/support/tickets/"+encodeURIComponent(ticket_number)+"/reopen",{method:"POST",body:{reason}}),
-  submitMySupportFeedback: (ticket_number:string,rating:number,comment:string) => apiRequest<Record<string,unknown>>("/support/tickets/"+encodeURIComponent(ticket_number)+"/feedback",{method:"POST",body:{rating,comment}}),
-  verifyPublicSupportTicket: (ticket_number:string,token:string) => publicJsonRequest<{ticket_number:string;status:string;access_token:string}>("/api/v1/support/public/tickets/verify",{ticket_number,token}),
-  resendPublicSupportVerification: (ticket_number:string,email:string) => publicJsonRequest<{message:string}>("/api/v1/support/public/tickets/verification/resend",{ticket_number,email}),
-  reopenPublicSupportTicket: async (ticket_number:string,token:string,reason:string) => {
-    const base=getApiBaseUrl();if(!base)throw new ApiNotConfiguredError();
-    return parseResponse<{status:string}>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticket_number)}/reopen`,{method:"POST",headers:{Accept:"application/json","Content-Type":"application/json","X-Support-Access-Token":token.trim()},body:JSON.stringify({reason}),cache:"no-store"}));
-  },
-  submitPublicSupportFeedback: async (ticket_number:string,token:string,rating:number,comment:string) => {
-    const base=getApiBaseUrl();if(!base)throw new ApiNotConfiguredError();
-    return parseResponse<{status:string}>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticket_number)}/feedback`,{method:"POST",headers:{Accept:"application/json","Content-Type":"application/json","X-Support-Access-Token":token.trim()},body:JSON.stringify({rating,comment}),cache:"no-store"}));
-  },
-  createPublicSupportAttachment: async (ticket_number:string,token:string,file:File) => {
-    const base=getApiBaseUrl();if(!base)throw new ApiNotConfiguredError();
-    const headers={Accept:"application/json","Content-Type":"application/json","X-Support-Access-Token":token.trim()};
-    const intent=parseResponse<{id:number;upload_url:string;method:"PUT";required_headers:Record<string,string>}>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticket_number)}/attachments`,{method:"POST",headers,body:JSON.stringify({file_name:file.name,content_type:file.type,size_bytes:file.size}),cache:"no-store"}));
-    const upload=await fetch(intent.upload_url,{method:intent.method,headers:intent.required_headers,body:file});
-    if(!upload.ok)throw new ApiError("Private attachment upload failed. Check storage configuration and try again.",upload.status);
-    return parseResponse<Record<string,unknown>>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticket_number)}/attachments/${intent.id}/complete`,{method:"POST",headers:{Accept:"application/json","X-Support-Access-Token":token.trim()},cache:"no-store"}));
-  },
-  downloadPublicSupportAttachment: async (ticket_number:string,token:string,id:number) => {
-    const base=getApiBaseUrl(); if(!base) throw new ApiNotConfiguredError();
-    return parseResponse<{download_url:string;expires_in:number}>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticket_number)}/attachments/${id}/download`,{headers:{Accept:"application/json","X-Support-Access-Token":token.trim()},cache:"no-store"}));
-  },
+  reopenMySupportTicket: (ticket_number:string, reason:string) => apiRequest<Record<string,unknown>>("/support/tickets/"+encodeURIComponent(ticket_number)+"/reopen",{method:"POST",body:{reason}}),
+  submitMySupportFeedback: (ticket_number:string, rating:number, comment:string) => apiRequest<Record<string,unknown>>("/support/tickets/"+encodeURIComponent(ticket_number)+"/feedback",{method:"POST",body:{rating,comment}}),
   createOrganization: (body: { name: string; slug: string }) => apiRequest<Organization>("/organizations", { method: "POST", body }),
   logout: () => { clearAccessToken(); setActiveOrganizationId(null); },
 };
