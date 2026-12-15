@@ -8,7 +8,7 @@ type Content = {id:number;section:string;title:string;slug:string;summary:string
 type Media = {media_id:string;filename:string;content_type:string;created_at:string;preview_url:string};
 type Draft = {section:string;title:string;slug:string;summary:string;body:string;seo_title:string;seo_description:string;media_id:string;sort_order:string};
 const emptyDraft:Draft={section:"news",title:"",slug:"",summary:"",body:"",seo_title:"",seo_description:"",media_id:"",sort_order:"100"};
-const sections=["homepage","products","solutions","testimonials","awards","news","pages","community","events","careers","docs","partners","developers","trust","status","maintenance"];
+const sections=["homepage","products","solutions","testimonials","awards","news","faqs","pages","community","events","careers","docs","partners","developers","trust","status","maintenance"];
 
 export function PublicWebsitePanel(){
  const qc=useQueryClient();
