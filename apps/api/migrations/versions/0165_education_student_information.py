@@ -1,7 +1,7 @@
 """Add tenant-scoped higher-education departments, programmes, applicants and students.
 
 Revision ID: 0165_education_student_information
-Revises: 0164_document_lifecycle_email_purpose
+Revises: 0071_corporate_management_suite
 """
 from alembic import op
 import sqlalchemy as sa
