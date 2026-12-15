@@ -15,7 +15,6 @@ def test_alembic_migrations_have_one_merged_head():
     assert script.get_heads() == ["0071_corporate_management_suite"]
     corporate = script.get_revision("0071_corporate_management_suite")
     assert set(corporate.down_revision) == {
-        "0070_sacco_loan_repayments",
         "0151_versioned_price_approval",
         "0164_document_lifecycle_email_purpose",
     }
