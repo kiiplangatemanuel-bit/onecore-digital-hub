@@ -14,6 +14,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
+from app.core.platform_commerce_models import ManagedFile  # noqa: F401 - register shared document table
 
 
 def _now() -> datetime:
@@ -128,7 +129,7 @@ class EducationStudent(Base):
     last_name: Mapped[str] = mapped_column(String(100), nullable=False)
     email: Mapped[str] = mapped_column(String(320), nullable=False)
     phone: Mapped[str] = mapped_column(String(32), nullable=False, default="", server_default="")
-    date_of_birth: Mapped[datetime | None] = mapped_column(Date, nullable=True)
+    date_of_birth: Mapped[date | None] = mapped_column(Date, nullable=True)
     intake_code: Mapped[str] = mapped_column(String(40), nullable=False)
     admission_year: Mapped[int] = mapped_column(Integer, nullable=False)
     current_level: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
@@ -137,3 +138,29 @@ class EducationStudent(Base):
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now, onupdate=_now)
+
+
+class EducationApplicantDocument(Base):
+    __tablename__ = "education_applicant_documents"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "applicant_id", "managed_file_id", name="uq_education_applicant_document_file"),
+        CheckConstraint(
+            "document_type IN ('national_id','passport','academic_certificate','transcript','birth_certificate','passport_photo','other')",
+            name="ck_education_applicant_document_type",
+        ),
+        CheckConstraint("status IN ('pending','verified','rejected')", name="ck_education_applicant_document_status"),
+        Index("ix_education_applicant_document_org_applicant_status", "organization_id", "applicant_id", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id", ondelete="RESTRICT"), nullable=True, index=True)
+    applicant_id: Mapped[int] = mapped_column(ForeignKey("education_applicants.id", ondelete="CASCADE"), nullable=False, index=True)
+    managed_file_id: Mapped[int] = mapped_column(ForeignKey("managed_files.id", ondelete="RESTRICT"), nullable=False, index=True)
+    document_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending", server_default="pending")
+    uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    review_reason: Mapped[str] = mapped_column(String(1200), nullable=False, default="", server_default="")
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
