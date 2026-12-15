@@ -37,7 +37,7 @@ def test_corporate_management_routes_are_registered():
 def test_corporate_management_migration_is_additive_and_platform_restricted():
     migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0071_corporate_management_suite.py"
     source = migration.read_text(encoding="utf-8")
-    assert 'down_revision = ("0070_sacco_loan_repayments", "0151_versioned_price_approval", "0164_document_lifecycle_email_purpose")' in source
+    assert 'down_revision = ("0151_versioned_price_approval", "0164_document_lifecycle_email_purpose")' in source
     assert "ENABLE ROW LEVEL SECURITY" in source
     assert "FORCE ROW LEVEL SECURITY" in source
     assert "root_superadmin" in source and "platform_admin" in source
