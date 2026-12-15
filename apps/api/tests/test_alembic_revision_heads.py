@@ -10,8 +10,8 @@ def test_alembic_migrations_have_one_merged_head():
     config.set_main_option("script_location", str(api_root / "migrations"))
     script = ScriptDirectory.from_config(config)
 
-    # 0071 merges the pre-existing SACCO, pricing-approval and document-lifecycle
-    # heads before adding the OneCore corporate-management tables.
+    # 0071 merges the pricing-approval and document-lifecycle heads before
+    # adding the OneCore corporate-management tables.
     assert script.get_heads() == ["0071_corporate_management_suite"]
     corporate = script.get_revision("0071_corporate_management_suite")
     assert set(corporate.down_revision) == {
