@@ -46,10 +46,10 @@ def upgrade():
 
 
 def downgrade():
-    # Never restore the prior permissive USING (true) / WITH CHECK (true)
-    # policy. A rollback must preserve tenant isolation rather than silently
-    # reopen cross-tenant access.
-    raise RuntimeError(
-        "Refusing to downgrade AI job RLS to a permissive policy; "
-        "restore a reviewed tenant-scoped policy manually instead."
-    )
+    # This migration replaced a permissive policy with a tenant-scoped policy.
+    # Keep the stricter policy in place during downgrade rather than restoring
+    # the unsafe predecessor. The upgrade is idempotent and will reassert the
+    # same reviewed policy if the revision is applied again.
+    if op.get_bind().dialect.name != "postgresql":
+        return
+    return
