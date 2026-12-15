@@ -7,11 +7,11 @@ from pydantic import ValidationError
 from fastapi import HTTPException
 
 from app.api.education_management import (
-    AdmissionCreate, AdmissionDecision, DepartmentCreate, ProgrammeCreate,
-    ProgrammeUpdate, StudentLinkAccount, StudentUpdate, _branch,
+    AdmissionCreate, AdmissionDecision, ApplicantDocumentCreate, ApplicantDocumentReview,
+    DepartmentCreate, ProgrammeCreate, ProgrammeUpdate, StudentLinkAccount, StudentUpdate, _branch,
 )
 from app.core.education_models import (
-    EducationApplicant, EducationDepartment, EducationProgramme, EducationStudent,
+    EducationApplicant, EducationApplicantDocument, EducationDepartment, EducationProgramme, EducationStudent,
 )
 from app.core.authorization import ROLE_MODULES, ROLE_PERMISSIONS, module_for_request_path
 from app.main import app
@@ -22,6 +22,7 @@ def test_higher_education_models_are_separate_from_k12_school_records():
     assert EducationProgramme.__tablename__ == "education_programmes"
     assert EducationApplicant.__tablename__ == "education_applicants"
     assert EducationStudent.__tablename__ == "education_students"
+    assert EducationApplicantDocument.__tablename__ == "education_applicant_documents"
     assert "school_learners" != EducationStudent.__tablename__
     assert "users.id" in {fk.target_fullname for fk in EducationStudent.__table__.c.user_id.foreign_keys}
     assert "password_hash" not in EducationStudent.__table__.c
@@ -58,6 +59,10 @@ def test_admission_payload_and_maker_checker_decision_validation():
             intake_code="2027-JAN", academic_year=2027,
         )
     assert AdmissionDecision(decision="approve", reason="Requirements verified").decision == "approve"
+    assert ApplicantDocumentCreate(managed_file_id=3, document_type="academic_certificate").document_type == "academic_certificate"
+    assert ApplicantDocumentReview(status="verified", reason="Document checked").status == "verified"
+    with pytest.raises(ValidationError):
+        ApplicantDocumentCreate(managed_file_id=3, document_type="bank_statement")
     with pytest.raises(ValidationError):
         AdmissionDecision(decision="approve", reason="x")
 
