@@ -23,7 +23,7 @@ from app.core.education_models import (
 from app.core.models import AuditEvent, Branch, Membership, User
 from app.core.security import current_user
 from app.core.tenancy import active_membership
-from app.core.authorization import can_access_branch, require_permission
+from app.core.authorization import branch_scope_ids, can_access_branch, require_permission
 
 router = APIRouter(prefix="/api/v1/education", tags=["education-management"])
 
@@ -40,6 +40,8 @@ def _now() -> datetime:
 
 def _branch(db: Session, membership, branch_id: str | None) -> None:
     if branch_id is None:
+        if branch_scope_ids(membership) is not None:
+            raise HTTPException(403, "Organisation-wide education records require unrestricted branch scope")
         return
     if not can_access_branch(membership, branch_id):
         raise HTTPException(403, "Branch is outside your access scope")
@@ -560,6 +562,8 @@ def link_student_account(
     ).first()
     if not account or not account_membership or (account_membership.role or "").lower() != "student":
         raise HTTPException(422, "The account must already have an active student membership in this organisation")
+    if not can_access_branch(account_membership, student.branch_id):
+        raise HTTPException(403, "The student account membership is not authorised for this campus/branch")
     if account.email.strip().casefold() != student.email.strip().casefold():
         raise HTTPException(422, "The OneCore account email must match the student record email")
     if student.user_id and student.user_id != account.id:
