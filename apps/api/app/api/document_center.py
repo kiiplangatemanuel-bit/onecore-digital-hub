@@ -300,6 +300,7 @@ def _document_view(row):
             for key in ("recipient_user_id", "status", "assigned_at", "due_at", "viewed_at", "acknowledged_at")
         } if data.get("recipient_assignment") else None,
         "contract_terms": data.get("contract_terms"),
+        "retention_hold": bool(data.get("retention_hold")),
         "archive": data.get("archive"),
         "acknowledgement": {
             key: (data.get("acknowledgement") or {}).get(key)
@@ -427,6 +428,30 @@ def list_documents(membership=Depends(active_membership), user: User = Depends(c
             continue
         visible.append(_document_view(row))
     return visible
+
+
+@router.get("/archive")
+def list_archived_documents(membership=Depends(active_membership),
+                            user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """List logically archived documents without exposing other tenants or branches."""
+    require_permission(membership, "read")
+    rows = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key=DOCUMENT_MODULE,
+        record_type=DOCUMENT_TYPE,
+    ).order_by(Record.id.desc()).limit(2000).all()
+    archived = []
+    for row in rows:
+        if not can_access_branch(membership, row.branch_id):
+            continue
+        data = row.data or {}
+        if not (data.get("archive") or {}).get("archived_on"):
+            continue
+        try:
+            _require_document_access(membership, user, row)
+        except HTTPException:
+            continue
+        archived.append(_document_view(row))
+    return archived
 
 
 @router.post("", status_code=201)
