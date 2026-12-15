@@ -19,6 +19,9 @@ def test_alembic_migrations_have_one_merged_head():
         "0164_document_lifecycle_email_purpose",
     }
 
+    education = script.get_revision("0165_education_student_information")
+    assert education.down_revision == "0071_corporate_management_suite"
+
     hr_onboarding = script.get_revision("0160_hr_offer_and_employee_onboarding")
     assert hr_onboarding.down_revision == "0159_bos_category_core_requirements"
 
