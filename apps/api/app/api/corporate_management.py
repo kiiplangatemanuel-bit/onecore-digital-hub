@@ -313,3 +313,29 @@ def corporate_reports(user:User=Depends(require_platform_admin),db:Session=Depen
         "overdue_followups":overdue or 0,"lead_conversion":{"total":db.query(func.count(CorporateLead.id)).scalar() or 0,
         "won":db.query(func.count(CorporateLead.id)).filter_by(stage="won").scalar() or 0,
         "lost":db.query(func.count(CorporateLead.id)).filter_by(stage="lost").scalar() or 0}}
+
+
+@router.post("/leads/{lead_id}/convert-to-customer",status_code=201)
+def convert_lead_to_customer(lead_id:int,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    lead=db.get(CorporateLead,lead_id)
+    if not lead: raise HTTPException(404,"Lead not found")
+    if lead.stage!="won": raise HTTPException(409,"Only a won lead can be converted to a customer")
+    if db.query(CorporateCustomer).filter_by(lead_id=lead.id).first(): raise HTTPException(409,"Lead is already linked to a customer")
+    row=CorporateCustomer(lead_id=lead.id,legal_name=lead.company_name,contact_name=lead.contact_name,email=lead.email,
+        phone=lead.phone,country="KE",status="active",account_owner_id=lead.assigned_to,notes=lead.notes)
+    db.add(row);db.flush();_audit(db,user,"corporate.lead.converted_to_customer","corporate_customer",row.id);db.commit()
+    return {"id":row.id,"lead_id":lead.id,"legal_name":row.legal_name,"status":row.status}
+
+@router.patch("/projects/{project_id}/status")
+def project_status(project_id:int,status:str,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    if status not in {"planned","active","on_hold","completed","cancelled"}: raise HTTPException(422,"Invalid project status")
+    row=db.get(CorporateProject,project_id)
+    if not row: raise HTTPException(404,"Project not found")
+    row.status=status;_audit(db,user,"corporate.project.status_changed","corporate_project",row.id);db.commit()
+    return {"id":row.id,"status":row.status}
+
+@router.get("/projects/{project_id}/assignments")
+def project_assignments(project_id:int,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    if not db.get(CorporateProject,project_id): raise HTTPException(404,"Project not found")
+    rows=db.query(CorporateProjectAssignment,User).join(User,User.id==CorporateProjectAssignment.staff_user_id).filter(CorporateProjectAssignment.project_id==project_id).all()
+    return [{"id":a.id,"staff_user_id":u.id,"staff_name":u.full_name,"responsibility":a.responsibility,"status":a.status,"assigned_at":a.assigned_at.isoformat()} for a,u in rows]
