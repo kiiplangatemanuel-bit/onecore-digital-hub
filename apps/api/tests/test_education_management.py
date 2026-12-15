@@ -104,7 +104,7 @@ def test_education_migration_has_tenant_and_branch_rls_and_reversible_chain():
         / "migrations" / "versions" / "0165_education_student_information.py"
     ).read_text(encoding="utf-8")
     assert 'revision = "0165_education_student_information"' in migration
-    assert 'down_revision = "0164_document_lifecycle_email_purpose"' in migration
+    assert 'down_revision = "0071_corporate_management_suite"' in migration
     assert "ENABLE ROW LEVEL SECURITY" in migration
     assert "FORCE ROW LEVEL SECURITY" in migration
     assert "app.organization_id" in migration
