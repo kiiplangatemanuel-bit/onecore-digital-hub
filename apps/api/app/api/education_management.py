@@ -215,7 +215,7 @@ class StudentLinkAccount(BaseModel):
 class StudentUpdate(BaseModel):
     phone: str | None = Field(default=None, max_length=32)
     current_level: int | None = Field(default=None, ge=1, le=30)
-    status: str | None = Field(default=None, pattern=r"^(active|deferred|suspended|withdrawn|completed|graduated)$")
+    status: str | None = Field(default=None, pattern=r"^(active|deferred|suspended|withdrawn)$")
     profile_data: dict[str, Any] | None = None
 
     @model_validator(mode="after")
@@ -352,7 +352,21 @@ def create_admission(
     user: User=Depends(current_user), db: Session=Depends(get_db),
 ):
     require_permission(membership, "create")
+    if (membership.role or "").lower() not in ADMIN_ROLES:
+        raise HTTPException(403, "Admissions creation is restricted to authorised institutional staff")
     programme = _programme(db, membership, payload.programme_id)
+    if payload.study_mode != programme.study_mode:
+        raise HTTPException(422, "Application study mode must match the selected programme")
+    duplicate = db.query(EducationApplicant).filter(
+        EducationApplicant.organization_id == membership.organization_id,
+        EducationApplicant.programme_id == programme.id,
+        EducationApplicant.email == str(payload.email).strip().lower(),
+        EducationApplicant.intake_code == payload.intake_code.strip().upper(),
+        EducationApplicant.academic_year == payload.academic_year,
+        EducationApplicant.status.notin_(["rejected", "withdrawn"]),
+    ).first()
+    if duplicate:
+        raise HTTPException(409, "An active application already exists for this email, programme and intake")
     branch_id = payload.branch_id or programme.branch_id
     _branch(db, membership, branch_id)
     if programme.branch_id and branch_id != programme.branch_id:
@@ -456,9 +470,12 @@ def list_students(
 ):
     require_permission(membership, "read")
     query = db.query(EducationStudent).filter_by(organization_id=membership.organization_id)
-    if (membership.role or "").lower() == "student":
+    role = (membership.role or "").lower()
+    if role == "student":
         query = query.filter(EducationStudent.user_id == user.id)
     else:
+        if role not in ADMIN_ROLES:
+            raise HTTPException(403, "Student records are restricted to authorised institutional staff")
         if programme_id:
             _programme(db, membership, programme_id, active=False)
             query = query.filter(EducationStudent.programme_id == programme_id)
@@ -493,8 +510,11 @@ def get_student(
     ).first()
     if not row or not can_access_branch(membership, row.branch_id):
         raise HTTPException(404, "Student not found")
-    if (membership.role or "").lower() == "student" and row.user_id != user.id:
+    role = (membership.role or "").lower()
+    if role == "student" and row.user_id != user.id:
         raise HTTPException(404, "Student not found")
+    if role != "student" and role not in ADMIN_ROLES:
+        raise HTTPException(403, "Student records are restricted to authorised institutional staff")
     return _student_out(row)
 
 
@@ -505,8 +525,8 @@ def update_student(
     db: Session=Depends(get_db),
 ):
     require_permission(membership, "update")
-    if (membership.role or "").lower() == "student":
-        raise HTTPException(403, "Student self-service profile editing is not enabled in this phase")
+    if (membership.role or "").lower() not in {"org_admin", "branch_admin", "school_admin", "registrar", "university_admin"}:
+        raise HTTPException(403, "Student profile changes are restricted to authorised registry staff")
     row = db.query(EducationStudent).filter_by(
         id=student_id, organization_id=membership.organization_id
     ).with_for_update().first()
