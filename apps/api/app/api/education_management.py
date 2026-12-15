@@ -173,10 +173,28 @@ def _validate_admission_evidence(db: Session, membership, applicant: EducationAp
         organization_id=membership.organization_id, applicant_id=applicant.id
     ).all()
     pending = [item for item in documents if item.status == "pending"]
-    verified_types = {item.document_type for item in documents if item.status == "verified"}
+    file_ids = [item.managed_file_id for item in documents]
+    files = db.query(ManagedFile).filter(
+        ManagedFile.organization_id == membership.organization_id,
+        ManagedFile.id.in_(file_ids or [-1]),
+        ManagedFile.is_folder.is_(False),
+        ManagedFile.deleted_at.is_(None),
+    ).all()
+    safe_file_ids = {
+        item.id for item in files
+        if (item.scan_status or "").lower() == "clean"
+        and (item.classification or "").lower() in {"internal", "confidential", "restricted"}
+    }
+    invalid_evidence = [item for item in documents if item.managed_file_id not in safe_file_ids]
+    verified_types = {
+        item.document_type for item in documents
+        if item.status == "verified" and item.managed_file_id in safe_file_ids
+    }
     missing = sorted(set(required) - verified_types)
     if pending:
         raise HTTPException(409, "All uploaded admission documents must be reviewed before approval")
+    if invalid_evidence:
+        raise HTTPException(409, "Admission evidence must remain available, protected and security-scanned")
     if missing:
         raise HTTPException(409, "Required admission documents are missing or not verified: " + ", ".join(missing))
 
@@ -680,8 +698,7 @@ def attach_admission_document(
     if (managed_file.classification or "").lower() not in {"internal", "confidential", "restricted"}:
         raise HTTPException(422, "Admission evidence must use a protected document classification")
     existing = db.query(EducationApplicantDocument).filter_by(
-        organization_id=membership.organization_id, applicant_id=applicant.id,
-        managed_file_id=managed_file.id,
+        organization_id=membership.organization_id, managed_file_id=managed_file.id,
     ).first()
     if existing:
         raise HTTPException(409, "This file is already attached to the admission application")
@@ -718,6 +735,7 @@ def list_admission_documents(
         item.id: item for item in db.query(ManagedFile).filter(
             ManagedFile.organization_id == membership.organization_id,
             ManagedFile.id.in_([row.managed_file_id for row in rows] or [-1]),
+            ManagedFile.deleted_at.is_(None),
         ).all()
     }
     return [_applicant_document_out(row, files.get(row.managed_file_id)) for row in rows]
@@ -768,6 +786,16 @@ def review_admission_document(
         raise HTTPException(403, "The document uploader cannot review their own evidence")
     if row.status != "pending":
         raise HTTPException(409, "Only pending admission documents can be reviewed")
+    managed_file = db.query(ManagedFile).filter_by(
+        id=row.managed_file_id, organization_id=membership.organization_id,
+        is_folder=False,
+    ).filter(ManagedFile.deleted_at.is_(None)).first()
+    if (
+        not managed_file
+        or (managed_file.scan_status or "").lower() != "clean"
+        or (managed_file.classification or "").lower() not in {"internal", "confidential", "restricted"}
+    ):
+        raise HTTPException(409, "Admission evidence is no longer available or does not meet document security requirements")
     row.status = payload.status
     row.reviewed_by = user.id
     row.review_reason = payload.reason.strip()
@@ -775,7 +803,4 @@ def review_admission_document(
     _audit(db, membership, user, f"education.admission.document.{payload.status}",
            "education_applicant_document", row.id, payload.reason)
     _commit(db)
-    managed_file = db.query(ManagedFile).filter_by(
-        id=row.managed_file_id, organization_id=membership.organization_id
-    ).first()
     return _applicant_document_out(row, managed_file)
