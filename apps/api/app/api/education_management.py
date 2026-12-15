@@ -258,7 +258,7 @@ def create_department(
         description=payload.description.strip(), created_by=user.id,
     )
     db.add(row)
-    db.flush()
+    _flush(db)
     _audit(db, membership, user, "education.department.created", "education_department", row.id, row.code)
     _commit(db)
     db.refresh(row)
@@ -302,7 +302,7 @@ def create_programme(
         admission_requirements=payload.admission_requirements, created_by=user.id,
     )
     db.add(row)
-    db.flush()
+    _flush(db)
     _audit(db, membership, user, "education.programme.created", "education_programme", row.id, row.code)
     _commit(db)
     db.refresh(row)
@@ -369,7 +369,7 @@ def create_admission(
         status="submitted", submitted_at=_now(), created_by=user.id,
     )
     db.add(row)
-    db.flush()
+    _flush(db)
     _audit(db, membership, user, "education.admission.submitted", "education_applicant", row.id,
            application_number)
     _commit(db)
@@ -438,7 +438,7 @@ def enrol_admitted_applicant(
         created_by=user.id,
     )
     db.add(student)
-    db.flush()
+    _flush(db)
     applicant.status = "enrolled"
     _audit(db, membership, user, "education.student.enrolled", "education_student",
            student.id, f"application_id={applicant.id};student_number={student_number}")
