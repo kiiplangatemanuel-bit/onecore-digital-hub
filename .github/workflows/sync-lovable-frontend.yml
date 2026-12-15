@@ -1,6 +1,24 @@
 name: Sync canonical frontend into apps/web
 
 on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main, "feat/**"]
+    paths:
+      - "src/**"
+      - "public/**"
+      - ".env.example"
+      - ".prettierignore"
+      - ".prettierrc"
+      - "bun.lock"
+      - "bunfig.toml"
+      - "components.json"
+      - "eslint.config.js"
+      - "package.json"
+      - "tsconfig.json"
+      - "vite.config.ts"
+      - "vitest.config.ts"
+      - ".github/workflows/sync-lovable-frontend.yml"
   push:
     branches: [main, "feat/**", "qa/**"]
     paths:
@@ -23,7 +41,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: sync-lovable-frontend-${{ github.ref }}
+  group: sync-lovable-frontend-${{ github.event.pull_request.head.ref || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -32,7 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref_name }}
+          ref: ${{ github.event.pull_request.head.ref || github.ref_name }}
           fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
@@ -73,6 +91,7 @@ jobs:
             exit 0
           fi
           git commit -m "Format and synchronize canonical frontend source"
-          git fetch origin "${GITHUB_REF_NAME}"
-          git rebase "origin/${GITHUB_REF_NAME}"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
+          TARGET_BRANCH="${{ github.event.pull_request.head.ref || github.ref_name }}"
+          git fetch origin "$TARGET_BRANCH"
+          git rebase "origin/$TARGET_BRANCH"
+          git push origin "HEAD:$TARGET_BRANCH"
