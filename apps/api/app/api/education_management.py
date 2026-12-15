@@ -734,7 +734,7 @@ def list_admission_documents(
             ManagedFile.organization_id == membership.organization_id,
             ManagedFile.id.in_([row.managed_file_id for row in rows] or [-1]),
             ManagedFile.deleted_at.is_(None),
-        ).all()
+        ).all() if _classification_allowed(membership.role, item.classification)
     }
     return [_applicant_document_out(row, files.get(row.managed_file_id)) for row in rows]
 
