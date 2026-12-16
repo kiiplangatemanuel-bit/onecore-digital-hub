@@ -66,7 +66,7 @@ def test_education_finance_routes_are_registered():
         "/api/v1/education/finance/fee-structures",
         "/api/v1/education/finance/fee-structures/{structure_id}/submit",
         "/api/v1/education/finance/fee-structures/{structure_id}/decision",
-        "/api/v1/education/finance/students/{student_id}/bill",
+        "/api/v1/education/finance/billing/students/{student_id}/bill",
         "/api/v1/education/finance/invoices",
         "/api/v1/education/finance/students/{student_id}/statement",
         "/api/v1/education/finance/students/{student_id}/payments",
