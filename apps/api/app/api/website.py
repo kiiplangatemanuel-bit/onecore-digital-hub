@@ -157,8 +157,12 @@ def get_website_host_context(
 ):
     """Resolve the signed-in staff member's organisation from its verified portal origin."""
     origin = request.headers.get("origin", "")
+    forwarded_host = request.headers.get("x-forwarded-host", "")
+    host_header = forwarded_host or request.headers.get("host", "")
     try:
         origin_host = urlsplit(origin).hostname if origin else None
+        if not origin_host and host_header:
+            origin_host = urlsplit("//" + host_header).hostname
     except ValueError:
         origin_host = None
     if not origin_host:
