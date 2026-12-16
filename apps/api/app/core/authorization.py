@@ -1,4 +1,4 @@
-"""Central tenant-role and branch-scope authorization helpers.
+"""Central tenant-role, RLS tenant isolation, and branch-scope authorization helpers.
 
 Membership.branch_scope is either "*" (all branches) or a comma-separated
 list of branch identifiers. Empty scopes intentionally grant no branch access.
