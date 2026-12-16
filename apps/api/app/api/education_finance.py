@@ -552,6 +552,7 @@ def create_my_student_fee_stk_payment(payload: StudentFeeSTKPaymentCreate,
 def initiate_my_student_fee_stk_payment(payment_id: int, payload: EducationFeeSTKPushIn,
                                         membership=Depends(active_membership), user: User = Depends(current_user),
                                         db: Session = Depends(get_db)):
+    require_permission(membership, "read")
     student = _current_student(db, membership, user)
     payment = db.query(EducationFeePayment).filter_by(
         id=payment_id, organization_id=membership.organization_id, student_id=student.id, method="mpesa"
