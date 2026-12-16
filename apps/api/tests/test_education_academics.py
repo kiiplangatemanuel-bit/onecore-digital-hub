@@ -83,3 +83,22 @@ def test_academic_migration_is_reversible_and_enforces_rls():
     assert "app.organization_id" in source
     assert "app.branch_scope" in source
     assert "def downgrade()" in source
+
+
+def test_progression_must_be_sequential_and_requires_next_level_curriculum(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    import app.api.education_academics as academics
+
+    monkeypatch.setattr(academics, "require_permission", lambda *args: None)
+    monkeypatch.setattr(academics, "_role", lambda membership: "registrar")
+    student = SimpleNamespace(id=8, status="active", current_level=1)
+    monkeypatch.setattr(academics, "_row", lambda *args: student)
+
+    with pytest.raises(HTTPException) as error:
+        academics.propose_progression(
+            academics.ProgressionCreate(student_id=8, to_level=3, reason="Skip a year"),
+            m=SimpleNamespace(organization_id=1, role="registrar"),
+            u=SimpleNamespace(id=9), db=object(),
+        )
+    assert error.value.status_code == 422
