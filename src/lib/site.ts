@@ -26,7 +26,7 @@ import type { FileRoutesByTo } from "@/routeTree.gen";
 export type StaticPath = Exclude<keyof FileRoutesByTo, `${string}$${string}`>;
 
 export const SITE_URL = "https://onecore.co.ke";
-export const COMPANY = "OneCore Technologies Ltd";
+export const COMPANY = "OneCore Solutions Ltd";
 
 export type NavLink = { label: string; to: StaticPath; description?: string };
 
@@ -43,7 +43,7 @@ export const primaryNav: NavLink[] = [
 ];
 
 export const companyNav: NavLink[] = [
-  { label: "About OneCore", to: "/about", description: "Who we are and how we work" },
+  { label: "About us", to: "/about", description: "Who we are and how we work" },
   { label: "Partners", to: "/partners", description: "Work with us on delivery and integrations" },
   { label: "Careers", to: "/careers", description: "Join the team" },
   { label: "Community", to: "/community", description: "Builders, clients and contributors" },
@@ -254,7 +254,7 @@ export const offerings: Offering[] = [
       "Lecturer assignments, class lists, attendance, assessments and moderation",
       "Examination registration, eligibility, grading, publication and transcripts",
       "Programme and semester fee structures, student billing and reconciled receipts",
-      "Student requests, departmental clearance and graduation workflows",
+      "Student-service requests, departmental clearance and graduation workflows (phased delivery)",
     ],
     outcomes: [
       "One academic record across the student lifecycle",
