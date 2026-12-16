@@ -24,6 +24,7 @@ The AppKings website was reviewed for information architecture and presentation 
 - Group the catalogue into industry solutions, business operations and technology services; add live client-side search across product names, summaries and capabilities.
 - Keep detailed product pages and business-need solution pages connected to the central catalogue.
 - Preserve the existing organisation registration and Root Superadmin provisioning API rather than creating a second onboarding database.
+- Add tenant-admin brand settings, website page authoring/publishing, domain requests, TXT verification and primary-domain controls.
 - Apply tenant branding to custom-domain authentication and shared workspace headers, including logo, organisation name, primary/accent colours and favicon.
 - Restrict customer-owned domains to their own public website, authentication, account, support and workspace routes. OneCore marketing, platform administration and developer marketing routes are not exposed on customer domains.
 - Standardise customer-facing footer attribution to the small exact text **Powered by OneCore**.
