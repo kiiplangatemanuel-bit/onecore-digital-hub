@@ -105,7 +105,7 @@ def test_lifecycle_row_lookup_rejects_cross_tenant_and_cross_branch_records():
     assert branch_error.value.status_code == 404
 
 
-def test_transcript_integrity_digest_is_canonical_and_detects_tampering():
+def test_transcript_integrity_signature_is_canonical_and_detects_tampering():
     from app.api.education_student_lifecycle import _snapshot_digest
 
     snapshot = {"student_number": "OCU-0001", "academic_records": [{"unit": "ICT101", "grade": "A"}]}
@@ -135,7 +135,7 @@ def test_transcript_integrity_migration_backfills_hash_and_adds_student_acknowle
     source = path.read_text(encoding="utf-8")
     assert 'revision = "0172_transcript_integrity"' in source
     assert 'down_revision = "0171_education_student_lifecycle"' in source
-    assert "snapshot_sha256" in source
+    assert "snapshot_hmac_sha256" in source
     assert "student_verified_at" in source
     assert "student_verified_by" in source
     assert "def downgrade()" in source
