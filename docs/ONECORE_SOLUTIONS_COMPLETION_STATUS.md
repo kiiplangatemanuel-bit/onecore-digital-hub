@@ -54,6 +54,20 @@ The repository contains member/KYC onboarding, savings/share ledger foundations,
 ### Enterprise and shared platform
 The repository retains finance/accounting, HR/payroll, procurement, inventory, POS, CRM, documents, workflows, reporting, notifications, developer/API and shared integration capabilities. They remain modules of the same platform, not separate client deployments or identity stores.
 
+## University Management System — current implementation increment
+
+The university-priority increment adds typed student service requests, department-owned approval queues, departmental/graduation clearance, graduation eligibility, independent application and award approvals, and issued transcript snapshots. It reuses existing OneCore users/memberships, education student/programme/department records, published examination results and the posted Accounting receivables ledger.
+
+- Department heads are assigned through an existing active OneCore membership; only the assigned head or registry authority can decide that department's requests and clearances.
+- Student requests and graduation applications are self-service and limited to the authenticated student's linked education record.
+- Graduation eligibility checks published passed-unit credits against programme credits, posted student receivables, and all required graduation clearances.
+- Graduation application approval and award approval are separate maker/checker steps. The student is marked graduated only after independent award approval.
+- Transcripts are issued only for an awarded application, carry an academic snapshot and unique serial number, and are visible only to the linked student or authorised registry staff.
+- Four university workspace areas are exposed through the existing role-/entitlement-driven Education Management workspace: student services and transcript self-service; lecturer academic delivery and assessment; registry admissions/examinations/clearance/graduation; and finance fee structures, billing, receipts and student statements.
+- Migration `0171_education_student_lifecycle` adds tenant RLS, restrictive branch RLS and runtime grants for lifecycle tables. Department-head assignment extends the existing department record; no separate identity or finance ledger is introduced.
+
+**Validation state:** API contract and migration tests have been added. Hosted GitHub Actions have not provided usable runner execution evidence for the latest branch commit; frontend build, API test execution, migration round-trip, PostgreSQL tenant-isolation tests and end-to-end portal acceptance remain release gates. This increment is not production accepted and must not be described as complete until those gates pass.
+
 ## Remaining gaps — do not mark complete yet
 
 ### University
