@@ -209,7 +209,7 @@ def list_assessments(exam_id:int,m=Depends(active_membership),u:User=Depends(cur
     if role=="lecturer" and not _assigned(db,m,u.id,exam):raise HTTPException(403,"You are not assigned to this examination unit")
     if role=="student":
         own=_student_for_user(db,m,u)
-        candidate=db.query(EducationExamRegistration).filter_by(organization_id=m.organization_id,exam_id=exam.id,student_id=own.id if own else -1,status="eligible").first()
+        candidate=db.query(EducationExamRegistration).filter(EducationExamRegistration.organization_id==m.organization_id,EducationExamRegistration.exam_id==exam.id,EducationExamRegistration.student_id==(own.id if own else -1),EducationExamRegistration.status.in_(["eligible","approved_override"])).first()
         if not candidate:raise HTTPException(404,"Examination not found")
     elif role not in REGISTRY|{"lecturer"}:raise HTTPException(403,"Assessment access is restricted")
     return [_out(x) for x in db.query(EducationAssessment).filter_by(organization_id=m.organization_id,exam_id=exam.id).all()]
@@ -243,6 +243,7 @@ def close_assessment_marking(assessment_id:int,m=Depends(active_membership),u:Us
     require_permission(m,"manage");assessment=_row(db,EducationAssessment,m,assessment_id,"Assessment")
     exam=_row(db,EducationExam,m,assessment.exam_id,"Examination")
     if _role(m) not in REGISTRY:raise HTTPException(403,"Only registry staff can close marking")
+    if assessment.status!="open":raise HTTPException(409,"Only an open assessment can be closed for marking")
     candidates=db.query(EducationExamRegistration).filter(EducationExamRegistration.organization_id==m.organization_id,EducationExamRegistration.exam_id==exam.id,EducationExamRegistration.status.in_(["eligible","approved_override"])).count()
     marks=db.query(EducationAssessmentMark).filter_by(organization_id=m.organization_id,assessment_id=assessment.id).count()
     if marks<candidates:raise HTTPException(409,"Every eligible candidate must have a mark before marking can close")
@@ -302,6 +303,8 @@ def publish_examination_results(exam_id:int,m=Depends(active_membership),u:User=
     if exam.status!="moderation":raise HTTPException(409,"Examination must be in moderation before publication")
     assessments=db.query(EducationAssessment).filter_by(organization_id=m.organization_id,exam_id=exam.id).all()
     if not assessments or any(x.status!="approved" for x in assessments):raise HTTPException(409,"Every assessment must be approved before publication")
+    marker_ids={x[0] for x in db.query(EducationAssessmentMark.marked_by).join(EducationAssessment,EducationAssessment.id==EducationAssessmentMark.assessment_id).filter(EducationAssessment.organization_id==m.organization_id,EducationAssessment.exam_id==exam.id).distinct().all()}
+    if u.id in marker_ids:raise HTTPException(403,"A marker cannot publish results for the same examination")
     weight=sum((Decimal(str(x.weight_percent)) for x in assessments),Decimal("0"))
     if weight!=Decimal("100"):raise HTTPException(409,"Approved assessment weights must total exactly 100 percent")
     candidates=db.query(EducationExamRegistration).filter(EducationExamRegistration.organization_id==m.organization_id,EducationExamRegistration.exam_id==exam.id,EducationExamRegistration.status.in_(["eligible","approved_override"])).all()
