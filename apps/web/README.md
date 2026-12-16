@@ -2,7 +2,7 @@
 
 Vercel deploys this TanStack Start frontend from the `apps/web` project root.
 
-**Lovable compatibility:** the root frontend remains the editing source for the connected Lovable project. The GitHub Actions `sync-lovable-frontend` workflow mirrors `src/`, `public/`, and the frontend build configuration into this directory. Make frontend changes in the root Lovable project so both copies remain aligned.
+**Canonical source:** make frontend changes in the repository-root `src/` tree. The GitHub Actions `sync-canonical-frontend` workflow mirrors the frontend source and build configuration into this Vercel deployment directory.
 
 ## Local development
 
