@@ -71,7 +71,7 @@ function Home() {
   const fintech = getOffering("fintech")!;
   const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
   const staffHost = hostname.startsWith("staff.");
-  const platformHost = staffHost || isPlatformHostname(hostname);
+  const platformHost = isPlatformHostname(hostname);
   const tenantWebsite = useQuery({
     queryKey: ["public-tenant-website", hostname],
     queryFn: () =>
@@ -97,6 +97,10 @@ function Home() {
       );
     }
   }, [platformHost, tenantWebsite.data]);
+  if (staffHost) {
+    return <main className="grid min-h-screen place-items-center p-8 text-sm text-muted-foreground">Opening your organisation workspace…</main>;
+  }
+
   if (!platformHost) {
     if (tenantWebsite.isPending)
       return (
