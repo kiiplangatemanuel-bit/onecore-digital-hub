@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
+from app.core.config import settings
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
@@ -64,7 +65,7 @@ def _commit(db):
 
 def _snapshot_digest(snapshot):
     canonical = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return hmac.new(settings.secret_key.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
 
 def _out(row):
     return {c.name: (getattr(row, c.name).isoformat() if isinstance(getattr(row, c.name), datetime) else getattr(row, c.name)) for c in row.__table__.columns}
@@ -307,7 +308,7 @@ def issue_graduation_transcript(application_id:int,m=Depends(active_membership),
     results=(db.query(EducationPublishedResult,EducationExam,EducationUnit).join(EducationExam,EducationExam.id==EducationPublishedResult.exam_id).join(EducationUnit,EducationUnit.id==EducationExam.unit_id).filter(EducationPublishedResult.organization_id==m.organization_id,EducationPublishedResult.student_id==student.id,EducationPublishedResult.status=="published").order_by(EducationExam.semester_id,EducationUnit.code).all())
     snapshot={"student_number":student.student_number,"student_name":" ".join(x for x in [student.first_name,student.middle_name,student.last_name] if x),"programme_id":student.programme_id,"department_id":student.department_id,"academic_records":[{"exam_id":exam.id,"unit_id":unit.id,"unit_code":unit.code,"unit_name":unit.name,"credits":unit.credit_value,"score":str(result.total_score),"grade":result.grade,"remarks":result.remarks} for result,exam,unit in results],"graduation_application_id":application.id,"award_approved_by":application.award_approved_by}
     serial="TR-"+datetime.now(timezone.utc).strftime("%Y%m%d")+"-"+secrets.token_hex(5).upper()
-    row=EducationTranscript(organization_id=m.organization_id,branch_id=student.branch_id,student_id=student.id,graduation_application_id=application.id,serial_number=serial,status="issued",academic_snapshot=snapshot,snapshot_sha256=_snapshot_digest(snapshot),issued_by=u.id)
+    row=EducationTranscript(organization_id=m.organization_id,branch_id=student.branch_id,student_id=student.id,graduation_application_id=application.id,serial_number=serial,status="issued",academic_snapshot=snapshot,snapshot_hmac_sha256=_snapshot_digest(snapshot),issued_by=u.id)
     db.add(row);db.flush();_audit(db,m,u,"education.transcript.issued","education_transcript",row.id,serial)
     _commit(db);db.refresh(row);return _out(row)
 
@@ -334,7 +335,7 @@ def verify_my_transcript(transcript_id: int, m=Depends(active_membership), u: Us
     if transcript.status != "issued":
         raise HTTPException(409, "Only an issued transcript can be verified")
     actual_digest = _snapshot_digest(transcript.academic_snapshot)
-    if not hmac.compare_digest(str(transcript.snapshot_sha256 or ""), actual_digest):
+    if not hmac.compare_digest(str(transcript.snapshot_hmac_sha256 or ""), actual_digest):
         _audit(db, m, u, "education.transcript.integrity_failed", "education_transcript", transcript.id, transcript.serial_number)
         _commit(db)
         raise HTTPException(409, "Transcript integrity verification failed; contact the registry")
