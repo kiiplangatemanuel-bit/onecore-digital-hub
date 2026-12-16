@@ -37,7 +37,7 @@ def test_organization_pdf_footer_is_exact_and_drawn_on_each_callback():
     footer_calls = [call for call in canvas.calls if call[0] == "drawCentredString"]
     assert len(footer_calls) == 2
     assert all(call[3] == ORGANIZATION_PDF_FOOTER for call in footer_calls)
-    assert ORGANIZATION_PDF_FOOTER == "Powered by OneCore Technologies Ltd"
+    assert ORGANIZATION_PDF_FOOTER == "Powered by OneCore"
 
 
 def test_platform_pdf_branding_is_onecore_only_and_has_no_powered_by_footer():
