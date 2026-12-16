@@ -1,0 +1,24 @@
+name: OneCore Runner Allocation Probe
+
+on:
+  push:
+    branches:
+      - integration/p0-reconciliation-2026-12-16
+    paths:
+      - ".github/workflows/runner-allocation-probe.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  runner-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Confirm hosted runner assignment
+        run: |
+          echo "runner_probe_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "runner_name=$RUNNER_NAME"
+          echo "runner_os=$RUNNER_OS"
+          uname -a
