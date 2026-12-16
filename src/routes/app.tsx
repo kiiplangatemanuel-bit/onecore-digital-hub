@@ -10,7 +10,7 @@ import { api, describeApiError, getAccessToken, getActiveOrganizationId, setActi
 import { pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/app")({
-  head: () => pageHead({ title: "Workspace", description: "Your secure OneCore customer workspace.", path: "/app", noindex: true }),
+  head: () => pageHead({ title: "Workspace", description: "Your secure organisation workspace.", path: "/app", noindex: true }),
   component: Workspace,
 });
 
@@ -44,9 +44,9 @@ function Workspace() {
   const signOut = () => { api.logout(); window.location.assign("/login"); };
 
   return <SiteLayout>
-    <PageHero eyebrow="Your business, connected" title="Your OneCore workspace" intro="A single secure command centre for your people, finances and day-to-day operations." />
+    <PageHero eyebrow="Your business, connected" title="Your organisation workspace" intro="A single secure command centre for your people, finances and day-to-day operations." />
     <Section>
-      {!token ? <EmptyNotice title="Sign in to continue" body="Your workspace is private. Sign in with your OneCore account to view your organization and services." action={<a className="font-semibold text-primary underline" href="/login">Go to sign in</a>} /> :
+      {!token ? <EmptyNotice title="Sign in to continue" body="Your workspace is private. Sign in with your organisation account to view your services." action={<a className="font-semibold text-primary underline" href="/login">Go to sign in</a>} /> :
       user.isPending ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading your secure account…</div> :
       user.isError ? <EmptyNotice title="Your session could not be verified" body={describeApiError(user.error)} action={<Button onClick={signOut} variant="outline">Return to sign in</Button>} /> :
       <div className="space-y-7 pb-8">
