@@ -1,12 +1,12 @@
 # OneCore AI integration layer
 
-OneCore AI is a shared intelligence capability embedded throughout OneCore Technologies Ltd and eligible OneCore business modules. It is **not** a standalone product, separately purchasable subscription, or assignable business module.
+OneCore AI is a shared intelligence capability embedded throughout OneCore Solutions Ltd and eligible OneCore business modules. It is **not** a standalone product, separately purchasable subscription, or assignable business module.
 
 ## Integration model
 
 - AI assistance is available inside eligible module workflows, using the caller's existing organisation, branch, role, permissions and module entitlements.
 - AI does not grant access to a module or its data. The same backend authorization and tenant/branch isolation rules apply before data is supplied to a model or an agent action is executed.
-- Platform-wide AI services support OneCore Technologies Ltd operations, Superadmin oversight, security/operational analysis, customer support, documentation and engineering workflows.
+- Platform-wide AI services support OneCore Solutions Ltd operations, Superadmin oversight, security/operational analysis, customer support, documentation and engineering workflows.
 - Organisation administrators configure allowed AI capabilities, language, usage budgets and approval requirements as controls over the shared integration—not as a separate AI subscription.
 - Superadmin centrally configures providers, models, routing, budgets, platform policies and emergency disable controls.
 - Provider credentials remain server-side in Render environment secrets.

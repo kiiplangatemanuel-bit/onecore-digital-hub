@@ -1,7 +1,7 @@
 """Add transcript HMAC integrity and student verification acknowledgement.
 
 Revision ID: 0172_transcript_integrity
-Revises: 0172_education_graduation_acceptance_gates
+Revises: 0171_education_student_lifecycle
 """
 import hashlib
 import hmac

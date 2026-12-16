@@ -6,7 +6,7 @@ from pydantic import AliasChoices, Field, ValidationError, model_validator
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
-    app_name: str = "OneCore Technologies Ltd"
+    app_name: str = "OneCore Solutions Ltd"
     app_env: str = "development"
     debug: bool = False
     secret_key: str = Field(default="unsafe-development-key-change-me")

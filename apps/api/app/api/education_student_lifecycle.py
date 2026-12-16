@@ -138,6 +138,7 @@ def action_student_service_request(request_id:int,p:ServiceRequestAction,m=Depen
     department=db.query(EducationDepartment).filter_by(id=row.department_id,organization_id=m.organization_id).first()
     if _role(m) not in REGISTRY and (not department or department.head_user_id != u.id): raise HTTPException(403,"Only the assigned head of this department may process its requests")
     if p.assigned_to and not db.query(Membership).filter_by(organization_id=m.organization_id,user_id=p.assigned_to,is_active=True).first(): raise HTTPException(404,"Active organisation assignee not found")
+    if p.status=="approved" and _role(m) in REGISTRY: raise HTTPException(403,"The assigned department head must approve the service request before registry review")
     if p.status in {"approved","rejected","resolved"} and row.created_by==u.id: raise HTTPException(403,"A request creator cannot approve or resolve their own request")
     allowed={"submitted":{"assigned","in_review","rejected"},"assigned":{"in_review","awaiting_student","approved","rejected"},"in_review":{"awaiting_student","approved","rejected","resolved"},"awaiting_student":{"in_review","resolved","rejected"},"approved":{"resolved"},"rejected":set(),"resolved":set(),"withdrawn":set()}
     if p.status not in allowed.get(row.status,set()): raise HTTPException(409,f"Invalid request transition: {row.status} to {p.status}")
@@ -189,10 +190,11 @@ def decide_departmental_clearance(clearance_id:int,p:ClearanceDecision,m=Depends
     row=_row(db,EducationDepartmentalClearance,m,clearance_id,"Clearance")
     department=db.query(EducationDepartment).filter_by(id=row.department_id,organization_id=m.organization_id).first()
     if _role(m) not in REGISTRY and (not department or department.head_user_id != u.id): raise HTTPException(403,"Only the assigned head of this department may decide its clearance")
+    if p.decision=="approve" and _role(m) in REGISTRY: raise HTTPException(403,"The assigned department head must approve the clearance before registry completion")
     if row.requested_by==u.id: raise HTTPException(403,"A clearance requester cannot approve their own clearance")
     if row.status not in {"pending","rejected"}: raise HTTPException(409,"Clearance has already been decided")
     row.status={"approve":"approved","reject":"rejected","waive":"waived"}[p.decision]
-    row.reason=p.reason.strip();row.reviewed_by=u.id;row.decided_at=datetime.now(timezone.utc)
+    row.reason=p.reason.strip();row.reviewed_by=u.id;row.decided_at=datetime.now(timezone.utc);row.registry_completed_by=None;row.registry_completed_at=None
     _audit(db,m,u,"education.clearance."+row.status,"education_departmental_clearance",row.id,row.reason)
     _commit(db);db.refresh(row);return _out(row)
 
@@ -375,6 +377,21 @@ def list_my_transcripts(m=Depends(active_membership),u:User=Depends(current_user
     student=_student(db,m,u)
     rows=db.query(EducationTranscript).filter_by(organization_id=m.organization_id,student_id=student.id,status="issued").order_by(EducationTranscript.issued_at.desc()).all()
     return [_out(x) for x in rows if _branch(m,x.branch_id)]
+
+
+@router.get("/transcripts/verify/{serial_number}")
+def verify_transcript(serial_number:str,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"read")
+    row=db.query(EducationTranscript).filter_by(organization_id=m.organization_id,serial_number=serial_number).first()
+    if not row or not _branch(m,row.branch_id): raise HTTPException(404,"Transcript not found")
+    if _role(m)=="student":
+        student=_student(db,m,u)
+        if row.student_id!=student.id: raise HTTPException(404,"Transcript not found")
+    elif _role(m) not in REGISTRY:
+        raise HTTPException(403,"Transcript verification is restricted to the student or registry")
+    actual=_snapshot_digest(row.academic_snapshot)
+    valid=row.status=="issued" and bool(row.snapshot_hmac_sha256) and hmac.compare_digest(actual,row.snapshot_hmac_sha256)
+    return {"serial_number":row.serial_number,"status":row.status,"authentic":valid,"issued_at":row.issued_at.isoformat() if row.issued_at else None,"issued_by":row.issued_by}
 
 @router.post("/students/me/transcripts/{transcript_id}/verify")
 def verify_my_transcript(transcript_id: int, m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):

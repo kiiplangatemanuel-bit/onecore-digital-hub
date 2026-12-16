@@ -1,6 +1,6 @@
 # Shared AI assistant workspace
 
-OneCore AI is a shared platform capability embedded in eligible OneCore modules and OneCore Technologies Ltd operations. `/app/ai` is a convenience assistant surface, not a product, subscription or assignable module. Contextual AI entry points must inherit the active module, organisation, branch and member permissions. All requests use the existing tenant-scoped FastAPI gateway; the browser never calls a provider directly.
+OneCore AI is a shared platform capability embedded in eligible OneCore modules and OneCore Solutions Ltd operations. `/app/ai` is a convenience assistant surface, not a product, subscription or assignable module. Contextual AI entry points must inherit the active module, organisation, branch and member permissions. All requests use the existing tenant-scoped FastAPI gateway; the browser never calls a provider directly.
 
 ## Verified API contract
 
