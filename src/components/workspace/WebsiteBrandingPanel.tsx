@@ -12,7 +12,7 @@ type WebsiteSettings = {
   seo_title:string; seo_description:string; published:boolean;
 };
 type Domain = {id:number;hostname:string;status:string;tls_status:string;is_primary:boolean;verification_txt_name:string;verification_txt_value:string};
-type WebsiteAdmin = {settings:Partial<WebsiteSettings>;domains:Domain[];powered_by:string};
+type WebsiteAdmin = {settings:Partial<WebsiteSettings>;domains:Domain[];powered_by:string;features:{white_label_branding:boolean;custom_domain:boolean}};
 const defaults:WebsiteSettings={
   site_name:"",tagline:"",logo_url:"",favicon_url:"",primary_color:"#173b67",accent_color:"#e6a23c",
   font_family:"system",contact_email:"",contact_phone:"",address:"",about:"",
@@ -64,6 +64,7 @@ export function WebsiteBrandingPanel(){
     </div>
     {admin.isPending?<p className="text-sm text-muted-foreground">Loading website settings…</p>:
      admin.isError?<div role="alert" className="rounded-lg border border-destructive/30 p-4 text-sm text-destructive">{describeApiError(admin.error)}<p className="mt-2 text-xs text-muted-foreground">White-label branding and custom domains must be enabled by platform administrator and included in your subscription.</p></div>:<>
+      {!admin.data.features.white_label_branding&&<p className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm text-muted-foreground">White-label branding is not enabled for this organisation. Ask your platform administrator to enable the feature before saving or publishing your website.</p>}
       <form onSubmit={submitBrand} className="space-y-4">
         <div className="flex items-center gap-2"><Palette className="size-5 text-primary"/><h3 className="font-semibold">Brand identity</h3></div>
         <div className="grid gap-3 md:grid-cols-2">
@@ -82,18 +83,19 @@ export function WebsiteBrandingPanel(){
         <label className="grid gap-1 text-sm">Website description / About<textarea rows={4} maxLength={5000} value={settings.about} onChange={e=>setSettings(s=>({...s,about:e.target.value}))} className="rounded-md border bg-background p-3"/></label>
         <label className="grid gap-1 text-sm">SEO description<textarea rows={2} maxLength={320} value={settings.seo_description} onChange={e=>setSettings(s=>({...s,seo_description:e.target.value}))} className="rounded-md border bg-background p-3"/></label>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={settings.published} onChange={e=>setSettings(s=>({...s,published:e.target.checked}))} className="size-4"/>Publish organisation website</label>
-        <Button type="submit" disabled={save.isPending}><Save className="mr-2 size-4"/>Save branding</Button>
+        <Button type="submit" disabled={save.isPending||!admin.data.features.white_label_branding}><Save className="mr-2 size-4"/>Save branding</Button>
       </form>
       <div className="border-t pt-5">
         <div className="flex items-center gap-2"><Globe2 className="size-5 text-primary"/><h3 className="font-semibold">Custom domains</h3></div>
-        <p className="mt-1 text-sm text-muted-foreground">Use a domain you own, such as portal.example.co.ke. Verify ownership, then platform administrator attaches the hostname to the shared production frontend and activates it after HTTPS is ready.</p>
-        <form onSubmit={submitDomain} className="mt-3 flex flex-wrap gap-2"><input required value={hostname} onChange={e=>setHostname(e.target.value)} placeholder="portal.example.co.ke" className="h-10 min-w-0 flex-1 rounded-md border bg-background px-3 text-sm"/><Button type="submit" disabled={add.isPending}>Request domain</Button></form>
+        <p className="mt-1 text-sm text-muted-foreground">Use a domain you own, such as portal.example.co.ke. Verify ownership, then a platform administrator attaches the hostname to the shared production frontend and activates it after HTTPS is ready.</p>
+        {!admin.data.features.custom_domain&&<p className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm text-muted-foreground">Custom domains are not enabled for this organisation. Ask your platform administrator to enable the feature.</p>}
+        <form onSubmit={submitDomain} className="mt-3 flex flex-wrap gap-2"><input required value={hostname} onChange={e=>setHostname(e.target.value)} placeholder="portal.example.co.ke" className="h-10 min-w-0 flex-1 rounded-md border bg-background px-3 text-sm" disabled={!admin.data.features.custom_domain}/><Button type="submit" disabled={add.isPending||!admin.data.features.custom_domain}>Request domain</Button></form>
         {lastDns&&<div className="mt-3 rounded-lg border bg-muted/40 p-3 text-sm"><p className="font-medium">Add this TXT record at your domain registrar</p><p className="mt-1 break-all text-xs">Type: {lastDns.type} · Name: {lastDns.name} · Value: {lastDns.value}</p></div>}
         <div className="mt-4 space-y-3">
           {(admin.data.domains??[]).map(domain=><div key={domain.id} className="rounded-lg border p-3">
             <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="font-medium">{domain.hostname}{domain.is_primary?" · Primary":""}</p><p className="mt-1 text-xs text-muted-foreground">Ownership: {domain.status} · HTTPS: {domain.tls_status}</p></div><div className="flex flex-wrap gap-2">
-              {domain.status==="pending_verification"&&<Button size="sm" variant="outline" onClick={()=>verify.mutate(domain.id)} disabled={verify.isPending}>Verify TXT</Button>}
-              {domain.status==="active"&&domain.tls_status==="active"&&!domain.is_primary&&<Button size="sm" variant="outline" onClick={()=>primary.mutate(domain.id)} disabled={primary.isPending}>Make primary</Button>}
+              {domain.status==="pending_verification"&&<Button size="sm" variant="outline" onClick={()=>verify.mutate(domain.id)} disabled={verify.isPending||!admin.data.features.custom_domain}>Verify TXT</Button>}
+              {domain.status==="active"&&domain.tls_status==="active"&&!domain.is_primary&&<Button size="sm" variant="outline" onClick={()=>primary.mutate(domain.id)} disabled={primary.isPending||!admin.data.features.custom_domain}>Make primary</Button>}
               <Button size="sm" variant="ghost" onClick={()=>remove.mutate(domain.id)} disabled={remove.isPending}><Trash2 className="mr-1 size-4"/>Remove</Button>
             </div></div>
             {domain.verification_txt_value&&domain.status==="pending_verification"&&<p className="mt-2 break-all rounded bg-muted p-2 text-xs">TXT · {domain.verification_txt_name} · {domain.verification_txt_value}</p>}
