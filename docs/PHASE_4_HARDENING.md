@@ -30,7 +30,7 @@ Or set `ONECORE_SMOKE_BASE_URL`. Never point a destructive migration or restore 
 
 - Added unit coverage for the smoke probe's success path, security headers, readiness failure, anonymous-auth denial, and unsafe base URL rejection.
 - Backend CI now runs the smoke probe against the migrated API started on the disposable PostgreSQL service.
-- Frontend CI validates both frontend copies: the deployed `apps/web/` application gets strict TypeScript checking, production build, preview route smoke checks and unit tests; the canonical root Lovable source gets its own dependency install, formatting, lint, strict TypeScript check, build and unit tests.
+- Frontend CI validates both frontend copies: the deployed `apps/web/` application gets strict TypeScript checking, production build, preview route smoke checks and unit tests; the canonical root frontend source gets its own dependency install, formatting, lint, strict TypeScript check, build and unit tests.
 - Existing frontend tests, backend API tests, migration round-trip, PostgreSQL tenant/RLS tests, backup/restore rehearsal and live API client integration tests remain in the CI pipeline.
 
 ## Acceptance boundaries
