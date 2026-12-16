@@ -890,7 +890,7 @@ def download_self_service_payslip_pdf(
     document = SimpleDocTemplate(
         output, pagesize=A4, rightMargin=18 * mm, leftMargin=18 * mm,
         topMargin=18 * mm, bottomMargin=18 * mm,
-        title=f"Employee payslip {slip.id}", author="OneCore Technologies Ltd.",
+        title=f"Employee payslip {slip.id}", author=organization.name if organization else "Organisation",
     )
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle(
@@ -924,7 +924,7 @@ def download_self_service_payslip_pdf(
         ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
     ]))
     story = [
-        Paragraph(escape(organization.name if organization else "OneCore organisation"), title_style),
+        Paragraph(escape(organization.name if organization else "Organisation"), title_style),
         Paragraph("CONFIDENTIAL — EMPLOYEE PAYSLIP", styles["Heading2"]),
         Spacer(1, 5 * mm), table,
     ]
