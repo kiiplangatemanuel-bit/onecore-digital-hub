@@ -6,14 +6,24 @@ from app.api.education_student_lifecycle import ServiceRequestIn, ServiceRequest
 from app.api.education_student_lifecycle import ServiceRequestIn, ServiceRequestAction, ClearanceDecision, GraduationSubmit, GraduationDecision
 from app.core.authorization import request_module_action
 from app.core.education_student_lifecycle_models import (
-    EducationGraduationApplication, EducationTranscript, EducationFinanceClearance,
-    EducationStudentServiceRequest, EducationDepartmentalClearance,
-    EducationGraduationApplication, EducationTranscript, EducationFinanceClearance,
-    EducationGraduationApplication, EducationTranscript,
+    EducationGraduationApplication,
+    EducationTranscript,
+    EducationFinanceClearance,
+    EducationStudentServiceRequest,
+    EducationDepartmentalClearance,
 )
+from app.core.education_models import EducationDepartment
 
-    models.append(EducationFinanceClearance)
-    assert len({x.__tablename__ for x in models})==5
+
+def test_student_lifecycle_models_include_finance_clearance_and_transcript_integrity():
+    models = [
+        EducationStudentServiceRequest,
+        EducationDepartmentalClearance,
+        EducationGraduationApplication,
+        EducationTranscript,
+        EducationFinanceClearance,
+    ]
+    assert len({model.__tablename__ for model in models}) == 5
     assert "registry_completed_by" in EducationDepartmentalClearance.__table__.c
     assert "snapshot_sha256" in EducationTranscript.__table__.c
 def test_student_lifecycle_models_are_tenant_and_branch_scoped():
@@ -120,6 +130,7 @@ def test_lifecycle_row_lookup_rejects_cross_tenant_and_cross_branch_records():
 
     foreign_branch = SimpleNamespace(id=2, organization_id=7, branch_id="branch-b")
     with pytest.raises(HTTPException) as branch_error:
+
 
 def test_transcript_digest_detects_snapshot_tampering():
     from app.api.education_student_lifecycle import _transcript_digest

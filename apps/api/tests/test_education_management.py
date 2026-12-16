@@ -154,7 +154,7 @@ def test_student_curriculum_migration_is_reversible_and_ambiguity_safe():
         / "migrations" / "versions" / "0173_student_curriculum.py"
     ).read_text(encoding="utf-8")
     assert 'revision = "0173_student_curriculum"' in migration
-    assert 'down_revision = "0172_transcript_integrity"' in migration
+    assert 'down_revision = "0172_merge_graduation_transcript_integrity"' in migration
     assert "Only auto-assign when the correct curriculum is unambiguous" in migration
     assert "c.level = s.current_level" in migration
     assert "curriculum_id" in EducationStudent.__table__.c
