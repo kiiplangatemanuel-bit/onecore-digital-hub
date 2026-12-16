@@ -1,3 +1,11 @@
+"""FastAPI application entrypoint and API router registration.
+
+This module owns the FastAPI app and registers the OneCore API routers through
+app.include_router(...). Router registration is the authoritative map for REST
+API availability, including Education Management, Academic Management, Finance,
+M-Pesa, accounting, identity, and platform routes. Add new API routers here.
+"""
+
 from contextlib import asynccontextmanager, suppress
 import asyncio
 import logging
