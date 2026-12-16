@@ -12,7 +12,8 @@ branch_labels = None
 depends_on = None
 
 
-def upgrade():
+def _ensure_tenant_scoped_policy():
+
     bind = op.get_bind()
     if bind.dialect.name != "postgresql":
         return
@@ -45,11 +46,13 @@ def upgrade():
     """)
 
 
+
+def upgrade():
+    _ensure_tenant_scoped_policy()
+
+
 def downgrade():
-    # Never restore the prior permissive USING (true) / WITH CHECK (true)
-    # policy. A rollback must preserve tenant isolation rather than silently
-    # reopen cross-tenant access.
-    raise RuntimeError(
-        "Refusing to downgrade AI job RLS to a permissive policy; "
-        "restore a reviewed tenant-scoped policy manually instead."
-    )
+    # Keep the security hardening in place on rollback. The prior permissive
+    # policy must never be restored; the next older migration may drop the
+    # table entirely, in which case PostgreSQL removes its policy with it.
+    _ensure_tenant_scoped_policy()

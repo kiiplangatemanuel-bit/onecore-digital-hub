@@ -9,7 +9,7 @@ const moduleLabels: Record<string, string> = {
   inventory: "Inventory",
   procurement: "Procurement",
   pos: "Point of Sale",
-  school: "School Management",
+  school: "Education Management",
   hospital: "Hospital Operations",
   pharmacy: "Pharmacy",
   laboratory: "Laboratory",

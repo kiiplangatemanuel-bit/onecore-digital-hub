@@ -103,7 +103,7 @@ def downgrade():
             op.execute(f"DROP POLICY IF EXISTS {table}_platform_admin_only ON public.{table}")
             op.execute(f"ALTER TABLE public.{table} NO FORCE ROW LEVEL SECURITY")
             op.execute(f"ALTER TABLE public.{table} DISABLE ROW LEVEL SECURITY")
-    op.drop_index("ix_corporate_leads_stage_created",table_name="corporate_leads",if_exists=True)
+    op.execute("DROP INDEX IF EXISTS ix_corporate_leads_stage_created")
     for table, cols in [
         ("corporate_documents",["customer_id","project_id","contract_id"]),
         ("corporate_followups",["lead_id","assigned_to","due_at","status"]),
@@ -113,5 +113,5 @@ def downgrade():
         ("corporate_customers",["email"]),
         ("corporate_leads",["email","stage","assigned_to","next_follow_up_at","created_at"]),
         ("corporate_staff",["user_id"])]:
-        for col in cols: op.drop_index(f"ix_{table}_{col}",table_name=table,if_exists=True)
+        for col in cols: op.execute(f"DROP INDEX IF EXISTS ix_{table}_{col}")
         op.drop_table(table)

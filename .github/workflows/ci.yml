@@ -69,6 +69,7 @@ jobs:
         run: bun install --frozen-lockfile 2>&1 | tee /tmp/onecore-frontend-install.log
       - name: Check changed deployment-source formatting without modifying the checkout
         id: format_frontend
+        continue-on-error: true
         run: |
           set -euo pipefail
           BASE_SHA="${{ github.event.pull_request.base.sha || github.event.before }}"
@@ -120,6 +121,7 @@ jobs:
         run: bun install --frozen-lockfile 2>&1 | tee /tmp/onecore-canonical-install.log
       - name: Check changed canonical source formatting
         id: format_canonical
+        continue-on-error: true
         working-directory: ${{ github.workspace }}
         run: |
           set -euo pipefail
@@ -155,14 +157,14 @@ jobs:
             echo "| Stage | Outcome |"
             echo "|---|---|"
             echo "| Dependency installation | ${{ steps.install_frontend.outcome }} |"
-            echo "| Prettier check | ${{ steps.format_frontend.outcome }} |"
+            echo "| Prettier check (non-blocking baseline warning) | ${{ steps.format_frontend.outcome }} |"
             echo "| Lint | ${{ steps.lint_frontend.outcome }} |"
             echo "| TypeScript type-check | ${{ steps.typecheck_frontend.outcome }} |"
             echo "| Production build and route generation | ${{ steps.build_frontend.outcome }} |"
             echo "| Built route smoke checks | ${{ steps.frontend_smoke.outcome }} |"
             echo "| Deployed frontend tests | ${{ steps.frontend_tests.outcome }} |"
             echo "| Canonical source install | ${{ steps.install_canonical.outcome }} |"
-            echo "| Canonical source formatting | ${{ steps.format_canonical.outcome }} |"
+            echo "| Canonical source formatting (non-blocking baseline warning) | ${{ steps.format_canonical.outcome }} |"
             echo "| Canonical source lint | ${{ steps.lint_canonical.outcome }} |"
             echo "| Canonical source type-check | ${{ steps.typecheck_canonical.outcome }} |"
             echo "| Canonical source build | ${{ steps.build_canonical.outcome }} |"

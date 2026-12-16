@@ -28,7 +28,7 @@ MODULE_CATALOG = (
     {"key": "procurement", "name": "Procurement & Suppliers", "group": "operations", "description": "Requisitions, RFQs, purchase orders, receiving and supplier matching", "order": 20, "dependencies": ["inventory", "billing"]},
     {"key": "workflows", "name": "Workflow & Approvals", "group": "operations", "description": "Tasks, maker-checker approvals, escalations and workflow automation", "order": 30, "dependencies": []},
     # Industry solutions
-    {"key": "school", "name": "School Management", "group": "industry", "description": "Admissions, learners, academics, attendance, fees and parent portal", "order": 10, "dependencies": ["billing", "finance"]},
+    {"key": "school", "name": "Education Management", "group": "industry", "description": "School and higher education admissions, student information, academics, examinations, fees and student services", "order": 10, "dependencies": ["billing", "finance"]},
     {"key": "hospital", "name": "Hospital & Healthcare", "group": "industry", "description": "Patient administration, clinical operations, wards and hospital billing", "order": 20, "dependencies": ["billing", "inventory"]},
     {"key": "pharmacy", "name": "Pharmacy", "group": "industry", "description": "Medicine catalogue, dispensing, batches, expiry and pharmacy sales", "order": 30, "dependencies": ["inventory", "billing"]},
     {"key": "laboratory", "name": "Laboratory", "group": "industry", "description": "Test requests, samples, laboratory processing and results", "order": 40, "dependencies": ["hospital"]},
