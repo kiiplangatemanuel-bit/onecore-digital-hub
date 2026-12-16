@@ -130,6 +130,8 @@ def test_lifecycle_row_lookup_rejects_cross_tenant_and_cross_branch_records():
 
     foreign_branch = SimpleNamespace(id=2, organization_id=7, branch_id="branch-b")
     with pytest.raises(HTTPException) as branch_error:
+        _row(DB(foreign_branch), object, membership, 2, "Lifecycle record")
+    assert branch_error.value.status_code == 404
 
 
 def test_transcript_digest_detects_snapshot_tampering():
