@@ -430,6 +430,24 @@ export const modules: Record<string, ModuleConfig> = {
     ]),
     resource("university-students","University Student Profiles","/education/students",undefined,undefined,[
       {label:"Link existing OneCore student account (enter student record ID)",path:"/education/students/{id}/link-account",body:json({user_id:1})}
+    ]),
+    resource("university-academic-years","Academic Years","/education/academic-years","/education/academic-years",{code:"AY-2027",name:"2027 Academic Year",start_date:"2027-01-01",end_date:"2027-12-31",status:"planned",branch_id:null}),
+    resource("university-semesters","Semesters & Intakes","/education/semesters","/education/semesters",{academic_year_id:1,code:"SEM-1",name:"Semester 1",start_date:"2027-01-10",end_date:"2027-05-15",status:"open"}),
+    resource("university-units","Academic Units","/education/units","/education/units",{department_id:1,code:"CSC101",name:"Introduction to Computing",description:"Foundational computing concepts",credit_value:3,branch_id:null}),
+    resource("university-curricula","Programme Curricula","/education/curricula","/education/curricula",{programme_id:1,code:"BSCIT-L1",name:"BSc IT Year 1 Curriculum",level:1,branch_id:null},[
+      {label:"Add unit to curriculum (enter curriculum ID)",path:"/education/curricula/{id}/units",body:json({unit_id:1,semester_number:1,is_compulsory:true})},
+      {label:"Add unit prerequisite (enter unit ID)",path:"/education/units/{id}/prerequisites",body:json({prerequisite_unit_id:1})}
+    ]),
+    resource("university-lecturer-assignments","Lecturer & Unit Assignments","/education/lecturer-assignments","/education/lecturer-assignments",{semester_id:1,unit_id:1,lecturer_user_id:1}),
+    resource("university-course-registrations","Course Registration","/education/course-registrations","/education/course-registrations",{student_id:1,semester_id:1,unit_id:1},[
+      {label:"Update registration outcome (enter registration ID)",method:"PATCH",path:"/education/course-registrations/{id}",body:json({status:"completed"})}
+    ]),
+    resource("university-attendance","University Attendance Sessions","/education/attendance-sessions","/education/attendance-sessions",{semester_id:1,unit_id:1,session_date:"2027-02-01",session_code:"LEC-01",topic:"Week 1 lecture"},[
+      {label:"Mark attendance (enter session ID)",path:"/education/attendance-sessions/{id}/records",body:json({records:[{student_id:1,status:"present"}]})}
+    ]),
+    resource("university-progression","Student Progression","/education/progression","/education/progression",{student_id:1,to_level:2,reason:"All compulsory units completed"},[
+      {label:"Approve progression (enter progression ID)",path:"/education/progression/{id}/decision",body:json({decision:"approve",reason:"Academic requirements verified"})},
+      {label:"Reject progression (enter progression ID)",path:"/education/progression/{id}/decision",body:json({decision:"reject",reason:"Outstanding academic requirements"})}
     ])
   ]},
   hospital: { title:"Hospital Operations", description:"Patient registration, appointments, encounters, clinical orders, admissions, wards, billing and discharge workflows.", resources:[
