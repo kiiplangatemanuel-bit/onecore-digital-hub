@@ -29,6 +29,12 @@ def _secure(table):
     }
     for column in indexed_columns[table]:
         op.create_index(f"ix_{table}_{column}", table, [column])
+    if table == "education_transcripts":
+        op.create_index(
+            "ix_education_transcript_org_student",
+            table,
+            ["organization_id", "student_id"],
+        )
     bind = op.get_bind()
     if bind.dialect.name != "postgresql":
         return
