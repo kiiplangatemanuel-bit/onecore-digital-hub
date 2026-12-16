@@ -5,7 +5,7 @@ from pydantic import ValidationError
 
 from app.api.education_finance import (
     FeeStructureLineIn, FeeStructureCreate, FeeStructureDecision,
-    StudentBillIn, FeePaymentCreate, FeePaymentVerify, FeePaymentPost,
+    StudentBillIn, FeePaymentCreate, FeePaymentVerify, FeePaymentPost, StudentFeeSTKPaymentCreate,
 )
 from app.core.education_finance_models import (
     EducationFeeStructure, EducationFeeStructureLine, EducationFeePayment,
@@ -44,6 +44,8 @@ def test_fee_structure_validation_rejects_duplicate_lines_and_bad_amounts():
 
 def test_student_billing_and_payment_payloads_validate_dates_and_methods():
     with pytest.raises(ValidationError):
+        StudentFeeSTKPaymentCreate(invoice_id=1, amount="0", idempotency_key="student-payment-1")
+    with pytest.raises(ValidationError):
         StudentBillIn(fee_structure_id=1, control_account_id=2,
                       issue_date=date(2027, 2, 2), due_date=date(2027, 2, 1))
     with pytest.raises(ValidationError):
@@ -63,6 +65,7 @@ def test_education_finance_routes_are_registered():
     assert module_for_request_path("/api/v1/education/finance/billing/students/7/bill") == "finance"
     assert module_for_request_path("/api/v1/education/finance/students/7/statement") == "school"
     assert module_for_request_path("/api/v1/education/finance/students/me/statement") == "school"
+    assert module_for_request_path("/api/v1/education/finance/students/me/payments/5/mpesa-stk-push") == "school"
     paths = app.openapi()["paths"]
     expected = {
         "/api/v1/education/finance/fee-structures",
@@ -72,6 +75,7 @@ def test_education_finance_routes_are_registered():
         "/api/v1/education/finance/invoices",
         "/api/v1/education/finance/students/me/statement",
         "/api/v1/education/finance/students/me/payments",
+        "/api/v1/education/finance/students/me/payments/{payment_id}/mpesa-stk-push",
         "/api/v1/education/finance/students/me/payments/{payment_id}/receipt",
         "/api/v1/education/finance/students/{student_id}/statement",
         "/api/v1/education/finance/students/{student_id}/payments",
