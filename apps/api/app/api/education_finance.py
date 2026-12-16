@@ -693,7 +693,11 @@ def verify_student_fee_payment(payment_id: int, payload: FeePaymentVerify,
     payment = db.query(EducationFeePayment).filter_by(
         id=payment_id, organization_id=membership.organization_id
     ).with_for_update().first()
-    if not payment or payment.status not in {"pending_verification", "pending_provider"}:
+    if not payment:
+        raise HTTPException(404, "Unverified student fee payment not found")
+    if payment.status in {"verified", "posted"}:
+        return {**_payment_out(payment), "already_verified": True}
+    if payment.status not in {"pending_verification", "pending_provider"}:
         raise HTTPException(404, "Unverified student fee payment not found")
     if payment.created_by == user.id:
         raise HTTPException(409, "Payment creator cannot independently verify the receipt")
