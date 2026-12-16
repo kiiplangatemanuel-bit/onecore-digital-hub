@@ -48,6 +48,7 @@ class AcademicYearCreate(BaseModel):
     start_date:date
     end_date:date
     branch_id:str|None=Field(default=None,max_length=36)
+    status:str=Field(default="planned",pattern="^(planned|active|closed)$")
     @model_validator(mode="after")
     def valid_dates(self):
         if self.end_date <= self.start_date: raise ValueError("Academic year end must follow its start")
@@ -183,6 +184,15 @@ def add_curriculum_unit(curriculum_id:int,p:CurriculumUnitCreate,m=Depends(activ
 @router.post("/units/{unit_id}/prerequisites",status_code=201)
 def add_prerequisite(unit_id:int,p:PrerequisiteCreate,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(m,"manage");unit=_row(db,EducationUnit,m,unit_id,"Unit");pre=_row(db,EducationUnit,m,p.prerequisite_unit_id,"Prerequisite unit")
+    graph={}
+    for edge in db.query(EducationUnitPrerequisite).filter_by(organization_id=m.organization_id).all():
+        graph.setdefault(edge.unit_id,[]).append(edge.prerequisite_unit_id)
+    pending=[pre.id];seen=set()
+    while pending:
+        current=pending.pop()
+        if current==unit.id: raise HTTPException(422,"This prerequisite would create a circular unit dependency")
+        if current not in seen:
+            seen.add(current);pending.extend(graph.get(current,[]))
     x=EducationUnitPrerequisite(organization_id=m.organization_id,unit_id=unit.id,prerequisite_unit_id=pre.id)
     db.add(x);db.flush();_audit(db,m,u,"education.unit.prerequisite_added","education_unit",unit.id,f"prerequisite_unit_id={pre.id}");_commit(db);db.refresh(x);return _out(x)
 
@@ -270,6 +280,7 @@ def create_attendance_session(p:AttendanceSessionCreate,m=Depends(active_members
     require_permission(m,"create");sem=_row(db,EducationSemester,m,p.semester_id,"Semester");unit=_row(db,EducationUnit,m,p.unit_id,"Unit")
     if _role(m)=="lecturer" and not db.query(EducationLecturerAssignment).filter_by(organization_id=m.organization_id,semester_id=sem.id,unit_id=unit.id,lecturer_user_id=u.id).first():raise HTTPException(403,"You are not assigned to this unit and semester")
     if _role(m) not in STAFF|{"lecturer"}:raise HTTPException(403,"Attendance session creation is restricted to lecturers and registry staff")
+    if p.session_date < sem.start_date or p.session_date > sem.end_date: raise HTTPException(422,"Attendance date must fall within the semester")
     x=EducationAttendanceSession(organization_id=m.organization_id,branch_id=sem.branch_id or unit.branch_id,semester_id=sem.id,unit_id=unit.id,session_date=p.session_date,session_code=p.session_code.strip().upper(),topic=p.topic.strip(),created_by=u.id)
     db.add(x);db.flush();_audit(db,m,u,"education.attendance.session_created","education_attendance_session",x.id,x.session_code);_commit(db);db.refresh(x);return _out(x)
 
@@ -306,6 +317,12 @@ def propose_progression(p:ProgressionCreate,m=Depends(active_membership),u:User=
     if _role(m) not in REGISTRY:raise HTTPException(403,"Only registry staff can propose progression")
     student=_row(db,EducationStudent,m,p.student_id,"Student")
     if student.status!="active" or p.to_level<=student.current_level:raise HTTPException(422,"Progression must advance an active student to a higher level")
+    curriculum=db.query(EducationCurriculum).filter_by(organization_id=m.organization_id,programme_id=student.programme_id,level=student.current_level,is_active=True).first()
+    if not curriculum: raise HTTPException(409,"An active curriculum is required before progression can be proposed")
+    required=db.query(EducationCurriculumUnit).filter_by(organization_id=m.organization_id,curriculum_id=curriculum.id,is_compulsory=True).all()
+    for item in required:
+        completed=db.query(EducationCourseRegistration).filter_by(organization_id=m.organization_id,student_id=student.id,unit_id=item.unit_id,status="completed").first()
+        if not completed: raise HTTPException(409,"Student has outstanding compulsory units and cannot progress")
     x=EducationProgressionRecord(organization_id=m.organization_id,branch_id=student.branch_id,student_id=student.id,from_level=student.current_level,to_level=p.to_level,status="proposed",reason=p.reason.strip(),proposed_by=u.id)
     db.add(x);db.flush();_audit(db,m,u,"education.progression.proposed","education_progression_record",x.id,p.reason);_commit(db);db.refresh(x);return _out(x)
 
