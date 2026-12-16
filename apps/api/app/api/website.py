@@ -308,6 +308,10 @@ def get_website_admin(membership=Depends(active_membership), db: Session = Depen
             "created_at": row.created_at.isoformat() if row.created_at else None,
         } for row in domains],
         "powered_by": "Powered by OneCore",
+        "features": {
+            "white_label_branding": bool(_feature_state(db, membership.organization_id, "white-label-branding").get("enabled")),
+            "custom_domain": bool(_feature_state(db, membership.organization_id, "custom-domain").get("enabled")),
+        },
     }
 
 
