@@ -36,7 +36,8 @@ def upgrade():
         sa.Column("created_by",sa.Integer(),sa.ForeignKey("users.id"),nullable=False),
         sa.Column("created_at",sa.DateTime(timezone=True),server_default=sa.func.now(),nullable=False),
         sa.UniqueConstraint("organization_id","code",name="uq_education_academic_year_org_code"),
-        sa.CheckConstraint("end_date > start_date",name="ck_education_academic_year_dates"))
+        sa.CheckConstraint("end_date > start_date",name="ck_education_academic_year_dates"),
+        sa.CheckConstraint("status IN ('planned','active','closed')",name="ck_education_academic_year_status"))
     op.create_table("education_semesters", *_tenant_columns(), *_branch_columns(),
         sa.Column("academic_year_id",sa.Integer(),sa.ForeignKey("education_academic_years.id",ondelete="RESTRICT"),nullable=False),
         sa.Column("code",sa.String(32),nullable=False),sa.Column("name",sa.String(120),nullable=False),
@@ -45,7 +46,8 @@ def upgrade():
         sa.Column("created_by",sa.Integer(),sa.ForeignKey("users.id"),nullable=False),
         sa.Column("created_at",sa.DateTime(timezone=True),server_default=sa.func.now(),nullable=False),
         sa.UniqueConstraint("organization_id","academic_year_id","code",name="uq_education_semester_year_code"),
-        sa.CheckConstraint("end_date > start_date",name="ck_education_semester_dates"))
+        sa.CheckConstraint("end_date > start_date",name="ck_education_semester_dates"),
+        sa.CheckConstraint("status IN ('planned','open','closed')",name="ck_education_semester_status"))
     op.create_table("education_units", *_tenant_columns(), *_branch_columns(),
         sa.Column("department_id",sa.Integer(),sa.ForeignKey("education_departments.id",ondelete="RESTRICT"),nullable=False),
         sa.Column("code",sa.String(40),nullable=False),sa.Column("name",sa.String(220),nullable=False),
