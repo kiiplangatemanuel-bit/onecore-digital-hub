@@ -38,6 +38,7 @@ def upgrade():
         JOIN education_curricula AS c
           ON c.organization_id = s.organization_id
          AND c.programme_id = s.programme_id
+         AND c.level = s.current_level
          AND c.is_active = true
          AND (c.branch_id IS NULL OR c.branch_id = s.branch_id)
         ORDER BY s.id, c.id
