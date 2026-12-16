@@ -334,8 +334,8 @@ def download_legal_document_pdf(
     document = SimpleDocTemplate(
         output, pagesize=A4, rightMargin=20 * mm, leftMargin=20 * mm,
         topMargin=28 * mm, bottomMargin=18 * mm,
-        title=str(payload.get("title") or "OneCore Legal Document"),
-        author="OneCore Technologies Ltd",
+        title=str(payload.get("title") or "Legal Document"),
+        author="OneCore Solutions Ltd",
     )
     document.build(story, onFirstPage=draw_platform_pdf_header, onLaterPages=draw_platform_pdf_header)
     output.seek(0)
