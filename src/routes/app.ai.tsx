@@ -9,6 +9,7 @@ import { EmptyNotice, PageHero, Section } from "@/components/site/blocks";
 import { describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
 import { aiApiRequest, aiUpload } from "@/lib/ai-api";
 import { pageHead } from "@/lib/site";
+import { isPlatformHostname } from "@/lib/tenant-branding";
 import { OneCoreAiPlatformPanel } from "@/components/workspace/OneCoreAiPlatformPanel";
 
 type CapabilityMap = Record<string, boolean>;
@@ -29,11 +30,13 @@ const capabilityLabels: Array<[string, string]> = [
 ];
 
 export const Route = createFileRoute("/app/ai")({
-  head: () => pageHead({ title: "AI tools", description: "Shared AI assistance embedded across eligible OneCore modules.", path: "/app/ai", noindex: true }),
+  head: () => pageHead({ title: "AI tools", description: "Shared AI assistance embedded across eligible organisation modules.", path: "/app/ai", noindex: true }),
   component: AiWorkspace,
 });
 
 function AiWorkspace() {
+  const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
+  const tenantHost = !!hostname && !isPlatformHostname(hostname);
   const token = getAccessToken();
   const organizationId = getActiveOrganizationId();
   const client = useQueryClient();
@@ -100,7 +103,7 @@ function AiWorkspace() {
   });
 
   if (!token) return <SiteLayout><Section><EmptyNotice title="Sign in required" body="AI Assistant is available to authenticated organization members." action={<Link to="/login" className="text-primary underline">Sign in</Link>} /></Section></SiteLayout>;
-  if (!organizationId) return <SiteLayout><Section><EmptyNotice title="Select an organization" body="Your workspace organisation is selected automatically from your verified domain. If you are not using a custom domain, return to the workspace and select an organisation before continuing." action={<Link to="/app" className="text-primary underline">Return to workspace and select Nexus Digital</Link>} /></Section></SiteLayout>;
+  if (!organizationId) return <SiteLayout><Section><EmptyNotice title="Select an organization" body="Your workspace organisation is selected automatically from your verified domain. If you are not using a custom domain, return to the workspace and select an organisation before continuing." action={<Link to="/app" className="text-primary underline">Return to workspace</Link>} /></Section></SiteLayout>;
 
   const configured = status.data?.configured === true;
   const busy = sendMessage.isPending || analyzeFile.isPending;
@@ -110,11 +113,11 @@ function AiWorkspace() {
     <PageHero eyebrow="Shared platform capability" title="AI tools" intro="AI Assistant is integrated across eligible business modules and your organisation's operations. This workspace provides a shared assistant; it is not a separately subscribed product or module.">
       <Link to="/app" className="inline-flex items-center gap-2 text-sm font-semibold text-primary-foreground underline"><ArrowLeft className="size-4" /> Back to workspace</Link>
     </PageHero>
-    <Section><OneCoreAiPlatformPanel /></Section>
+    {!tenantHost ? <Section><OneCoreAiPlatformPanel /></Section> : null}
     <Section>
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground"><Sparkles className="size-4 text-primary" /> Provider status and capabilities come from the OneCore API.</div>
+          <div className="flex items-center gap-2 text-sm text-muted-foreground"><Sparkles className="size-4 text-primary" /> Provider status and capabilities come from the configured AI service.</div>
           <Button variant="outline" onClick={() => { void refreshAll(); }}><RefreshCw className="mr-2 size-4" /> Refresh status</Button>
         </div>
         {status.isPending ? <div className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">Checking AI provider configuration…</div> :
@@ -202,7 +205,7 @@ function AiWorkspace() {
             </div>)}
           </div>
         </section>
-        <p className="text-xs text-muted-foreground">Privacy: conversations are restricted to your account and organization by the OneCore API. AI does not execute business transactions or send external messages. Review important results before acting.</p>
+        <p className="text-xs text-muted-foreground">Privacy: conversations are restricted to your account and organisation by the platform service. AI does not execute business transactions or send external messages. Review important results before acting.</p>
       </div>
     </Section>
   </SiteLayout>;
