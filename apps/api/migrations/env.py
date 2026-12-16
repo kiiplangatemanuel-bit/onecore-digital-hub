@@ -6,6 +6,9 @@ from app.core.config import settings
 from app.core.database import Base, normalized_database_url
 from app.core import models  # noqa: F401 - register all mapped tables
 from app.core import education_models  # noqa: F401 - register higher-education tables
+from app.core import education_academic_models  # noqa: F401 - register university academic tables
+from app.core import mpesa_settlement_models  # noqa: F401 - register Safaricom settlement evidence
+from app.core import education_finance_models  # noqa: F401 - register university finance tables
 from app.core import inventory_models  # noqa: F401 - register extended inventory tables
 from app.core import procurement_workflow_models  # noqa: F401 - register procurement workflow tables
 from app.core import pos_completion_models  # noqa: F401 - register POS completion tables

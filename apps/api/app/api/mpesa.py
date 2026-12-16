@@ -1006,6 +1006,53 @@ def _stk_callback(db: Session, token: str, body: dict):
                    f"invoice:{invoice.id};receipt:{receipt};amount:{paid};balance:{new_balance}")
             db.commit()
             return True
+        if intent.education_fee_payment_id is not None:
+            from app.core.education_finance_models import EducationFeePayment
+            from app.core.models import AccountingInvoice
+            fee_payment = db.query(EducationFeePayment).filter_by(
+                id=intent.education_fee_payment_id,
+                organization_id=intent.organization_id,
+            ).with_for_update().first()
+            invoice = db.query(AccountingInvoice).filter_by(
+                id=fee_payment.invoice_id if fee_payment else -1,
+                organization_id=intent.organization_id,
+                education_student_id=fee_payment.student_id if fee_payment else -1,
+            ).with_for_update().first()
+            latest_fee_intent = db.query(MpesaPaymentIntent).filter_by(
+                organization_id=intent.organization_id,
+                education_fee_payment_id=fee_payment.id if fee_payment else -1,
+            ).order_by(MpesaPaymentIntent.id.desc()).first()
+            if (not fee_payment or not invoice or not latest_fee_intent or latest_fee_intent.id != intent.id
+                    or fee_payment.status != "pending_provider"
+                    or fee_payment.branch_id != intent.branch_id
+                    or invoice.branch_id != intent.branch_id
+                    or Decimal(str(fee_payment.amount)).quantize(CENT) != paid
+                    or invoice.status not in {"posted", "partially_paid"}
+                    or Decimal(invoice.total) - Decimal(invoice.amount_paid) < paid):
+                intent.status = "exception"
+                intent.result_description = "Linked university fee payment or invoice is invalid, already processed, or outside the callback tenant/branch"
+                db.commit()
+                return True
+            duplicate_fee_receipt = db.query(EducationFeePayment).filter(
+                EducationFeePayment.organization_id == intent.organization_id,
+                EducationFeePayment.provider_receipt == receipt,
+                EducationFeePayment.id != fee_payment.id,
+            ).first()
+            if duplicate_fee_receipt:
+                intent.status = "exception"
+                intent.result_description = "M-Pesa receipt is already linked to another university fee payment"
+                db.commit()
+                return True
+            fee_payment.provider_receipt = receipt[:40]
+            fee_payment.status = "pending_verification"
+            intent.mpesa_receipt_number = receipt[:40]
+            intent.status = "success"
+            intent.completed_at = datetime.now(timezone.utc)
+            _audit(db, intent.organization_id, intent.requested_by,
+                   "education.fee_payment.mpesa_collected", "education_fee_payment",
+                   fee_payment.id, f"receipt={receipt};amount={paid:.2f};awaiting_settlement_reconciliation")
+            db.commit()
+            return True
         payment = db.query(POSPayment).filter_by(
             id=intent.payment_id, organization_id=intent.organization_id
         ).with_for_update().first()
@@ -1037,6 +1084,19 @@ def _stk_callback(db: Session, token: str, body: dict):
                "pos_payment", payment.id, f"receipt:{receipt};journal_link:{link.status}")
     else:
         intent.status = "failed"
+        if intent.education_fee_payment_id is not None:
+            from app.core.education_finance_models import EducationFeePayment
+            fee_payment = db.query(EducationFeePayment).filter_by(
+                id=intent.education_fee_payment_id,
+                organization_id=intent.organization_id,
+            ).with_for_update().first()
+            latest_fee_intent = db.query(MpesaPaymentIntent).filter_by(
+                organization_id=intent.organization_id,
+                education_fee_payment_id=fee_payment.id if fee_payment else -1,
+            ).order_by(MpesaPaymentIntent.id.desc()).first()
+            if fee_payment and latest_fee_intent and latest_fee_intent.id == intent.id and fee_payment.status == "pending_provider":
+                fee_payment.status = "failed"
+                fee_payment.verification_note = intent.result_description[:500]
         if intent.sacco_financial_transaction_id is not None:
             transaction = db.query(SaccoFinancialTransaction).filter_by(
                 id=intent.sacco_financial_transaction_id,

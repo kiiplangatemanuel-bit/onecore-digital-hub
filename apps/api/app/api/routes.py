@@ -3390,14 +3390,29 @@ def get_accounting_invoice_approval(invoice_id:int,membership=Depends(active_mem
         "decision_note":row.decision_note,"decided_at":row.decided_at.isoformat() if row.decided_at else None}
 
 
+EDUCATION_INVOICE_APPROVER_ROLES = {
+    "org_admin", "branch_admin", "accountant", "university_admin",
+    "education_finance_approver", "finance_controller", "finance_approver",
+}
+
+
+def _require_accounting_invoice_approval_permission(membership, invoice):
+    if invoice.education_student_id is None:
+        require_permission(membership, "manage")
+        return
+    require_permission(membership, "update")
+    if (membership.role or "").lower() not in EDUCATION_INVOICE_APPROVER_ROLES:
+        raise HTTPException(403, "Student fee invoice approval is restricted to authorised education finance approvers")
+
+
 @router.post("/accounting/invoices/{invoice_id}/approval-decision")
 def decide_accounting_invoice_approval(invoice_id:int,payload:AccountingInvoiceApprovalDecisionIn,
     membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
-    require_permission(membership,"manage")
     invoice=db.query(AccountingInvoice).filter_by(id=invoice_id,
         organization_id=membership.organization_id).with_for_update().first()
     if not invoice or (invoice.branch_id and not can_access_branch(membership,invoice.branch_id)):
         raise HTTPException(404,"Invoice not found")
+    _require_accounting_invoice_approval_permission(membership, invoice)
     row=db.query(AccountingInvoiceApproval).filter_by(
         organization_id=membership.organization_id,invoice_id=invoice.id).with_for_update().first()
     if not row or row.status!="pending": raise HTTPException(409,"Invoice has no pending approval")
@@ -3486,10 +3501,10 @@ def _accounting_assert_invoice_approved(approval: AccountingInvoiceApproval | No
 @router.post("/accounting/invoices/{invoice_id}/post")
 def post_accounting_invoice(invoice_id:int,membership=Depends(active_membership),
     user:User=Depends(current_user),db:Session=Depends(get_db)):
-    require_permission(membership,"manage")
     invoice=db.query(AccountingInvoice).filter_by(
         id=invoice_id,organization_id=membership.organization_id).with_for_update().first()
     if not invoice: raise HTTPException(404,"Invoice not found")
+    _require_accounting_invoice_approval_permission(membership, invoice)
     if invoice.status!="draft": raise HTTPException(409,"Only draft invoices can be posted")
     approval=db.query(AccountingInvoiceApproval).filter_by(
         organization_id=membership.organization_id,invoice_id=invoice.id).first()
