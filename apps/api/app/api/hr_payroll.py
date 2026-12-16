@@ -1415,7 +1415,7 @@ def download_payroll_payslips_pdf(
     return StreamingResponse(
         output, media_type="application/pdf",
         headers={
-            "Content-Disposition": f'attachment; filename="onecore-payslips-run-{run_id}.pdf"',
+            "Content-Disposition": f'attachment; filename="payslips-run-{run_id}.pdf"',
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
         },
@@ -2527,7 +2527,7 @@ def _confirm_payroll_batch_item_from_statement(db, membership, user, item, state
 
     # A bank-confirmed settlement is the only automatic payslip-email trigger.
     # Email is queued only where the employee explicitly opted in and the
-    # recipient matches their authenticated OneCore account email.
+    # recipient matches their authenticated account email.
     try:
         from app.core.hr_workforce_models import HRWorkforceRecord
         from app.api.hr_workforce import _decrypt_hr_onboarding_profile
