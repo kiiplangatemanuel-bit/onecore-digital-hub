@@ -18,7 +18,7 @@ import { pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/login")({
   head: () =>
-    pageHead({ title: "Log in", description: "Log in to your OneCore workspace.", path: "/login" }),
+    pageHead({ title: "Log in", description: "Log in to your organisation workspace.", path: "/login" }),
   component: Login,
 });
 
