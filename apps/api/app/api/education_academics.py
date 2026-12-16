@@ -122,7 +122,7 @@ def create_academic_year(p:AcademicYearCreate,m=Depends(active_membership),u:Use
     require_permission(m,"manage")
     if p.end_date<=p.start_date: raise HTTPException(422,"Academic year end must follow its start")
     _branch(db,m,p.branch_id)
-    x=EducationAcademicYear(organization_id=m.organization_id,branch_id=p.branch_id,code=p.code.strip().upper(),name=p.name.strip(),start_date=p.start_date,end_date=p.end_date,created_by=u.id)
+    x=EducationAcademicYear(organization_id=m.organization_id,branch_id=p.branch_id,code=p.code.strip().upper(),name=p.name.strip(),start_date=p.start_date,end_date=p.end_date,status=p.status,created_by=u.id)
     db.add(x);db.flush();_audit(db,m,u,"education.academic_year.created","education_academic_year",x.id,x.code);_commit(db);db.refresh(x);return _out(x)
 
 @router.get("/semesters")
