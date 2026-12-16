@@ -476,10 +476,10 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Approve progression (enter progression ID)",path:"/education/progression/{id}/decision",body:json({decision:"approve",reason:"Academic requirements verified"})},
       {label:"Reject progression (enter progression ID)",path:"/education/progression/{id}/decision",body:json({decision:"reject",reason:"Outstanding academic requirements"})}
     ]),
-    resource("university-student-fee-statements","Student Fee Statements & Receipts","/education/finance/students/1/statement",undefined,undefined,[
-      {label:"View student fee statement (enter student ID)",method:"GET",path:"/education/finance/students/{id}/statement"},
-      {label:"List student payments (enter student ID)",method:"GET",path:"/education/finance/students/{id}/payments"},
-      {label:"View student receipt (enter student ID and payment ID separated by comma)",method:"GET",path:"/education/finance/students/{id}/payments/{payment_id}/receipt"}
+    resource("university-student-fee-statements","My Fee Statement & Receipts","/education/finance/students/me/statement",undefined,undefined,[
+      {label:"View my fee statement",method:"GET",path:"/education/finance/students/me/statement"},
+      {label:"List my fee payments",method:"GET",path:"/education/finance/students/me/payments"},
+      {label:"View my receipt (enter payment ID)",method:"GET",path:"/education/finance/students/me/payments/{payment_id}/receipt"}
     ]),
   ]},
   hospital: { title:"Hospital Operations", description:"Patient registration, appointments, encounters, clinical orders, admissions, wards, billing and discharge workflows.", resources:[
