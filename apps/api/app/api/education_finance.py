@@ -238,7 +238,13 @@ def create_fee_structure(payload: FeeStructureCreate, membership=Depends(active_
         raise HTTPException(409, "A closed academic year cannot receive a new fee structure")
     if semester and (semester.academic_year_id != year.id or semester.status == "closed"):
         raise HTTPException(422, "Fee structure semester must belong to the selected academic year and remain open")
-    branch_id = payload.branch_id or programme.branch_id
+    branch_id = payload.branch_id or programme.branch_id or getattr(membership, "_active_branch_id", None)
+    allowed_branches = branch_scope_ids(membership)
+    if branch_id is None and allowed_branches is not None:
+        if len(allowed_branches) == 1:
+            branch_id = allowed_branches[0]
+        else:
+            raise HTTPException(422, "Select a branch before creating a fee structure")
     _branch_check(membership, branch_id)
     if programme.branch_id and branch_id != programme.branch_id:
         raise HTTPException(422, "Fee structure branch must match its programme")
@@ -386,7 +392,8 @@ def bill_student(student_id: int, payload: StudentBillIn, membership=Depends(act
     total = sum((Decimal(x.amount) for x in fee_lines), Decimal("0.00")).quantize(CENT)
     invoice_number = f"EDU-{payload.issue_date.year}-{student.id:07d}-{structure.id:05d}"
     invoice = AccountingInvoice(
-        organization_id=membership.organization_id, branch_id=student.branch_id or structure.branch_id,
+        organization_id=membership.organization_id,
+        branch_id=student.branch_id or structure.branch_id or getattr(membership, "_active_branch_id", None),
         invoice_type="receivable", contact_id=None, supplier_id=None, crm_sales_order_id=None,
         education_student_id=student.id, education_fee_structure_id=structure.id,
         invoice_number=invoice_number,
