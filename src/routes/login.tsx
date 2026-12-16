@@ -267,7 +267,7 @@ export function LoginForm({
               ? "Sign in to manage your OneCore job applications."
               : partnerMode
                 ? "Sign in to access your OneCore partner account."
-                : "Access your OneCore customer workspace."
+                : "Access your organisation workspace."
       }
       footer={
         adminMode ? (
