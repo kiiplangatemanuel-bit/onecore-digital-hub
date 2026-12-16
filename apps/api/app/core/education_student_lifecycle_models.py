@@ -57,7 +57,7 @@ class EducationDepartmentalClearance(Base):
 
 class EducationFinanceClearance(Base):
     __tablename__ = "education_finance_clearances"
-    __table_args__ = (UniqueConstraint("organization_id", "student_id", name="uq_education_finance_clearance_student"), Index("ix_education_finance_clearance_org_status", "organization_id", "status"))
+    __table_args__ = (UniqueConstraint("organization_id", "student_id", name="uq_education_finance_clearance_student"), CheckConstraint("status IN ('pending','cleared','rejected')", name="ck_education_finance_clearance_status"), Index("ix_education_finance_clearance_org_status", "organization_id", "status"))
     id: Mapped[int] = mapped_column(primary_key=True)
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id", ondelete="RESTRICT"), nullable=True, index=True)
