@@ -289,3 +289,42 @@ def test_graduation_eligibility_blocks_outstanding_finance_balance(monkeypatch):
     assert eligibility["checks"]["finance_cleared"] is False
     assert eligibility["eligible"] is False
     assert eligibility["outstanding_balance"] == "10.00"
+
+
+def test_student_transcript_verification_rejects_tampered_snapshot(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    import app.api.education_student_lifecycle as lifecycle
+
+    snapshot = {"student_number": "OCU-0001", "academic_records": [{"unit": "ICT101", "grade": "A"}]}
+    transcript = SimpleNamespace(
+        id=12, organization_id=7, student_id=3, branch_id="branch-a",
+        status="issued", serial_number="TR-TEST-001",
+        academic_snapshot={"student_number": "OCU-0001", "academic_records": [{"unit": "ICT101", "grade": "F"}]},
+        snapshot_hmac_sha256=lifecycle._snapshot_digest(snapshot),
+        student_verified_at=None, student_verified_by=None,
+    )
+
+    class Query:
+        def filter_by(self, **kwargs):
+            return self
+        def first(self):
+            return transcript
+
+    class DB:
+        def query(self, model):
+            return Query()
+
+    monkeypatch.setattr(lifecycle, "require_permission", lambda *args: None)
+    monkeypatch.setattr(lifecycle, "_role", lambda membership: "student")
+    monkeypatch.setattr(lifecycle, "_student", lambda *args: SimpleNamespace(id=3))
+    monkeypatch.setattr(lifecycle, "_branch", lambda *args: True)
+    monkeypatch.setattr(lifecycle, "_audit", lambda *args: None)
+    monkeypatch.setattr(lifecycle, "_commit", lambda *args: None)
+
+    with pytest.raises(HTTPException) as error:
+        lifecycle.verify_my_transcript(
+            12, m=SimpleNamespace(organization_id=7), u=SimpleNamespace(id=30), db=DB(),
+        )
+    assert error.value.status_code == 409
+    assert error.value.detail == "Transcript integrity verification failed; contact the registry"
