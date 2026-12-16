@@ -46,6 +46,8 @@ def test_academic_payload_validation_rejects_invalid_values():
     with pytest.raises(ValidationError):
         AttendanceBatch(records=[])
     with pytest.raises(ValidationError):
+        AttendanceBatch(records=[AttendanceMark(student_id=1,status="present"),AttendanceMark(student_id=1,status="late")])
+    with pytest.raises(ValidationError):
         ProgressionCreate(student_id=1,to_level=1,reason="advance")
     with pytest.raises(ValidationError):
         ProgressionDecision(decision="approve",reason="x")
