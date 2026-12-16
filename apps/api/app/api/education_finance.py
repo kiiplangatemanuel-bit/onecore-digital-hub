@@ -233,6 +233,13 @@ class FeePaymentCreate(BaseModel):
     payment_date: date
 
 
+class StudentFeeSTKPaymentCreate(BaseModel):
+    invoice_id: int = Field(gt=0)
+    amount: Decimal = Field(gt=0, le=Decimal("999999999999"), decimal_places=2)
+    idempotency_key: str = Field(min_length=8, max_length=100)
+    payment_date: date = Field(default_factory=date.today)
+
+
 class FeePaymentVerify(BaseModel):
     payment_date: date
     bank_statement_line_id: int | None = Field(default=None, gt=0)
@@ -486,6 +493,74 @@ def list_student_fee_invoices(membership=Depends(active_membership), user: User 
     return [_student_invoice_out(x) if _role(membership) == "student" else _invoice_out(x) for x in rows]
 
 
+@router.post("/students/me/payments", status_code=201)
+def create_my_student_fee_stk_payment(payload: StudentFeeSTKPaymentCreate,
+                                      membership=Depends(active_membership), user: User = Depends(current_user),
+                                      db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    student = _current_student(db, membership, user)
+    invoice = _invoice(db, membership, payload.invoice_id, lock=True)
+    if invoice.education_student_id != student.id:
+        raise HTTPException(404, "Student fee invoice not found")
+    if invoice.status not in {"posted", "partially_paid"}:
+        raise HTTPException(409, "Only approved and posted student invoices can receive payments")
+    if invoice.currency != "KES":
+        raise HTTPException(422, "Student M-Pesa payments require a KES invoice")
+    if invoice.branch_id is None:
+        raise HTTPException(422, "The student invoice must be assigned to a branch before M-Pesa payment")
+    if payload.payment_date < invoice.issue_date.date() or payload.payment_date > date.today():
+        raise HTTPException(422, "Payment date must be between the invoice issue date and today")
+    from app.core.mpesa_accounting_models import MpesaAccountingMapping
+    mapping = db.query(MpesaAccountingMapping).filter_by(organization_id=membership.organization_id).first()
+    if not mapping:
+        raise HTTPException(409, "M-Pesa collection clearing account is not configured")
+    account = _accounting_get_accounts(db, membership.organization_id, {mapping.collection_clearing_account_id})[mapping.collection_clearing_account_id]
+    if account.account_type != "asset" or not account.allow_posting:
+        raise HTTPException(409, "Configured M-Pesa clearing account is not an active posting asset")
+    duplicate = db.query(EducationFeePayment).filter_by(
+        organization_id=membership.organization_id, idempotency_key=payload.idempotency_key
+    ).first()
+    reference = "STK-PENDING-" + hashlib.sha256(payload.idempotency_key.encode()).hexdigest()[:20]
+    if duplicate:
+        if (duplicate.student_id == student.id and duplicate.invoice_id == invoice.id
+                and duplicate.amount == payload.amount and duplicate.method == "mpesa"
+                and duplicate.reference == reference):
+            return {**_student_payment_out(duplicate), "already_recorded": True}
+        raise HTTPException(409, "Payment idempotency key was already used for another instruction")
+    balance = Decimal(invoice.total) - Decimal(invoice.amount_paid)
+    if payload.amount > balance:
+        raise HTTPException(422, "Payment amount exceeds the outstanding student balance")
+    if payload.amount != payload.amount.quantize(Decimal("1")):
+        raise HTTPException(422, "Daraja STK Push accepts whole KES amounts only")
+    payment = EducationFeePayment(
+        organization_id=membership.organization_id, branch_id=invoice.branch_id,
+        student_id=student.id, invoice_id=invoice.id, amount=payload.amount.quantize(CENT),
+        method="mpesa", reference=reference, idempotency_key=payload.idempotency_key,
+        payment_date=datetime.combine(payload.payment_date, time.min, tzinfo=timezone.utc),
+        status="pending_provider", payment_account_id=account.id, created_by=user.id,
+    )
+    db.add(payment)
+    db.flush()
+    _audit(db, membership, user, "education.student_fee.stk_payment_created",
+           "education_fee_payment", payment.id, f"invoice_id={invoice.id};amount={payload.amount}")
+    _commit(db)
+    db.refresh(payment)
+    return {**_student_payment_out(payment), "already_recorded": False}
+
+
+@router.post("/students/me/payments/{payment_id}/mpesa-stk-push", status_code=202)
+def initiate_my_student_fee_stk_payment(payment_id: int, payload: EducationFeeSTKPushIn,
+                                        membership=Depends(active_membership), user: User = Depends(current_user),
+                                        db: Session = Depends(get_db)):
+    student = _current_student(db, membership, user)
+    payment = db.query(EducationFeePayment).filter_by(
+        id=payment_id, organization_id=membership.organization_id, student_id=student.id, method="mpesa"
+    ).first()
+    if not payment:
+        raise HTTPException(404, "Student M-Pesa payment instruction not found")
+    return initiate_student_fee_mpesa(payment_id, payload, membership, user, db)
+
+
 @router.get("/students/me/statement")
 def my_student_fee_statement(membership=Depends(active_membership), user: User = Depends(current_user),
                              db: Session = Depends(get_db)):
@@ -642,13 +717,18 @@ def create_student_fee_payment(payload: FeePaymentCreate, membership=Depends(act
 def initiate_student_fee_mpesa(payment_id: int, payload: EducationFeeSTKPushIn,
                                membership=Depends(active_membership), user: User = Depends(current_user),
                                db: Session = Depends(get_db)):
-    _finance(membership, "create")
     from app.api.mpesa import _callback_url, _enabled, _post, _timestamp, normalize_phone, stk_password
 
     payment = db.query(EducationFeePayment).filter_by(
         id=payment_id, organization_id=membership.organization_id, method="mpesa"
     ).with_for_update().first()
-    if not payment or payment.status not in {"pending_provider", "failed"}:
+    if not payment:
+        raise HTTPException(404, "Pending M-Pesa student fee payment not found")
+    if _role(membership) == "student":
+        _student(db, membership, user, payment.student_id)
+    else:
+        _finance(membership, "create")
+    if payment.status not in {"pending_provider", "failed"}:
         raise HTTPException(404, "Pending M-Pesa student fee payment not found")
     invoice = _invoice(db, membership, payment.invoice_id, lock=True)
     if invoice.status not in {"posted", "partially_paid"}:
