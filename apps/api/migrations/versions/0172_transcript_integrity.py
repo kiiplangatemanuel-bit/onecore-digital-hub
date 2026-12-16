@@ -1,6 +1,6 @@
 """Add transcript HMAC integrity and student verification acknowledgement.
 
-Revision ID: 0172_transcript_hmac
+Revision ID: 0172_transcript_integrity
 Revises: 0172_education_graduation_acceptance_gates
 """
 import hashlib
@@ -11,8 +11,8 @@ from app.core.config import settings
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0172_transcript_hmac"
-down_revision = "0172_education_graduation_acceptance_gates"
+revision = "0172_transcript_integrity"
+down_revision = "0171_education_student_lifecycle"
 branch_labels = None
 depends_on = None
 
