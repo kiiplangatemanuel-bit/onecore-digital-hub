@@ -20,6 +20,7 @@ from app.core.database import get_db
 from app.core.education_models import (
     EducationApplicant, EducationApplicantDocument, EducationDepartment, EducationProgramme, EducationStudent,
 )
+from app.core.education_academic_models import EducationCurriculum
 from app.core.models import AuditEvent, Branch, Membership, User
 from app.core.platform_commerce_models import ManagedFile
 from app.api.platform_commerce import _classification_allowed, _require_file_access
@@ -201,7 +202,7 @@ def _validate_admission_evidence(db: Session, membership, applicant: EducationAp
 def _student_out(row: EducationStudent) -> dict[str, Any]:
     return {
         "id": row.id, "student_number": row.student_number,
-        "programme_id": row.programme_id, "department_id": row.department_id,
+        "programme_id": row.programme_id, "curriculum_id": row.curriculum_id, "department_id": row.department_id,
         "applicant_id": row.applicant_id, "user_id": row.user_id,
         "branch_id": row.branch_id, "first_name": row.first_name,
         "middle_name": row.middle_name, "last_name": row.last_name,
@@ -211,6 +212,10 @@ def _student_out(row: EducationStudent) -> dict[str, Any]:
         "current_level": row.current_level, "status": row.status,
         "profile_data": row.profile_data or {},
     }
+
+
+class StudentCurriculumAssignment(BaseModel):
+    curriculum_id: int = Field(gt=0)
 
 
 class DepartmentCreate(BaseModel):
@@ -521,8 +526,9 @@ def decide_admission(
 
 @router.post("/admissions/{application_id}/enrol", status_code=201)
 def enrol_admitted_applicant(
-    application_id: int, membership=Depends(active_membership),
-    user: User=Depends(current_user), db: Session=Depends(get_db),
+    application_id: int, curriculum_id: int | None = Query(default=None, gt=0),
+    membership=Depends(active_membership), user: User=Depends(current_user),
+    db: Session=Depends(get_db),
 ):
     require_permission(membership, "manage")
     applicant = db.query(EducationApplicant).filter_by(
@@ -538,10 +544,25 @@ def enrol_admitted_applicant(
     if applicant.status != "approved":
         raise HTTPException(409, "Only an approved applicant can be enrolled")
     programme = _programme(db, membership, applicant.programme_id)
+    curricula = db.query(EducationCurriculum).filter_by(
+        organization_id=membership.organization_id,
+        programme_id=programme.id,
+        is_active=True,
+    ).all()
+    curricula = [row for row in curricula if row.branch_id is None or row.branch_id == applicant.branch_id]
+    if curriculum_id is not None:
+        curriculum = next((row for row in curricula if row.id == curriculum_id), None)
+        if not curriculum:
+            raise HTTPException(404, "Active curriculum for this programme and campus not found")
+    elif len(curricula) == 1:
+        curriculum = curricula[0]
+    else:
+        raise HTTPException(409, "Select a curriculum explicitly; the programme must have one unambiguous active curriculum")
     student_number = f"STU-{applicant.academic_year}-{uuid.uuid4().hex[:10].upper()}"
     student = EducationStudent(
         organization_id=membership.organization_id, branch_id=applicant.branch_id,
-        programme_id=programme.id, department_id=programme.department_id,
+        programme_id=programme.id, curriculum_id=curriculum.id,
+        department_id=programme.department_id,
         applicant_id=applicant.id, student_number=student_number,
         first_name=applicant.first_name, middle_name=applicant.middle_name,
         last_name=applicant.last_name, email=applicant.email, phone=applicant.phone,
@@ -553,7 +574,38 @@ def enrol_admitted_applicant(
     _flush(db)
     applicant.status = "enrolled"
     _audit(db, membership, user, "education.student.enrolled", "education_student",
-           student.id, f"application_id={applicant.id};student_number={student_number}")
+           student.id, f"application_id={applicant.id};student_number={student_number};curriculum_id={curriculum.id}")
+    _commit(db)
+    db.refresh(student)
+    return _student_out(student)
+
+
+@router.put("/students/{student_id}/curriculum")
+def assign_student_curriculum(
+    student_id: int, payload: StudentCurriculumAssignment,
+    membership=Depends(active_membership), user: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    require_permission(membership, "manage")
+    if (membership.role or "").lower() not in {"org_admin", "registrar", "university_admin"}:
+        raise HTTPException(403, "Only registry staff may assign a student's curriculum")
+    student = db.query(EducationStudent).filter_by(
+        id=student_id, organization_id=membership.organization_id
+    ).first()
+    if not student or not can_access_branch(membership, student.branch_id):
+        raise HTTPException(404, "Student not found")
+    curriculum = db.query(EducationCurriculum).filter_by(
+        id=payload.curriculum_id,
+        organization_id=membership.organization_id,
+        programme_id=student.programme_id,
+    ).first()
+    if not curriculum or (curriculum.branch_id is not None and curriculum.branch_id != student.branch_id):
+        raise HTTPException(404, "Curriculum for this student's programme and campus not found")
+    if student.curriculum_id is not None and student.curriculum_id != curriculum.id:
+        raise HTTPException(409, "A curriculum is already assigned; use the controlled curriculum-transfer workflow")
+    student.curriculum_id = curriculum.id
+    _audit(db, membership, user, "education.student.curriculum_assigned", "education_student",
+           student.id, f"curriculum_id={curriculum.id}")
     _commit(db)
     db.refresh(student)
     return _student_out(student)
