@@ -432,6 +432,8 @@ def list_student_fee_invoices(membership=Depends(active_membership), user: User 
     if student_id:
         _student(db, membership, user, student_id)
         q = q.filter(AccountingInvoice.education_student_id == student_id)
+    if _role(membership) == "student":
+        q = q.filter(AccountingInvoice.status.in_(("posted", "partially_paid", "paid")))
     if status:
         q = q.filter(AccountingInvoice.status == status)
     allowed = branch_scope_ids(membership)
@@ -452,7 +454,7 @@ def student_fee_statement(student_id: int, membership=Depends(active_membership)
     invoices = db.query(AccountingInvoice).filter_by(
         organization_id=membership.organization_id, education_student_id=student.id,
         invoice_type="receivable",
-    ).order_by(AccountingInvoice.issue_date, AccountingInvoice.id).all()
+    ).filter(AccountingInvoice.status.in_(("posted", "partially_paid", "paid"))).order_by(AccountingInvoice.issue_date, AccountingInvoice.id).all()
     payments = db.query(EducationFeePayment).filter(
         EducationFeePayment.organization_id == membership.organization_id,
         EducationFeePayment.student_id == student.id,
@@ -876,6 +878,7 @@ def education_finance_summary(membership=Depends(active_membership), user: User 
     q = db.query(AccountingInvoice).filter(
         AccountingInvoice.organization_id == membership.organization_id,
         AccountingInvoice.education_student_id.is_not(None),
+        AccountingInvoice.status.in_(("posted", "partially_paid", "paid")),
     )
     allowed = branch_scope_ids(membership)
     if allowed is not None:
