@@ -12,7 +12,7 @@ def test_alembic_migrations_have_one_merged_head():
 
     # 0071 merges the pricing-approval and document-lifecycle heads; the
     # university academic, finance and examination increments continue from the education head.
-    assert script.get_heads() == ["0171_education_student_lifecycle"]
+    assert script.get_heads() == ["0176_transcript_composite_index"]
     corporate = script.get_revision("0071_corporate_management_suite")
     assert set(corporate.down_revision) == {
         "0151_versioned_price_approval",
@@ -103,3 +103,30 @@ def test_employee_onboarding_document_table_has_forced_tenant_and_branch_rls():
     assert "app.organization_id" in migration
     assert "app.branch_scope" in migration
     assert "GRANT SELECT, INSERT, UPDATE, DELETE" in migration
+
+
+
+def test_graduation_and_transcript_migrations_merge_into_current_head():
+    api_root = Path(__file__).resolve().parents[1]
+    config = Config(str(api_root / "alembic.ini"))
+    config.set_main_option("script_location", str(api_root / "migrations"))
+    script = ScriptDirectory.from_config(config)
+
+    graduation = script.get_revision("0172_education_graduation_acceptance_gates")
+    transcript = script.get_revision("0172_transcript_integrity")
+    merge = script.get_revision("0172_merge_graduation_transcript_integrity")
+    curriculum = script.get_revision("0173_student_curriculum")
+    finance = script.get_revision("0174_education_finance_clearance")
+    downgrade_guard = script.get_revision("0175_finance_clearance_downgrade_guard")
+    composite_index = script.get_revision("0176_transcript_composite_index")
+
+    assert graduation.down_revision == "0171_education_student_lifecycle"
+    assert transcript.down_revision == "0171_education_student_lifecycle"
+    assert set(merge.down_revision) == {
+        "0172_education_graduation_acceptance_gates",
+        "0172_transcript_integrity",
+    }
+    assert curriculum.down_revision == "0172_merge_graduation_transcript_integrity"
+    assert finance.down_revision == "0173_student_curriculum"
+    assert downgrade_guard.down_revision == "0174_education_finance_clearance"
+    assert composite_index.down_revision == "0175_finance_clearance_downgrade_guard"
