@@ -369,8 +369,8 @@ def test_finance_clearance_downgrade_is_guarded_and_0174_is_data_preserving():
     guard = (root / "0175_finance_clearance_downgrade_guard.py").read_text(encoding="utf-8")
     assert "DELETE FROM education_departmental_clearances" not in compatibility
     assert "pass" in compatibility
-    assert "education_finance_clearances" in guard
-    assert "if count:" in guard
+    for protected in ("education_finance_clearances", "education_student_service_requests", "education_departmental_clearances", "education_graduation_applications", "education_transcripts", "education_students.curriculum_id", "education_departments.head_user_id"):
+        assert protected in guard
     assert "Unsafe downgrade blocked" in guard
 
 
