@@ -13,6 +13,7 @@ depends_on = None
 
 TABLES = [
     "education_transcripts",
+    "education_finance_clearances",
     "education_graduation_applications",
     "education_departmental_clearances",
     "education_student_service_requests",
