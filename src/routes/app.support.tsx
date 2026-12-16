@@ -52,7 +52,7 @@ export const Route = createFileRoute("/app/support")({
   head: () =>
     pageHead({
       title: "Support centre",
-      description: "Submit and track OneCore support tickets.",
+      description: "Submit and track support tickets.",
       path: "/app/support",
       noindex: true,
     }),
@@ -114,7 +114,7 @@ function SupportWorkspace() {
           branch_id: branchId || null,
           message: message.trim(),
           contact_name:
-            session.data?.full_name || session.data?.email || "OneCore customer",
+            session.data?.full_name || session.data?.email || "Customer",
           contact_email: session.data?.email || "",
           contact_phone: "",
           organization_id: organizationId ? Number(organizationId) : null,
@@ -215,7 +215,7 @@ function SupportWorkspace() {
       <PageHero
         eyebrow="Customer workspace"
         title="Support centre"
-        intro="Submit a request, follow every update and reply to the OneCore support team."
+        intro="Submit a request, follow every update and reply to the support team."
       />
       <Section>
         {!token ? (
@@ -417,7 +417,7 @@ function SupportWorkspace() {
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <strong className="text-xs">
-                            {entry.is_staff ? "OneCore Support" : entry.author_name}
+                            {entry.is_staff ? "Support team" : entry.author_name}
                           </strong>
                           <time className="text-[11px] text-muted-foreground">
                             {new Date(entry.created_at).toLocaleString()}
