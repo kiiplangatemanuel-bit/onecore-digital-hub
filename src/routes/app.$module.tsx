@@ -420,6 +420,27 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Approve progression (enter progression ID)",path:"/education/progression/{id}/decision",body:json({decision:"approve",reason:"Academic requirements verified"})},
       {label:"Reject progression (enter progression ID)",path:"/education/progression/{id}/decision",body:json({decision:"reject",reason:"Outstanding academic requirements"})}
     ]),
+    resource("university-student-service-requests","Student Service Requests & Department Queue","/education/service-requests","/education/students/me/service-requests",{department_id:1,category:"academic_record",subject:"Request for academic record correction",description:"Please review and correct the following academic record detail."},[
+      {label:"Submit my service request",path:"/education/students/me/service-requests",body:json({department_id:1,category:"academic_record",subject:"Academic record correction",description:"Please review this request and advise on the required supporting documents."})},
+      {label:"Assign or progress request (enter request ID)",method:"PATCH",path:"/education/service-requests/{id}",body:json({status:"in_review",assigned_to:null,resolution:""})},
+      {label:"Resolve request (enter request ID)",method:"PATCH",path:"/education/service-requests/{id}",body:json({status:"resolved",resolution:"Request reviewed and completed."})}
+    ]),
+    resource("university-departmental-clearance","Departmental & Graduation Clearance","/education/clearances","/education/clearances",{student_id:1,clearance_type:"graduation"},[
+      {label:"Open departmental clearance for a student",path:"/education/clearances",body:json({student_id:1,clearance_type:"departmental"})},
+      {label:"Approve clearance (enter clearance ID)",path:"/education/clearances/{id}/decision",body:json({decision:"approve",reason:"Department obligations verified."})},
+      {label:"Reject clearance (enter clearance ID)",path:"/education/clearances/{id}/decision",body:json({decision:"reject",reason:"Outstanding departmental obligations remain."})},
+      {label:"Waive clearance (enter clearance ID)",path:"/education/clearances/{id}/decision",body:json({decision:"waive",reason:"Approved exception recorded by authorised officer."})}
+    ]),
+    resource("university-graduation","Graduation Eligibility, Applications & Awards","/education/graduation-applications","/education/students/me/graduation-applications",{academic_year_id:1},[
+      {label:"Check graduation eligibility (enter student ID)",method:"GET",path:"/education/students/{id}/graduation-eligibility"},
+      {label:"Submit my graduation application",path:"/education/students/me/graduation-applications",body:json({academic_year_id:1})},
+      {label:"Approve or reject application (enter application ID)",path:"/education/graduation-applications/{id}/decision",body:json({decision:"approve",reason:"Academic, finance and departmental requirements verified."})},
+      {label:"Approve final award (enter application ID)",path:"/education/graduation-applications/{id}/award-approval"},
+      {label:"Issue official transcript (enter application ID)",path:"/education/graduation-applications/{id}/transcripts"}
+    ]),
+    resource("university-student-transcripts","My Official Transcripts","/education/students/me/transcripts",undefined,undefined,[
+      {label:"View my issued transcripts",method:"GET",path:"/education/students/me/transcripts"}
+    ]),
     resource("university-student-fee-statements","My Fee Statement & Receipts","/education/finance/students/me/statement","/education/finance/students/me/payments",{invoice_id:1,amount:"10000.00",idempotency_key:"STU-FEE-"+Date.now(),payment_date:new Date().toISOString().slice(0,10)},[
       {label:"View my fee statement",method:"GET",path:"/education/finance/students/me/statement"},
       {label:"Request M-Pesa STK Push (enter payment ID)",path:"/education/finance/students/me/payments/{id}/mpesa-stk-push",body:json({phone_number:"+254700000000"})},
