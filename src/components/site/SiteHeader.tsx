@@ -8,7 +8,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/co
 import { ApiError, api, apiRequest, getAccessToken, getActiveOrganizationId, setActiveOrganizationId } from "@/lib/api";
 import { companyNav, primaryNav } from "@/lib/site";
 import { Logo } from "./Logo";
-import { isPlatformHostname, safeTenantLogoUrl, type TenantHostBrandResponse } from "@/lib/tenant-branding";
+import { applyTenantBrand, isPlatformHostname, safeTenantLogoUrl, type TenantHostBrandResponse } from "@/lib/tenant-branding";
 import { ThemeToggle } from "./ThemeToggle";
 
 const linkBase = "rounded-lg px-3 py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
@@ -32,7 +32,7 @@ export function SiteHeader() {
   const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
   const tenantHost = !!hostname && !isPlatformHostname(hostname);
   const tenantBrandQuery = useQuery({
-    queryKey: ["tenant-header-brand", hostname],
+    queryKey: ["tenant-public-brand", hostname],
     queryFn: () => apiRequest<TenantHostBrandResponse>("/website/resolve-host?host=" + encodeURIComponent(hostname)),
     enabled: ready && tenantHost,
     retry: false,
@@ -40,6 +40,7 @@ export function SiteHeader() {
   });
   const tenantBrand = tenantBrandQuery.data?.custom_domain ? tenantBrandQuery.data.brand : undefined;
   const tenantLogoUrl = safeTenantLogoUrl(tenantBrand?.logo_url);
+  useEffect(() => applyTenantBrand(tenantBrand), [tenantBrand]);
   const brandIdentity = tenantHost ? (
     <a href="/" className="inline-flex min-w-0 items-center gap-3 font-semibold text-lg" style={{ color: tenantBrand?.primary_color }}>
       {tenantLogoUrl ? <img src={tenantLogoUrl} alt={tenantBrand?.name || "Organisation"} className="max-h-10 max-w-36 object-contain" /> : null}
