@@ -237,7 +237,7 @@ def close_assessment_marking(assessment_id:int,m=Depends(active_membership),u:Us
     require_permission(m,"manage");assessment=_row(db,EducationAssessment,m,assessment_id,"Assessment")
     exam=_row(db,EducationExam,m,assessment.exam_id,"Examination")
     if _role(m) not in REGISTRY:raise HTTPException(403,"Only registry staff can close marking")
-    candidates=db.query(EducationExamRegistration).filter(EducationExamRegistration.organization_id==m.organization_id,EductionExamRegistration.exam_id==exam.id,EducationExamRegistration.status.in_(["eligible","approved_override"])).count()
+    candidates=db.query(EducationExamRegistration).filter(EducationExamRegistration.organization_id==m.organization_id,EducationExamRegistration.exam_id==exam.id,EducationExamRegistration.status.in_(["eligible","approved_override"])).count()
     marks=db.query(EducationAssessmentMark).filter_by(organization_id=m.organization_id,assessment_id=assessment.id).count()
     if marks<candidates:raise HTTPException(409,"Every eligible candidate must have a mark before marking can close")
     assessment.status="marking_closed";_audit(db,m,u,"education.assessment.marking_closed","education_assessment",assessment.id);_commit(db);db.refresh(assessment);return _out(assessment)
@@ -284,7 +284,7 @@ def publish_examination_results(exam_id:int,m=Depends(active_membership),u:User=
     if not assessments or any(x.status!="approved" for x in assessments):raise HTTPException(409,"Every assessment must be approved before publication")
     weight=sum((Decimal(str(x.weight_percent)) for x in assessments),Decimal("0"))
     if weight!=Decimal("100"):raise HTTPException(409,"Approved assessment weights must total exactly 100 percent")
-    candidates=db.query(EducationExamRegistration).filter(EducationExamRegistration.organization_id==m.organization_id,EductionExamRegistration.exam_id==exam.id,EducationExamRegistration.status.in_(["eligible","approved_override"])).all()
+    candidates=db.query(EducationExamRegistration).filter(EducationExamRegistration.organization_id==m.organization_id,EducationExamRegistration.exam_id==exam.id,EducationExamRegistration.status.in_(["eligible","approved_override"])).all()
     if not candidates:raise HTTPException(409,"There are no eligible examination candidates")
     for candidate in candidates:
         weighted=Decimal("0")
