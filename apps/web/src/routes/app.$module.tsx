@@ -137,6 +137,25 @@ export const modules: Record<string, ModuleConfig> = {
     resource("fiscal-periods","Fiscal Periods","/accounting/fiscal-periods","/accounting/fiscal-periods",{code:"FY2026",start_date:"2026-01-01",end_date:"2026-12-31"},[{label:"Check close readiness",method:"GET",path:"/accounting/fiscal-periods/{id}/close-check"},{label:"Close fiscal period",path:"/accounting/fiscal-periods/{id}/close"}]),
     resource("fx-settlements","FX Settlements","/api/v1/accounting/fx/settlements","/api/v1/accounting/fx/settlements",{currency:"USD",settlement_date:"2026-11-13",position_type:"asset",foreign_amount:"100",carrying_base_amount:"13000",settlement_rate:"0.0076923077",settlement_rate_source:"Treasury",settlement_rate_reference:"TREASURY-REF",position_account_id:1,bank_account_id:2,fx_gain_account_id:3,fx_loss_account_id:4,reference:"FX-SET-001",memo:"USD receivable settlement",idempotency_key:"fx-settlement-001"}),
     resource("fixed-assets","Fixed Assets","/accounting/fixed-assets","/accounting/fixed-assets",{asset_code:"FA-001",name:"Equipment",acquisition_date:"2026-11-13",cost:"100000",salvage_value:"10000",useful_life_months:60,asset_account_id:1,accumulated_depreciation_account_id:2,depreciation_expense_account_id:3,payment_account_id:4},[{label:"Run depreciation",path:"/accounting/fixed-assets/{id}/depreciation",body:json({period_date:"2026-11-30",idempotency_key:"depreciation-001"})}])
+    resource("university-fee-structures","University Fee Structures","/education/finance/fee-structures","/education/finance/fee-structures",{programme_id:1,academic_year_id:1,semester_id:1,branch_id:null,code:"BSCIT-2027",name:"BSc IT 2027 Fee Structure",currency:"KES",lines:[{code:"TUITION",description:"Tuition fees",amount:"45000.00",revenue_account_id:1,sort_order:10},{code:"REGISTRATION",description:"Registration fee",amount:"2500.00",revenue_account_id:1,sort_order:20}]},[
+      {label:"Submit fee structure for approval (enter structure ID)",path:"/education/finance/fee-structures/{id}/submit"},
+      {label:"Approve fee structure (enter structure ID)",path:"/education/finance/fee-structures/{id}/decision",body:json({decision:"approve",note:"Fee schedule reviewed and approved"})},
+      {label:"Reject fee structure (enter structure ID)",path:"/education/finance/fee-structures/{id}/decision",body:json({decision:"reject",note:"Fee schedule requires correction"})}
+    ]),
+    resource("university-student-billing","Student Billing & Invoices","/education/finance/invoices",undefined,undefined,[
+      {label:"Bill a student (enter student ID)",path:"/education/finance/students/{id}/bill",body:json({fee_structure_id:1,control_account_id:1,issue_date:"2027-01-10",due_date:"2027-02-10"})},
+      {label:"Approve student invoice (enter invoice ID)",path:"/accounting/invoices/{id}/approval-decision",body:json({decision:"approved",note:"Student fee invoice reviewed"})},
+      {label:"Post approved student invoice (enter invoice ID)",path:"/accounting/invoices/{id}/post"},
+    ]),
+    resource("university-fee-payments","Student Fee Payments & Receipts","/education/finance/payments","/education/finance/payments",{invoice_id:1,amount:"10000.00",method:"mpesa",reference:"STK-PENDING-001",idempotency_key:"EDU-FEE-2027-0001",payment_account_id:1,payment_date:"2027-01-20"},[
+      {label:"Request M-Pesa STK Push (enter payment ID)",path:"/education/finance/payments/{id}/mpesa-stk-push",body:json({phone_number:"+254700000000"})},
+      {label:"Verify payment evidence (enter payment ID)",path:"/education/finance/payments/{id}/verify",body:json({payment_date:"2027-01-20",bank_statement_line_id:null,verification_reference:"",note:"Verified against matched Safaricom settlement statement"})},
+      {label:"Post verified payment to accounting (enter payment ID)",path:"/education/finance/payments/{id}/post",body:json({posting_date:"2027-01-20"})},
+      {label:"View official receipt (enter payment ID)",method:"GET",path:"/education/finance/payments/{id}/receipt"}
+    ]),
+    resource("university-fee-reports","Fee Collection, Balances & Arrears Reports","/education/finance/reports/summary",undefined,undefined,[
+      {label:"Filter by programme and academic year",method:"GET",path:"/education/finance/reports/summary?programme_id=1&academic_year_id=1"}
+    ])
   ]},
   hr: { title:"HR & Payroll", description:"Employee administration, leave, attendance, payroll runs, statutory batches and payment controls.", resources:[
     resource("candidates","Recruitment & Applicant Tracking","/hr/workforce/candidates","/hr/workforce/candidates",{branch_id:null,employee_id:null,title:"Candidate — Finance Officer",payload:{candidate_name:"Candidate Name",email:"candidate@example.com",phone:"+254700000000",position_title:"Finance Officer",source:"website",resume_url:"https://files.example.test/resume.pdf",skills:["accounting","reconciliation"],expected_salary:"80000",notes:"Application notes"},employee_visible:false},[
@@ -457,31 +476,11 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Approve progression (enter progression ID)",path:"/education/progression/{id}/decision",body:json({decision:"approve",reason:"Academic requirements verified"})},
       {label:"Reject progression (enter progression ID)",path:"/education/progression/{id}/decision",body:json({decision:"reject",reason:"Outstanding academic requirements"})}
     ]),
-    resource("university-fee-structures","University Fee Structures","/education/finance/fee-structures","/education/finance/fee-structures",{programme_id:1,academic_year_id:1,semester_id:1,branch_id:null,code:"BSCIT-2027",name:"BSc IT 2027 Fee Structure",currency:"KES",lines:[{code:"TUITION",description:"Tuition fees",amount:"45000.00",revenue_account_id:1,sort_order:10},{code:"REGISTRATION",description:"Registration fee",amount:"2500.00",revenue_account_id:1,sort_order:20}]},[
-      {label:"Submit fee structure for approval (enter structure ID)",path:"/education/finance/fee-structures/{id}/submit"},
-      {label:"Approve fee structure (enter structure ID)",path:"/education/finance/fee-structures/{id}/decision",body:json({decision:"approve",note:"Fee schedule reviewed and approved"})},
-      {label:"Reject fee structure (enter structure ID)",path:"/education/finance/fee-structures/{id}/decision",body:json({decision:"reject",note:"Fee schedule requires correction"})}
-    ]),
-    resource("university-student-billing","Student Billing & Invoices","/education/finance/invoices",undefined,undefined,[
-      {label:"Bill a student (enter student ID)",path:"/education/finance/students/{id}/bill",body:json({fee_structure_id:1,control_account_id:1,issue_date:"2027-01-10",due_date:"2027-02-10"})},
-      {label:"Approve student invoice (enter invoice ID)",path:"/accounting/invoices/{id}/approval-decision",body:json({decision:"approved",note:"Student fee invoice reviewed"})},
-      {label:"Post approved student invoice (enter invoice ID)",path:"/accounting/invoices/{id}/post"},
-      {label:"View student fee statement (enter student ID)",method:"GET",path:"/education/finance/students/{id}/statement"}
-    ]),
     resource("university-student-fee-statements","Student Fee Statements & Receipts","/education/finance/students/1/statement",undefined,undefined,[
       {label:"View student fee statement (enter student ID)",method:"GET",path:"/education/finance/students/{id}/statement"},
       {label:"List student payments (enter student ID)",method:"GET",path:"/education/finance/students/{id}/payments"},
       {label:"View student receipt (enter student ID and payment ID separated by comma)",method:"GET",path:"/education/finance/students/{id}/payments/{payment_id}/receipt"}
     ]),
-    resource("university-fee-payments","Student Fee Payments & Receipts","/education/finance/payments","/education/finance/payments",{invoice_id:1,amount:"10000.00",method:"mpesa",reference:"STK-PENDING-001",idempotency_key:"EDU-FEE-2027-0001",payment_account_id:1,payment_date:"2027-01-20"},[
-      {label:"Request M-Pesa STK Push (enter payment ID)",path:"/education/finance/payments/{id}/mpesa-stk-push",body:json({phone_number:"+254700000000"})},
-      {label:"Verify payment evidence (enter payment ID)",path:"/education/finance/payments/{id}/verify",body:json({payment_date:"2027-01-20",bank_statement_line_id:null,verification_reference:"",note:"Verified against matched Safaricom settlement statement"})},
-      {label:"Post verified payment to accounting (enter payment ID)",path:"/education/finance/payments/{id}/post",body:json({posting_date:"2027-01-20"})},
-      {label:"View official receipt (enter payment ID)",method:"GET",path:"/education/finance/payments/{id}/receipt"}
-    ]),
-    resource("university-fee-reports","Fee Collection, Balances & Arrears Reports","/education/finance/reports/summary",undefined,undefined,[
-      {label:"Filter by programme and academic year",method:"GET",path:"/education/finance/reports/summary?programme_id=1&academic_year_id=1"}
-    ])
   ]},
   hospital: { title:"Hospital Operations", description:"Patient registration, appointments, encounters, clinical orders, admissions, wards, billing and discharge workflows.", resources:[
     resource("patients","Patient Registry","/healthcare/patients","/healthcare/patients",{medical_record_number:"MRN-2026-001",branch_id:null,profile:{first_name:"Patient",last_name:"Name",date_of_birth:"1990-01-01",sex:"unspecified",phone:"+254700000000",email:"",address:"",emergency_contact_name:"Contact",emergency_contact_phone:"+254700000000"}},[{label:"Update encrypted patient profile (enter patient ID)",method:"PUT",path:"/healthcare/patients/{id}?reason=Patient%20profile%20reviewed",body:json({profile:{first_name:"Patient",last_name:"Name",date_of_birth:"1990-01-01",sex:"unspecified",phone:"+254700000000",email:"",address:"",emergency_contact_name:"Contact",emergency_contact_phone:"+254700000000"}})}]),
