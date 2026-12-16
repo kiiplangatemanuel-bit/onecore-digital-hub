@@ -30,7 +30,9 @@ def _secure(table):
     if roles:
         role_sql = ", ".join('"' + r.replace('"', '""') + '"' for r in roles)
         op.execute(f"CREATE POLICY onecore_tenant_scope ON public.{table} FOR ALL TO {role_sql} USING (organization_id = NULLIF(current_setting('app.organization_id', true), '')::bigint) WITH CHECK (organization_id = NULLIF(current_setting('app.organization_id', true), '')::bigint)")
-        op.execute(f"CREATE POLICY onecore_branch_scope_restrictive ON public.{table} AS RESTRICTIVE FOR ALL TO {role_sql} USING (branch_id IS NULL OR branch_id = ANY(string_to_array(NULLIF(current_setting('app.branch_scope', true), ''), ',')::text[])) WITH CHECK (branch_id IS NULL OR branch_id = ANY(string_to_array(NULLIF(current_setting('app.branch_scope', true), ''), ',')::text[]))")
+        op.execute(f"CREATE POLICY onecore_branch_scope_restrictive ON public.{table} AS RESTRICTIVE FOR ALL TO {role_sql} USING (branch_id IS NULL OR NULLIF(current_setting('app.branch_scope', true), '') = '*' OR (NULLIF(current_setting('app.branch_scope', true), '') IS NOT NULL AND branch_id::text = ANY(string_to_array(current_setting('app.branch_scope', true), ',')))) WITH CHECK (branch_id IS NULL OR NULLIF(current_setting('app.branch_scope', true), '') = '*' OR (NULLIF(current_setting('app.branch_scope', true), '') IS NOT NULL AND branch_id::text = ANY(string_to_array(current_setting('app.branch_scope', true), ','))))
+        op.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON public.{table} TO {role_sql}")
+        op.execute(f"GRANT USAGE, SELECT ON SEQUENCE public.{table}_id_seq TO {role_sql}")
 
 def upgrade():
     op.add_column("education_departments", sa.Column("head_user_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="SET NULL"), nullable=True))
