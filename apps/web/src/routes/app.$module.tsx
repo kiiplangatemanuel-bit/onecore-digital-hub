@@ -476,8 +476,9 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Approve progression (enter progression ID)",path:"/education/progression/{id}/decision",body:json({decision:"approve",reason:"Academic requirements verified"})},
       {label:"Reject progression (enter progression ID)",path:"/education/progression/{id}/decision",body:json({decision:"reject",reason:"Outstanding academic requirements"})}
     ]),
-    resource("university-student-fee-statements","My Fee Statement & Receipts","/education/finance/students/me/statement",undefined,undefined,[
+    resource("university-student-fee-statements","My Fee Statement & Receipts","/education/finance/students/me/statement","/education/finance/students/me/payments",{invoice_id:1,amount:"10000.00",idempotency_key:"STU-FEE-"+Date.now(),payment_date:new Date().toISOString().slice(0,10)},[
       {label:"View my fee statement",method:"GET",path:"/education/finance/students/me/statement"},
+      {label:"Request M-Pesa STK Push (enter payment ID)",path:"/education/finance/students/me/payments/{id}/mpesa-stk-push",body:json({phone_number:"+254700000000"})},
       {label:"List my fee payments",method:"GET",path:"/education/finance/students/me/payments"},
       {label:"View my receipt (enter payment ID)",method:"GET",path:"/education/finance/students/me/payments/{payment_id}/receipt"}
     ]),
