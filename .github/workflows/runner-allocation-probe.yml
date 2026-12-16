@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - integration/p0-reconciliation-2026-12-16
-    paths:
-      - ".github/workflows/runner-allocation-probe.yml"
   workflow_dispatch:
 
 permissions:
