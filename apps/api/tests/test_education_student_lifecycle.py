@@ -6,7 +6,7 @@ from app.api.education_student_lifecycle import ServiceRequestIn, ServiceRequest
 from app.core.authorization import request_module_action
 from app.core.education_student_lifecycle_models import (
     EducationStudentServiceRequest, EducationDepartmentalClearance,
-    EducationGraduationApplication, EducationTranscript,
+    EducationGraduationApplication, EducationTranscript, EducationFinanceClearance,
 )
 
 def test_student_lifecycle_models_are_tenant_and_branch_scoped():
@@ -133,8 +133,8 @@ def test_student_can_use_read_permission_for_self_service_graduation_submission(
 def test_transcript_integrity_migration_backfills_hash_and_adds_student_acknowledgement():
     path = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0172_transcript_integrity.py"
     source = path.read_text(encoding="utf-8")
-    assert 'revision = "0172_transcript_integrity"' in source
-    assert 'down_revision = "0171_education_student_lifecycle"' in source
+    assert 'revision = "0172_transcript_hmac"' in source
+    assert 'down_revision = "0172_education_graduation_acceptance_gates"' in source
     assert "snapshot_hmac_sha256" in source
     assert "student_verified_at" in source
     assert "student_verified_by" in source
@@ -335,3 +335,47 @@ def test_student_transcript_verification_rejects_tampered_snapshot(monkeypatch):
         )
     assert error.value.status_code == 409
     assert error.value.detail == "Transcript integrity verification failed; contact the registry"
+
+
+
+def test_finance_clearance_is_independent_and_auditable():
+    from app.api.education_student_lifecycle import ClearanceCreate, FINANCE_ROLES
+    assert EducationFinanceClearance.__tablename__ == "education_finance_clearances"
+    assert {"verified_by", "verified_at", "balance_snapshot", "reason"}.issubset(
+        EducationFinanceClearance.__table__.c.keys()
+    )
+    assert "education_finance" in FINANCE_ROLES
+    assert "education_finance_approver" in FINANCE_ROLES
+    with pytest.raises(ValidationError):
+        ClearanceCreate(student_id=1, clearance_type="finance")
+
+
+def test_finance_approval_requires_zero_balance_and_explicit_officer_attestation():
+    import inspect
+    import app.api.education_student_lifecycle as lifecycle
+    source = inspect.getsource(lifecycle.record_student_finance_clearance)
+    assert "FINANCE_ROLES" in source
+    assert "outstanding>Decimal(\"0.00\")" in source
+    assert "verified_by=u.id" in source
+    assert "education.finance_clearance.recorded" in source
+    eligibility = inspect.getsource(lifecycle._graduation_eligibility)
+    assert "finance_attestation" in eligibility
+    assert "\"finance_cleared\": outstanding<=Decimal(\"0.00\")" not in eligibility
+
+
+def test_finance_clearance_downgrade_is_guarded_and_0174_is_data_preserving():
+    root = Path(__file__).resolve().parents[1] / "migrations" / "versions"
+    compatibility = (root / "0174_education_finance_clearance.py").read_text(encoding="utf-8")
+    guard = (root / "0175_finance_clearance_downgrade_guard.py").read_text(encoding="utf-8")
+    assert "DELETE FROM education_departmental_clearances" not in compatibility
+    assert "pass" in compatibility
+    assert "education_finance_clearances" in guard
+    assert "if count:" in guard
+    assert "Unsafe downgrade blocked" in guard
+
+
+def test_transcript_model_retains_hmac_and_student_verification_audit():
+    columns = EducationTranscript.__table__.c
+    assert "snapshot_hmac_sha256" in columns
+    assert "student_verified_at" in columns
+    assert "student_verified_by" in columns
