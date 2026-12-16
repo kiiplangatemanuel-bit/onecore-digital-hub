@@ -193,7 +193,7 @@ def _graduation_eligibility(db,m,student):
     passed_units={exam.unit_id for result,exam,unit in results}
     credits_by_unit={unit.id:int(unit.credit_value) for result,exam,unit in results}
     earned=sum(credits_by_unit.values())
-    invoices=db.query(AccountingInvoice).filter_by(organization_id=m.organization_id,education_student_id=student.id,invoice_type="receivable").filter(AccountingInvoice.status=="posted").all()
+    invoices=db.query(AccountingInvoice).filter_by(organization_id=m.organization_id,education_student_id=student.id,invoice_type="receivable").filter(AccountingInvoice.status.in_(("posted", "partially_paid", "paid"))).all()
     outstanding=sum((Decimal(str(x.total or 0))-Decimal(str(x.amount_paid or 0)) for x in invoices),Decimal("0"))
     clearances=db.query(EducationDepartmentalClearance).filter_by(organization_id=m.organization_id,student_id=student.id,clearance_type="graduation").all()
     if student.branch_id is not None: clearances=[x for x in clearances if x.branch_id is None or x.branch_id==student.branch_id]
