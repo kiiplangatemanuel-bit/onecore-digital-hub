@@ -34,7 +34,7 @@ The manually accessed `/superadmin` route is not linked from public navigation a
 
 ## Important operational requirements
 
-1. Set `VITE_ONECORE_API_URL` to the actual production HTTPS API origin in the Lovable/hosting environment.
+1. Set `VITE_ONECORE_API_URL` to the actual production HTTPS API origin in the frontend hosting environment.
 2. Set backend `CORS_ORIGINS` to the exact preview and production frontend origins.
 3. Run Alembic migrations in the backend repository before deploying the new API.
 4. Document upload requires server-side S3-compatible object storage and ClamAV scanning configuration. Uploads fail closed until both are ready.
