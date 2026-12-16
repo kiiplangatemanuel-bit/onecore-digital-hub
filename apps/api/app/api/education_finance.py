@@ -736,10 +736,11 @@ def post_student_fee_payment(payment_id: int, payload: FeePaymentPost,
         ).with_for_update().first()
         if not bank_line or bank_line.matched_journal_line_id is not None:
             raise HTTPException(409, "Bank evidence has already been reconciled or is unavailable")
+    receipt_reference = payment.provider_receipt if payment.method == "mpesa" else payment.reference
     reference = f"EDU-FEE-PAY-{payment.id}"
     journal = _accounting_make_journal(
         db, membership, user, payload.posting_date, reference,
-        f"University fee receipt {payment.reference}",
+        f"University fee receipt {receipt_reference}",
         [
             {"account_id": account.id, "description": "University fee receipt " + payment.reference, "debit": amount, "credit": Decimal("0.00")},
             {"account_id": invoice.control_account_id, "description": "Settle student receivable " + invoice.invoice_number, "debit": Decimal("0.00"), "credit": amount},
@@ -760,7 +761,7 @@ def post_student_fee_payment(payment_id: int, payload: FeePaymentPost,
         organization_id=membership.organization_id, invoice_id=invoice.id,
         payment_account_id=account.id, journal_id=journal.id,
         bank_statement_line_id=payment.bank_statement_line_id,
-        amount=amount, payment_date=payment.payment_date, reference=payment.reference,
+        amount=amount, payment_date=payment.payment_date, reference=receipt_reference,
         idempotency_key=accounting_key, created_by=user.id,
     )
     db.add(accounting_payment)
@@ -800,7 +801,8 @@ def get_student_fee_receipt(payment_id: int, membership=Depends(active_membershi
         "student_name": " ".join(x for x in [student.first_name, student.middle_name, student.last_name] if x),
         "invoice_number": invoice.invoice_number, "amount": str(payment.amount),
         "currency": invoice.currency, "method": payment.method,
-        "payment_reference": payment.reference, "provider_receipt": payment.provider_receipt,
+        "payment_reference": payment.provider_receipt if payment.method == "mpesa" else payment.reference,
+        "provider_receipt": payment.provider_receipt,
         "payment_date": payment.payment_date.date().isoformat(),
         "posted_at": payment.posted_at.isoformat() if payment.posted_at else None,
         "journal_id": payment.journal_id,
