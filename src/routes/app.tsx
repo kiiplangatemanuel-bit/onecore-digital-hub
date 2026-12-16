@@ -20,7 +20,7 @@ function Workspace() {
   const [activeOrg, setActiveOrg] = useState(getActiveOrganizationId() ?? "");
   const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
   const tenantHost = !!hostname && !isPlatformHostname(hostname);
-  const hostContext = useQuery({ queryKey: ["website-host-context"], queryFn: api.websiteHostContext, enabled: !!token && tenantHost, retry: false });
+  const hostContext = useQuery({ queryKey: ["website-host-context", hostname], queryFn: api.websiteHostContext, enabled: !!token && tenantHost, retry: false });
   const [activeBranch, setActiveBranch] = useState(getActiveBranchId() ?? "");
   const queryClient = useQueryClient();
   const user = useQuery({ queryKey: ["current-user"], queryFn: api.me, enabled: !!token, retry: false });
