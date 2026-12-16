@@ -91,6 +91,7 @@ class GraduationDecision(BaseModel):
 @router.post("/students/me/service-requests", status_code=201)
 def create_student_service_request(p: ServiceRequestIn, m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
     require_permission(m, "read")
+    if _role(m) != "student": raise HTTPException(403,"Only students can submit their own service requests")
     student = _student(db, m, u)
     department = db.query(EducationDepartment).filter_by(id=p.department_id, organization_id=m.organization_id, is_active=True).first()
     if not department or not _branch(m, department.branch_id):
@@ -112,6 +113,9 @@ def list_student_service_requests(student_id: int | None=Query(default=None,gt=0
     elif _role(m) not in DEPARTMENT_APPROVERS:
         raise HTTPException(403,"Student or authorised department staff access required")
     if status: q=q.filter_by(status=status)
+    if _role(m) in DEPARTMENT_APPROVERS and _role(m) not in REGISTRY:
+        department_ids=[x.id for x in db.query(EducationDepartment).filter_by(organization_id=m.organization_id,head_user_id=u.id).all()]
+        q=q.filter(EducationStudentServiceRequest.department_id.in_(department_ids))
     return [_out(x) for x in q.order_by(EducationStudentServiceRequest.created_at.desc()).all() if _branch(m,x.branch_id)]
 
 @router.patch("/service-requests/{request_id}")
@@ -160,6 +164,9 @@ def list_departmental_clearances(student_id:int|None=Query(default=None,gt=0),m=
     if _role(m)=="student": q=q.filter_by(student_id=_student(db,m,u).id)
     elif student_id: q=q.filter_by(student_id=student_id)
     elif _role(m) not in DEPARTMENT_APPROVERS: raise HTTPException(403,"Clearance access denied")
+    elif _role(m) not in REGISTRY:
+        department_ids=[x.id for x in db.query(EducationDepartment).filter_by(organization_id=m.organization_id,head_user_id=u.id).all()]
+        q=q.filter(EducationDepartmentalClearance.department_id.in_(department_ids))
     return [_out(x) for x in q.order_by(EducationDepartmentalClearance.created_at).all() if _branch(m,x.branch_id)]
 
 @router.post("/clearances/{clearance_id}/decision")
@@ -184,11 +191,15 @@ def _graduation_eligibility(db,m,student):
         .join(EducationUnit,EducationUnit.id==EducationExam.unit_id)
         .filter(EducationPublishedResult.organization_id==m.organization_id,EducationPublishedResult.student_id==student.id,EducationPublishedResult.status=="published",EducationPublishedResult.grade!="F").all())
     passed_units={exam.unit_id for result,exam,unit in results}
-    earned=sum(int(unit.credit_value) for result,exam,unit in results if exam.unit_id in passed_units)
+    credits_by_unit={unit.id:int(unit.credit_value) for result,exam,unit in results}
+    earned=sum(credits_by_unit.values())
     invoices=db.query(AccountingInvoice).filter_by(organization_id=m.organization_id,education_student_id=student.id,invoice_type="receivable").filter(AccountingInvoice.status=="posted").all()
     outstanding=sum((Decimal(str(x.total or 0))-Decimal(str(x.amount_paid or 0)) for x in invoices),Decimal("0"))
     clearances=db.query(EducationDepartmentalClearance).filter_by(organization_id=m.organization_id,student_id=student.id,clearance_type="graduation").all()
-    required_departments=db.query(EducationDepartment).filter_by(organization_id=m.organization_id,is_active=True).count()
+    if student.branch_id is not None: clearances=[x for x in clearances if x.branch_id is None or x.branch_id==student.branch_id]
+    required_departments_q=db.query(EducationDepartment).filter_by(organization_id=m.organization_id,is_active=True)
+    if student.branch_id is not None: required_departments_q=required_departments_q.filter((EducationDepartment.branch_id==None)|(EducationDepartment.branch_id==student.branch_id))
+    required_departments=required_departments_q.count()
     checks={
       "student_active": student.status in {"active","completed"},
       "academic_credits_met": programme.total_credits is None or Decimal(earned)>=Decimal(str(programme.total_credits)),
