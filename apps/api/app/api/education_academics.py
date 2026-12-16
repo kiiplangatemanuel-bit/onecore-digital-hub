@@ -219,6 +219,7 @@ def assign_lecturer(p:LecturerAssignmentCreate,m=Depends(active_membership),u:Us
     lecturer=db.query(User).filter_by(id=p.lecturer_user_id,is_active=True).first()
     member=db.query(Membership).filter_by(user_id=p.lecturer_user_id,organization_id=m.organization_id,is_active=True,role="lecturer").first()
     if not lecturer or not member or not can_access_branch(member,unit.branch_id):raise HTTPException(422,"Lecturer must have an active lecturer membership with matching branch access")
+    if sem.branch_id and unit.branch_id and sem.branch_id!=unit.branch_id: raise HTTPException(422,"Semester and unit branches do not match")
     x=EducationLecturerAssignment(organization_id=m.organization_id,branch_id=sem.branch_id or unit.branch_id,semester_id=sem.id,unit_id=unit.id,lecturer_user_id=lecturer.id,assigned_by=u.id)
     db.add(x);db.flush();_audit(db,m,u,"education.lecturer.assigned","education_lecturer_assignment",x.id,f"lecturer_user_id={lecturer.id};unit_id={unit.id}");_commit(db);db.refresh(x);return _out(x)
 
@@ -255,6 +256,8 @@ def register_course(p:RegistrationCreate,m=Depends(active_membership),u:User=Dep
     if sem.branch_id and unit.branch_id and sem.branch_id!=unit.branch_id: raise HTTPException(422,"Semester and unit branches do not match")
     if sem.branch_id and student.branch_id and sem.branch_id!=student.branch_id: raise HTTPException(422,"Student and semester branches do not match")
     if unit.branch_id and student.branch_id and unit.branch_id!=student.branch_id: raise HTTPException(422,"Student and unit branches do not match")
+    year=_row(db,EducationAcademicYear,m,sem.academic_year_id,"Academic year")
+    if year.status!="active":raise HTTPException(409,"Course registration requires an active academic year")
     if sem.status!="open":raise HTTPException(409,"Course registration is only available during an open semester")
     curriculum=db.query(EducationCurriculum).filter_by(organization_id=m.organization_id,programme_id=student.programme_id,level=student.current_level,is_active=True).first()
     if not curriculum or not db.query(EducationCurriculumUnit).filter_by(organization_id=m.organization_id,curriculum_id=curriculum.id,unit_id=unit.id).first():
@@ -309,6 +312,7 @@ def mark_attendance(session_id:int,p:AttendanceBatch,m=Depends(active_membership
     if _role(m) not in STAFF|{"lecturer"}:raise HTTPException(403,"Attendance marking is restricted to lecturers and registry staff")
     for item in p.records:
         student=_row(db,EducationStudent,m,item.student_id,"Student")
+        if student.status!="active": raise HTTPException(409,"Only active students can be marked for attendance")
         if session.branch_id and student.branch_id and session.branch_id!=student.branch_id: raise HTTPException(422,"Attendance session and student branches do not match")
         registered=db.query(EducationCourseRegistration).filter_by(organization_id=m.organization_id,student_id=student.id,semester_id=session.semester_id,unit_id=session.unit_id,status="registered").first()
         if not registered:raise HTTPException(422,f"Student {student.student_number} is not registered for this unit")
