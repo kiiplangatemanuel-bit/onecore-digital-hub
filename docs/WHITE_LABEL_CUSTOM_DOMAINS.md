@@ -10,7 +10,7 @@ subscription and records remain authoritative.
 
 Every public, login and authenticated workspace footer must retain:
 
-**Powered by OneCore Technologies Ltd**
+**Powered by OneCore**
 
 Organisation branding cannot hide, replace or edit that attribution.
 
