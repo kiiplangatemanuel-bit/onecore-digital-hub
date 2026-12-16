@@ -145,7 +145,7 @@ def resolve_website_host(
             "primary_color": str(settings.get("primary_color") or "#173b67"),
             "accent_color": str(settings.get("accent_color") or "#e6a23c"),
         },
-        "footer_attribution": "Powered by OneCore Technologies Ltd",
+        "footer_attribution": "Powered by OneCore",
     }
 
 
@@ -254,7 +254,7 @@ def get_public_website(
             "seo_description": str(settings.get("seo_description") or settings.get("tagline") or "")[:320],
         },
         "pages": public_pages,
-        "footer_attribution": "Powered by OneCore Technologies Ltd",
+        "footer_attribution": "Powered by OneCore",
     }
 
 
