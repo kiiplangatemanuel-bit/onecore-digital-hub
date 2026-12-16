@@ -1,4 +1,4 @@
-# OneCore Technologies Ltd — Ecosystem Starter
+# OneCore Solutions Ltd — OneCore Digital Hub API
 
 **One Platform. Every Organization. Anywhere.**  
 This repository is a runnable, modular-monolith foundation generated from the supplied *OneCore Complete Ecosystem & Workflow Master Specification* (5 November 2026, including the domain/branding/maintenance addendum).
