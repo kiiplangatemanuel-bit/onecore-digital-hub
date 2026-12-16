@@ -38,7 +38,7 @@ type Quote = {
 export const Route = createFileRoute("/app/crm")({
   head: () =>
     pageHead({
-      title: "CRM and quotations | OneCore",
+      title: "CRM and quotations",
       description: "Manage customer enquiries, leads, quotations and sales order conversion.",
       path: "/app/crm",
       noindex: true,
@@ -69,7 +69,7 @@ function CRMWorkspace() {
     currency: "KES",
     issue_date: new Date().toISOString().slice(0, 10),
     valid_until: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
-    description: "OneCore product or service",
+    description: "Product or service",
     quantity: "1",
     unit_price: "0",
     tax_rate: "0",
