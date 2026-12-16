@@ -74,7 +74,6 @@ class EducationFeePayment(Base):
     status: Mapped[str] = mapped_column(String(24), default="pending_verification")
     payment_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"))
     bank_statement_line_id: Mapped[int | None] = mapped_column(ForeignKey("accounting_bank_statement_lines.id", ondelete="RESTRICT"), nullable=True)
-    mpesa_intent_id: Mapped[int | None] = mapped_column(ForeignKey("mpesa_payment_intents.id", ondelete="RESTRICT"), nullable=True)
     mpesa_settlement_line_id: Mapped[int | None] = mapped_column(ForeignKey("mpesa_settlement_lines.id", ondelete="RESTRICT"), nullable=True, index=True)
     provider_receipt: Mapped[str] = mapped_column(String(40), default="")
     verification_reference: Mapped[str] = mapped_column(String(180), default="")
@@ -90,7 +89,6 @@ class EducationFeePayment(Base):
         UniqueConstraint("organization_id", "idempotency_key", name="uq_education_fee_payment_org_idempotency"),
         UniqueConstraint("organization_id", "reference", name="uq_education_fee_payment_org_reference"),
         UniqueConstraint("organization_id", "bank_statement_line_id", name="uq_education_fee_payment_bank_line"),
-        UniqueConstraint("organization_id", "mpesa_intent_id", name="uq_education_fee_payment_mpesa_intent"),
         UniqueConstraint("organization_id", "mpesa_settlement_line_id", name="uq_education_fee_payment_mpesa_settlement_line"),
         UniqueConstraint("accounting_invoice_payment_id", name="uq_education_fee_payment_accounting_payment"),
         CheckConstraint("amount > 0", name="ck_education_fee_payment_amount"),
