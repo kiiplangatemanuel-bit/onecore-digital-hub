@@ -24,6 +24,7 @@ This status distinguishes implemented increments from incomplete or unverified p
 
 ### White-label customer experience
 - Preserve the single shared frontend, API, database, identity, MFA, membership, role, permission and entitlement architecture.
+- Add tenant-admin controls for brand settings, website page authoring/publishing, custom-domain requests, TXT verification and primary-domain selection.
 - Load the safe public brand profile on customer-owned domains and apply the organisation logo, name, colours and favicon to login/authentication and shared workspace shells.
 - Remove platform marketing navigation and platform-branded AI assistant from customer-owned domains.
 - Restrict customer domains to the organisation's public site, authentication, account, support, files and workspace routes; do not expose OneCore marketing or platform administration there.
