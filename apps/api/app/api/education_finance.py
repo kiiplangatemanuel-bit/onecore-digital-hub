@@ -145,7 +145,8 @@ def _payment_out(row: EducationFeePayment) -> dict[str, Any]:
         "amount": str(row.amount), "method": row.method, "reference": row.reference,
         "payment_date": row.payment_date.date().isoformat(), "status": row.status,
         "payment_account_id": row.payment_account_id, "bank_statement_line_id": row.bank_statement_line_id,
-        "mpesa_intent_id": row.mpesa_intent_id, "provider_receipt": row.provider_receipt,
+        "mpesa_intent_id": row.mpesa_intent_id, "mpesa_settlement_line_id": row.mpesa_settlement_line_id,
+        "provider_receipt": row.provider_receipt,
         "verification_reference": row.verification_reference, "journal_id": row.journal_id,
         "accounting_invoice_payment_id": row.accounting_invoice_payment_id,
         "created_by": row.created_by, "verified_by": row.verified_by,
@@ -508,6 +509,7 @@ def get_student_portal_fee_receipt(student_id: int, payment_id: int,
         "currency": invoice.currency, "method": payment.method,
         "payment_reference": payment.provider_receipt if payment.method == "mpesa" else payment.reference,
         "provider_receipt": payment.provider_receipt,
+        "mpesa_settlement_line_id": payment.mpesa_settlement_line_id,
         "payment_date": payment.payment_date.date().isoformat(),
         "posted_at": payment.posted_at.isoformat() if payment.posted_at else None,
         "journal_id": payment.journal_id,
@@ -702,6 +704,7 @@ def verify_student_fee_payment(payment_id: int, payload: FeePaymentVerify,
         if not settlement or Decimal(str(settlement.amount)).quantize(CENT) != Decimal(payment.amount).quantize(CENT):
             raise HTTPException(409, "M-Pesa receipt must match a reconciled Safaricom settlement statement")
         payment.provider_receipt = intent.mpesa_receipt_number
+        payment.mpesa_settlement_line_id = settlement.id
         if intent.completed_at and payload.payment_date != intent.completed_at.date():
             raise HTTPException(409, "Payment date does not match the provider-confirmed M-Pesa collection date")
         if settlement.transaction_at.date() != payload.payment_date:
@@ -778,6 +781,14 @@ def post_student_fee_payment(payment_id: int, payload: FeePaymentPost,
     account = _accounting_get_accounts(db, membership.organization_id, {payment.payment_account_id})[payment.payment_account_id]
     if account.account_type != "asset" or not account.allow_posting:
         raise HTTPException(422, "Receipt account must remain an active posting asset account")
+    if payment.method == "mpesa":
+        settlement = db.query(MpesaSettlementLine).filter_by(
+            id=payment.mpesa_settlement_line_id, organization_id=membership.organization_id,
+            receipt_number=payment.provider_receipt, transaction_type="collection",
+            matched_type="collection", matched_id=payment.mpesa_intent_id, status="matched",
+        ).first()
+        if not settlement or Decimal(str(settlement.amount)).quantize(CENT) != amount:
+            raise HTTPException(409, "Safaricom settlement evidence is missing or no longer reconciled")
     if payment.bank_statement_line_id:
         bank_line = db.query(AccountingBankStatementLine).filter_by(
             id=payment.bank_statement_line_id, organization_id=membership.organization_id
