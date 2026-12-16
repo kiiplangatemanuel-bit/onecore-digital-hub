@@ -504,8 +504,9 @@ def create_my_student_fee_stk_payment(payload: StudentFeeSTKPaymentCreate,
         raise HTTPException(404, "Student fee invoice not found")
     if invoice.status not in {"posted", "partially_paid"}:
         raise HTTPException(409, "Only approved and posted student invoices can receive payments")
-    if invoice.currency != "KES":
-        raise HTTPException(422, "Student M-Pesa payments require a KES invoice")
+    organization_currency = db.query(Organization.currency).filter_by(id=membership.organization_id).scalar()
+    if invoice.currency != "KES" or organization_currency != "KES":
+        raise HTTPException(422, "Student M-Pesa payments require KES invoice and organisation currency")
     if invoice.branch_id is None:
         raise HTTPException(422, "The student invoice must be assigned to a branch before M-Pesa payment")
     if payload.payment_date < invoice.issue_date.date() or payload.payment_date > date.today():
@@ -734,6 +735,13 @@ def initiate_student_fee_mpesa(payment_id: int, payload: EducationFeeSTKPushIn,
     invoice = _invoice(db, membership, payment.invoice_id, lock=True)
     if invoice.status not in {"posted", "partially_paid"}:
         raise HTTPException(409, "Student invoice is not open for payment")
+    organization_currency = db.query(Organization.currency).filter_by(id=membership.organization_id).scalar()
+    if invoice.currency != "KES" or organization_currency != "KES":
+        raise HTTPException(422, "Safaricom Daraja payments require KES invoice and organisation currency")
+    from app.core.mpesa_accounting_models import MpesaAccountingMapping
+    mapping = db.query(MpesaAccountingMapping).filter_by(organization_id=membership.organization_id).first()
+    if not mapping or mapping.collection_clearing_account_id != payment.payment_account_id:
+        raise HTTPException(409, "M-Pesa collection clearing account changed; create a new payment instruction")
     if payment.branch_id is None:
         raise HTTPException(422, "Assign the student invoice to a branch before requesting M-Pesa payment")
     runtime = _enabled(db, membership.organization_id)
