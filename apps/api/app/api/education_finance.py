@@ -536,6 +536,8 @@ def create_student_fee_payment(payload: FeePaymentCreate, membership=Depends(act
     balance = Decimal(invoice.total) - Decimal(invoice.amount_paid)
     if payload.amount > balance:
         raise HTTPException(422, "Payment amount exceeds the outstanding student balance")
+    if payload.payment_date < invoice.issue_date.date() or payload.payment_date > date.today():
+        raise HTTPException(422, "Payment date must be between the invoice issue date and today")
     duplicate = db.query(EducationFeePayment).filter_by(
         organization_id=membership.organization_id, idempotency_key=payload.idempotency_key
     ).first()
