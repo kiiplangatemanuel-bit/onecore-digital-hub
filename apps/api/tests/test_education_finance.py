@@ -12,6 +12,9 @@ from app.core.education_finance_models import (
 )
 from app.core.models import AccountingInvoice, MpesaPaymentIntent
 from app.core.authorization import module_for_request_path
+from app.api.routes import _require_accounting_invoice_approval_permission
+from types import SimpleNamespace
+from fastapi import HTTPException
 from app.main import app
 
 
@@ -89,3 +92,13 @@ def test_education_finance_migration_is_reversible_and_enforces_rls():
     assert "app.branch_scope" in source
     assert "education_fee_payment_id" in source
     assert "def downgrade()" in source
+
+
+def test_student_invoice_approval_uses_dedicated_finance_approver_role():
+    invoice = SimpleNamespace(education_student_id=1)
+    approver = SimpleNamespace(role="education_finance_approver")
+    _require_accounting_invoice_approval_permission(approver, invoice)
+    with pytest.raises(HTTPException):
+        _require_accounting_invoice_approval_permission(SimpleNamespace(role="education_finance"), invoice)
+    with pytest.raises(HTTPException):
+        _require_accounting_invoice_approval_permission(SimpleNamespace(role="education_finance_approver"), SimpleNamespace(education_student_id=None))
