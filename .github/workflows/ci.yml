@@ -3,9 +3,9 @@ name: OneCore Digital Hub Frontend CI
 on:
   workflow_dispatch:
   pull_request:
-    branches: [main, "feat/**", "fix/**"]
+    branches: [main, "feat/**", "fix/**", "integration/**"]
   push:
-    branches: [main, "feat/**", "fix/**", "qa/**"]
+    branches: [main, "feat/**", "fix/**", "qa/**", "integration/**"]
 
 permissions:
   contents: read
