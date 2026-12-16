@@ -363,6 +363,7 @@ export function SuperadminWorkspace() {
         {activeTab === "organizations" ? (
           <OrganizationsPanel
             canManage={canManagePlatformArea(permissions.permissions, "organizations.manage")}
+            isRoot={permissions.root}
           />
         ) : activeTab === "users" ? (
           <UsersPanel
