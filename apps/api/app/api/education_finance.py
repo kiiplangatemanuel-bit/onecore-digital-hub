@@ -237,6 +237,8 @@ def create_fee_structure(payload: FeeStructureCreate, membership=Depends(active_
     ).first() if payload.semester_id else None
     if not programme or not year:
         raise HTTPException(404, "Programme or academic year not found")
+    if year.status == "closed":
+        raise HTTPException(409, "A closed academic year cannot receive a new fee structure")
     if semester and (semester.academic_year_id != year.id or semester.status == "closed"):
         raise HTTPException(422, "Fee structure semester must belong to the selected academic year and remain open")
     branch_id = payload.branch_id or programme.branch_id
@@ -359,8 +361,14 @@ def bill_student(student_id: int, payload: StudentBillIn, membership=Depends(act
         raise HTTPException(422, "Fee structure programme does not match the student programme")
     if structure.branch_id and student.branch_id and structure.branch_id != student.branch_id:
         raise HTTPException(422, "Fee structure and student branches do not match")
-    if structure.academic_year_id is None:
-        raise HTTPException(409, "Fee structure academic year is missing")
+    year = db.query(EducationAcademicYear).filter_by(
+        id=structure.academic_year_id, organization_id=membership.organization_id
+    ).first()
+    semester = db.query(EducationSemester).filter_by(
+        id=structure.semester_id, organization_id=membership.organization_id
+    ).first() if structure.semester_id else None
+    if not year or year.status == "closed" or (semester and semester.status == "closed"):
+        raise HTTPException(409, "Fees cannot be billed against a closed academic year or semester")
     organization = db.query(Organization).filter_by(id=membership.organization_id).first()
     if not organization or organization.currency != structure.currency:
         raise HTTPException(422, "Fee structure currency no longer matches the organisation base currency")
