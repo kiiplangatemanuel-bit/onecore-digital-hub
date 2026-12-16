@@ -15,7 +15,7 @@ from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
 from app.core.models import AuditEvent, AccountingInvoice, Membership, User
 from app.core.education_models import EducationStudent, EducationProgramme, EducationDepartment
-from app.core.education_academic_models import EducationAcademicYear, EducationUnit
+from app.core.education_academic_models import EducationAcademicYear, EducationCurriculum, EducationCurriculumUnit, EducationUnit
 from app.core.education_exam_models import EducationExam, EducationPublishedResult
 from app.core.education_student_lifecycle_models import (
     EducationStudentServiceRequest, EducationDepartmentalClearance,
@@ -194,13 +194,31 @@ def decide_departmental_clearance(clearance_id:int,p:ClearanceDecision,m=Depends
 def _graduation_eligibility(db,m,student):
     programme=db.query(EducationProgramme).filter_by(id=student.programme_id,organization_id=m.organization_id).first()
     if not programme: raise HTTPException(409,"Student programme is missing")
+    curriculum = None
+    curriculum_unit_rows = []
+    if student.curriculum_id is not None:
+        curriculum = db.query(EducationCurriculum).filter_by(
+            id=student.curriculum_id,
+            organization_id=m.organization_id,
+            programme_id=student.programme_id,
+        ).first()
+        if curriculum and _branch(m, curriculum.branch_id):
+            curriculum_unit_rows = db.query(EducationCurriculumUnit).filter_by(
+                organization_id=m.organization_id,
+                curriculum_id=curriculum.id,
+            ).all()
+        else:
+            curriculum = None
+    curriculum_unit_ids = {row.unit_id for row in curriculum_unit_rows}
+    required_unit_ids = {row.unit_id for row in curriculum_unit_rows if row.is_compulsory}
     results=(db.query(EducationPublishedResult,EducationExam,EducationUnit)
         .join(EducationExam,EducationExam.id==EducationPublishedResult.exam_id)
         .join(EducationUnit,EducationUnit.id==EducationExam.unit_id)
         .filter(EducationPublishedResult.organization_id==m.organization_id,EducationPublishedResult.student_id==student.id,EducationPublishedResult.status=="published",EducationPublishedResult.grade!="F").all())
-    passed_units={exam.unit_id for result,exam,unit in results}
-    credits_by_unit={unit.id:int(unit.credit_value) for result,exam,unit in results}
-    earned=sum(credits_by_unit.values())
+    passed_units={exam.unit_id for result,exam,unit in results if unit.id in curriculum_unit_ids}
+    credits_by_unit={unit.id:int(unit.credit_value) for result,exam,unit in results if unit.id in curriculum_unit_ids}
+    earned=sum(credits_by_unit.get(unit_id, 0) for unit_id in passed_units)
+    compulsory_units_met = bool(required_unit_ids) and required_unit_ids.issubset(passed_units)
     invoices=db.query(AccountingInvoice).filter_by(organization_id=m.organization_id,education_student_id=student.id,invoice_type="receivable").filter(AccountingInvoice.status.in_(("posted", "partially_paid", "paid"))).all()
     outstanding=sum((Decimal(str(x.total or 0))-Decimal(str(x.amount_paid or 0)) for x in invoices),Decimal("0"))
     clearances=db.query(EducationDepartmentalClearance).filter_by(organization_id=m.organization_id,student_id=student.id,clearance_type="graduation").all()
@@ -210,11 +228,13 @@ def _graduation_eligibility(db,m,student):
     required_departments=required_departments_q.count()
     checks={
       "student_active": student.status in {"active","completed"},
-      "academic_credits_met": programme.total_credits is not None and Decimal(earned)>=Decimal(str(programme.total_credits)),
+      "curriculum_assigned": curriculum is not None and bool(curriculum_unit_ids),
+      "compulsory_units_met": compulsory_units_met,
+      "academic_credits_met": curriculum is not None and compulsory_units_met and programme.total_credits is not None and Decimal(earned)>=Decimal(str(programme.total_credits)),
       "finance_cleared": outstanding<=Decimal("0.00"),
       "departmental_clearance": required_departments>0 and len(clearances)>=required_departments and all(x.status in {"approved","waived"} for x in clearances),
     }
-    return {"eligible":all(checks.values()),"checks":checks,"earned_credits":earned,"required_credits":float(programme.total_credits) if programme.total_credits is not None else None,"outstanding_balance":str(outstanding),"passed_units":len(passed_units),"clearances_approved":sum(x.status in {"approved","waived"} for x in clearances),"clearances_required":required_departments}
+    return {"eligible":all(checks.values()),"checks":checks,"curriculum_id":curriculum.id if curriculum else None,"compulsory_units_required":len(required_unit_ids),"compulsory_units_passed":len(required_unit_ids.intersection(passed_units)),"earned_credits":earned,"required_credits":float(programme.total_credits) if programme.total_credits is not None else None,"outstanding_balance":str(outstanding),"passed_units":len(passed_units),"clearances_approved":sum(x.status in {"approved","waived"} for x in clearances),"clearances_required":required_departments}
 
 @router.get("/students/{student_id}/graduation-eligibility")
 def get_graduation_eligibility(student_id:int,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
