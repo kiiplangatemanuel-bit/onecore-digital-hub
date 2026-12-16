@@ -104,6 +104,11 @@ class AttendanceMark(BaseModel):
     status:str=Field(pattern="^(present|absent|late|excused)$")
 class AttendanceBatch(BaseModel):
     records:list[AttendanceMark]=Field(min_length=1,max_length=500)
+    @model_validator(mode="after")
+    def unique_students(self):
+        ids=[item.student_id for item in self.records]
+        if len(ids)!=len(set(ids)): raise ValueError("Each student may appear only once in an attendance batch")
+        return self
 class ProgressionCreate(BaseModel):
     student_id:int=Field(gt=0)
     to_level:int=Field(ge=2,le=30)
@@ -170,6 +175,7 @@ def create_curriculum(p:CurriculumCreate,m=Depends(active_membership),u:User=Dep
     programme=db.query(EducationProgramme).filter_by(id=p.programme_id,organization_id=m.organization_id,is_active=True).first()
     if not programme or not can_access_branch(m,programme.branch_id):raise HTTPException(404,"Programme not found")
     bid=p.branch_id or programme.branch_id;_branch(db,m,bid)
+    if programme.branch_id and bid!=programme.branch_id: raise HTTPException(422,"Curriculum branch must match its programme")
     x=EducationCurriculum(organization_id=m.organization_id,branch_id=bid,programme_id=programme.id,code=p.code.strip().upper(),name=p.name.strip(),level=p.level,created_by=u.id)
     db.add(x);db.flush();_audit(db,m,u,"education.curriculum.created","education_curriculum",x.id,x.code);_commit(db);db.refresh(x);return _out(x)
 
@@ -224,9 +230,13 @@ def list_course_registrations(student_id:int|None=Query(default=None,gt=0),semes
         if not student: return []
         q=q.filter_by(student_id=student.id)
     elif _role(m)=="lecturer":
-        assigned=[x.unit_id for x in db.query(EducationLecturerAssignment).filter_by(organization_id=m.organization_id,lecturer_user_id=u.id).all()]
-        q=q.filter(EducationCourseRegistration.unit_id.in_(assigned or [-1]))
-        if student_id:q=q.filter_by(student_id=student_id)
+        assigned=db.query(EducationLecturerAssignment).filter_by(organization_id=m.organization_id,lecturer_user_id=u.id).all()
+        pairs={(x.unit_id,x.semester_id) for x in assigned}
+        rows=q.all()
+        rows=[x for x in rows if (x.unit_id,x.semester_id) in pairs and can_access_branch(m,x.branch_id)]
+        if student_id: rows=[x for x in rows if x.student_id==student_id]
+        if semester_id: rows=[x for x in rows if x.semester_id==semester_id]
+        return [_out(x) for x in rows]
     elif _role(m) not in REGISTRY:raise HTTPException(403,"Course registrations are restricted to students and authorised staff")
     elif student_id:q=q.filter_by(student_id=student_id)
     if semester_id:q=q.filter_by(semester_id=semester_id)
@@ -242,6 +252,9 @@ def register_course(p:RegistrationCreate,m=Depends(active_membership),u:User=Dep
     else:raise HTTPException(403,"Only the student or authorised registry staff can register a course")
     if not student or not can_access_branch(m,student.branch_id):raise HTTPException(404,"Student not found")
     sem=_row(db,EducationSemester,m,p.semester_id,"Semester");unit=_row(db,EducationUnit,m,p.unit_id,"Unit")
+    if sem.branch_id and unit.branch_id and sem.branch_id!=unit.branch_id: raise HTTPException(422,"Semester and unit branches do not match")
+    if sem.branch_id and student.branch_id and sem.branch_id!=student.branch_id: raise HTTPException(422,"Student and semester branches do not match")
+    if unit.branch_id and student.branch_id and unit.branch_id!=student.branch_id: raise HTTPException(422,"Student and unit branches do not match")
     if sem.status!="open":raise HTTPException(409,"Course registration is only available during an open semester")
     curriculum=db.query(EducationCurriculum).filter_by(organization_id=m.organization_id,programme_id=student.programme_id,level=student.current_level,is_active=True).first()
     if not curriculum or not db.query(EducationCurriculumUnit).filter_by(organization_id=m.organization_id,curriculum_id=curriculum.id,unit_id=unit.id).first():
@@ -269,7 +282,12 @@ def list_attendance_sessions(semester_id:int|None=Query(default=None,gt=0),unit_
     elif _role(m)=="student":
         own=db.query(EducationStudent).filter_by(organization_id=m.organization_id,user_id=u.id).first()
         registrations=db.query(EducationCourseRegistration).filter_by(organization_id=m.organization_id,student_id=own.id,status="registered").all() if own else []
-        q=q.filter(EducationAttendanceSession.unit_id.in_([x.unit_id for x in registrations] or [-1]))
+        pairs={(x.unit_id,x.semester_id) for x in registrations}
+        rows=q.all()
+        rows=[x for x in rows if (x.unit_id,x.semester_id) in pairs and can_access_branch(m,x.branch_id)]
+        if semester_id: rows=[x for x in rows if x.semester_id==semester_id]
+        if unit_id: rows=[x for x in rows if x.unit_id==unit_id]
+        return [_out(x) for x in rows]
     elif _role(m) not in REGISTRY: raise HTTPException(403,"Attendance sessions are restricted to enrolled students, lecturers and registry staff")
     if semester_id:q=q.filter_by(semester_id=semester_id)
     if unit_id:q=q.filter_by(unit_id=unit_id)
@@ -291,6 +309,7 @@ def mark_attendance(session_id:int,p:AttendanceBatch,m=Depends(active_membership
     if _role(m) not in STAFF|{"lecturer"}:raise HTTPException(403,"Attendance marking is restricted to lecturers and registry staff")
     for item in p.records:
         student=_row(db,EducationStudent,m,item.student_id,"Student")
+        if session.branch_id and student.branch_id and session.branch_id!=student.branch_id: raise HTTPException(422,"Attendance session and student branches do not match")
         registered=db.query(EducationCourseRegistration).filter_by(organization_id=m.organization_id,student_id=student.id,semester_id=session.semester_id,unit_id=session.unit_id,status="registered").first()
         if not registered:raise HTTPException(422,f"Student {student.student_number} is not registered for this unit")
         record=db.query(EducationAttendanceRecord).filter_by(organization_id=m.organization_id,session_id=session.id,student_id=student.id).with_for_update().first()
