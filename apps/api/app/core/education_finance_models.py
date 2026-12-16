@@ -67,6 +67,7 @@ class EducationFeePayment(Base):
     student_id: Mapped[int] = mapped_column(ForeignKey("education_students.id", ondelete="RESTRICT"), index=True)
     invoice_id: Mapped[int] = mapped_column(ForeignKey("accounting_invoices.id", ondelete="RESTRICT"), index=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    payment_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     method: Mapped[str] = mapped_column(String(16))
     reference: Mapped[str] = mapped_column(String(120))
     idempotency_key: Mapped[str] = mapped_column(String(100))
@@ -88,6 +89,7 @@ class EducationFeePayment(Base):
         UniqueConstraint("organization_id", "idempotency_key", name="uq_education_fee_payment_org_idempotency"),
         UniqueConstraint("organization_id", "reference", name="uq_education_fee_payment_org_reference"),
         UniqueConstraint("organization_id", "bank_statement_line_id", name="uq_education_fee_payment_bank_line"),
+        UniqueConstraint("organization_id", "mpesa_intent_id", name="uq_education_fee_payment_mpesa_intent"),
         CheckConstraint("amount > 0", name="ck_education_fee_payment_amount"),
         CheckConstraint("method IN ('mpesa','bank','cash','card','other')", name="ck_education_fee_payment_method"),
         CheckConstraint("status IN ('pending_provider','pending_verification','verified','posted','failed','reversed')", name="ck_education_fee_payment_status"),
