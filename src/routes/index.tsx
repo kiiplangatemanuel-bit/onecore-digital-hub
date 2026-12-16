@@ -77,7 +77,7 @@ function Home() {
     queryKey: ["public-tenant-website", hostname],
     queryFn: () =>
       apiRequest<PublicTenantWebsite>("/website/public?host=" + encodeURIComponent(hostname)),
-    enabled: !platformHost,
+    enabled: !platformHost && !staffHost,
     retry: false,
   });
   useEffect(() => {
