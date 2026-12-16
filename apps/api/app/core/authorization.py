@@ -247,7 +247,9 @@ def request_module_action(path: str, method: str) -> tuple[str, str] | None:
             action = "manage" if path.startswith("/api/v1/workflows/definitions/") else "update"
     elif verb == "POST":
         tail = path.rstrip("/").rsplit("/", 1)[-1].lower()
-        if path.rstrip("/") == "/api/v1/workspace/documents/bulk-export":
+        if path.rstrip("/") in {"/api/v1/education/students/me/service-requests", "/api/v1/education/students/me/graduation-applications"}:
+            action = "read"  # Self-owned student requests are route-guarded and do not grant tenant-wide create.
+        elif path.rstrip("/") == "/api/v1/workspace/documents/bulk-export":
             action = "read"
         elif (path.startswith("/api/v1/workspace/documents/") and path.endswith("/assign")):
             action = "update"
