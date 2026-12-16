@@ -31,11 +31,11 @@ from app.api.routes import _accounting_get_accounts, _accounting_make_journal
 router = APIRouter(prefix="/api/v1/education/finance", tags=["education-finance"])
 CENT = Decimal("0.01")
 FINANCE_ROLES = {
-    "org_admin", "branch_admin", "accountant", "registrar", "university_admin",
+    "org_admin", "branch_admin", "accountant", "university_admin",
     "education_finance", "education_finance_approver", "finance_controller", "finance_approver",
 }
 APPROVER_ROLES = {
-    "org_admin", "branch_admin", "accountant", "registrar", "university_admin",
+    "org_admin", "branch_admin", "accountant", "university_admin",
     "education_finance_approver", "finance_controller", "finance_approver",
 }
 
