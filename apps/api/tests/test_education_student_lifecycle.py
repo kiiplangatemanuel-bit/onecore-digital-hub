@@ -42,6 +42,7 @@ def test_student_lifecycle_api_routes_are_registered():
         "/api/v1/education/graduation-applications/{application_id}/award-approval",
         "/api/v1/education/graduation-applications/{application_id}/transcripts",
         "/api/v1/education/students/me/transcripts",
+        "/api/v1/education/students/me/transcripts/{transcript_id}/verify",
     }
     assert expected.issubset(paths)
 
@@ -102,3 +103,39 @@ def test_lifecycle_row_lookup_rejects_cross_tenant_and_cross_branch_records():
     with pytest.raises(HTTPException) as branch_error:
         _row(DB(foreign_branch), object, membership, 2, "Lifecycle record")
     assert branch_error.value.status_code == 404
+
+
+def test_transcript_integrity_digest_is_canonical_and_detects_tampering():
+    from app.api.education_student_lifecycle import _snapshot_digest
+
+    snapshot = {"student_number": "OCU-0001", "academic_records": [{"unit": "ICT101", "grade": "A"}]}
+    original = _snapshot_digest(snapshot)
+    assert len(original) == 64
+    assert original == _snapshot_digest({"academic_records": [{"grade": "A", "unit": "ICT101"}], "student_number": "OCU-0001"})
+    tampered = {"student_number": "OCU-0001", "academic_records": [{"unit": "ICT101", "grade": "F"}]}
+    assert original != _snapshot_digest(tampered)
+
+
+def test_student_can_use_read_permission_for_self_service_graduation_submission():
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.core.authorization import require_permission
+    from app.api.education_student_lifecycle import submit_graduation_application
+    import inspect
+
+    student_membership = SimpleNamespace(role="student", _effective_permissions=None)
+    require_permission(student_membership, "read")
+    with pytest.raises(HTTPException):
+        require_permission(student_membership, "create")
+    assert 'require_permission(m, "read")' in inspect.getsource(submit_graduation_application)
+
+
+def test_transcript_integrity_migration_backfills_hash_and_adds_student_acknowledgement():
+    path = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0172_transcript_integrity.py"
+    source = path.read_text(encoding="utf-8")
+    assert 'revision = "0172_transcript_integrity"' in source
+    assert 'down_revision = "0171_education_student_lifecycle"' in source
+    assert "snapshot_sha256" in source
+    assert "student_verified_at" in source
+    assert "student_verified_by" in source
+    assert "def downgrade()" in source
