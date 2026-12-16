@@ -482,7 +482,8 @@ def create_student_fee_payment(payload: FeePaymentCreate, membership=Depends(act
     if duplicate:
         if (duplicate.invoice_id == invoice.id and duplicate.amount == payload.amount
                 and duplicate.method == payload.method and duplicate.payment_account_id == payload.payment_account_id
-                and duplicate.reference == payload.reference.strip()):
+                and duplicate.reference == payload.reference.strip()
+                and duplicate.payment_date.date() == payload.payment_date):
             return {**_payment_out(duplicate), "already_recorded": True}
         raise HTTPException(409, "Payment idempotency key was already used for another instruction")
     account = _accounting_get_accounts(db, membership.organization_id, {payload.payment_account_id})[payload.payment_account_id]
@@ -627,7 +628,7 @@ def list_student_fee_payments(membership=Depends(active_membership), user: User 
 def verify_student_fee_payment(payment_id: int, payload: FeePaymentVerify,
                                membership=Depends(active_membership), user: User = Depends(current_user),
                                db: Session = Depends(get_db)):
-    _finance(membership, "manage", approver=True)
+    _finance(membership, "manage")
     payment = db.query(EducationFeePayment).filter_by(
         id=payment_id, organization_id=membership.organization_id
     ).with_for_update().first()
@@ -679,6 +680,9 @@ def verify_student_fee_payment(payment_id: int, payload: FeePaymentVerify,
             raise HTTPException(409, "Payment date does not match the bank statement line")
         if line.reference.strip().upper() != payment.reference.strip().upper():
             raise HTTPException(409, "Payment reference must match the imported bank statement reference")
+        allowed_statement_branches = branch_scope_ids(membership)
+        if allowed_statement_branches is not None and (statement.branch_id is None or statement.branch_id not in allowed_statement_branches):
+            raise HTTPException(404, "Bank statement evidence not found")
         if statement.branch_id and not can_access_branch(membership, statement.branch_id):
             raise HTTPException(404, "Bank statement evidence not found")
         if payment.branch_id and statement.branch_id not in (None, payment.branch_id):
