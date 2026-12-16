@@ -221,7 +221,8 @@ def record_student_finance_clearance(student_id:int,p:FinanceClearanceIn,m=Depen
     else:
         row=EducationFinanceClearance(organization_id=m.organization_id,branch_id=student.branch_id,student_id=student.id,status="cleared",balance_snapshot=outstanding,verified_by=u.id,reason=p.reason.strip(),verified_at=datetime.now(timezone.utc))
         db.add(row)
-    _audit(db,m,u,"education.finance_clearance.recorded","education_finance_clearance",row.id or student.id,p.reason)
+    db.flush()
+    _audit(db,m,u,"education.finance_clearance.recorded","education_finance_clearance",row.id,p.reason)
     _commit(db);db.refresh(row);return _out(row)
 
 @router.post("/clearances/{clearance_id}/registry-completion")
