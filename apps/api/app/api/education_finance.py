@@ -583,10 +583,8 @@ def get_student_portal_fee_receipt(student_id: int, payment_id: int,
         "currency": invoice.currency, "method": payment.method,
         "payment_reference": payment.provider_receipt if payment.method == "mpesa" else payment.reference,
         "provider_receipt": payment.provider_receipt,
-        "mpesa_settlement_line_id": payment.mpesa_settlement_line_id,
         "payment_date": payment.payment_date.date().isoformat(),
         "posted_at": payment.posted_at.isoformat() if payment.posted_at else None,
-        "journal_id": payment.journal_id,
     }
 
 
@@ -835,7 +833,7 @@ def verify_student_fee_payment(payment_id: int, payload: FeePaymentVerify,
 def post_student_fee_payment(payment_id: int, payload: FeePaymentPost,
                              membership=Depends(active_membership), user: User = Depends(current_user),
                              db: Session = Depends(get_db)):
-    _finance(membership, "manage", approver=True)
+    _finance(membership, "update", approver=True)
     payment = db.query(EducationFeePayment).filter_by(
         id=payment_id, organization_id=membership.organization_id
     ).with_for_update().first()
@@ -881,7 +879,7 @@ def post_student_fee_payment(payment_id: int, payload: FeePaymentPost,
         db, membership, user, payload.posting_date, reference,
         f"University fee receipt {receipt_reference}",
         [
-            {"account_id": account.id, "description": "University fee receipt " + payment.reference, "debit": amount, "credit": Decimal("0.00")},
+            {"account_id": account.id, "description": "University fee receipt " + receipt_reference, "debit": amount, "credit": Decimal("0.00")},
             {"account_id": invoice.control_account_id, "description": "Settle student receivable " + invoice.invoice_number, "debit": Decimal("0.00"), "credit": amount},
         ], invoice.branch_id,
     )
