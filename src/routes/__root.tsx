@@ -15,7 +15,7 @@ import appCss from "../styles.css?url";
 import { Toaster } from "@/components/ui/sonner";
 import { themeInitScript } from "@/components/site/ThemeToggle";
 import { OneCoreAIFloatingAssistant } from "@/components/workspace/OneCoreAIFloatingAssistant";
-import { isPlatformHostname } from "@/lib/tenant-branding";
+import { isPlatformHostname, isTenantRouteAllowed } from "@/lib/tenant-branding";
 
 function NotFoundComponent() {
   return (
@@ -135,22 +135,7 @@ function TenantHostGate({ children }: { children: ReactNode }) {
     setHostname(window.location.hostname.toLowerCase());
   }, []);
   const tenantHost = !!hostname && !isPlatformHostname(hostname);
-  const allowed =
-    pathname === "/" ||
-    pathname === "/login" ||
-    pathname === "/forgot-password" ||
-    pathname === "/reset-password" ||
-    pathname === "/verify-email" ||
-    pathname === "/accept-invitation" ||
-    pathname === "/mfa" ||
-    pathname === "/app" ||
-    pathname.startsWith("/app/") ||
-    pathname === "/account" ||
-    pathname.startsWith("/account/") ||
-    pathname === "/files" ||
-    pathname.startsWith("/files/") ||
-    pathname === "/support" ||
-    pathname.startsWith("/support/");
+  const allowed = isTenantRouteAllowed(pathname);
 
   useEffect(() => {
     if (tenantHost && !allowed) window.location.replace("/");
