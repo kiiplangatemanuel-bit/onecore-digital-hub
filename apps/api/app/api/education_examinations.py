@@ -109,6 +109,8 @@ def create_examination(p: ExamCreate, m=Depends(active_membership), u: User=Depe
     unit=_row(db,EducationUnit,m,p.unit_id,"Unit")
     if sem.branch_id and unit.branch_id and sem.branch_id!=unit.branch_id: raise HTTPException(422,"Semester and unit branches do not match")
     if sem.status=="closed": raise HTTPException(409,"Cannot schedule an examination in a closed semester")
+    if p.exam_date and not (datetime.combine(sem.start_date, datetime.min.time(), tzinfo=p.exam_date.tzinfo) <= p.exam_date <= datetime.combine(sem.end_date, datetime.max.time(), tzinfo=p.exam_date.tzinfo)):
+        raise HTTPException(422,"Examination date must fall within the selected semester")
     x=EducationExam(organization_id=m.organization_id,branch_id=sem.branch_id or unit.branch_id,semester_id=sem.id,unit_id=unit.id,code=p.code.strip().upper(),name=p.name.strip(),exam_date=p.exam_date,registration_opens_at=p.registration_opens_at,registration_closes_at=p.registration_closes_at,minimum_attendance_percent=p.minimum_attendance_percent,status="draft",created_by=u.id)
     db.add(x);db.flush();_audit(db,m,u,"education.exam.created","education_exam",x.id,x.code);_commit(db);db.refresh(x);return _out(x)
 
@@ -119,6 +121,9 @@ def update_exam_status(exam_id:int,p:ExamStatus,m=Depends(active_membership),u:U
     exam=_row(db,EducationExam,m,exam_id,"Examination")
     allowed={"draft":{"registration_open","cancelled"},"registration_open":{"registration_closed","cancelled"},"registration_closed":{"in_progress","cancelled"},"in_progress":{"marking","cancelled"},"marking":{"moderation","cancelled"},"moderation":{"marking"},"published":set(),"cancelled":set()}
     if p.status not in allowed.get(exam.status,set()): raise HTTPException(409,f"Invalid examination transition: {exam.status} to {p.status}")
+    if p.status=="registration_open":
+        semester=_row(db,EducationSemester,m,exam.semester_id,"Semester")
+        if semester.status!="open": raise HTTPException(409,"Examination registration requires an open semester")
     if p.status=="moderation":
         assessments=db.query(EducationAssessment).filter_by(organization_id=m.organization_id,exam_id=exam.id).all()
         if not assessments or any(a.status not in {"marking_closed","moderation","approved"} for a in assessments):
@@ -131,7 +136,9 @@ def _eligibility(db,m,exam,student):
     if not _branch_ok(m,student.branch_id): return 0,"Student is outside branch scope"
     registration=db.query(EducationCourseRegistration).filter_by(organization_id=m.organization_id,student_id=student.id,semester_id=exam.semester_id,unit_id=exam.unit_id,status="registered").first()
     if not registration: return 0,"Student is not registered for this unit and semester"
-    sessions=db.query(EducationAttendanceSession).filter_by(organization_id=m.organization_id,semester_id=exam.semester_id,unit_id=exam.unit_id).all()
+    session_query=db.query(EducationAttendanceSession).filter_by(organization_id=m.organization_id,semester_id=exam.semester_id,unit_id=exam.unit_id)
+    if exam.branch_id is not None: session_query=session_query.filter_by(branch_id=exam.branch_id)
+    sessions=session_query.all()
     if not sessions: return 0,"Attendance has not been recorded for this unit"
     session_ids=[x.id for x in sessions]
     records=db.query(EducationAttendanceRecord).filter(EducationAttendanceRecord.organization_id==m.organization_id,EducationAttendanceRecord.student_id==student.id,EducationAttendanceRecord.session_id.in_(session_ids)).all()
