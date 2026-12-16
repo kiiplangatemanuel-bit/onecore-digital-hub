@@ -24,6 +24,7 @@ def test_education_finance_models_are_tenant_owned_and_link_to_shared_ledger():
     assert "education_fee_structure_id" in AccountingInvoice.__table__.c
     assert "education_fee_payment_id" in MpesaPaymentIntent.__table__.c
     assert "accounting_invoice_payment_id" in EducationFeePayment.__table__.c
+    assert "mpesa_settlement_line_id" in EducationFeePayment.__table__.c
     assert "journal_id" in EducationFeePayment.__table__.c
 
 
