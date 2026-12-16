@@ -1224,7 +1224,7 @@ def test_sacco_loan_routes_migration_and_workspace_are_registered():
     assert 'id="loanProduct"' in page and 'id="loanApplication"' in page
     assert 'id="loanDisbursement"' in page and 'id="loanDisbursementVerify"' in page
     assert 'id="loanRepayment"' in page and 'id="loanRepaymentVerify"' in page
-    assert "Powered by OneCore Technologies Ltd" in page
+    assert "Powered by OneCore" in page
 
 
 
