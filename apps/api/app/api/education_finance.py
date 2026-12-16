@@ -551,8 +551,7 @@ def create_student_fee_payment(payload: FeePaymentCreate, membership=Depends(act
     if duplicate:
         if (duplicate.invoice_id == invoice.id and duplicate.amount == payload.amount
                 and duplicate.method == payload.method and duplicate.payment_account_id == payload.payment_account_id
-                and duplicate.reference == payload.reference.strip()
-                and duplicate.payment_date.date() == payload.payment_date):
+                and duplicate.reference == payload.reference.strip()):
             return {**_payment_out(duplicate), "already_recorded": True}
         raise HTTPException(409, "Payment idempotency key was already used for another instruction")
     if invoice.status not in {"posted", "partially_paid"}:
