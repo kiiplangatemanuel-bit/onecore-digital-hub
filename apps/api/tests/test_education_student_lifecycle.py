@@ -75,6 +75,8 @@ def test_student_lifecycle_migration_is_reversible_and_rls_protected():
     assert "education_finance_clearances" in acceptance_source
     assert "GRANT SELECT, INSERT, UPDATE, DELETE" in source
     assert "head_user_id" in source
+    assert "ix_education_transcript_org_student" in source
+    assert '["organization_id", "student_id"]' in source
     assert "def downgrade()" in source
 
 def test_department_head_is_an_explicit_existing_identity_assignment():
