@@ -19,7 +19,11 @@ export function AuthShell({ title, subtitle, children, footer }: { title: string
   });
   const brand = tenantBrandQuery.data?.custom_domain ? tenantBrandQuery.data.brand : undefined;
   const logoUrl = safeTenantLogoUrl(brand?.logo_url);
-  useEffect(() => applyTenantBrand(brand), [brand]);
+  useEffect(() => {
+    const restore = applyTenantBrand(brand);
+    if (tenantHost) document.title = `${title} — ${brand?.name || "Workspace"}`;
+    return restore;
+  }, [brand, tenantHost, title]);
 
   return (
     <div className="grid min-h-screen bg-background lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
