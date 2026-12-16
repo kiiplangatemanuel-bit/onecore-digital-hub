@@ -62,6 +62,7 @@ from app.api.procurement_workflows import router as procurement_workflows_router
 from app.api.school_advanced import router as school_advanced_router
 from app.api.education_management import router as education_management_router
 from app.api.education_academics import router as education_academics_router
+from app.api.education_examinations import router as education_examinations_router
 from app.api.education_finance import router as education_finance_router
 from app.api.ai_routes import router as ai_router
 from app.api.ai_platform_routes import router as ai_platform_router
@@ -114,6 +115,7 @@ from app.core import hr_leave_models  # noqa: F401 - register HR leave entitleme
 from app.core import models_status_alerts  # noqa: F401 - register Status alert outbox model
 from app.core import education_models  # noqa: F401 - register higher-education domain models
 from app.core import education_academic_models  # noqa: F401 - register university academic models
+from app.core import education_exam_models  # noqa: F401 - register tenant-scoped examination models
 from app.core import education_finance_models  # noqa: F401 - register university finance models
 from app.core import mpesa_settlement_models  # noqa: F401 - register M-Pesa settlement models
 from app.core import mpesa_accounting_models  # noqa: F401 - register M-Pesa accounting models
@@ -403,6 +405,7 @@ app.include_router(procurement_workflows_router)
 app.include_router(school_advanced_router)
 app.include_router(education_management_router)
 app.include_router(education_academics_router)
+app.include_router(education_examinations_router)
 app.include_router(education_finance_router)
 app.include_router(ai_router)
 app.include_router(ai_platform_router)
