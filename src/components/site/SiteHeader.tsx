@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import { ChevronDown, LogOut, Menu, Settings, LayoutDashboard, ShieldCheck, Bell } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -26,6 +26,7 @@ const privilegedRoles = new Set(["root_superadmin","platform_admin","security_ad
 
 export function SiteHeader() {
   const [open,setOpen] = useState(false);
+  const pathname = useLocation({ select: (location) => location.pathname });
   const [ready,setReady] = useState(false);
   const [token,setToken] = useState<string|null>(null);
   const [organizationId,setOrganizationId] = useState<string|null>(null);
@@ -47,7 +48,7 @@ export function SiteHeader() {
       document.title = `${routeTitle} — ${tenantBrand.name}`;
     }
     return restore;
-  }, [tenantBrand, tenantHost]);
+  }, [tenantBrand, tenantHost, pathname]);
   const brandIdentity = tenantHost ? (
     <a href="/" className="inline-flex min-w-0 items-center gap-3 font-semibold text-lg" style={{ color: tenantBrand?.primary_color }}>
       {tenantLogoUrl ? <img src={tenantLogoUrl} alt={tenantBrand?.name || "Organisation"} className="max-h-10 max-w-36 object-contain" /> : null}
