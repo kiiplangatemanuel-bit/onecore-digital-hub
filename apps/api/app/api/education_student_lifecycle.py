@@ -20,13 +20,13 @@ from app.core.education_academic_models import EducationAcademicYear, EducationC
 from app.core.education_exam_models import EducationExam, EducationPublishedResult
 from app.core.education_student_lifecycle_models import (
     EducationStudentServiceRequest, EducationDepartmentalClearance,
-    EducationGraduationApplication, EducationTranscript,
+    EducationGraduationApplication, EducationTranscript, EducationFinanceClearance,
 )
 
 router = APIRouter(prefix="/api/v1/education", tags=["education-student-lifecycle"])
 REGISTRY = {"org_admin", "registrar", "university_admin"}
 DEPARTMENT_APPROVERS = REGISTRY | {"department_head", "hod", "dean", "faculty_dean"}
-FINANCE_ROLES = {"org_admin", "branch_admin", "accountant", "education_finance", "finance_controller", "university_admin"}
+FINANCE_ROLES = {"org_admin", "branch_admin", "accountant", "education_finance", "education_finance_approver", "finance_controller", "university_admin"}
 
 def _role(m):
     return str(getattr(m, "role", "") or "").lower()
@@ -88,6 +88,10 @@ class ClearanceCreate(BaseModel):
 class ClearanceDecision(BaseModel):
     decision: str = Field(pattern="^(approve|reject|waive)$")
     reason: str = Field(min_length=3, max_length=1200)
+
+class FinanceClearanceIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=1200)
+
 
 class GraduationSubmit(BaseModel):
     academic_year_id: int = Field(gt=0)
@@ -192,6 +196,29 @@ def decide_departmental_clearance(clearance_id:int,p:ClearanceDecision,m=Depends
     _audit(db,m,u,"education.clearance."+row.status,"education_departmental_clearance",row.id,row.reason)
     _commit(db);db.refresh(row);return _out(row)
 
+@router.post("/students/{student_id}/finance-clearance")
+def record_student_finance_clearance(student_id:int,p:FinanceClearanceIn,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"update")
+    if _role(m) not in FINANCE_ROLES: raise HTTPException(403,"An authorised finance officer is required")
+    student=_student(db,m,u,student_id)
+    outstanding=_student_outstanding_balance(db,m,student)
+    required=db.query(EducationDepartment).filter_by(organization_id=m.organization_id,is_active=True)
+    if student.branch_id is not None: required=required.filter((EducationDepartment.branch_id==None)|(EducationDepartment.branch_id==student.branch_id))
+    required_ids={x.id for x in required.all()}
+    completed=db.query(EducationDepartmentalClearance).filter_by(organization_id=m.organization_id,student_id=student.id,clearance_type="graduation").all()
+    completed_ids={x.department_id for x in completed if x.status in {"approved","waived"} and x.registry_completed_by is not None and x.registry_completed_at is not None}
+    if not required_ids or not required_ids.issubset(completed_ids): raise HTTPException(409,"Registry must complete all required departmental clearances before Finance can attest")
+    if outstanding>Decimal("0.00"):
+        raise HTTPException(409,detail={"message":"Finance clearance is blocked while an outstanding balance remains","outstanding_balance":str(outstanding)})
+    row=db.query(EducationFinanceClearance).filter_by(organization_id=m.organization_id,student_id=student.id).first()
+    if row:
+        row.status="cleared";row.balance_snapshot=outstanding;row.verified_by=u.id;row.reason=p.reason.strip();row.verified_at=datetime.now(timezone.utc)
+    else:
+        row=EducationFinanceClearance(organization_id=m.organization_id,branch_id=student.branch_id,student_id=student.id,status="cleared",balance_snapshot=outstanding,verified_by=u.id,reason=p.reason.strip(),verified_at=datetime.now(timezone.utc))
+        db.add(row)
+    _audit(db,m,u,"education.finance_clearance.recorded","education_finance_clearance",row.id or student.id,p.reason)
+    _commit(db);db.refresh(row);return _out(row)
+
 def _graduation_eligibility(db,m,student):
     programme=db.query(EducationProgramme).filter_by(id=student.programme_id,organization_id=m.organization_id).first()
     if not programme: raise HTTPException(409,"Student programme is missing")
@@ -234,13 +261,18 @@ def _graduation_eligibility(db,m,student):
     required_departments_q=db.query(EducationDepartment).filter_by(organization_id=m.organization_id,is_active=True)
     if student.branch_id is not None: required_departments_q=required_departments_q.filter((EducationDepartment.branch_id==None)|(EducationDepartment.branch_id==student.branch_id))
     required_departments=required_departments_q.count()
+    finance_attestation = db.query(EducationFinanceClearance).filter_by(
+        organization_id=m.organization_id,
+        student_id=student.id,
+        status="cleared",
+    ).first()
     checks={
       "student_active": student.status in {"active","completed"},
       "curriculum_assigned": curriculum_complete and bool(curriculum_unit_ids),
       "compulsory_units_met": compulsory_units_met,
       "academic_credits_met": curriculum_complete and compulsory_units_met and programme.total_credits is not None and Decimal(earned)>=Decimal(str(programme.total_credits)),
-      "finance_cleared": outstanding<=Decimal("0.00"),
-      "departmental_clearance": required_departments>0 and len(clearances)>=required_departments and all(x.status in {"approved","waived"} for x in clearances),
+      "finance_cleared": outstanding<=Decimal("0.00") and finance_attestation is not None and Decimal(str(finance_attestation.balance_snapshot or 0))<=Decimal("0.00"),
+      "departmental_clearance": required_departments>0 and len(clearances)>=required_departments and all(x.status in {"approved","waived"} and x.registry_completed_by is not None and x.registry_completed_at is not None for x in clearances),
     }
     return {"eligible":all(checks.values()),"checks":checks,"curriculum_id":curriculum.id if curriculum else None,"curriculum_levels_assigned":len(set(curriculum_levels)),"curriculum_levels_required":student.current_level,"compulsory_units_required":len(required_unit_ids),"compulsory_units_passed":len(required_unit_ids.intersection(passed_units)),"earned_credits":earned,"required_credits":float(programme.total_credits) if programme.total_credits is not None else None,"outstanding_balance":str(outstanding),"passed_units":len(passed_units),"clearances_approved":sum(x.status in {"approved","waived"} for x in clearances),"clearances_required":required_departments}
 
