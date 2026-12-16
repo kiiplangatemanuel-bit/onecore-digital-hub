@@ -187,9 +187,9 @@ def test_finance_clearance_is_blocked_by_an_outstanding_balance():
     from decimal import Decimal
     from fastapi import HTTPException
     student = SimpleNamespace(id=5, organization_id=7, branch_id=None, user_id=None)
-    department = SimpleNamespace(id=4, branch_id=None)
-    clearance = SimpleNamespace(department_id=4, status="approved", registry_completed_by=8, registry_completed_at=object())
-    invoice = SimpleNamespace(total=Decimal("500.00"), amount_paid=Decimal("0.00"))
+    department = SimpleNamespace(id=4, organization_id=7, is_active=True, branch_id=None)
+    clearance = SimpleNamespace(organization_id=7, student_id=5, clearance_type="graduation", department_id=4, status="approved", registry_completed_by=8, registry_completed_at=object())
+    invoice = SimpleNamespace(organization_id=7, education_student_id=5, invoice_type="receivable", status="posted", total=Decimal("500.00"), amount_paid=Decimal("0.00"))
     db = _FakeDB({
         __import__("app.core.education_models", fromlist=["EducationStudent"]).EducationStudent: [student],
         __import__("app.core.education_models", fromlist=["EducationDepartment"]).EducationDepartment: [department],
