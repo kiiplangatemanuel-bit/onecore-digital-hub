@@ -370,6 +370,8 @@ def test_finance_approval_requires_zero_balance_and_explicit_officer_attestation
     assert "education.finance_clearance.recorded" in source
     eligibility = inspect.getsource(lifecycle._graduation_eligibility)
     assert "finance_attestation" in eligibility
+    assert "finance_attestation.verified_by is not None" in eligibility
+    assert "finance_attestation.verified_at is not None" in eligibility
     assert "\"finance_cleared\": outstanding<=Decimal(\"0.00\")" not in eligibility
 
 
