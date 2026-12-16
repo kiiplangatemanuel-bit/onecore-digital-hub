@@ -110,3 +110,33 @@ P0 remains blocked until all of the following are attached to this register:
 - Do not begin P1 until P0 is formally accepted.
 
 **Decision:** The limited P0 correction work is authorized. P0 acceptance is not granted by this commit; every unexecuted check remains NOT RUN or BLOCKED.
+
+
+## 8. Execution update — 2026-12-16
+
+**Correction commit:** `e3258a869459b489aa796cde9fb8affc629ea094`
+
+### Verified CI results
+
+| Check | Run / job | Result | Evidence |
+|---|---|---|---|
+| Hosted runner allocation | Run `49879723193` | **PASS** | Runner probe completed successfully with steps |
+| Backend dependencies and isolated PostgreSQL provisioning | Run `49879722748` | **PASS** | Dependency installation and disposable PostgreSQL 17 setup completed |
+| Alembic single-head check and clean upgrade | Run `49879722748` | **PASS** | CI step “Require one Alembic head and upgrade clean PostgreSQL to it” succeeded |
+| Full PostgreSQL downgrade and re-upgrade | Run `49879722748` | **PASS** | CI step “Verify complete PostgreSQL downgrade and re-upgrade on disposable CI database” succeeded |
+| Backend pytest collection and suite | Run `49879722748` | **FAIL** | Collection stopped with `IndentationError: unexpected indent` in existing `apps/api/tests/test_education_student_lifecycle.py:15` |
+| Frontend lint | Run `49879722851` | **FAIL** | ESLint reported 4,359 problems: 4,336 errors and 23 warnings; many errors are Prettier formatting violations |
+| Frontend type-check, builds and tests | Run `49879722851` | **NOT RUN** | Skipped after lint failed |
+
+### Newly confirmed blockers
+
+1. The backend suite cannot complete collection because `apps/api/tests/test_education_student_lifecycle.py` contains malformed, indented statements at module scope. Inspection also found an incomplete cross-branch assertion block. This file was not modified by correction commit `e3258a8`; repair requires a separately approved test-file change.
+2. Frontend lint is a broad existing baseline issue. The workflow stopped at lint, so TypeScript, production builds, route smoke checks and frontend tests did not execute. No frontend files were changed.
+3. The new migration-integrity tests were not reached by pytest because collection stopped on the malformed existing test module. Their runtime result remains NOT RUN.
+4. PostgreSQL clean upgrade and full downgrade/re-upgrade are now verified on the disposable PostgreSQL 17 CI service. This does not replace backend pytest, backup/restore, API smoke or tenant-isolation acceptance.
+
+### Updated release decision
+
+P0 remains **BLOCKED**. The migration syntax correction is present, and the PostgreSQL migration round-trip passed. Backend pytest, frontend lint/type/build/tests, backup/restore, API smoke and tenant/security acceptance remain incomplete or failed.
+
+No production database, Superadmin account, production deployment, or paid infrastructure was changed as part of these checks. Do not merge into `main` or begin P1.
