@@ -272,6 +272,7 @@ def issue_graduation_transcript(application_id:int,m=Depends(active_membership),
     if _role(m) not in {"registrar","university_admin","org_admin"}: raise HTTPException(403,"Transcript issuance is restricted to registry")
     application=_row(db,EducationGraduationApplication,m,application_id,"Graduation application")
     if application.status!="awarded" or not application.award_approved_by: raise HTTPException(409,"An independently approved award is required before transcript issuance")
+    if application.award_approved_by==u.id: raise HTTPException(403,"The award approver cannot issue the transcript for the same award")
     student=_student(db,m,u,application.student_id)
     existing=db.query(EducationTranscript).filter_by(organization_id=m.organization_id,graduation_application_id=application.id,student_id=student.id).first()
     if existing: raise HTTPException(409,"A transcript has already been issued for this award")
