@@ -40,6 +40,7 @@ def test_examination_endpoints_are_registered():
         "/api/v1/education/examinations/assessments/{assessment_id}/marks",
         "/api/v1/education/examinations/assessments/{assessment_id}/close-marking",
         "/api/v1/education/examinations/assessments/{assessment_id}/moderation/{mark_id}",
+        "/api/v1/education/examinations/assessments/{assessment_id}/reopen",
         "/api/v1/education/examinations/assessments/{assessment_id}/approve",
         "/api/v1/education/examinations/{exam_id}/publish",
         "/api/v1/education/examinations/results",
