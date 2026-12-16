@@ -57,30 +57,30 @@ def upgrade():
             snapshot = json.loads(snapshot)
         bind.execute(
             sa.text(
-                "UPDATE education_transcripts SET snapshot_sha256 = :digest WHERE id = :id"
+                "UPDATE education_transcripts SET snapshot_hmac_sha256 = :digest WHERE id = :id"
             ),
             {"digest": _digest(snapshot), "id": transcript_id},
         )
 
     op.alter_column(
         "education_transcripts",
-        "snapshot_sha256",
+        "snapshot_hmac_sha256",
         existing_type=sa.String(length=64),
         nullable=False,
     )
     op.create_check_constraint(
-        "ck_education_transcript_snapshot_sha256",
+        "ck_education_transcript_snapshot_hmac_sha256",
         "education_transcripts",
-        "length(snapshot_sha256) = 64",
+        "length(snapshot_hmac_sha256) = 64",
     )
 
 
 def downgrade():
     op.drop_constraint(
-        "ck_education_transcript_snapshot_sha256",
+        "ck_education_transcript_snapshot_hmac_sha256",
         "education_transcripts",
         type_="check",
     )
     op.drop_column("education_transcripts", "student_verified_by")
     op.drop_column("education_transcripts", "student_verified_at")
-    op.drop_column("education_transcripts", "snapshot_sha256")
+    op.drop_column("education_transcripts", "snapshot_hmac_sha256")
