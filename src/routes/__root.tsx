@@ -4,16 +4,18 @@ import {
   Link,
   createRootRouteWithContext,
   useRouter,
+  useLocation,
   HeadContent,
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { Toaster } from "@/components/ui/sonner";
 import { themeInitScript } from "@/components/site/ThemeToggle";
 import { OneCoreAIFloatingAssistant } from "@/components/workspace/OneCoreAIFloatingAssistant";
+import { isPlatformHostname } from "@/lib/tenant-branding";
 
 function NotFoundComponent() {
   return (
@@ -79,14 +81,14 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "OneCore Technologies" },
+      { title: "OneCore Solutions Ltd" },
       {
         name: "description",
         content:
-          "OneCore Technologies Ltd — infrastructure, security, mobile, data and financial integrations.",
+          "OneCore Solutions Ltd — integrated business systems and industry solutions.",
       },
-      { name: "author", content: "OneCore Technologies Ltd" },
-      { property: "og:site_name", content: "OneCore Technologies" },
+      { name: "author", content: "OneCore Solutions Ltd" },
+      { property: "og:site_name", content: "OneCore Solutions" },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
       { name: "theme-color", content: "#111418" },
@@ -126,13 +128,47 @@ function RootShell({ children }: { children: ReactNode }) {
   );
 }
 
+function TenantHostGate({ children }: { children: ReactNode }) {
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const [hostname, setHostname] = useState("");
+  useEffect(() => {
+    setHostname(window.location.hostname.toLowerCase());
+  }, []);
+  const tenantHost = !!hostname && !isPlatformHostname(hostname);
+  const allowed =
+    pathname === "/" ||
+    pathname === "/login" ||
+    pathname === "/forgot-password" ||
+    pathname === "/reset-password" ||
+    pathname === "/verify-email" ||
+    pathname === "/accept-invitation" ||
+    pathname === "/mfa" ||
+    pathname === "/app" ||
+    pathname.startsWith("/app/") ||
+    pathname === "/account" ||
+    pathname.startsWith("/account/") ||
+    pathname === "/files" ||
+    pathname.startsWith("/files/") ||
+    pathname === "/support" ||
+    pathname.startsWith("/support/");
+
+  useEffect(() => {
+    if (tenantHost && !allowed) window.location.replace("/");
+  }, [tenantHost, allowed]);
+
+  if (tenantHost && !allowed) {
+    return <main className="grid min-h-screen place-items-center p-8 text-sm text-muted-foreground">Opening your organisation website…</main>;
+  }
+  return <>{children}</>;
+}
+
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
 
   return (
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      <Outlet />
+      <TenantHostGate><Outlet /></TenantHostGate>
       <OneCoreAIFloatingAssistant />
       <Toaster />
     </QueryClientProvider>
