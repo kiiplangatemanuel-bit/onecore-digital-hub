@@ -426,6 +426,23 @@ const modules: Record<string, ModuleConfig> = {
       {label:"List my fee payments",method:"GET",path:"/education/finance/students/me/payments"},
       {label:"View my receipt (enter payment ID)",method:"GET",path:"/education/finance/students/me/payments/{payment_id}/receipt"}
     ]),
+    resource("university-student-service-requests","Student Service Requests & Department Decisions","/education/service-requests","/education/students/me/service-requests",{department_id:1,category:"academic_record",subject:"Request for academic record correction",description:"Please review and advise on the attached academic record issue."},[
+      {label:"Assign or progress request (enter request ID)",method:"PATCH",path:"/education/service-requests/{id}",body:json({status:"in_review",resolution:"",assigned_to:null})},
+      {label:"Resolve request (enter request ID)",method:"PATCH",path:"/education/service-requests/{id}",body:json({status:"resolved",resolution:"Reviewed and completed",assigned_to:null})}
+    ]),
+    resource("university-department-clearances","Departmental & Graduation Clearances","/education/clearances","/education/clearances",{student_id:1,clearance_type:"graduation"},[
+      {label:"Approve clearance (enter clearance ID)",path:"/education/clearances/{id}/decision",body:json({decision:"approve",reason:"Department records and obligations checked"})},
+      {label:"Reject clearance (enter clearance ID)",path:"/education/clearances/{id}/decision",body:json({decision:"reject",reason:"Outstanding departmental requirement"})},
+      {label:"Waive clearance (enter clearance ID)",path:"/education/clearances/{id}/decision",body:json({decision:"waive",reason:"Formal waiver authorised"})}
+    ]),
+    resource("university-graduation-applications","Graduation Applications & Independent Award Approval","/education/graduation-applications","/education/students/me/graduation-applications",{academic_year_id:1},[
+      {label:"Registry decision (enter application ID)",path:"/education/graduation-applications/{id}/decision",body:json({decision:"approve",reason:"Eligibility rechecked and verified"})},
+      {label:"Independent award approval (enter application ID; different authorised user)",path:"/education/graduation-applications/{id}/award-approval"},
+      {label:"Issue transcript after award approval (enter application ID)",path:"/education/graduation-applications/{id}/transcripts"}
+    ]),
+    resource("university-transcripts","Issued Transcripts & Student Verification","/education/students/me/transcripts",undefined,undefined,[
+      {label:"Verify transcript integrity and acknowledge receipt (enter transcript ID)",path:"/education/students/me/transcripts/{id}/verify"}
+    ]),
   ]},
   hospital: { title:"Hospital Operations", description:"Patient registration, appointments, encounters, clinical orders, admissions, wards, billing and discharge workflows.", resources:[
     resource("patients","Patient Registry","/healthcare/patients","/healthcare/patients",{patient_number:"PAT-001",first_name:"Patient",last_name:"Name",date_of_birth:"1990-01-01",sex:"unspecified",phone:"+254700000000",emergency_contact_name:"Contact",emergency_contact_phone:"+254700000000"}),
