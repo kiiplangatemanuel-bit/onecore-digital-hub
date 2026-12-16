@@ -1,6 +1,8 @@
 """University student services, departmental approvals, graduation and transcript APIs."""
 from datetime import datetime, timezone
 from decimal import Decimal
+import hashlib
+import json
 import secrets
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -16,13 +18,13 @@ from app.core.education_academic_models import EducationAcademicYear, EducationU
 from app.core.education_exam_models import EducationExam, EducationPublishedResult
 from app.core.education_student_lifecycle_models import (
     EducationStudentServiceRequest, EducationDepartmentalClearance,
-    EducationGraduationApplication, EducationTranscript,
+    EducationGraduationApplication, EducationTranscript, EducationFinanceClearance,
 )
 
 router = APIRouter(prefix="/api/v1/education", tags=["education-student-lifecycle"])
 REGISTRY = {"org_admin", "registrar", "university_admin"}
 DEPARTMENT_APPROVERS = REGISTRY | {"department_head", "hod", "dean", "faculty_dean"}
-FINANCE_ROLES = {"org_admin", "branch_admin", "accountant", "education_finance", "finance_controller", "university_admin"}
+FINANCE_ROLES = {"org_admin", "branch_admin", "accountant", "education_finance", "education_finance_approver", "finance_controller", "university_admin"}
 
 def _role(m):
     return str(getattr(m, "role", "") or "").lower()
@@ -79,6 +81,9 @@ class ClearanceCreate(BaseModel):
 
 class ClearanceDecision(BaseModel):
     decision: str = Field(pattern="^(approve|reject|waive)$")
+    reason: str = Field(min_length=3, max_length=1200)
+
+class FinanceClearanceIn(BaseModel):
     reason: str = Field(min_length=3, max_length=1200)
 
 class GraduationSubmit(BaseModel):
@@ -181,7 +186,42 @@ def decide_departmental_clearance(clearance_id:int,p:ClearanceDecision,m=Depends
     if row.status not in {"pending","rejected"}: raise HTTPException(409,"Clearance has already been decided")
     row.status={"approve":"approved","reject":"rejected","waive":"waived"}[p.decision]
     row.reason=p.reason.strip();row.reviewed_by=u.id;row.decided_at=datetime.now(timezone.utc)
+    row.registry_completed_by=None;row.registry_completed_at=None
     _audit(db,m,u,"education.clearance."+row.status,"education_departmental_clearance",row.id,row.reason)
+    _commit(db);db.refresh(row);return _out(row)
+
+
+@router.post("/clearances/{clearance_id}/registry-completion")
+def complete_registry_clearance(clearance_id:int,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"manage")
+    if _role(m) not in REGISTRY: raise HTTPException(403,"Only registry staff can complete the final clearance verification")
+    row=_row(db,EducationDepartmentalClearance,m,clearance_id,"Clearance")
+    if row.status not in {"approved","waived"}: raise HTTPException(409,"Department approval or waiver is required before registry completion")
+    if not row.reviewed_by or row.reviewed_by==u.id: raise HTTPException(403,"Registry completion must be performed by a different officer from the department reviewer")
+    if row.registry_completed_at: raise HTTPException(409,"Registry clearance has already been completed")
+    row.registry_completed_by=u.id;row.registry_completed_at=datetime.now(timezone.utc)
+    _audit(db,m,u,"education.clearance.registry_completed","education_departmental_clearance",row.id,row.reason)
+    _commit(db);db.refresh(row);return _out(row)
+
+def _student_outstanding_balance(db,m,student):
+    invoices=db.query(AccountingInvoice).filter_by(organization_id=m.organization_id,education_student_id=student.id,invoice_type="receivable").filter(AccountingInvoice.status.in_(("posted", "partially_paid", "paid"))).all()
+    return sum((Decimal(str(x.total or 0))-Decimal(str(x.amount_paid or 0)) for x in invoices),Decimal("0"))
+
+@router.post("/students/{student_id}/finance-clearance")
+def record_student_finance_clearance(student_id:int,p:FinanceClearanceIn,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"update")
+    if _role(m) not in FINANCE_ROLES: raise HTTPException(403,"An authorised finance officer is required")
+    student=_student(db,m,u,student_id)
+    outstanding=_student_outstanding_balance(db,m,student)
+    if outstanding>Decimal("0.00"):
+        raise HTTPException(409,detail={"message":"Finance clearance is blocked while an outstanding balance remains","outstanding_balance":str(outstanding)})
+    row=db.query(EducationFinanceClearance).filter_by(organization_id=m.organization_id,student_id=student.id).first()
+    if row:
+        row.status="cleared";row.balance_snapshot=outstanding;row.verified_by=u.id;row.reason=p.reason.strip();row.verified_at=datetime.now(timezone.utc)
+    else:
+        row=EducationFinanceClearance(organization_id=m.organization_id,branch_id=student.branch_id,student_id=student.id,status="cleared",balance_snapshot=outstanding,verified_by=u.id,reason=p.reason.strip(),verified_at=datetime.now(timezone.utc))
+        db.add(row)
+    _audit(db,m,u,"education.finance_clearance.recorded","education_finance_clearance",row.id or student.id,p.reason)
     _commit(db);db.refresh(row);return _out(row)
 
 def _graduation_eligibility(db,m,student):
@@ -196,6 +236,7 @@ def _graduation_eligibility(db,m,student):
     earned=sum(credits_by_unit.values())
     invoices=db.query(AccountingInvoice).filter_by(organization_id=m.organization_id,education_student_id=student.id,invoice_type="receivable").filter(AccountingInvoice.status.in_(("posted", "partially_paid", "paid"))).all()
     outstanding=sum((Decimal(str(x.total or 0))-Decimal(str(x.amount_paid or 0)) for x in invoices),Decimal("0"))
+    finance_attestation=db.query(EducationFinanceClearance).filter_by(organization_id=m.organization_id,student_id=student.id,status="cleared").first()
     clearances=db.query(EducationDepartmentalClearance).filter_by(organization_id=m.organization_id,student_id=student.id,clearance_type="graduation").all()
     if student.branch_id is not None: clearances=[x for x in clearances if x.branch_id is None or x.branch_id==student.branch_id]
     required_departments_q=db.query(EducationDepartment).filter_by(organization_id=m.organization_id,is_active=True)
@@ -204,8 +245,9 @@ def _graduation_eligibility(db,m,student):
     checks={
       "student_active": student.status in {"active","completed"},
       "academic_credits_met": programme.total_credits is not None and Decimal(earned)>=Decimal(str(programme.total_credits)),
-      "finance_cleared": outstanding<=Decimal("0.00"),
-      "departmental_clearance": required_departments>0 and len(clearances)>=required_departments and all(x.status in {"approved","waived"} for x in clearances),
+      "finance_cleared": outstanding<=Decimal("0.00") and finance_attestation is not None and Decimal(str(finance_attestation.balance_snapshot or 0))<=Decimal("0.00"),
+      "departmental_clearance": required_departments>0 and len(clearances)>=required_departments and all(x.status in {"approved","waived"} and x.registry_completed_by is not None and x.registry_completed_at is not None for x in clearances),
+      "registry_clearance_completed": required_departments>0 and len(clearances)>=required_departments and all(x.registry_completed_by is not None and x.registry_completed_at is not None for x in clearances),
     }
     return {"eligible":all(checks.values()),"checks":checks,"earned_credits":earned,"required_credits":float(programme.total_credits) if programme.total_credits is not None else None,"outstanding_balance":str(outstanding),"passed_units":len(passed_units),"clearances_approved":sum(x.status in {"approved","waived"} for x in clearances),"clearances_required":required_departments}
 
@@ -280,7 +322,8 @@ def issue_graduation_transcript(application_id:int,m=Depends(active_membership),
     results=(db.query(EducationPublishedResult,EducationExam,EducationUnit).join(EducationExam,EducationExam.id==EducationPublishedResult.exam_id).join(EducationUnit,EducationUnit.id==EducationExam.unit_id).filter(EducationPublishedResult.organization_id==m.organization_id,EducationPublishedResult.student_id==student.id,EducationPublishedResult.status=="published").order_by(EducationExam.semester_id,EducationUnit.code).all())
     snapshot={"student_number":student.student_number,"student_name":" ".join(x for x in [student.first_name,student.middle_name,student.last_name] if x),"programme_id":student.programme_id,"department_id":student.department_id,"academic_records":[{"exam_id":exam.id,"unit_id":unit.id,"unit_code":unit.code,"unit_name":unit.name,"credits":unit.credit_value,"score":str(result.total_score),"grade":result.grade,"remarks":result.remarks} for result,exam,unit in results],"graduation_application_id":application.id,"award_approved_by":application.award_approved_by}
     serial="TR-"+datetime.now(timezone.utc).strftime("%Y%m%d")+"-"+secrets.token_hex(5).upper()
-    row=EducationTranscript(organization_id=m.organization_id,branch_id=student.branch_id,student_id=student.id,graduation_application_id=application.id,serial_number=serial,status="issued",academic_snapshot=snapshot,issued_by=u.id)
+    snapshot_digest=hashlib.sha256(json.dumps(snapshot,sort_keys=True,separators=(",",":"),default=str).encode("utf-8")).hexdigest()
+    row=EducationTranscript(organization_id=m.organization_id,branch_id=student.branch_id,student_id=student.id,graduation_application_id=application.id,serial_number=serial,status="issued",academic_snapshot=snapshot,snapshot_sha256=snapshot_digest,issued_by=u.id)
     db.add(row);db.flush();_audit(db,m,u,"education.transcript.issued","education_transcript",row.id,serial)
     _commit(db);db.refresh(row);return _out(row)
 
@@ -290,3 +333,16 @@ def list_my_transcripts(m=Depends(active_membership),u:User=Depends(current_user
     student=_student(db,m,u)
     rows=db.query(EducationTranscript).filter_by(organization_id=m.organization_id,student_id=student.id,status="issued").order_by(EducationTranscript.issued_at.desc()).all()
     return [_out(x) for x in rows if _branch(m,x.branch_id)]
+
+@router.get("/transcripts/verify/{serial_number}")
+def verify_transcript(serial_number:str,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"read")
+    row=db.query(EducationTranscript).filter_by(organization_id=m.organization_id,serial_number=serial_number).first()
+    if not row or not _branch(m,row.branch_id): raise HTTPException(404,"Transcript not found")
+    if _role(m)=="student":
+        student=_student(db,m,u)
+        if row.student_id!=student.id: raise HTTPException(404,"Transcript not found")
+    elif _role(m) not in REGISTRY: raise HTTPException(403,"Transcript verification is restricted to the student or registry")
+    actual=hashlib.sha256(json.dumps(row.academic_snapshot,sort_keys=True,separators=(",",":"),default=str).encode("utf-8")).hexdigest()
+    valid=row.status=="issued" and bool(row.snapshot_sha256) and secrets.compare_digest(actual,row.snapshot_sha256)
+    return {"serial_number":row.serial_number,"status":row.status,"authentic":valid,"issued_at":row.issued_at.isoformat() if row.issued_at else None,"issued_by":row.issued_by}
