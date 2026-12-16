@@ -1,6 +1,6 @@
 # Infrastructure and deployment
 
-This repository contains the frontend deployment configuration. The existing Lovable/Vite/TanStack root build remains the source of truth.
+This repository contains the frontend deployment configuration. The repository-root Vite/TanStack Start build is the canonical frontend source; `apps/web/` is its Vercel deployment mirror.
 
 Deployment expectations:
 - Build using the root package scripts and committed lockfile.

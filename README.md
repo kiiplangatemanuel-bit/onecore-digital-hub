@@ -110,7 +110,7 @@ Provider integrations are enabled only when credentials, environment configurati
 
 ## Repository and deployment
 
-- `src/` is the Lovable-managed frontend source. Do not hand-edit the mirrored `apps/web/` frontend.
+- `src/` is the canonical frontend source. Do not hand-edit the mirrored `apps/web/` frontend.
 - `apps/web/` is generated/synchronized from the root frontend for its single Vercel frontend deployment.
 - `apps/api/` is the shared FastAPI backend deployed as one Render service.
 - Keep domain modules within the modular-monolith boundaries; do not split them into independent portals or services without a demonstrated scaling or operational need.

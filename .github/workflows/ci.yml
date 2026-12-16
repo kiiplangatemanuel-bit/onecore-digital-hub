@@ -115,7 +115,7 @@ jobs:
       - name: Run frontend tests
         id: frontend_tests
         run: bun run test 2>&1 | tee /tmp/onecore-frontend-tests.log
-      - name: Install canonical Lovable source dependencies
+      - name: Install canonical root frontend source dependencies
         id: install_canonical
         working-directory: ${{ github.workspace }}
         run: bun install --frozen-lockfile 2>&1 | tee /tmp/onecore-canonical-install.log
@@ -133,19 +133,19 @@ jobs:
           else
             echo "No changed canonical source files require formatting checks." | tee /tmp/onecore-canonical-format.log
           fi
-      - name: Lint canonical Lovable source
+      - name: Lint canonical root frontend source
         id: lint_canonical
         working-directory: ${{ github.workspace }}
         run: bun run lint 2>&1 | tee /tmp/onecore-canonical-lint.log
-      - name: Type-check canonical Lovable source
+      - name: Type-check canonical root frontend source
         id: typecheck_canonical
         working-directory: ${{ github.workspace }}
         run: bunx tsc --noEmit 2>&1 | tee /tmp/onecore-canonical-typecheck.log
-      - name: Build canonical Lovable source and generate route tree
+      - name: Build canonical root frontend source and generate route tree
         id: build_canonical
         working-directory: ${{ github.workspace }}
         run: bun run build 2>&1 | tee /tmp/onecore-canonical-build.log
-      - name: Run canonical Lovable source unit tests
+      - name: Run canonical root frontend source unit tests
         id: tests_canonical
         working-directory: ${{ github.workspace }}
         run: bun run test 2>&1 | tee /tmp/onecore-canonical-tests.log

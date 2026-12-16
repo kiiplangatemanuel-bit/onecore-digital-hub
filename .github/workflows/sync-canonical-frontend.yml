@@ -18,7 +18,7 @@ on:
       - "tsconfig.json"
       - "vite.config.ts"
       - "vitest.config.ts"
-      - ".github/workflows/sync-lovable-frontend.yml"
+      - ".github/workflows/sync-canonical-frontend.yml"
   push:
     branches: [main, "feat/**", "qa/**"]
     paths:
@@ -35,13 +35,13 @@ on:
       - "tsconfig.json"
       - "vite.config.ts"
       - "vitest.config.ts"
-      - ".github/workflows/sync-lovable-frontend.yml"
+      - ".github/workflows/sync-canonical-frontend.yml"
 
 permissions:
   contents: write
 
 concurrency:
-  group: sync-lovable-frontend-${{ github.event.pull_request.head.ref || github.ref }}
+  group: sync-canonical-frontend-${{ github.event.pull_request.head.ref || github.ref }}
   cancel-in-progress: false
 
 jobs:

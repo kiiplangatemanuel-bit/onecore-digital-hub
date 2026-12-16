@@ -13,9 +13,10 @@ import hero from "@/assets/hero-infrastructure.jpg";
 export const Route = createFileRoute("/")({
   head: () =>
     pageHead({
-      title: "OneCore Technologies — Integrated business software and digital solutions",
+      title:
+        "OneCore Technologies — Business systems, industry solutions and digital transformation",
       description:
-        "OneCore connects finance, people, inventory, sales, education, healthcare, hospitality and financial services through one integrated, secure business platform.",
+        "OneCore designs, implements and operates integrated business systems for universities, healthcare providers, SACCOs, enterprises and growing organisations.",
       path: "/",
     }),
   component: Home,
@@ -215,7 +216,7 @@ function Home() {
             </div>
           </div>
           <div className="border-t px-5 py-4 text-center text-xs text-slate-500">
-            {tenantWebsite.data.footer_attribution || "Powered by OneCore Technologies Ltd"}
+            Powered by OneCore Technologies Ltd
           </div>
         </footer>
       </main>
@@ -237,11 +238,12 @@ function Home() {
         <div className="container-page relative py-20 md:py-32">
           <p className="eyebrow animate-rise text-primary">OneCore Technologies Ltd</p>
           <h1 className="animate-rise mt-5 max-w-2xl text-4xl font-semibold leading-[1.05] md:text-6xl lg:text-7xl">
-            One connected platform for every part of your organisation.
+            Business systems that connect every part of your organisation.
           </h1>
           <p className="animate-rise mt-6 max-w-xl text-base text-ink-muted md:text-lg">
-            Manage customers, employees, finance, inventory and industry operations through shared
-            data, one identity and connected workflows.
+            We bring strategy, software, integrations and operational workflows together—from
+            finance and people to university, healthcare and financial services—on one secure,
+            extensible platform.
           </p>
           <div className="animate-rise mt-9 flex flex-wrap gap-3">
             <Button variant="hero" size="lg" asChild>
@@ -266,8 +268,8 @@ function Home() {
 
       <Section
         eyebrow="One integrated platform"
-        title="Nine solution categories. One source of truth."
-        intro="Each solution category is one integrated business system. Shared identity, approvals, documents, finance, reporting and integrations connect operations without disconnected apps or duplicate databases."
+        title="Integrated products. Industry-ready solutions. One source of truth."
+        intro="Select the business capabilities you need. OneCore connects shared identity, records, approvals, documents, finance, reporting and integrations while respecting each organisation’s roles, branches and entitlements."
       >
         <div className="grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-3">
           {offerings.map((o) => (
@@ -304,7 +306,7 @@ function Home() {
           <div>
             <p className="eyebrow text-primary">Financial technology</p>
             <h2 className="mt-3 text-3xl font-semibold md:text-4xl">
-              Money in, money reconciled, taxes filed.
+              Payments collected. Finance reconciled. Operations connected.
             </h2>
             <p className="mt-4 max-w-lg text-muted-foreground">{fintech.summary}</p>
             <Button className="mt-8" asChild>
@@ -341,8 +343,8 @@ function Home() {
 
       <Section
         eyebrow="One workspace"
-        title="One workspace for your organisation."
-        intro="Authorised users access the modules enabled for their organisation, branch, role and subscription from the same OneCore workspace."
+        title="One secure workspace. Configured around your organisation."
+        intro="Every client operates through its own organisation identity, role-based workspace and approved modules. Verified customer domains can present the client’s own brand while reusing OneCore’s shared security and service foundations."
       >
         <div className="flex flex-wrap gap-3">
           <Button variant="outline" asChild>
@@ -358,8 +360,8 @@ function Home() {
 
       <PublicSiteContentSlot sections={["homepage", "testimonials", "awards"]} />
       <CtaBand
-        title="Tell us what you need to build or fix."
-        body="We'll come back with a clear scope, timeline and quote."
+        title="Let's design the operating system your organisation needs."
+        body="Start with your industry, workflows and goals. We’ll map the requirements, agree the delivery stages and build around measurable outcomes."
       />
     </SiteLayout>
   );
