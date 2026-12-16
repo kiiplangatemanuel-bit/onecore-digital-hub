@@ -2,7 +2,7 @@
 
 ## Runtime connection
 
-Set `VITE_ONECORE_API_URL` in the Lovable project's environment settings to the HTTPS origin of the existing OneCore FastAPI deployment. Do not include `/api/v1` in the value. Example format: `https://api.example.com`.
+Set `VITE_ONECORE_API_URL` in the frontend deployment environment to the HTTPS origin of the existing OneCore FastAPI deployment. Do not include `/api/v1` in the value. Example format: `https://api.example.com`.
 
 The frontend calls the existing service:
 - `/api/v1/auth/login` using OAuth2 form encoding (the FastAPI endpoint expects `username` and `password`).
@@ -26,7 +26,7 @@ Guest support requests are stored by the backend and return a ticket number plus
 ## Deployment checklist
 
 1. Set `VITE_ONECORE_API_URL` to the actual deployed API origin in Lovable.
-2. Add the Lovable preview and production origins to the backend's `CORS_ORIGINS` configuration.
+2. Add the frontend preview and production origins to the backend's `CORS_ORIGINS` configuration.
 3. Ensure the API is deployed with HTTPS and the required email delivery configuration for registration and password resets.
 4. Verify `/health` and `/ready` from the browser origin.
 5. Test registration, email verification, sign-in, MFA challenge/enrollment, workspace membership loading, and guest support submission.
