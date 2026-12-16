@@ -211,7 +211,7 @@ def add_curriculum_unit(curriculum_id:int,p:CurriculumUnitCreate,m=Depends(activ
     require_permission(m,"manage");curr=_row(db,EducationCurriculum,m,curriculum_id,"Curriculum")
     unit=_row(db,EducationUnit,m,p.unit_id,"Unit")
     if curr.branch_id and unit.branch_id and curr.branch_id!=unit.branch_id:raise HTTPException(422,"Curriculum and unit branches do not match")
-    x=EducationCurriculumUnit(organization_id=m.organization_id,branch_id=curr.branch_id or unit.branch_id,curriculum_id=curr.id,unit_id=unit.id,semester_number=p.semester_number,is_compulsory=p.is_compulsory)
+    x=EducationCurriculumUnit(organization_id=m.organization_id,branch_id=curr.branch_id or unit.branch_id,curriculum_id=curr.id,unit_id=unit.id,semester_number=p.semester_number,is_compulsory=p.is_compulsory,created_by=u.id)
     db.add(x);db.flush();_audit(db,m,u,"education.curriculum.unit_added","education_curriculum",curr.id,f"unit_id={unit.id}");_commit(db);db.refresh(x);return _out(x)
 
 @router.post("/units/{unit_id}/prerequisites",status_code=201)
