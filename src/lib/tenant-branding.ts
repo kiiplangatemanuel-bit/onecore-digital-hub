@@ -25,6 +25,26 @@ export function isPlatformHostname(hostname: string): boolean {
   );
 }
 
+export function isTenantRouteAllowed(pathname: string): boolean {
+  return (
+    pathname === "/" ||
+    pathname === "/login" ||
+    pathname === "/forgot-password" ||
+    pathname === "/reset-password" ||
+    pathname === "/verify-email" ||
+    pathname === "/accept-invitation" ||
+    pathname === "/mfa" ||
+    pathname === "/app" ||
+    pathname.startsWith("/app/") ||
+    pathname === "/account" ||
+    pathname.startsWith("/account/") ||
+    pathname === "/files" ||
+    pathname.startsWith("/files/") ||
+    pathname === "/support" ||
+    pathname.startsWith("/support/")
+  );
+}
+
 export function safeTenantLogoUrl(value: string | undefined): string {
   return value && /^https?:\/\//i.test(value) ? value : "";
 }
