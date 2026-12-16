@@ -48,7 +48,9 @@ def test_student_billing_and_payment_payloads_validate_dates_and_methods():
     with pytest.raises(ValidationError):
         FeePaymentVerify(payment_date=date(2027, 2, 1), note="x")
     with pytest.raises(ValidationError):
-        FeePaymentPost(posting_date=date(2027, 2, 1)) if False else FeePaymentPost()
+        FeeStructureDecision(decision="approve", note="x")
+    with pytest.raises(ValidationError):
+        FeePaymentPost()
 
 
 def test_education_finance_routes_are_registered():
