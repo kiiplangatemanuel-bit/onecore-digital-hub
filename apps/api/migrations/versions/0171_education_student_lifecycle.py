@@ -33,6 +33,8 @@ def _secure(table):
         op.execute(f"CREATE POLICY onecore_branch_scope_restrictive ON public.{table} AS RESTRICTIVE FOR ALL TO {role_sql} USING (branch_id IS NULL OR branch_id = ANY(string_to_array(NULLIF(current_setting('app.branch_scope', true), ''), ',')::text[])) WITH CHECK (branch_id IS NULL OR branch_id = ANY(string_to_array(NULLIF(current_setting('app.branch_scope', true), ''), ',')::text[]))")
 
 def upgrade():
+    op.add_column("education_departments", sa.Column("head_user_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="SET NULL"), nullable=True))
+    op.create_index("ix_education_departments_head_user_id", "education_departments", ["head_user_id"])
     op.create_table(
         "education_student_service_requests",
         sa.Column("id", sa.Integer(), primary_key=True),
@@ -122,3 +124,5 @@ def downgrade():
             op.execute(f"DROP POLICY IF EXISTS onecore_tenant_scope ON public.{table}")
     for table in TABLES:
         op.drop_table(table)
+    op.drop_index("ix_education_departments_head_user_id", table_name="education_departments")
+    op.drop_column("education_departments", "head_user_id")
