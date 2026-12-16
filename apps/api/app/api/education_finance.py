@@ -30,8 +30,14 @@ from app.api.routes import _accounting_get_accounts, _accounting_make_journal
 
 router = APIRouter(prefix="/api/v1/education/finance", tags=["education-finance"])
 CENT = Decimal("0.01")
-FINANCE_ROLES = {"org_admin", "branch_admin", "accountant", "finance_officer", "finance_manager", "registrar"}
-APPROVER_ROLES = {"org_admin", "branch_admin", "accountant", "finance_manager"}
+FINANCE_ROLES = {
+    "org_admin", "branch_admin", "accountant", "registrar", "university_admin",
+    "education_finance", "education_finance_approver", "finance_controller", "finance_approver",
+}
+APPROVER_ROLES = {
+    "org_admin", "branch_admin", "accountant", "registrar", "university_admin",
+    "education_finance_approver", "finance_controller", "finance_approver",
+}
 
 
 def _role(membership) -> str:
@@ -322,7 +328,7 @@ def submit_fee_structure(structure_id: int, membership=Depends(active_membership
 def decide_fee_structure(structure_id: int, payload: FeeStructureDecision,
                          membership=Depends(active_membership), user: User = Depends(current_user),
                          db: Session = Depends(get_db)):
-    _finance(membership, "manage", approver=True)
+    _finance(membership, "update", approver=True)
     row = _structure(db, membership, structure_id, lock=True)
     if row.status != "pending_approval":
         raise HTTPException(409, "Fee structure has no pending approval")
@@ -628,7 +634,7 @@ def list_student_fee_payments(membership=Depends(active_membership), user: User 
 def verify_student_fee_payment(payment_id: int, payload: FeePaymentVerify,
                                membership=Depends(active_membership), user: User = Depends(current_user),
                                db: Session = Depends(get_db)):
-    _finance(membership, "manage")
+    _finance(membership, "update")
     payment = db.query(EducationFeePayment).filter_by(
         id=payment_id, organization_id=membership.organization_id
     ).with_for_update().first()
