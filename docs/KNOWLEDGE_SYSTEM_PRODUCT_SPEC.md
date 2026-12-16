@@ -2,7 +2,7 @@
 
 ## Product intent
 
-Turn the existing knowledge base into a governed corporate learning and operating system for OneCore Technologies Ltd and OneCore Digital Hub. Keep the existing API, database, tenant model, version history, approval records, source citations, audit trail and managed-file infrastructure. Do not create a parallel content database.
+Turn the existing knowledge base into a governed corporate learning and operating system for OneCore Solutions Ltd and OneCore Digital Hub. Keep the existing API, database, tenant model, version history, approval records, source citations, audit trail and managed-file infrastructure. Do not create a parallel content database.
 
 ## Four knowledge spaces
 

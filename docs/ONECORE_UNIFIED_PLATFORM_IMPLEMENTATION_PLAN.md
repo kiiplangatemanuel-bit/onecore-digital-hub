@@ -11,7 +11,7 @@
 OneCore remains one cohesive product with one canonical frontend, one shared API, one PostgreSQL database, one identity/session/MFA foundation and tenant/branch context. Business sectors are modules and workflows inside this platform, not separately deployed portals.
 
 The existing repository architecture is authoritative:
-- `src/` is the Lovable-managed frontend source; `apps/web/` is generated/synchronized and must not be hand-edited.
+- `src/` is the canonical frontend source; `apps/web/` is the Vercel deployment mirror maintained by the safe canonical sync workflow.
 - `apps/api/` is the FastAPI backend.
 - PostgreSQL and Alembic remain the schema and migration source of truth.
 - Existing API contracts, role/permission checks, subscription entitlements, RLS and working workflows must be preserved.

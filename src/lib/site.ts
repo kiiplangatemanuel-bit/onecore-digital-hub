@@ -462,7 +462,7 @@ export const searchIndex: SearchEntry[] = [
   {
     title: "Home",
     to: "/",
-    description: "OneCore Technologies overview",
+    description: "OneCore Solutions Ltd company overview",
     keywords: "onecore home company",
   },
   {

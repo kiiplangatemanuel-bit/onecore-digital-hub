@@ -54,7 +54,7 @@ Every protected operation must be authorized by the backend. Frontend route guar
 2. Establish shared API/domain contracts and module ownership.
 3. Integrate each module against verified backend endpoints.
 4. Add contract, permission, tenant-isolation and end-to-end tests.
-5. Only consider moving the frontend under `apps/web` after Lovable and Vercel have been explicitly reconfigured and a parity build has passed.
+5. Keep `src/` as the canonical frontend source and `apps/web/` as the Vercel deployment mirror. Reconcile mirror changes through the safe canonical sync workflow; do not introduce a second frontend build or hosted-editor dependency.
 
 ## Acceptance checks
 

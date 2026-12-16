@@ -1,11 +1,11 @@
-# OneCore Technologies Ltd — Master Product and Service Feature Register
+# OneCore Solutions Ltd — Master Product and Service Feature Register
 
 ## How to interpret this register
 
 This is the repository's 75-category master product and ecosystem feature register. It is a scope and traceability taxonomy, not proof that every listed feature is deployed, enabled, provider-approved or accepted in production. The canonical tenant workspace registry separately defines 22 current module keys.
 
 ## 1. Company identity and platform principles
-Company: OneCore Technologies Ltd.
+Company: OneCore Solutions Ltd.
 
 ## 2. Five architecture pillars
 The master register identifies this category as a platform-level topic; consult detailed requirements and implementation evidence before asserting specific behavior.
@@ -50,7 +50,7 @@ Menus; tables/reservations; orders; kitchen display/tickets; waiter/cashier; del
 Service catalogue/bookings/appointments; job cards/work orders; technician assignment; tasks/projects; quotations/contracts/recurring billing; support; equipment/service history; completion reports, feedback and analytics.
 
 ## 16. AI integration layer (cross-platform capability)
-Shared intelligence integrated into OneCore Technologies Ltd operations and eligible OneCore business modules; not a standalone product, subscription or assignable module. Includes governed provider routing/failover, assistant experiences, document intelligence, business intelligence, forecasting, anomaly detection, support assistance, knowledge retrieval, agents and workflow automation; multilingual capabilities; tenant/branch-aware authorization, module entitlements, usage controls, human approval, audit and retention.
+Shared intelligence integrated into OneCore Solutions Ltd operations and eligible OneCore business modules; not a standalone product, subscription or assignable module. Includes governed provider routing/failover, assistant experiences, document intelligence, business intelligence, forecasting, anomaly detection, support assistance, knowledge retrieval, agents and workflow automation; multilingual capabilities; tenant/branch-aware authorization, module entitlements, usage controls, human approval, audit and retention.
 
 ## 17. OneCore Cloud
 Cloud file storage; organization storage; document management; upload/download/share/folders; permissions/versioning/preview/search; quotas; automated backups/verification; disaster recovery/restore; encryption; hosting/deployment and storage analytics/retention.
@@ -231,7 +231,7 @@ Data ownership/processing agreements/classification/residency where applicable/r
 
 ## Company service positioning
 
-The public company website groups OneCore Technologies Ltd's services into Cloud & Infrastructure, Security, Mobile Applications, Data & Analytics, and Financial Technology & Integrations. OneCore Digital Hub connects business and industry workflows through shared identity, organization context, module entitlements, permissions, finance, billing, inventory, workflows, documents, reporting, integrations and audit.
+The public company website groups OneCore Solutions Ltd's services into Cloud & Infrastructure, Security, Mobile Applications, Data & Analytics, and Financial Technology & Integrations. OneCore Digital Hub connects business and industry workflows through shared identity, organization context, module entitlements, permissions, finance, billing, inventory, workflows, documents, reporting, integrations and audit.
 
 ## Delivery evidence required for each category
 
