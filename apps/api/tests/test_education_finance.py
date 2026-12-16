@@ -56,6 +56,7 @@ def test_student_billing_and_payment_payloads_validate_dates_and_methods():
 
 def test_education_finance_routes_are_registered():
     assert module_for_request_path("/api/v1/education/finance/fee-structures") == "finance"
+    assert module_for_request_path("/api/v1/education/finance/students/7/statement") == "school"
     paths = app.openapi()["paths"]
     expected = {
         "/api/v1/education/finance/fee-structures",
@@ -64,6 +65,8 @@ def test_education_finance_routes_are_registered():
         "/api/v1/education/finance/students/{student_id}/bill",
         "/api/v1/education/finance/invoices",
         "/api/v1/education/finance/students/{student_id}/statement",
+        "/api/v1/education/finance/students/{student_id}/payments",
+        "/api/v1/education/finance/students/{student_id}/payments/{payment_id}/receipt",
         "/api/v1/education/finance/payments",
         "/api/v1/education/finance/payments/{payment_id}/mpesa-stk-push",
         "/api/v1/education/finance/payments/{payment_id}/verify",
