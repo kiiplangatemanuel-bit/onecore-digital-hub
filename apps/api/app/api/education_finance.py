@@ -158,7 +158,7 @@ def _student_invoice_out(row: AccountingInvoice) -> dict[str, Any]:
 def _student_payment_out(row: EducationFeePayment) -> dict[str, Any]:
     return {
         "id": row.id, "invoice_id": row.invoice_id, "amount": str(row.amount),
-        "method": row.method, "reference": row.provider_receipt if row.method == "mpesa" else row.reference,
+        "method": row.method, "reference": (row.provider_receipt or row.reference) if row.method == "mpesa" else row.reference,
         "provider_receipt": row.provider_receipt,
         "payment_date": row.payment_date.date().isoformat(), "status": row.status,
         "verification_reference": row.verification_reference,
