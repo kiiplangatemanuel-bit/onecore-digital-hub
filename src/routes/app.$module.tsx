@@ -114,7 +114,7 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Reject fee structure (enter structure ID)",path:"/education/finance/fee-structures/{id}/decision",body:json({decision:"reject",note:"Fee schedule requires correction"})}
     ]),
     resource("university-student-billing","Student Billing & Invoices","/education/finance/invoices",undefined,undefined,[
-      {label:"Bill a student (enter student ID)",path:"/education/finance/students/{id}/bill",body:json({fee_structure_id:1,control_account_id:1,issue_date:"2027-01-10",due_date:"2027-02-10"})},
+      {label:"Bill a student (enter student ID)",path:"/education/finance/billing/students/{id}/bill",body:json({fee_structure_id:1,control_account_id:1,issue_date:"2027-01-10",due_date:"2027-02-10"})},
       {label:"Approve student invoice (enter invoice ID)",path:"/accounting/invoices/{id}/approval-decision",body:json({decision:"approved",note:"Student fee invoice reviewed"})},
       {label:"Post approved student invoice (enter invoice ID)",path:"/accounting/invoices/{id}/post"},
     ]),
