@@ -734,8 +734,6 @@ def verify_student_fee_payment(payment_id: int, payload: FeePaymentVerify,
             raise HTTPException(409, "M-Pesa receipt must match a reconciled Safaricom settlement statement")
         payment.provider_receipt = intent.mpesa_receipt_number
         payment.mpesa_settlement_line_id = settlement.id
-        if intent.completed_at and payload.payment_date != intent.completed_at.date():
-            raise HTTPException(409, "Payment date does not match the provider-confirmed M-Pesa collection date")
         if settlement.transaction_at.date() != payload.payment_date:
             raise HTTPException(409, "Payment date does not match the Safaricom settlement statement")
         payment.verification_reference = intent.mpesa_receipt_number
