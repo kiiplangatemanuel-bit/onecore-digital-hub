@@ -16,7 +16,7 @@ OneCore is a unified, role-driven, multi-tenant business ecosystem operated thro
 - Enforce every permission and tenant boundary in the backend. Hiding a route or navigation item is never a security control.
 - Keep one frontend deployment and one API/backend deployment. Customer-owned domains must be attached to that same frontend project; the existing Render API and production database remain authoritative.
 - Staff sign-in on a verified organization hostname uses the existing OneCore login, MFA, membership, branch, role, permission and subscription checks. The verified host may select its owning organization, but must never override a user's membership or branch authorization.
-- For customer-owned domains, public and authenticated branded pages display only the required footer attribution: `Powered by OneCore Technologies Ltd`. Do not add OneCore header logos, promotional banners or other platform branding to those customer-branded experiences.
+- For customer-owned domains, public and authenticated branded pages display only the required footer attribution: `Powered by OneCore`. Do not add OneCore header logos, promotional banners or other platform branding to those customer-branded experiences.
 
 ## Canonical URL map
 
