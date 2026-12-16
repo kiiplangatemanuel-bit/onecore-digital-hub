@@ -8,7 +8,7 @@ from fastapi import HTTPException
 
 from app.api.education_management import (
     AdmissionCreate, AdmissionDecision, ApplicantDocumentCreate, ApplicantDocumentReview,
-    DepartmentCreate, ProgrammeCreate, ProgrammeUpdate, StudentLinkAccount, StudentUpdate, _branch,
+    DepartmentCreate, ProgrammeCreate, ProgrammeUpdate, StudentCurriculumAssignment, StudentLinkAccount, StudentUpdate, _branch,
 )
 from app.core.education_models import (
     EducationApplicant, EducationApplicantDocument, EducationDepartment, EducationProgramme, EducationStudent,
@@ -26,6 +26,7 @@ def test_higher_education_models_are_separate_from_k12_school_records():
     assert "school_learners" != EducationStudent.__tablename__
     assert "users.id" in {fk.target_fullname for fk in EducationStudent.__table__.c.user_id.foreign_keys}
     assert "password_hash" not in EducationStudent.__table__.c
+    assert "curriculum_id" in EducationStudent.__table__.c
 
 
 def test_department_and_programme_payload_validation():
@@ -83,6 +84,9 @@ def test_student_profile_and_identity_link_payload_validation():
         StudentUpdate(status="graduated")
     with pytest.raises(ValidationError):
         StudentUpdate()
+    assert StudentCurriculumAssignment(curriculum_id=4).curriculum_id == 4
+    with pytest.raises(ValidationError):
+        StudentCurriculumAssignment(curriculum_id=0)
 
 
 def test_university_education_api_routes_are_registered():
@@ -101,6 +105,7 @@ def test_university_education_api_routes_are_registered():
         "/api/v1/education/students/me",
         "/api/v1/education/students/{student_id}",
         "/api/v1/education/students/{student_id}/link-account",
+        "/api/v1/education/students/{student_id}/curriculum",
     }
     assert expected.issubset(paths)
 
@@ -140,3 +145,15 @@ def test_branch_scoped_membership_cannot_create_organisation_wide_records(monkey
     with pytest.raises(HTTPException) as error:
         _branch(None, MembershipStub(), None)
     assert error.value.status_code == 403
+
+
+
+def test_student_curriculum_migration_is_reversible_and_ambiguity_safe():
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations" / "versions" / "0173_student_curriculum.py"
+    ).read_text(encoding="utf-8")
+    assert 'revision = "0173_student_curriculum"' in migration
+    assert 'down_revision = "0172_transcript_integrity"' in migration
+    assert "Only auto-assign when the correct curriculum is unambiguous" in migration
+    assert "def downgrade()" in migration
