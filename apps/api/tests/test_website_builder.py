@@ -31,6 +31,17 @@ def test_website_routes_are_registered():
     assert "/api/v1/website/domains" in paths
     assert "/api/v1/website/admin" in paths
 
+def test_website_admin_returns_pages_and_feature_entitlements():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "app" / "api" / "website.py").read_text()
+    admin = source.split('def get_website_admin', 1)[1].split('@router.put("/settings")', 1)[0]
+    assert '"pages":' in admin
+    assert '"powered_by": "Powered by OneCore"' in admin
+    assert '"white_label_branding"' in admin
+    assert '"custom_domain"' in admin
+
+
 def test_tenant_host_context_supports_same_origin_and_forwarded_host_resolution():
     from pathlib import Path
 
