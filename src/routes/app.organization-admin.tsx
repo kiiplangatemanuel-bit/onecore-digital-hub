@@ -135,7 +135,7 @@ function OrganizationAdmin() {
     <OrganizationIntegrationAdmin/>
     <OrganizationDepartmentAdmin branches={branches.data??[]} members={members.data??[]}/>
     <OrganizationPermissionControls members={members.data??[]}/>
-    <p className="mt-5 text-xs text-muted-foreground">Invitation delivery uses the encrypted OneCore email outbox and the configured Resend worker. Invitees must sign in with the exact invited email address before accepting.</p>
+    <p className="mt-5 text-xs text-muted-foreground">Invitation delivery uses the encrypted email outbox and configured delivery worker. Invitees must sign in with the exact invited email address before accepting.</p>
   </Section></SiteLayout>;
 }
 
@@ -367,7 +367,7 @@ function OrganizationBrandPanel() {
   const save = useMutation({mutationFn:()=>apiRequest("/workspace/communication/brand",{method:"PUT",body:{display_name:displayName.trim(),logo_url:brand.data?.logo_file_id?("managed-file:"+brand.data.logo_file_id):(brand.data?.logo_url??""),primary_color:primaryColor,support_email:supportEmail.trim(),support_phone:supportPhone.trim(),sender_name:displayName.trim(),sender_email:supportEmail.trim(),website_url:websiteUrl.trim()}}),onSuccess:()=>{toast.success("Company document identity saved");void client.invalidateQueries({queryKey:["organization-brand",orgId]});},onError:e=>toast.error(describeApiError(e))});
   const saveIdentity = useMutation({mutationFn:()=>apiRequest("/workspace/documents/identity",{method:"PUT",body:{legal_name:legalName.trim(),trading_name:tradingName.trim(),registration_number:registrationNumber.trim(),tax_pin:taxPin.trim(),address_line1:addressLine1.trim(),address_line2:addressLine2.trim(),city:city.trim(),postal_code:postalCode.trim(),country:country.trim(),contact_email:supportEmail.trim(),contact_phone:supportPhone.trim(),website_url:websiteUrl.trim(),currency:currency.trim().toUpperCase(),timezone:timezone.trim()}}),onSuccess:()=>{toast.success("Legal company identity saved");void client.invalidateQueries({queryKey:["company-document-identity",orgId]});},onError:e=>toast.error(describeApiError(e))});
   return <section className="rounded-xl border bg-card p-5">
-    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">Company identity and document branding</h2><p className="mt-1 text-sm text-muted-foreground">Upload a private company logo and set the identity used on official PDFs. Every organisation PDF includes the Powered by OneCore Technologies Ltd footer.</p></div><Link to="/app/document-center" className="text-sm font-medium text-primary underline">Open Document Centre</Link></div>
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">Company identity and document branding</h2><p className="mt-1 text-sm text-muted-foreground">Upload a private company logo and set the identity used on official PDFs. Every organisation PDF includes the Powered by OneCore footer.</p></div><Link to="/app/document-center" className="text-sm font-medium text-primary underline">Open Document Centre</Link></div>
     {brand.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(brand.error)}</p>:null}
     <div className="mt-4 grid gap-4 md:grid-cols-[180px_1fr]">
       <div className="rounded-lg border p-3">
