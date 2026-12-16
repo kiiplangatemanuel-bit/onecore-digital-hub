@@ -14,7 +14,7 @@ import { ThemeToggle } from "./ThemeToggle";
 const linkBase = "rounded-lg px-3 py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
 const moduleLabels: Record<string,string> = {
   crm:"CRM & Sales", billing:"Billing & Invoices", finance:"Finance & Accounting", hr:"HR & Payroll",
-  inventory:"Inventory", procurement:"Procurement", pos:"Point of Sale", school:"School Management",
+  inventory:"Inventory", procurement:"Procurement", pos:"Point of Sale", education:"University Management", school:"School Management",
   hospital:"Hospital Operations", pharmacy:"Pharmacy", laboratory:"Laboratory", sacco:"SACCO Operations",
   property:"Property Management", hotel:"Hotel Operations", restaurant:"Restaurant Operations",
   industry:"Industry Operations", documents:"Files & Documents", developer:"Developer APIs",
