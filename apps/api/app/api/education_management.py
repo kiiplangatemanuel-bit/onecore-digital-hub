@@ -547,6 +547,7 @@ def enrol_admitted_applicant(
     curricula = db.query(EducationCurriculum).filter_by(
         organization_id=membership.organization_id,
         programme_id=programme.id,
+        level=1,
         is_active=True,
     ).all()
     curricula = [row for row in curricula if row.branch_id is None or row.branch_id == applicant.branch_id]
@@ -598,6 +599,7 @@ def assign_student_curriculum(
         id=payload.curriculum_id,
         organization_id=membership.organization_id,
         programme_id=student.programme_id,
+        level=student.current_level,
     ).first()
     if not curriculum or (curriculum.branch_id is not None and curriculum.branch_id != student.branch_id):
         raise HTTPException(404, "Curriculum for this student's programme and campus not found")
