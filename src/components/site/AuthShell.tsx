@@ -1,8 +1,8 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api";
-import { isPlatformHostname, safeTenantLogoUrl, type TenantHostBrandResponse } from "@/lib/tenant-branding";
+import { applyTenantBrand, isPlatformHostname, safeTenantLogoUrl, type TenantHostBrandResponse } from "@/lib/tenant-branding";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 import hero from "@/assets/hero-infrastructure.jpg";
@@ -11,7 +11,7 @@ export function AuthShell({ title, subtitle, children, footer }: { title: string
   const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
   const tenantHost = !!hostname && !isPlatformHostname(hostname);
   const tenantBrandQuery = useQuery({
-    queryKey: ["tenant-auth-brand", hostname],
+    queryKey: ["tenant-public-brand", hostname],
     queryFn: () => apiRequest<TenantHostBrandResponse>("/website/resolve-host?host=" + encodeURIComponent(hostname)),
     enabled: tenantHost,
     retry: false,
@@ -19,6 +19,7 @@ export function AuthShell({ title, subtitle, children, footer }: { title: string
   });
   const brand = tenantBrandQuery.data?.custom_domain ? tenantBrandQuery.data.brand : undefined;
   const logoUrl = safeTenantLogoUrl(brand?.logo_url);
+  useEffect(() => applyTenantBrand(brand), [brand]);
 
   return (
     <div className="grid min-h-screen bg-background lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
