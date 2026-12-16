@@ -9,7 +9,7 @@ def _now():
 
 class EducationAcademicYear(Base):
     __tablename__ = "education_academic_years"
-    __table_args__ = (UniqueConstraint("organization_id","code",name="uq_education_academic_year_org_code"), CheckConstraint("end_date > start_date",name="ck_education_academic_year_dates"))
+    __table_args__ = (UniqueConstraint("organization_id","code",name="uq_education_academic_year_org_code"), CheckConstraint("end_date > start_date",name="ck_education_academic_year_dates"), CheckConstraint("status IN ('planned','active','closed')",name="ck_education_academic_year_status"))
     id: Mapped[int] = mapped_column(primary_key=True)
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id",ondelete="CASCADE"),nullable=False,index=True)
     branch_id: Mapped[str|None] = mapped_column(ForeignKey("branches.id",ondelete="RESTRICT"),nullable=True,index=True)
@@ -23,7 +23,7 @@ class EducationAcademicYear(Base):
 
 class EducationSemester(Base):
     __tablename__ = "education_semesters"
-    __table_args__ = (UniqueConstraint("organization_id","academic_year_id","code",name="uq_education_semester_year_code"), CheckConstraint("end_date > start_date",name="ck_education_semester_dates"))
+    __table_args__ = (UniqueConstraint("organization_id","academic_year_id","code",name="uq_education_semester_year_code"), CheckConstraint("end_date > start_date",name="ck_education_semester_dates"), CheckConstraint("status IN ('planned','open','closed')",name="ck_education_semester_status"))
     id: Mapped[int] = mapped_column(primary_key=True)
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id",ondelete="CASCADE"),nullable=False,index=True)
     branch_id: Mapped[str|None] = mapped_column(ForeignKey("branches.id",ondelete="RESTRICT"),nullable=True,index=True)
