@@ -114,14 +114,14 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Reject fee structure (enter structure ID)",path:"/education/finance/fee-structures/{id}/decision",body:json({decision:"reject",note:"Fee schedule requires correction"})}
     ]),
     resource("university-student-billing","Student Billing & Invoices","/education/finance/invoices",undefined,undefined,[
-      {label:"Bill a student (enter student ID)",path:"/education/finance/billing/students/{id}/bill",body:json({fee_structure_id:1,control_account_id:1,issue_date:"2027-01-10",due_date:"2027-02-10"})},
+      {label:"Bill a student (enter student ID)",path:"/education/finance/billing/students/{id}/bill",body:json({fee_structure_id:1,control_account_id:1,issue_date:new Date().toISOString().slice(0,10),due_date:new Date(Date.now()+30*86400000).toISOString().slice(0,10)})},
       {label:"Approve student invoice (enter invoice ID)",path:"/accounting/invoices/{id}/approval-decision",body:json({decision:"approved",note:"Student fee invoice reviewed"})},
       {label:"Post approved student invoice (enter invoice ID)",path:"/accounting/invoices/{id}/post"},
     ]),
-    resource("university-fee-payments","Student Fee Payments & Receipts","/education/finance/payments","/education/finance/payments",{invoice_id:1,amount:"10000.00",method:"mpesa",reference:"STK-PENDING-001",idempotency_key:"EDU-FEE-2027-0001",payment_account_id:1,payment_date:"2027-01-20"},[
+    resource("university-fee-payments","Student Fee Payments & Receipts","/education/finance/payments","/education/finance/payments",{invoice_id:1,amount:"10000.00",method:"mpesa",reference:"STK-PENDING-001",idempotency_key:"EDU-FEE-2027-0001",payment_account_id:1,payment_date:new Date().toISOString().slice(0,10)},[
       {label:"Request M-Pesa STK Push (enter payment ID)",path:"/education/finance/payments/{id}/mpesa-stk-push",body:json({phone_number:"+254700000000"})},
-      {label:"Verify payment evidence (enter payment ID)",path:"/education/finance/payments/{id}/verify",body:json({payment_date:"2027-01-20",bank_statement_line_id:null,verification_reference:"",note:"Verified against matched Safaricom settlement statement"})},
-      {label:"Post verified payment to accounting (enter payment ID)",path:"/education/finance/payments/{id}/post",body:json({posting_date:"2027-01-20"})},
+      {label:"Verify payment evidence (enter payment ID)",path:"/education/finance/payments/{id}/verify",body:json({payment_date:new Date().toISOString().slice(0,10),bank_statement_line_id:null,verification_reference:"",note:"Verified against matched Safaricom settlement statement"})},
+      {label:"Post verified payment to accounting (enter payment ID)",path:"/education/finance/payments/{id}/post",body:json({posting_date:new Date().toISOString().slice(0,10)})},
       {label:"View official receipt (enter payment ID)",method:"GET",path:"/education/finance/payments/{id}/receipt"}
     ]),
     resource("university-fee-reports","Fee Collection, Balances & Arrears Reports","/education/finance/reports/summary",undefined,undefined,[
