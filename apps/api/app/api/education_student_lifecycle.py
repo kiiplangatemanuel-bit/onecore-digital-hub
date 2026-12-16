@@ -1,6 +1,9 @@
 """University student services, departmental approvals, graduation and transcript APIs."""
 from datetime import datetime, timezone
 from decimal import Decimal
+import hashlib
+import hmac
+import json
 import secrets
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -58,6 +61,10 @@ def _commit(db):
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "The requested record conflicts with an existing lifecycle record")
+
+def _snapshot_digest(snapshot):
+    canonical = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 def _out(row):
     return {c.name: (getattr(row, c.name).isoformat() if isinstance(getattr(row, c.name), datetime) else getattr(row, c.name)) for c in row.__table__.columns}
@@ -218,7 +225,7 @@ def get_graduation_eligibility(student_id:int,m=Depends(active_membership),u:Use
 
 @router.post("/students/me/graduation-applications",status_code=201)
 def submit_graduation_application(p:GraduationSubmit,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
-    require_permission(m,"create")
+    require_permission(m,"read")
     if _role(m)!="student": raise HTTPException(403,"Only the student can submit their graduation application")
     student=_student(db,m,u)
     year=db.query(EducationAcademicYear).filter_by(id=p.academic_year_id,organization_id=m.organization_id).first()
@@ -280,7 +287,7 @@ def issue_graduation_transcript(application_id:int,m=Depends(active_membership),
     results=(db.query(EducationPublishedResult,EducationExam,EducationUnit).join(EducationExam,EducationExam.id==EducationPublishedResult.exam_id).join(EducationUnit,EducationUnit.id==EducationExam.unit_id).filter(EducationPublishedResult.organization_id==m.organization_id,EducationPublishedResult.student_id==student.id,EducationPublishedResult.status=="published").order_by(EducationExam.semester_id,EducationUnit.code).all())
     snapshot={"student_number":student.student_number,"student_name":" ".join(x for x in [student.first_name,student.middle_name,student.last_name] if x),"programme_id":student.programme_id,"department_id":student.department_id,"academic_records":[{"exam_id":exam.id,"unit_id":unit.id,"unit_code":unit.code,"unit_name":unit.name,"credits":unit.credit_value,"score":str(result.total_score),"grade":result.grade,"remarks":result.remarks} for result,exam,unit in results],"graduation_application_id":application.id,"award_approved_by":application.award_approved_by}
     serial="TR-"+datetime.now(timezone.utc).strftime("%Y%m%d")+"-"+secrets.token_hex(5).upper()
-    row=EducationTranscript(organization_id=m.organization_id,branch_id=student.branch_id,student_id=student.id,graduation_application_id=application.id,serial_number=serial,status="issued",academic_snapshot=snapshot,issued_by=u.id)
+    row=EducationTranscript(organization_id=m.organization_id,branch_id=student.branch_id,student_id=student.id,graduation_application_id=application.id,serial_number=serial,status="issued",academic_snapshot=snapshot,snapshot_sha256=_snapshot_digest(snapshot),issued_by=u.id)
     db.add(row);db.flush();_audit(db,m,u,"education.transcript.issued","education_transcript",row.id,serial)
     _commit(db);db.refresh(row);return _out(row)
 
@@ -290,3 +297,37 @@ def list_my_transcripts(m=Depends(active_membership),u:User=Depends(current_user
     student=_student(db,m,u)
     rows=db.query(EducationTranscript).filter_by(organization_id=m.organization_id,student_id=student.id,status="issued").order_by(EducationTranscript.issued_at.desc()).all()
     return [_out(x) for x in rows if _branch(m,x.branch_id)]
+
+@router.post("/students/me/transcripts/{transcript_id}/verify")
+def verify_my_transcript(transcript_id: int, m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
+    require_permission(m, "read")
+    if _role(m) != "student":
+        raise HTTPException(403, "Only the transcript holder can acknowledge transcript verification")
+    student = _student(db, m, u)
+    transcript = db.query(EducationTranscript).filter_by(
+        id=transcript_id,
+        organization_id=m.organization_id,
+        student_id=student.id,
+    ).first()
+    if not transcript or not _branch(m, transcript.branch_id):
+        raise HTTPException(404, "Transcript not found")
+    if transcript.status != "issued":
+        raise HTTPException(409, "Only an issued transcript can be verified")
+    actual_digest = _snapshot_digest(transcript.academic_snapshot)
+    if not hmac.compare_digest(str(transcript.snapshot_sha256 or ""), actual_digest):
+        _audit(db, m, u, "education.transcript.integrity_failed", "education_transcript", transcript.id, transcript.serial_number)
+        _commit(db)
+        raise HTTPException(409, "Transcript integrity verification failed; contact the registry")
+    if transcript.student_verified_at is None:
+        transcript.student_verified_at = datetime.now(timezone.utc)
+        transcript.student_verified_by = u.id
+        _audit(db, m, u, "education.transcript.student_verified", "education_transcript", transcript.id, transcript.serial_number)
+        _commit(db)
+        db.refresh(transcript)
+    return {
+        "transcript_id": transcript.id,
+        "serial_number": transcript.serial_number,
+        "integrity_valid": True,
+        "student_verified": transcript.student_verified_at is not None,
+        "student_verified_at": transcript.student_verified_at.isoformat() if transcript.student_verified_at else None,
+    }
