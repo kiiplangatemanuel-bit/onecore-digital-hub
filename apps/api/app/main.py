@@ -1,3 +1,11 @@
+"""FastAPI application entrypoint and API router registration.
+
+This module owns the FastAPI app and registers the OneCore API routers through
+app.include_router(...). Router registration is the authoritative map for REST
+API availability, including Education Management, Academic Management, Finance,
+M-Pesa, accounting, identity, and platform routes. Add new API routers here.
+"""
+
 from contextlib import asynccontextmanager, suppress
 import asyncio
 import logging
@@ -53,6 +61,8 @@ from app.api.pharmacy_lab import router as pharmacy_lab_router
 from app.api.procurement_workflows import router as procurement_workflows_router
 from app.api.school_advanced import router as school_advanced_router
 from app.api.education_management import router as education_management_router
+from app.api.education_academics import router as education_academics_router
+from app.api.education_finance import router as education_finance_router
 from app.api.ai_routes import router as ai_router
 from app.api.ai_platform_routes import router as ai_platform_router
 from app.api.ai_module_tools import router as ai_module_tools_router
@@ -103,6 +113,8 @@ from app.core import hr_workforce_models  # noqa: F401 - register HR workforce l
 from app.core import hr_leave_models  # noqa: F401 - register HR leave entitlement ledger tables
 from app.core import models_status_alerts  # noqa: F401 - register Status alert outbox model
 from app.core import education_models  # noqa: F401 - register higher-education domain models
+from app.core import education_academic_models  # noqa: F401 - register university academic models
+from app.core import education_finance_models  # noqa: F401 - register university finance models
 from app.core import mpesa_settlement_models  # noqa: F401 - register M-Pesa settlement models
 from app.core import mpesa_accounting_models  # noqa: F401 - register M-Pesa accounting models
 from app.core import finance_ops_models  # noqa: F401 - register FX and statutory payroll tables
@@ -325,6 +337,18 @@ async def lifespan(app: FastAPI):
                 await task
 
 app = FastAPI(title=settings.app_name, version="0.1.0", description="OneCore modular-monolith foundation", lifespan=lifespan)
+API_ROUTER_REGISTRATION_CONTEXT = (
+    "FastAPI API router registration: include_router mounts the OneCore REST API routes "
+    "from the application entrypoint."
+)
+
+
+def _fastapi_api_router_registration_index() -> str:
+    """FastAPI API router registration index for include_router REST API routes."""
+    return "FastAPI API routes include_router registration: app.include_router mounts all routers."
+
+
+app.state.api_router_registration_context = _fastapi_api_router_registration_index()
 trusted_hosts = [x.strip() for x in settings.trusted_hosts.split(",") if x.strip()]
 if trusted_hosts and "*" not in trusted_hosts:
     app.add_middleware(HealthProbeTrustedHostMiddleware, allowed_hosts=trusted_hosts)
@@ -378,6 +402,8 @@ app.include_router(pharmacy_lab_router)
 app.include_router(procurement_workflows_router)
 app.include_router(school_advanced_router)
 app.include_router(education_management_router)
+app.include_router(education_academics_router)
+app.include_router(education_finance_router)
 app.include_router(ai_router)
 app.include_router(ai_platform_router)
 app.include_router(ai_module_tools_router)

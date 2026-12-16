@@ -1,4 +1,4 @@
-"""Central tenant-role and branch-scope authorization helpers.
+"""Central tenant-role, RLS tenant isolation, and branch-scope authorization helpers.
 
 Membership.branch_scope is either "*" (all branches) or a comma-separated
 list of branch identifiers. Empty scopes intentionally grant no branch access.
@@ -168,6 +168,8 @@ MODULE_PATH_PREFIXES = (
     ("/api/v1/subscriptions", "billing"),
     ("/api/v1/services", "billing"),
     ("/api/v1/accounting", "finance"),
+    ("/api/v1/education/finance/students", "school"),
+    ("/api/v1/education/finance", "finance"),
     ("/api/v1/billing", "billing"),
     ("/api/v1/inventory", "inventory"),
     ("/api/v1/procurement", "procurement"),

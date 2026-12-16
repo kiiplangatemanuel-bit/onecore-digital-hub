@@ -58,7 +58,7 @@ class _Connection:
 def _tables():
     names = (
         "portal_workflow_records", "support_tickets", "support_messages",
-        "support_attachments", "support_ticket_verifications", "support_ticket_events", "support_notifications", "support_email_outbox", "developer_api_keys", "developer_api_key_usages",
+        "support_attachments", "support_ticket_verifications", "support_ticket_events", "support_notifications", "support_email_outbox", "workflow_notification_deliveries", "developer_api_keys", "developer_api_key_usages",
         "memberships", "audit_events", "mpesa_payment_intents",
         "mpesa_refund_intents", "mpesa_settlement_batches", "mpesa_settlement_lines",
         "procurement_settlements", "crm_campaign_deliveries",
@@ -67,13 +67,14 @@ def _tables():
         "accounting_accounts", "accounting_journals", "accounting_journal_lines",
         "crm_contacts", "crm_leads", "procurement_suppliers",
         "procurement_purchase_orders", "pos_shifts", "pos_sales",
-        "school_classes", "school_learners", "education_departments", "education_programmes", "education_applicants", "education_students", "education_applicant_documents", "accounting_invoices", "sacco_members",
+        "school_classes", "school_learners", "education_academic_years", "education_semesters", "education_units", "education_curricula", "education_curriculum_units", "education_unit_prerequisites", "education_lecturer_assignments", "education_course_registrations", "education_attendance_sessions", "education_attendance_records", "education_progression_records", "education_fee_structures", "education_fee_structure_lines", "education_fee_payments",  "education_departments", "education_programmes", "education_applicants", "education_students", "education_applicant_documents", "accounting_invoices", "sacco_members",
         "sacco_financial_transactions", "sacco_ledger_entries", "sacco_loan_products",
         "sacco_loan_applications", "sacco_loan_guarantors", "sacco_loan_collateral",
         "sacco_loan_installments", "sacco_loan_repayments",
         "sacco_loan_repayment_allocations", "sacco_loan_repayment_journal_lines",
         "status_alert_deliveries",
         "education_departments", "education_programmes", "education_applicants", "education_students",
+    "education_academic_years", "education_semesters", "education_units", "education_curricula", "education_curriculum_units", "education_unit_prerequisites", "education_lecturer_assignments", "education_course_registrations", "education_attendance_sessions", "education_attendance_records", "education_progression_records", "education_fee_structures", "education_fee_structure_lines", "education_fee_payments", 
     "hr_employees", "hr_leave_requests", "hr_attendance_records", "hr_job_offers", "hr_workforce_records",
         "hr_interviews", "hr_interview_panelists", "hr_interview_evaluations",
         "hr_interview_evaluation_scores", "hr_onboarding_tasks", "hr_job_offers",
@@ -84,12 +85,18 @@ def _tables():
         "accounting_fx_rates", "accounting_fx_postings",
         "accounting_fx_revaluations", "accounting_fx_settlements",
         "payroll_statutory_batches", "user_sessions", "portal_authorization_assurance",
+        "platform_products", "platform_modules", "platform_global_configs", "tenant_entitlements",
         "subscription_plans", "organization_subscriptions", "subscription_payments", "subscription_change_requests", "organization_registration_orders", "managed_files", "managed_file_shares", "managed_file_versions",
         "organization_role_permissions", "membership_permission_overrides",
         "users", "organizations", "notice_dismissals", "email_verifications",
         "portal_authorization_codes", "password_reset_tokens", "user_mfa_factors",
         "mfa_recovery_codes", "mfa_challenges", "identity_email_deliveries",
     )
+    from app.core.database import Base
+    names = tuple(sorted(set(names) | {
+        table_name for table_name, table in Base.metadata.tables.items()
+        if "organization_id" in table.c
+    }))
     return [
         {"relname": name, "rls_enabled": True, "rls_forced": True, "has_policy": True}
         for name in names
@@ -160,6 +167,7 @@ def test_production_database_boundary_rejects_missing_critical_rls_table():
 
 
 @pytest.mark.parametrize("table_name", [
+    "education_academic_years", "education_semesters", "education_units", "education_curricula", "education_curriculum_units", "education_unit_prerequisites", "education_lecturer_assignments", "education_course_registrations", "education_attendance_sessions", "education_attendance_records", "education_progression_records", "education_fee_structures", "education_fee_structure_lines", "education_fee_payments", 
     "hr_employees", "hr_leave_requests", "hr_attendance_records",
     "payroll_rule_sets", "payroll_runs", "payroll_payslips",
     "payroll_accounting_mappings", "payroll_accounting_links",
