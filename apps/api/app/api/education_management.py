@@ -118,7 +118,7 @@ def _department_out(row: EducationDepartment) -> dict[str, Any]:
     return {
         "id": row.id, "code": row.code, "name": row.name,
         "description": row.description, "branch_id": row.branch_id,
-        "parent_department_id": row.parent_department_id, "is_active": row.is_active,
+        "parent_department_id": row.parent_department_id, "head_user_id": row.head_user_id, "is_active": row.is_active,
     }
 
 
@@ -219,6 +219,7 @@ class DepartmentCreate(BaseModel):
     description: str = Field(default="", max_length=2000)
     branch_id: str | None = Field(default=None, min_length=1, max_length=36)
     parent_department_id: int | None = Field(default=None, gt=0)
+    head_user_id: int | None = Field(default=None, gt=0)
 
 
 class ProgrammeCreate(BaseModel):
@@ -340,9 +341,15 @@ def create_department(
         if parent.branch_id and branch_id != parent.branch_id:
             raise HTTPException(422, "A child department must use its parent department's branch")
     _branch(db, membership, branch_id)
+    if payload.head_user_id is not None:
+        head_membership = db.query(Membership).filter_by(
+            organization_id=membership.organization_id, user_id=payload.head_user_id, status="active"
+        ).first()
+        if not head_membership or (head_membership.role or "").lower() not in {"department_head", "hod", "dean", "faculty_dean"}:
+            raise HTTPException(422, "Department head must have an active OneCore membership with an approved department-head role")
     row = EducationDepartment(
         organization_id=membership.organization_id, branch_id=branch_id,
-        parent_department_id=payload.parent_department_id,
+        parent_department_id=payload.parent_department_id, head_user_id=payload.head_user_id,
         code=payload.code.strip().upper(), name=payload.name.strip(),
         description=payload.description.strip(), created_by=user.id,
     )
