@@ -31,7 +31,7 @@ async function biApiRequest<T>(path: string): Promise<T> {
   const base = getApiBaseUrl();
   const token = getAccessToken();
   const organizationId = getActiveOrganizationId();
-  if (!base || !token || !organizationId) throw new Error("OneCore API session is not available.");
+  if (!base || !token || !organizationId) throw new Error("Your API session is not available.");
   const headers: Record<string,string> = { Accept: "application/json", Authorization: "Bearer " + token, "X-Organization-ID": organizationId };
   const response = await fetch(base + "/api/v1" + path, { headers, cache: "no-store" });
   const raw = await response.text();
@@ -80,7 +80,7 @@ function BusinessIntelligenceWorkspace() {
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = "onecore-" + reportKey + "-" + startDate + "-" + endDate + "." + format;
+    anchor.download = "report-" + reportKey + "-" + startDate + "-" + endDate + "." + format;
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
