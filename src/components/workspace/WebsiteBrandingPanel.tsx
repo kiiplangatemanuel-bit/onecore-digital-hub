@@ -99,11 +99,11 @@ export function WebsiteBrandingPanel(){
         <Button type="submit" disabled={save.isPending||!admin.data.features.white_label_branding}><Save className="mr-2 size-4"/>Save branding</Button>
       </form>
       <div className="border-t pt-5">
-        <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Website pages</h3><p className="mt-1 text-sm text-muted-foreground">Create and publish the pages shown on your organisation's public website.</p></div><Button size="sm" variant="outline" onClick={()=>setPageForm(emptyPage)}>New page</Button></div>
+        <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Website pages</h3><p className="mt-1 text-sm text-muted-foreground">Create and publish the pages shown on your organisation's public website.</p></div><Button size="sm" variant="outline" onClick={()=>setPageForm(emptyPage)} disabled={!admin.data.features.white_label_branding}>New page</Button></div>
         <div className="mt-3 grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
           <div className="space-y-2">
             {(admin.data.pages??[]).map(page=><article key={page.id} className="rounded-lg border p-3">
-              <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="font-medium">{page.title}</p><p className="text-xs text-muted-foreground">/{page.slug} · {page.page_type} · {page.published?"Published":"Draft"}</p></div><div className="flex gap-1"><Button size="sm" variant="outline" onClick={()=>setPageForm(page)}>Edit</Button><Button size="sm" variant="ghost" onClick={()=>{if(window.confirm("Remove this website page?"))deletePage.mutate(page.id);}} disabled={deletePage.isPending}><Trash2 className="size-4"/></Button></div></div>
+              <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="font-medium">{page.title}</p><p className="text-xs text-muted-foreground">/{page.slug} · {page.page_type} · {page.published?"Published":"Draft"}</p></div><div className="flex gap-1"><Button size="sm" variant="outline" onClick={()=>setPageForm(page)}>Edit</Button><Button size="sm" variant="ghost" onClick={()=>{if(window.confirm("Remove this website page?"))deletePage.mutate(page.id);}} disabled={deletePage.isPending||!admin.data.features.white_label_branding}><Trash2 className="size-4"/></Button></div></div>
             </article>)}
             {!admin.data.pages?.length&&<p className="rounded-lg border p-3 text-sm text-muted-foreground">No website pages have been created.</p>}
           </div>
