@@ -216,7 +216,7 @@ function Home() {
             </div>
           </div>
           <div className="border-t px-5 py-4 text-center text-xs text-slate-500">
-            {tenantWebsite.data.footer_attribution || "Powered by OneCore Technologies Ltd"}
+            Powered by OneCore Technologies Ltd
           </div>
         </footer>
       </main>
@@ -306,7 +306,7 @@ function Home() {
           <div>
             <p className="eyebrow text-primary">Financial technology</p>
             <h2 className="mt-3 text-3xl font-semibold md:text-4xl">
-              Money in, money reconciled, taxes filed.
+              Payments collected. Finance reconciled. Operations connected.
             </h2>
             <p className="mt-4 max-w-lg text-muted-foreground">{fintech.summary}</p>
             <Button className="mt-8" asChild>
