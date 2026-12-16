@@ -25,7 +25,7 @@
 <section class="panel" id="operationsReporting"><h2>Multi-store and terminal operations</h2><button type="button" id="refreshOperationsReport" disabled>Refresh operations report</button><p id="operationsSummary" aria-live="polite">Sign in to load sales and shift reporting.</p><h3>By branch</h3><ul id="branchReport"></ul><h3>By terminal</h3><ul id="terminalReport"></ul></section>
 <section class="panel"><h2>Offline queue</h2><p id="queueCount" aria-live="polite">0 transactions waiting.</p><ul id="queueList"></ul><p class="muted">Queued transactions are encrypted with Web Crypto before storage in this browser's IndexedDB. Keep this browser profile and device safe. The encrypted cashier session, trusted device token (if configured), open shift snapshot and queue can be restored after a browser restart in the same profile. Device-bound shifts require the trusted device ID and one-time token issued during device registration.</p></section>
 <p id="status" role="status" aria-live="polite"></p>
-</main><footer>Powered by OneCore Technologies Ltd</footer>
+</main><footer>Powered by OneCore</footer>
 <script>
 (()=> {
 let token=null,org=null,branch=null,shift=null,catalog=[],db=null,key=null,deviceId=null,deviceToken=null;
