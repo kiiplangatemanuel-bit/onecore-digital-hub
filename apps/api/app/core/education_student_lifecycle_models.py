@@ -36,7 +36,7 @@ class EducationDepartmentalClearance(Base):
     __table_args__ = (
         UniqueConstraint("organization_id", "student_id", "department_id", "clearance_type", name="uq_education_student_department_clearance"),
         CheckConstraint("status IN ('pending','approved','rejected','waived')", name="ck_education_clearance_status"),
-        CheckConstraint("clearance_type IN ('departmental','graduation')", name="ck_education_clearance_type"),
+        CheckConstraint("clearance_type IN ('departmental','graduation','finance')", name="ck_education_clearance_type"),
         Index("ix_education_clearance_org_status", "organization_id", "status", "clearance_type"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
