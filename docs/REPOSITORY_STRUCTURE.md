@@ -2,7 +2,7 @@
 
 ## Migration rule: preserve the current frontend
 
-The repository root remains the deployable Lovable/TanStack Start frontend. This is intentional: Lovable is connected to the root project and its generated route tree, package configuration, and design system must remain in place. Treat the root as the logical `apps/web` application until a separately tested migration proves that moving it will not break Lovable synchronization or Vercel deployment.
+The repository root contains the canonical OneCore TanStack Start frontend. `apps/web/` is the Vercel deployment mirror. The application is built and maintained with the repository's standard Vite, TanStack Start, React and Tailwind toolchain; no hosted visual editor is required.
 
 No existing frontend routes, components, styles, assets, design tokens, or route-generation files are moved or restyled by this structure change.
 
