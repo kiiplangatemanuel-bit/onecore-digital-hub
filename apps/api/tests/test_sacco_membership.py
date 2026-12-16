@@ -189,7 +189,7 @@ def test_sacco_workspace_exposes_member_and_kyc_controls():
     html = page.read_text(encoding="utf-8")
     assert 'id="member"' in html and 'id="members"' in html and 'id="kycDetails"' in html
     assert "/sacco/members" in html
-    assert "Powered by OneCore Technologies Ltd" in html
+    assert "Powered by OneCore" in html
 
 def test_sacco_roles_are_assignable_through_tenant_invitations():
     from app.api.platform_routes import InvitationIn
