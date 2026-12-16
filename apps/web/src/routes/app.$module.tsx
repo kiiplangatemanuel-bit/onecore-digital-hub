@@ -468,6 +468,11 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Post approved student invoice (enter invoice ID)",path:"/accounting/invoices/{id}/post"},
       {label:"View student fee statement (enter student ID)",method:"GET",path:"/education/finance/students/{id}/statement"}
     ]),
+    resource("university-student-fee-statements","Student Fee Statements & Receipts","/education/finance/students/1/statement",undefined,undefined,[
+      {label:"View student fee statement (enter student ID)",method:"GET",path:"/education/finance/students/{id}/statement"},
+      {label:"List student payments (enter student ID)",method:"GET",path:"/education/finance/students/{id}/payments"},
+      {label:"View student receipt (enter student ID and payment ID separated by comma)",method:"GET",path:"/education/finance/students/{id}/payments/{payment_id}/receipt"}
+    ]),
     resource("university-fee-payments","Student Fee Payments & Receipts","/education/finance/payments","/education/finance/payments",{invoice_id:1,amount:"10000.00",method:"mpesa",reference:"STK-PENDING-001",idempotency_key:"EDU-FEE-2027-0001",payment_account_id:1,payment_date:"2027-01-20"},[
       {label:"Request M-Pesa STK Push (enter payment ID)",path:"/education/finance/payments/{id}/mpesa-stk-push",body:json({phone_number:"+254700000000"})},
       {label:"Verify payment evidence (enter payment ID)",path:"/education/finance/payments/{id}/verify",body:json({payment_date:"2027-01-20",bank_statement_line_id:1,verification_reference:"BANK-REF-001",note:"Verified against imported settlement evidence"})},
