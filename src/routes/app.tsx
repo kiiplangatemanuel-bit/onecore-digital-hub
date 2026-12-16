@@ -8,6 +8,7 @@ import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
 import { api, describeApiError, getAccessToken, getActiveOrganizationId, setActiveOrganizationId, getActiveBranchId, setActiveBranchId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
+import { isPlatformHostname } from "@/lib/tenant-branding";
 
 export const Route = createFileRoute("/app")({
   head: () => pageHead({ title: "Workspace", description: "Your secure organisation workspace.", path: "/app", noindex: true }),
@@ -17,8 +18,9 @@ export const Route = createFileRoute("/app")({
 function Workspace() {
   const token = getAccessToken();
   const [activeOrg, setActiveOrg] = useState(getActiveOrganizationId() ?? "");
-  const brandedStaffHost = typeof window !== "undefined" && window.location.hostname.toLowerCase().startsWith("staff.");
-  const hostContext = useQuery({ queryKey: ["website-host-context"], queryFn: api.websiteHostContext, enabled: !!token && brandedStaffHost, retry: false });
+  const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
+  const tenantHost = !!hostname && !isPlatformHostname(hostname);
+  const hostContext = useQuery({ queryKey: ["website-host-context"], queryFn: api.websiteHostContext, enabled: !!token && tenantHost, retry: false });
   const [activeBranch, setActiveBranch] = useState(getActiveBranchId() ?? "");
   const queryClient = useQueryClient();
   const user = useQuery({ queryKey: ["current-user"], queryFn: api.me, enabled: !!token, retry: false });
@@ -36,17 +38,19 @@ function Workspace() {
     }
   }, [hostContext.data?.organization_id]);
   useEffect(() => {
-    if (!brandedStaffHost && !activeOrg && organizations.data?.length) {
+    if (!tenantHost && !activeOrg && organizations.data?.length) {
       const first = String(organizations.data[0].id);
       setActiveOrg(first); setActiveOrganizationId(first);
     }
-  }, [activeOrg, organizations.data, brandedStaffHost]);
+  }, [activeOrg, organizations.data, tenantHost]);
   const signOut = () => { api.logout(); window.location.assign("/login"); };
 
   return <SiteLayout>
     <PageHero eyebrow="Your business, connected" title="Your organisation workspace" intro="A single secure command centre for your people, finances and day-to-day operations." />
     <Section>
       {!token ? <EmptyNotice title="Sign in to continue" body="Your workspace is private. Sign in with your organisation account to view your services." action={<a className="font-semibold text-primary underline" href="/login">Go to sign in</a>} /> :
+      tenantHost && hostContext.isPending ? <EmptyNotice title="Verifying organisation access" body="Checking your access to this organisation's domain." /> :
+      tenantHost && (hostContext.isError || !hostContext.data?.custom_domain) ? <EmptyNotice title="This workspace is unavailable" body={hostContext.isError ? describeApiError(hostContext.error) : "This domain is not connected to an active organisation workspace."} /> :
       user.isPending ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading your secure account…</div> :
       user.isError ? <EmptyNotice title="Your session could not be verified" body={describeApiError(user.error)} action={<Button onClick={signOut} variant="outline">Return to sign in</Button>} /> :
       <div className="space-y-7 pb-8">
