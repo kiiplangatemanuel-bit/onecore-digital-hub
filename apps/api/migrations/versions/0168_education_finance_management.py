@@ -99,6 +99,7 @@ def upgrade():
         sa.Column("payment_account_id", sa.Integer(), sa.ForeignKey("accounting_accounts.id", ondelete="RESTRICT"), nullable=False),
         sa.Column("bank_statement_line_id", sa.Integer(), sa.ForeignKey("accounting_bank_statement_lines.id", ondelete="RESTRICT"), nullable=True),
         sa.Column("mpesa_intent_id", sa.Integer(), sa.ForeignKey("mpesa_payment_intents.id", ondelete="RESTRICT"), nullable=True),
+        sa.Column("mpesa_settlement_line_id", sa.Integer(), sa.ForeignKey("mpesa_settlement_lines.id", ondelete="RESTRICT"), nullable=True),
         sa.Column("provider_receipt", sa.String(40), server_default="", nullable=False),
         sa.Column("verification_reference", sa.String(180), server_default="", nullable=False),
         sa.Column("verification_note", sa.Text(), server_default="", nullable=False),
@@ -114,6 +115,7 @@ def upgrade():
         sa.UniqueConstraint("organization_id", "bank_statement_line_id", name="uq_education_fee_payment_bank_line"),
         sa.UniqueConstraint("accounting_invoice_payment_id", name="uq_education_fee_payment_accounting_payment"),
         sa.UniqueConstraint("organization_id", "mpesa_intent_id", name="uq_education_fee_payment_mpesa_intent"),
+        sa.UniqueConstraint("organization_id", "mpesa_settlement_line_id", name="uq_education_fee_payment_mpesa_settlement_line"),
         sa.CheckConstraint("amount > 0", name="ck_education_fee_payment_amount"),
         sa.CheckConstraint("method IN ('mpesa','bank','cash','card','other')", name="ck_education_fee_payment_method"),
         sa.CheckConstraint("status IN ('pending_provider','pending_verification','verified','posted','failed','reversed')", name="ck_education_fee_payment_status"),
@@ -162,6 +164,7 @@ def upgrade():
     op.create_index("ix_education_fee_payments_student_id", "education_fee_payments", ["student_id"])
     op.create_index("ix_education_fee_payments_invoice_id", "education_fee_payments", ["invoice_id"])
     op.create_index("ix_education_fee_payment_org_status", "education_fee_payments", ["organization_id", "status"])
+    op.create_index("ix_education_fee_payments_mpesa_settlement_line_id", "education_fee_payments", ["mpesa_settlement_line_id"])
 
 
 def downgrade():
@@ -199,6 +202,7 @@ def downgrade():
     for table in TABLES:
         op.drop_index(f"ix_{table}_branch_id", table_name=table)
         op.drop_index(f"ix_{table}_organization_id", table_name=table)
+    op.drop_index("ix_education_fee_payments_mpesa_settlement_line_id", table_name="education_fee_payments")
     op.drop_index("ix_education_fee_payment_org_status", table_name="education_fee_payments")
     op.drop_index("ix_education_fee_payments_invoice_id", table_name="education_fee_payments")
     op.drop_index("ix_education_fee_payments_student_id", table_name="education_fee_payments")
