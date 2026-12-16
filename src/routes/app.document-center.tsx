@@ -105,7 +105,7 @@ function DocumentCentre() {
     const anchor=window.document.createElement("a");anchor.href=url;anchor.download=document.title.replace(/[^A-Za-z0-9_-]+/g,"-")+"-signed.pdf";anchor.click();URL.revokeObjectURL(url);
   };
   const fetchDocumentPdf=async(document:DocumentRecord,previewMode=false,purpose:"preview"|"print"="preview")=>{
-    const base=getApiBaseUrl();if(!base)throw new Error("OneCore API is not configured");
+    const base=getApiBaseUrl();if(!base)throw new Error("The API connection is not configured");
     const headers:Record<string,string>={Accept:"application/pdf"};if(token)headers.Authorization="Bearer "+token;if(orgId)headers["X-Organization-ID"]=orgId;const branchId=getActiveBranchId();if(branchId)headers["X-Branch-ID"]=branchId;
     const suffix=previewMode?"/preview?purpose="+purpose:"/download";
     const response=await fetch(base+"/api/v1/workspace/documents/"+document.id+suffix,{headers,cache:"no-store"});
@@ -128,7 +128,7 @@ function DocumentCentre() {
   };
   const downloadBulk=async()=>{
     if(!selectedExportIds.length)return;
-    const base=getApiBaseUrl();if(!base)throw new Error("OneCore API is not configured");
+    const base=getApiBaseUrl();if(!base)throw new Error("The API connection is not configured");
     const headers:Record<string,string>={"Content-Type":"application/json","Accept":"application/zip"};if(token)headers.Authorization="Bearer "+token;if(orgId)headers["X-Organization-ID"]=orgId;const branchId=getActiveBranchId();if(branchId)headers["X-Branch-ID"]=branchId;
     const response=await fetch(base+"/api/v1/workspace/documents/bulk-export",{method:"POST",headers,body:JSON.stringify({document_ids:selectedExportIds}),cache:"no-store"});
     if(!response.ok)throw new Error("Bulk export failed ("+response.status+")");
