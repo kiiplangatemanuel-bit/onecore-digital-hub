@@ -16,7 +16,7 @@ Success means an authorized organization can onboard once, activate subscribed c
 
 ## 2. Architecture decisions — preserve these boundaries
 
-1. **One frontend experience.** The root `src/` tree is the Lovable-managed frontend source. `apps/web/` is its generated/synchronized deployment copy. Do not hand-edit the mirrored frontend or move the source without a separately tested Lovable/Vercel migration.
+1. **One frontend experience.** The root `src/` tree is the canonical frontend source. `apps/web/` is its generated/synchronized deployment copy. Do not hand-edit the mirrored frontend or move the source without a separately tested frontend deployment migration.
 2. **One backend API.** `apps/api/` remains the FastAPI modular monolith and authoritative business API. Keep domain modules within this boundary unless measured operational needs justify a reviewed change.
 3. **One production data authority.** Keep the existing PostgreSQL production database and Alembic migration chain. Do not introduce a competing database or modify production during assessment and staging verification.
 4. **One identity and authorization model.** Organization, branch, membership, role, granular permission, subscription and module entitlement must be validated server-side. Client-supplied context is not authorization.
