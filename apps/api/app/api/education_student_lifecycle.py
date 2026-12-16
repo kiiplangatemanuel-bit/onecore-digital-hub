@@ -20,7 +20,7 @@ from app.core.education_student_lifecycle_models import (
 )
 
 router = APIRouter(prefix="/api/v1/education", tags=["education-student-lifecycle"])
-REGISTRY = {"org_admin", "branch_admin", "registrar", "university_admin"}
+REGISTRY = {"org_admin", "registrar", "university_admin"}
 DEPARTMENT_APPROVERS = REGISTRY | {"department_head", "hod", "dean", "faculty_dean"}
 FINANCE_ROLES = {"org_admin", "branch_admin", "accountant", "education_finance", "finance_controller", "university_admin"}
 
