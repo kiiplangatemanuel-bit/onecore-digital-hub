@@ -11,8 +11,10 @@ type WebsiteSettings = {
   contact_email:string; contact_phone:string; address:string; about:string;
   seo_title:string; seo_description:string; published:boolean;
 };
+type WebsitePage = {id:number;slug:string;title:string;summary:string;body:string;page_type:string;published:boolean;sort_order:number};
 type Domain = {id:number;hostname:string;status:string;tls_status:string;is_primary:boolean;verification_txt_name:string;verification_txt_value:string};
-type WebsiteAdmin = {settings:Partial<WebsiteSettings>;domains:Domain[];powered_by:string;features:{white_label_branding:boolean;custom_domain:boolean}};
+type WebsiteAdmin = {settings:Partial<WebsiteSettings>;pages:WebsitePage[];domains:Domain[];powered_by:string;features:{white_label_branding:boolean;custom_domain:boolean}};
+const emptyPage = {id:0,slug:"",title:"",summary:"",body:"",page_type:"content",published:false,sort_order:0};
 const defaults:WebsiteSettings={
   site_name:"",tagline:"",logo_url:"",favicon_url:"",primary_color:"#173b67",accent_color:"#e6a23c",
   font_family:"system",contact_email:"",contact_phone:"",address:"",about:"",
@@ -27,6 +29,7 @@ export function WebsiteBrandingPanel(){
   const [settings,setSettings]=useState<WebsiteSettings>(defaults);
   const [hostname,setHostname]=useState("");
   const [lastDns,setLastDns]=useState<{type:string;name:string;value:string}|null>(null);
+  const [pageForm,setPageForm]=useState(emptyPage);
   useEffect(()=>{if(admin.data?.settings)setSettings({...defaults,...admin.data.settings});},[admin.data]);
 
   const save=useMutation({
@@ -52,6 +55,16 @@ export function WebsiteBrandingPanel(){
   const primary=useMutation({
     mutationFn:(id:number)=>apiRequest("/website/domains/"+id+"/primary",{method:"POST"}),
     onSuccess:async()=>{toast.success("Primary domain updated");await qc.invalidateQueries({queryKey:["website-admin",organizationId]});},
+    onError:error=>toast.error(describeApiError(error)),
+  });
+  const savePage=useMutation({
+    mutationFn:()=>apiRequest("/website/pages"+(pageForm.id?"/"+pageForm.id:""),{method:pageForm.id?"PUT":"POST",body:{slug:pageForm.slug.trim().toLowerCase(),title:pageForm.title.trim(),summary:pageForm.summary.trim(),body:pageForm.body,page_type:pageForm.page_type,published:pageForm.published,sort_order:pageForm.sort_order}}),
+    onSuccess:async()=>{toast.success("Website page saved");setPageForm(emptyPage);await qc.invalidateQueries({queryKey:["website-admin",organizationId]});},
+    onError:error=>toast.error(describeApiError(error)),
+  });
+  const deletePage=useMutation({
+    mutationFn:(id:number)=>apiRequest("/website/pages/"+id,{method:"DELETE"}),
+    onSuccess:async()=>{toast.success("Website page removed");if(pageForm.id) setPageForm(emptyPage);await qc.invalidateQueries({queryKey:["website-admin",organizationId]});},
     onError:error=>toast.error(describeApiError(error)),
   });
   function submitBrand(event:FormEvent<HTMLFormElement>){event.preventDefault();save.mutate();}
@@ -85,6 +98,30 @@ export function WebsiteBrandingPanel(){
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={settings.published} onChange={e=>setSettings(s=>({...s,published:e.target.checked}))} className="size-4"/>Publish organisation website</label>
         <Button type="submit" disabled={save.isPending||!admin.data.features.white_label_branding}><Save className="mr-2 size-4"/>Save branding</Button>
       </form>
+      <div className="border-t pt-5">
+        <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Website pages</h3><p className="mt-1 text-sm text-muted-foreground">Create and publish the pages shown on your organisation's public website.</p></div><Button size="sm" variant="outline" onClick={()=>setPageForm(emptyPage)}>New page</Button></div>
+        <div className="mt-3 grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
+          <div className="space-y-2">
+            {(admin.data.pages??[]).map(page=><article key={page.id} className="rounded-lg border p-3">
+              <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="font-medium">{page.title}</p><p className="text-xs text-muted-foreground">/{page.slug} · {page.page_type} · {page.published?"Published":"Draft"}</p></div><div className="flex gap-1"><Button size="sm" variant="outline" onClick={()=>setPageForm(page)}>Edit</Button><Button size="sm" variant="ghost" onClick={()=>{if(window.confirm("Remove this website page?"))deletePage.mutate(page.id);}} disabled={deletePage.isPending}><Trash2 className="size-4"/></Button></div></div>
+            </article>)}
+            {!admin.data.pages?.length&&<p className="rounded-lg border p-3 text-sm text-muted-foreground">No website pages have been created.</p>}
+          </div>
+          <form onSubmit={e=>{e.preventDefault();savePage.mutate();}} className="space-y-3 rounded-lg border p-4">
+            <h4 className="font-semibold">{pageForm.id?"Edit page":"Create page"}</h4>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="URL slug" value={pageForm.slug} onChange={v=>setPageForm(s=>({...s,slug:v}))}/>
+              <Field label="Page title" value={pageForm.title} onChange={v=>setPageForm(s=>({...s,title:v}))}/>
+              <label className="grid gap-1 text-sm">Page type<select value={pageForm.page_type} onChange={e=>setPageForm(s=>({...s,page_type:e.target.value}))} className="h-10 rounded-md border bg-background px-3"><option value="content">Content</option><option value="landing">Landing</option><option value="contact">Contact</option><option value="blog">Blog</option><option value="home">Home</option></select></label>
+              <label className="grid gap-1 text-sm">Sort order<input type="number" min={0} max={10000} value={pageForm.sort_order} onChange={e=>setPageForm(s=>({...s,sort_order:Number(e.target.value)}))} className="h-10 rounded-md border bg-background px-3"/></label>
+            </div>
+            <label className="grid gap-1 text-sm">Summary<textarea rows={2} maxLength={500} value={pageForm.summary} onChange={e=>setPageForm(s=>({...s,summary:e.target.value}))} className="rounded-md border bg-background p-3"/></label>
+            <label className="grid gap-1 text-sm">Page content<textarea rows={7} maxLength={20000} value={pageForm.body} onChange={e=>setPageForm(s=>({...s,body:e.target.value}))} className="rounded-md border bg-background p-3"/></label>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={pageForm.published} onChange={e=>setPageForm(s=>({...s,published:e.target.checked}))} className="size-4"/>Publish this page</label>
+            <div className="flex flex-wrap gap-2"><Button type="submit" disabled={savePage.isPending||!admin.data.features.white_label_branding||pageForm.slug.trim().length<1||pageForm.title.trim().length<1}>Save page</Button><Button type="button" variant="outline" onClick={()=>setPageForm(emptyPage)}>Clear</Button></div>
+          </form>
+        </div>
+      </div>
       <div className="border-t pt-5">
         <div className="flex items-center gap-2"><Globe2 className="size-5 text-primary"/><h3 className="font-semibold">Custom domains</h3></div>
         <p className="mt-1 text-sm text-muted-foreground">Use a domain you own, such as portal.example.co.ke. Verify ownership, then a platform administrator attaches the hostname to the shared production frontend and activates it after HTTPS is ready.</p>
