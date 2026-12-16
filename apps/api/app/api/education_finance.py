@@ -52,10 +52,7 @@ def _finance(membership, permission: str = "read", approver: bool = False) -> No
 
 
 def _branch_check(membership, branch_id: str | None) -> None:
-    if branch_id and not can_access_branch(membership, branch_id):
-        raise HTTPException(404, "Education finance record not found")
-    allowed = branch_scope_ids(membership)
-    if allowed is not None and (branch_id is None or branch_id not in allowed):
+    if not can_access_branch(membership, branch_id):
         raise HTTPException(404, "Education finance record not found")
 
 
@@ -294,7 +291,7 @@ def list_fee_structures(membership=Depends(active_membership), user: User = Depe
     if allowed is not None:
         if not allowed:
             return []
-        q = q.filter(EducationFeeStructure.branch_id.in_(allowed))
+        q = q.filter(EducationFeeStructure.branch_id.is_(None) | EducationFeeStructure.branch_id.in_(allowed))
     rows = q.order_by(EducationFeeStructure.created_at.desc(), EducationFeeStructure.id.desc()).limit(500).all()
     result = []
     for row in rows:
@@ -448,7 +445,7 @@ def list_student_fee_invoices(membership=Depends(active_membership), user: User 
     if allowed is not None:
         if not allowed:
             return []
-        q = q.filter(AccountingInvoice.branch_id.in_(allowed))
+        q = q.filter(AccountingInvoice.branch_id.is_(None) | AccountingInvoice.branch_id.in_(allowed))
     rows = q.order_by(AccountingInvoice.due_date, AccountingInvoice.id.desc()).limit(500).all()
     return [_invoice_out(x) for x in rows]
 
@@ -681,7 +678,7 @@ def list_student_fee_payments(membership=Depends(active_membership), user: User 
     if allowed is not None:
         if not allowed:
             return []
-        q = q.filter(EducationFeePayment.branch_id.in_(allowed))
+        q = q.filter(EducationFeePayment.branch_id.is_(None) | EducationFeePayment.branch_id.in_(allowed))
     return [_payment_out(x) for x in q.order_by(EducationFeePayment.created_at.desc()).limit(500).all()]
 
 
@@ -901,7 +898,7 @@ def education_finance_summary(membership=Depends(active_membership), user: User 
     if allowed is not None:
         if not allowed:
             return {"currency": "KES", "billed": "0.00", "received": "0.00", "outstanding": "0.00", "overdue": "0.00", "pending_receipts": "0.00", "by_programme": []}
-        q = q.filter(AccountingInvoice.branch_id.in_(allowed))
+        q = q.filter(AccountingInvoice.branch_id.is_(None) | AccountingInvoice.branch_id.in_(allowed))
     invoices = q.all()
     by_programme: dict[int, dict[str, Any]] = {}
     billed = received = outstanding = overdue = Decimal("0.00")
@@ -939,7 +936,7 @@ def education_finance_summary(membership=Depends(active_membership), user: User 
         EducationFeePayment.organization_id == membership.organization_id,
         EducationFeePayment.status.in_(("pending_provider", "pending_verification", "verified")),
     ).all()
-    pending_total = sum((Decimal(x.amount) for x in pending if allowed is None or x.branch_id in allowed), Decimal("0.00"))
+    pending_total = sum((Decimal(x.amount) for x in pending if allowed is None or x.branch_id is None or x.branch_id in allowed), Decimal("0.00"))
     return {
         "currency": db.query(Organization.currency).filter_by(id=membership.organization_id).scalar() or "KES",
         "billed": str(billed), "received": str(received), "outstanding": str(outstanding),
