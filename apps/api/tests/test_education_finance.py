@@ -1,20 +1,21 @@
-from pathlib import Path
 from datetime import date
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
+from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.api.education_finance import (
     FeeStructureLineIn, FeeStructureCreate, FeeStructureDecision,
     StudentBillIn, FeePaymentCreate, FeePaymentVerify, FeePaymentPost, StudentFeeSTKPaymentCreate,
 )
+from app.api.routes import _require_accounting_invoice_approval_permission
+from app.core.authorization import module_for_request_path
 from app.core.education_finance_models import (
     EducationFeeStructure, EducationFeeStructureLine, EducationFeePayment,
 )
 from app.core.models import AccountingInvoice, MpesaPaymentIntent
-from app.core.authorization import module_for_request_path
-from app.api.routes import _require_accounting_invoice_approval_permission
-from types import SimpleNamespace
-from fastapi import HTTPException
 from app.main import app
 
 
