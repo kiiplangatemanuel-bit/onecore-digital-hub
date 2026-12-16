@@ -1,5 +1,5 @@
 """Higher-education academic delivery models; all records remain tenant/branch scoped."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
@@ -15,7 +15,7 @@ class EducationAcademicYear(Base):
     branch_id: Mapped[str|None] = mapped_column(ForeignKey("branches.id",ondelete="RESTRICT"),nullable=True,index=True)
     code: Mapped[str] = mapped_column(String(32),nullable=False)
     name: Mapped[str] = mapped_column(String(120),nullable=False)
-    start_date: Mapped[datetime] = mapped_column(Date,nullable=False)
+    start_date: Mapped[date] = mapped_column(Date,nullable=False)
     end_date: Mapped[datetime] = mapped_column(Date,nullable=False)
     status: Mapped[str] = mapped_column(String(16),nullable=False,default="planned",server_default="planned")
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"),nullable=False)
