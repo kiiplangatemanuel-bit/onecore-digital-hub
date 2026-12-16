@@ -125,7 +125,7 @@ def action_student_service_request(request_id:int,p:ServiceRequestAction,m=Depen
     row=_row(db,EducationStudentServiceRequest,m,request_id,"Service request")
     department=db.query(EducationDepartment).filter_by(id=row.department_id,organization_id=m.organization_id).first()
     if _role(m) not in REGISTRY and (not department or department.head_user_id != u.id): raise HTTPException(403,"Only the assigned head of this department may process its requests")
-    if p.assigned_to and not db.query(Membership).filter_by(organization_id=m.organization_id,user_id=p.assigned_to,status="active").first(): raise HTTPException(404,"Active organisation assignee not found")
+    if p.assigned_to and not db.query(Membership).filter_by(organization_id=m.organization_id,user_id=p.assigned_to,is_active=True).first(): raise HTTPException(404,"Active organisation assignee not found")
     if p.status in {"approved","rejected","resolved"} and row.created_by==u.id: raise HTTPException(403,"A request creator cannot approve or resolve their own request")
     allowed={"submitted":{"assigned","in_review","rejected"},"assigned":{"in_review","awaiting_student","approved","rejected"},"in_review":{"awaiting_student","approved","rejected","resolved"},"awaiting_student":{"in_review","resolved","rejected"},"approved":{"resolved"},"rejected":set(),"resolved":set(),"withdrawn":set()}
     if p.status not in allowed.get(row.status,set()): raise HTTPException(409,f"Invalid request transition: {row.status} to {p.status}")
