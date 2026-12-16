@@ -3,14 +3,14 @@ name: OneCore Backend CI
 on:
   workflow_dispatch:
   pull_request:
-    branches: [main, "feat/**", "fix/**"]
+    branches: [main, "feat/**", "fix/**", "integration/**"]
     paths:
       - "apps/api/**"
       - "apps/pos-bridge/**"
       - "apps/web/src/test/api-live.integration.test.ts"
       - ".github/workflows/backend-ci.yml"
   push:
-    branches: [main, "feat/**", "fix/**", "qa/**"]
+    branches: [main, "feat/**", "fix/**", "qa/**", "integration/**"]
     paths:
       - "apps/api/**"
       - "apps/pos-bridge/**"
