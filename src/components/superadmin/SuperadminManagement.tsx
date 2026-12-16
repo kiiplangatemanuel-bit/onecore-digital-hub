@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Link } from "@tanstack/react-router";
 import { apiRequest, describeApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,11 +34,59 @@ function PanelState({ loading, error, empty }: { loading: boolean; error: string
   return null;
 }
 
-export function OrganizationsPanel({ canManage }: { canManage: boolean }) {
+type ProvisionResult = {
+  id: number; name: string; slug: string; owner_email: string;
+  owner_status: "assigned" | "invitation_pending";
+  invitation_token?: string | null;
+  initial_branch?: { id: string; code: string; name: string } | null;
+};
+const emptyProvisionForm = {
+  name: "", slug: "", owner_email: "", industry: "general", country: "KE",
+  currency: "KES", timezone: "Africa/Nairobi", initial_branch_code: "",
+  initial_branch_name: "", initial_branch_address: "", reason: "",
+};
+export function OrganizationsPanel({ canManage, isRoot }: { canManage: boolean; isRoot: boolean }) {
   const [search, setSearch] = useState("");
   const [active, setActive] = useState("all");
+  const [provisionForm, setProvisionForm] = useState(emptyProvisionForm);
+  const [provisioning, setProvisioning] = useState(false);
+  const [provisionResult, setProvisionResult] = useState<ProvisionResult | null>(null);
   const path = "/admin/platform/organizations?q=" + encodeURIComponent(search.trim()) + "&limit=100" + (active === "all" ? "" : "&active=" + active);
   const { rows, loading, error, reload } = useLiveRows(path);
+  async function provisionOrganization(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!isRoot) return;
+    if (Boolean(provisionForm.initial_branch_code.trim()) !== Boolean(provisionForm.initial_branch_name.trim())) {
+      toast.error("Provide both initial branch code and name, or leave both empty.");
+      return;
+    }
+    setProvisioning(true);
+    setProvisionResult(null);
+    try {
+      const result = await apiRequest<ProvisionResult>("/admin/platform/organizations", {
+        method: "POST",
+        body: {
+          ...provisionForm,
+          name: provisionForm.name.trim(),
+          slug: provisionForm.slug.trim().toLowerCase(),
+          owner_email: provisionForm.owner_email.trim().toLowerCase(),
+          industry: provisionForm.industry.trim(),
+          initial_branch_code: provisionForm.initial_branch_code.trim(),
+          initial_branch_name: provisionForm.initial_branch_name.trim(),
+          initial_branch_address: provisionForm.initial_branch_address.trim(),
+          reason: provisionForm.reason.trim(),
+        },
+      });
+      setProvisionResult(result);
+      setProvisionForm(emptyProvisionForm);
+      toast.success("Organization provisioned and audit event recorded.");
+      await reload();
+    } catch (cause) {
+      toast.error(describeApiError(cause));
+    } finally {
+      setProvisioning(false);
+    }
+  }
   async function changeStatus(row: Row) {
     const next = !asBool(row.is_active);
     const reason = window.prompt("Reason for " + (next ? "reactivating" : "suspending") + " this organization (minimum 3 characters):");
@@ -47,12 +96,44 @@ export function OrganizationsPanel({ canManage }: { canManage: boolean }) {
       toast.success(next ? "Organization reactivated" : "Organization suspended"); await reload();
     } catch (cause) { toast.error(describeApiError(cause)); }
   }
-  return <section className={card} aria-label="Organization lifecycle management">
+  return <div className="space-y-4">
+  {isRoot && <section className={card} aria-label="Client onboarding and tenant provisioning">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div><h3 className="font-semibold">Client onboarding & provisioning</h3>
+        <p className="mt-1 max-w-3xl text-xs text-muted-foreground">Create a tenant through the existing Root Superadmin API. An existing active account is assigned as organisation administrator; otherwise a single-use owner invitation is created. An optional first branch is created in the same transaction.</p></div>
+      <Link to="/superadmin-white-label" className="rounded-lg border px-3 py-2 text-xs font-semibold hover:bg-muted">White-label & domains</Link>
+    </div>
+    <form onSubmit={provisionOrganization} className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div><Label htmlFor="tenant-name">Organisation name</Label><Input id="tenant-name" value={provisionForm.name} onChange={e=>setProvisionForm(v=>({...v,name:e.target.value}))} minLength={2} maxLength={200} required /></div>
+      <div><Label htmlFor="tenant-slug">Unique URL slug</Label><Input id="tenant-slug" value={provisionForm.slug} onChange={e=>setProvisionForm(v=>({...v,slug:e.target.value.toLowerCase().replace(/[^a-z0-9-]/g,"-")}))} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" minLength={2} maxLength={120} required /></div>
+      <div><Label htmlFor="tenant-owner-email">Initial owner email</Label><Input id="tenant-owner-email" type="email" value={provisionForm.owner_email} onChange={e=>setProvisionForm(v=>({...v,owner_email:e.target.value}))} required /></div>
+      <div><Label htmlFor="tenant-industry">Industry</Label><Input id="tenant-industry" value={provisionForm.industry} onChange={e=>setProvisionForm(v=>({...v,industry:e.target.value}))} minLength={2} maxLength={100} required /></div>
+      <div><Label htmlFor="tenant-country">Country (ISO code)</Label><Input id="tenant-country" value={provisionForm.country} onChange={e=>setProvisionForm(v=>({...v,country:e.target.value.toUpperCase()}))} pattern="[A-Z]{2}" maxLength={2} required /></div>
+      <div><Label htmlFor="tenant-currency">Currency (ISO code)</Label><Input id="tenant-currency" value={provisionForm.currency} onChange={e=>setProvisionForm(v=>({...v,currency:e.target.value.toUpperCase()}))} pattern="[A-Z]{3}" maxLength={3} required /></div>
+      <div><Label htmlFor="tenant-timezone">IANA timezone</Label><Input id="tenant-timezone" value={provisionForm.timezone} onChange={e=>setProvisionForm(v=>({...v,timezone:e.target.value}))} required /></div>
+      <div><Label htmlFor="tenant-branch-code">Initial branch code (optional)</Label><Input id="tenant-branch-code" value={provisionForm.initial_branch_code} onChange={e=>setProvisionForm(v=>({...v,initial_branch_code:e.target.value}))} maxLength={40} /></div>
+      <div><Label htmlFor="tenant-branch-name">Initial branch name (optional)</Label><Input id="tenant-branch-name" value={provisionForm.initial_branch_name} onChange={e=>setProvisionForm(v=>({...v,initial_branch_name:e.target.value}))} maxLength={180} /></div>
+      <div className="sm:col-span-2 lg:col-span-3"><Label htmlFor="tenant-branch-address">Initial branch address (optional)</Label><Input id="tenant-branch-address" value={provisionForm.initial_branch_address} onChange={e=>setProvisionForm(v=>({...v,initial_branch_address:e.target.value}))} maxLength={500} /></div>
+      <div className="sm:col-span-2 lg:col-span-3"><Label htmlFor="tenant-provision-reason">Provisioning reason / approved request reference</Label><Textarea id="tenant-provision-reason" value={provisionForm.reason} onChange={e=>setProvisionForm(v=>({...v,reason:e.target.value}))} minLength={3} maxLength={500} required /></div>
+      <div className="sm:col-span-2 lg:col-span-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-muted-foreground">This action creates the organisation and optional branch. Commercial activation, plan entitlement, company verification and domain/TLS setup remain separate controlled steps.</p>
+        <Button type="submit" disabled={provisioning}>{provisioning ? "Provisioning…" : "Provision organisation"}</Button>
+      </div>
+    </form>
+    {provisionResult && <div role="status" className="mt-4 space-y-2 rounded-lg border border-emerald-600/30 bg-emerald-600/5 p-4 text-sm">
+      <p className="font-semibold">Organisation #{provisionResult.id} created: {provisionResult.name}</p>
+      <p>Owner: {provisionResult.owner_email} · {provisionResult.owner_status === "assigned" ? "Existing account assigned as organisation administrator" : "Invitation pending"}</p>
+      {provisionResult.initial_branch && <p>Initial branch: {provisionResult.initial_branch.name} ({provisionResult.initial_branch.code})</p>}
+      {provisionResult.invitation_token && <div className="space-y-1"><p className="font-medium">Single-use owner invitation token</p><code className="block break-all rounded bg-background p-2 text-xs">{provisionResult.invitation_token}</code><p className="text-xs text-muted-foreground">Shown only in this response. Deliver it to the intended owner through an approved secure channel; do not place it in public messages or tickets.</p></div>}
+    </div>}
+  </section>}
+  <section className={card} aria-label="Organization lifecycle management">
     <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold">Organization directory</h3><p className="text-xs text-muted-foreground">Search tenants and manage activation state. Suspension is audited by the API.</p></div><Button variant="outline" size="sm" onClick={reload} disabled={loading}>Refresh</Button></div>
     <div className="mt-4 grid gap-2 sm:grid-cols-[1fr_180px]"><Input aria-label="Search organizations" placeholder="Name or slug" value={search} onChange={e=>setSearch(e.target.value)}/><select aria-label="Organization status filter" className={field} value={active} onChange={e=>setActive(e.target.value)}><option value="all">All statuses</option><option value="true">Active</option><option value="false">Suspended</option></select></div>
     <PanelState loading={loading} error={error} empty={!rows.length}/>
     {!loading && !error && <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm"><thead><tr className="border-b text-xs text-muted-foreground"><th className="p-2">Organization</th><th className="p-2">Country / Industry</th><th className="p-2">Members</th><th className="p-2">Status</th><th className="p-2">Created</th><th className="p-2">Action</th></tr></thead><tbody>{rows.map(row=><tr key={String(row.id)} className="border-b last:border-0"><td className="p-2"><strong>{asText(row.name)}</strong><p className="text-xs text-muted-foreground">{asText(row.slug)} · #{asText(row.id)}</p></td><td className="p-2">{asText(row.country)} / {asText(row.industry)}</td><td className="p-2 tabular-nums">{asText(row.member_count)}</td><td className="p-2">{asBool(row.is_active)?"Active":"Suspended"}{row.is_test_tenant===true?" · Test":""}</td><td className="p-2 text-xs">{row.created_at?new Date(String(row.created_at)).toLocaleDateString():"—"}</td><td className="p-2">{canManage?<Button size="sm" variant="outline" onClick={()=>void changeStatus(row)}>{asBool(row.is_active)?"Suspend":"Reactivate"}</Button>:<span className="text-xs text-muted-foreground">Read only</span>}</td></tr>)}</tbody></table></div>}
-  </section>;
+  </section>
+  </div>;
 }
 
 const roleOptions = ["platform_admin","security_admin","cms_admin","support_admin","developer_api_admin","maintenance_admin","incident_commander","release_manager","analytics_admin","recruitment_admin"];
