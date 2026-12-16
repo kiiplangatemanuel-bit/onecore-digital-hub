@@ -765,8 +765,8 @@ def verify_student_fee_payment(payment_id: int, payload: FeePaymentVerify,
             raise HTTPException(404, "Bank statement evidence not found")
         if statement.branch_id and not can_access_branch(membership, statement.branch_id):
             raise HTTPException(404, "Bank statement evidence not found")
-        if payment.branch_id and statement.branch_id not in (None, payment.branch_id):
-            raise HTTPException(409, "Bank statement belongs to a different branch")
+        if statement.branch_id and statement.branch_id != payment.branch_id:
+            raise HTTPException(409, "Bank statement and student fee payment must belong to the same branch")
         payment.bank_statement_line_id = line.id
         payment.verification_reference = line.reference
     else:
