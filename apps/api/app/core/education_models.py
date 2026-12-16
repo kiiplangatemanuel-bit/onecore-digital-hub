@@ -32,6 +32,7 @@ class EducationDepartment(Base):
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id", ondelete="RESTRICT"), nullable=True, index=True)
     parent_department_id: Mapped[int | None] = mapped_column(ForeignKey("education_departments.id", ondelete="SET NULL"), nullable=True, index=True)
+    head_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     code: Mapped[str] = mapped_column(String(32), nullable=False)
     name: Mapped[str] = mapped_column(String(180), nullable=False)
     description: Mapped[str] = mapped_column(String(2000), nullable=False, default="", server_default="")
