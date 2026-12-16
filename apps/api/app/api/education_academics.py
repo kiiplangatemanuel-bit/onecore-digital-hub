@@ -190,7 +190,7 @@ def add_prerequisite(unit_id:int,p:PrerequisiteCreate,m=Depends(active_membershi
 def list_lecturer_assignments(semester_id:int|None=Query(default=None,gt=0),m=Depends(active_membership),db:Session=Depends(get_db)):
     require_permission(m,"read")
     q=db.query(EducationLecturerAssignment).filter_by(organization_id=m.organization_id)
-    if _role(m)=="lecturer":q=q.filter_by(lecturer_user_id=u.id)
+    if _role(m)=="lecturer":q=q.filter_by(lecturer_user_id=m.user_id)
     elif _role(m) not in REGISTRY: raise HTTPException(403,"Lecturer assignments are restricted to lecturers and registry staff")
     if semester_id:q=q.filter_by(semester_id=semester_id)
     return [_out(x) for x in q.all() if can_access_branch(m,x.branch_id)]
