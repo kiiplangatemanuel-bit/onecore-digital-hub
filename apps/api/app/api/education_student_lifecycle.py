@@ -196,6 +196,11 @@ def decide_departmental_clearance(clearance_id:int,p:ClearanceDecision,m=Depends
     _audit(db,m,u,"education.clearance."+row.status,"education_departmental_clearance",row.id,row.reason)
     _commit(db);db.refresh(row);return _out(row)
 
+def _student_outstanding_balance(db,m,student):
+    invoices=db.query(AccountingInvoice).filter_by(organization_id=m.organization_id,education_student_id=student.id,invoice_type="receivable").filter(AccountingInvoice.status.in_(("posted", "partially_paid", "paid"))).all()
+    return sum((Decimal(str(x.total or 0))-Decimal(str(x.amount_paid or 0)) for x in invoices),Decimal("0"))
+
+
 @router.post("/students/{student_id}/finance-clearance")
 def record_student_finance_clearance(student_id:int,p:FinanceClearanceIn,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(m,"update")
