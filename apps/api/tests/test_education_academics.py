@@ -31,6 +31,8 @@ def test_academic_year_and_semester_dates_are_validated_at_api_boundary():
         AcademicYearCreate(code="2027",name="2027 Academic Year",start_date=date(2027,1,1),end_date=date(2026,12,31))
     with pytest.raises(ValidationError):
         SemesterCreate(academic_year_id=1,code="S1",name="Semester 1",start_date=date(2027,2,1),end_date=date(2027,1,1))
+    with pytest.raises(ValidationError):
+        AcademicYearCreate(code="2027",name="2027 Academic Year",start_date=date(2027,1,1),end_date=date(2027,12,31),status="invalid")
 
 def test_academic_payload_validation_rejects_invalid_values():
     with pytest.raises(ValidationError):
@@ -55,7 +57,8 @@ def test_academic_payload_validation_rejects_invalid_values():
 def test_academic_management_routes_are_registered():
     paths=app.openapi()["paths"]
     expected={
-        "/api/v1/education/academic-years","/api/v1/education/semesters",
+        "/api/v1/education/academic-years","/api/v1/education/academic-years/{academic_year_id}/status",
+        "/api/v1/education/semesters","/api/v1/education/semesters/{semester_id}/status",
         "/api/v1/education/units","/api/v1/education/curricula",
         "/api/v1/education/curricula/{curriculum_id}/units",
         "/api/v1/education/units/{unit_id}/prerequisites",
@@ -63,6 +66,7 @@ def test_academic_management_routes_are_registered():
         "/api/v1/education/course-registrations",
         "/api/v1/education/course-registrations/{registration_id}",
         "/api/v1/education/attendance-sessions",
+        "/api/v1/education/attendance-sessions/{session_id}/records",
         "/api/v1/education/attendance-sessions/{session_id}/records",
         "/api/v1/education/progression",
         "/api/v1/education/progression/{record_id}/decision",
