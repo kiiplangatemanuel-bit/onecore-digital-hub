@@ -539,7 +539,7 @@ def student_fee_statement(student_id: int, membership=Depends(active_membership)
         "pending_receipts": str(pending),
         "invoices": [_student_invoice_out(x) if _role(membership) == "student" else _invoice_out(x) for x in invoices],
         "payments": [_student_payment_out(x) if _role(membership) == "student" else _payment_out(x) for x in payments],
-        "overdue": [_invoice_out(x) for x in invoices if x.due_date.date() < date.today() and Decimal(x.total) > Decimal(x.amount_paid) and x.status in {"posted", "partially_paid"}],
+        "overdue": [_student_invoice_out(x) if _role(membership) == "student" else _invoice_out(x) for x in invoices if x.due_date.date() < date.today() and Decimal(x.total) > Decimal(x.amount_paid) and x.status in {"posted", "partially_paid"}],
     }
 
 
