@@ -19,7 +19,7 @@ describe("public navigation", () => {
       "Support",
     ]);
     expect(companyNav.map((n) => n.label)).toEqual([
-      "About OneCore",
+      "About us",
       "Partners",
       "Careers",
       "Community",
@@ -61,7 +61,7 @@ describe("site search", () => {
       "/products/financial-institutions",
     );
     expect(offerings.find((item) => item.slug === "education-management")?.capabilities).toContain(
-      "Examination registration, eligibility, grading, publication and transcripts",
+      "Examination registration, eligibility, assessment marking, moderation and results publication",
     );
     expect(offerings.find((item) => item.slug === "healthcare-management")?.capabilities).toContain(
       "Patient-level privacy, consent and access governance",
