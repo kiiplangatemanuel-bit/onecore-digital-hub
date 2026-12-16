@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-import uuid
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from typing import Any
@@ -482,7 +481,8 @@ def create_student_fee_payment(payload: FeePaymentCreate, membership=Depends(act
     ).first()
     if duplicate:
         if (duplicate.invoice_id == invoice.id and duplicate.amount == payload.amount
-                and duplicate.method == payload.method and duplicate.payment_account_id == payload.payment_account_id):
+                and duplicate.method == payload.method and duplicate.payment_account_id == payload.payment_account_id
+                and duplicate.reference == payload.reference.strip()):
             return {**_payment_out(duplicate), "already_recorded": True}
         raise HTTPException(409, "Payment idempotency key was already used for another instruction")
     account = _accounting_get_accounts(db, membership.organization_id, {payload.payment_account_id})[payload.payment_account_id]
@@ -653,7 +653,10 @@ def verify_student_fee_payment(payment_id: int, payload: FeePaymentVerify,
         if not settlement or Decimal(str(settlement.amount)).quantize(CENT) != Decimal(payment.amount).quantize(CENT):
             raise HTTPException(409, "M-Pesa receipt must match a reconciled Safaricom settlement statement")
         payment.provider_receipt = intent.mpesa_receipt_number
-        payment.reference = intent.mpesa_receipt_number
+        if intent.completed_at and payload.payment_date != intent.completed_at.date():
+            raise HTTPException(409, "Payment date does not match the provider-confirmed M-Pesa collection date")
+        if settlement.transaction_at.date() != payload.payment_date:
+            raise HTTPException(409, "Payment date does not match the Safaricom settlement statement")
         payment.verification_reference = intent.mpesa_receipt_number
     elif payment.method in {"bank", "card", "other"}:
         if not payload.bank_statement_line_id:
