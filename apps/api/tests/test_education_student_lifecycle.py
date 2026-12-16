@@ -231,3 +231,61 @@ def test_only_student_role_can_acknowledge_transcript_verification(monkeypatch):
             u=SimpleNamespace(id=20), db=object(),
         )
     assert error.value.status_code == 403
+
+
+def test_graduation_eligibility_blocks_outstanding_finance_balance(monkeypatch):
+    from decimal import Decimal
+    from types import SimpleNamespace
+    import app.api.education_student_lifecycle as lifecycle
+    from app.core.education_models import EducationProgramme, EducationDepartment
+    from app.core.education_academic_models import EducationCurriculum, EducationCurriculumUnit
+    from app.core.education_exam_models import EducationPublishedResult, EducationExam
+    from app.core.models import AccountingInvoice
+
+    programme = SimpleNamespace(total_credits=Decimal("3.00"))
+    curriculum = SimpleNamespace(id=10, branch_id=None)
+    curriculum_unit = SimpleNamespace(unit_id=5, is_compulsory=True)
+    unit = SimpleNamespace(id=5, credit_value=3)
+    exam = SimpleNamespace(unit_id=5)
+    result = SimpleNamespace(grade="A", total_score=85, remarks="Pass")
+    invoice = SimpleNamespace(total=Decimal("100.00"), amount_paid=Decimal("90.00"))
+    clearance = SimpleNamespace(branch_id=None, status="approved")
+
+    class Query:
+        def __init__(self, rows):
+            self.rows = rows
+        def filter_by(self, **kwargs):
+            return self
+        def filter(self, *args):
+            return self
+        def join(self, *args):
+            return self
+        def all(self):
+            return self.rows
+        def first(self):
+            return self.rows[0] if self.rows else None
+        def count(self):
+            return len(self.rows)
+
+    class DB:
+        def query(self, *models):
+            if models == (EducationProgramme,): return Query([programme])
+            if models == (EducationCurriculum,): return Query([curriculum])
+            if models == (EducationCurriculumUnit,): return Query([curriculum_unit])
+            if models == (EducationPublishedResult, EducationExam, lifecycle.EducationUnit): return Query([(result, exam, unit)])
+            if models == (AccountingInvoice,): return Query([invoice])
+            if models == (lifecycle.EducationDepartmentalClearance,): return Query([clearance])
+            if models == (EducationDepartment,): return Query([SimpleNamespace(id=1)])
+            raise AssertionError(f"Unexpected query: {models}")
+
+    monkeypatch.setattr(lifecycle, "_branch", lambda *args: True)
+    student = SimpleNamespace(
+        id=7, organization_id=1, programme_id=2, curriculum_id=10,
+        branch_id=None, status="active",
+    )
+    membership = SimpleNamespace(organization_id=1)
+    eligibility = lifecycle._graduation_eligibility(DB(), membership, student)
+    assert eligibility["checks"]["academic_credits_met"] is True
+    assert eligibility["checks"]["finance_cleared"] is False
+    assert eligibility["eligible"] is False
+    assert eligibility["outstanding_balance"] == "10.00"
