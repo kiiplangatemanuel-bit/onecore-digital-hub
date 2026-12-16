@@ -7,6 +7,7 @@ on:
     paths:
       - "apps/api/**"
       - "apps/pos-bridge/**"
+      - ".ci/**"
       - "apps/web/src/test/api-live.integration.test.ts"
       - ".github/workflows/backend-ci.yml"
   push:
