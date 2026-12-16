@@ -890,7 +890,7 @@ def download_self_service_payslip_pdf(
     document = SimpleDocTemplate(
         output, pagesize=A4, rightMargin=18 * mm, leftMargin=18 * mm,
         topMargin=18 * mm, bottomMargin=18 * mm,
-        title=f"Employee payslip {slip.id}", author="OneCore Technologies Ltd.",
+        title=f"Employee payslip {slip.id}", author=organization.name if organization else "Organisation",
     )
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle(
@@ -924,7 +924,7 @@ def download_self_service_payslip_pdf(
         ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
     ]))
     story = [
-        Paragraph(escape(organization.name if organization else "OneCore organisation"), title_style),
+        Paragraph(escape(organization.name if organization else "Organisation"), title_style),
         Paragraph("CONFIDENTIAL — EMPLOYEE PAYSLIP", styles["Heading2"]),
         Spacer(1, 5 * mm), table,
     ]
@@ -935,7 +935,7 @@ def download_self_service_payslip_pdf(
     return StreamingResponse(
         output, media_type="application/pdf",
         headers={
-            "Content-Disposition": f'attachment; filename="onecore-payslip-{slip.id}.pdf"',
+            "Content-Disposition": f'attachment; filename="payslip-{slip.id}.pdf"',
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
         },
@@ -2374,11 +2374,11 @@ def save_employee_onboarding_bank_details(payload: EmployeeBankDetailsIn,
         db: Session=Depends(get_db)):
     require_permission(membership, "read")
     employee = _self_service_onboarding_employee_for_user(db, membership, user)
-    # Payslip delivery is restricted to the signed-in OneCore account email. The bank's
+    # Payslip delivery is restricted to the signed-in account email. The bank's
     # contact email is stored separately and is never treated as a payslip recipient.
     account_email = (user.email or "").strip().lower()
     if payload.payslip_email != account_email:
-        raise HTTPException(422, "Payslip email must match the signed-in OneCore account email")
+        raise HTTPException(422, "Payslip email must match the signed-in account email")
     record = _onboarding_record_for_employee(db, membership.organization_id, employee.id, lock=True)
     if not record:
         raise HTTPException(409, "The employee onboarding workflow has not been initialized by HR")

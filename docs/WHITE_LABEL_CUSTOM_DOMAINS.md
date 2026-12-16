@@ -10,7 +10,7 @@ subscription and records remain authoritative.
 
 Every public, login and authenticated workspace footer must retain:
 
-**Powered by OneCore Technologies Ltd**
+**Powered by OneCore**
 
 Organisation branding cannot hide, replace or edit that attribution.
 
@@ -78,12 +78,25 @@ Public host resolution never returns an organisation ID, user list, roles,
 subscription details, or private records. Unknown, unverified, inactive or
 non-TLS hosts are not accepted as tenant hosts.
 
+## Branded customer experience
+
+The public resolver `GET /api/v1/website/resolve-host?host=...` returns only the safe brand allow-list required by the login experience: organisation display name, logo, favicon and brand colours. It never returns tenant identifiers, user lists, roles or subscription data.
+
+The shared authentication shell and workspace header consume this public brand profile on customer-owned domains. They apply the organisation's logo/name, primary and accent colours and favicon. Customer domains do not show OneCore marketing navigation, platform-branded AI assistant or OneCore logos in the header. The authenticated workspace separately calls `/website/host-context`; the backend confirms the Origin maps to an active HTTPS-ready domain and that the signed-in user has an active membership in that organisation before the frontend loads tenant-scoped workspace data.
+
+A customer-owned domain is restricted to the tenant website, sign-in and recovery, invitations, account/security, support, files and authenticated workspace routes. OneCore public marketing, developer marketing and platform administration routes remain on the canonical OneCore host.
+
+All customer-facing website, authentication and workspace footers use the small fixed attribution **Powered by OneCore**. Organisation branding cannot replace or hide it.
+
 ## API surface
 
 - `GET /api/v1/website/resolve-host?host=...` — safe public login branding.
 - `GET /api/v1/website/host-context` — authenticated organisation resolution.
+- `GET /api/v1/website/admin` — tenant branding, page list, domain list and entitlement state.
 - `GET/PUT /api/v1/website/settings` — tenant branding settings.
 - `GET/POST /api/v1/website/domains` — domain request/list.
+- `GET/POST /api/v1/website/pages` — list/create tenant website pages.
+- `PUT/DELETE /api/v1/website/pages/{id}` — update/remove a tenant website page.
 - `POST /api/v1/website/domains/{id}/verify` — TXT ownership verification.
 - `POST /api/v1/website/domains/{id}/primary` — select active HTTPS primary.
 - `GET /api/v1/admin/white-label/organizations` — Root Superadmin overview.

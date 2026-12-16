@@ -29,6 +29,27 @@ def test_website_routes_are_registered():
     assert "/api/v1/website/settings" in paths
     assert "/api/v1/website/pages" in paths
     assert "/api/v1/website/domains" in paths
+    assert "/api/v1/website/admin" in paths
+
+def test_website_admin_returns_pages_and_feature_entitlements():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "app" / "api" / "website.py").read_text()
+    admin = source.split('def get_website_admin', 1)[1].split('@router.put("/settings")', 1)[0]
+    assert '"pages":' in admin
+    assert '"powered_by": "Powered by OneCore"' in admin
+    assert '"white_label_branding"' in admin
+    assert '"custom_domain"' in admin
+
+
+def test_tenant_host_context_supports_same_origin_and_forwarded_host_resolution():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "app" / "api" / "website.py").read_text()
+    context = source.split('def get_website_host_context', 1)[1].split('@router.get("/public")', 1)[0]
+    assert 'request.headers.get("x-forwarded-host"' in context
+    assert 'request.headers.get("host"' in context
+
 
 def test_white_label_features_are_enforced_by_subscription_or_superadmin_override(monkeypatch):
     from app.api import platform_admin
@@ -71,7 +92,7 @@ def test_public_custom_domain_resolver_never_returns_tenant_identifier():
     source = (Path(__file__).parents[1] / "app" / "api" / "website.py").read_text()
     resolver = source.split('def resolve_website_host', 1)[1].split('@router.get("/host-context")', 1)[0]
     assert '"organization_id"' not in resolver
-    assert '"footer_attribution": "Powered by OneCore Technologies Ltd"' in resolver
+    assert '"footer_attribution": "Powered by OneCore"' in resolver
 
 
 

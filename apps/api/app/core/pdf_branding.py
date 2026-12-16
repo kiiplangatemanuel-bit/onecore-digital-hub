@@ -18,8 +18,8 @@ from app.core.integration_registry_models import OrganizationBrandProfile
 from app.core.models import Organization, Record
 from app.core.platform_commerce_models import ManagedFile
 
-ORGANIZATION_PDF_FOOTER = "Powered by OneCore Technologies Ltd"
-PLATFORM_PDF_BRAND = "OneCore Technologies Ltd"
+ORGANIZATION_PDF_FOOTER = "Powered by OneCore"
+PLATFORM_PDF_BRAND = "OneCore Solutions Ltd"
 
 
 def _clean_text(value, limit=160):

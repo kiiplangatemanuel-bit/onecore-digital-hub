@@ -11,4 +11,4 @@ def test_public_footer_and_home():
     with TestClient(app) as client:
         response = client.get("/")
         assert response.status_code == 200
-        assert "Powered by OneCore Technologies Ltd" in response.text
+        assert "Powered by OneCore" in response.text

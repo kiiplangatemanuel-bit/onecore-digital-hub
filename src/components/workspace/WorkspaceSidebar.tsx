@@ -9,7 +9,8 @@ const moduleLabels: Record<string, string> = {
   inventory: "Inventory",
   procurement: "Procurement",
   pos: "Point of Sale",
-  school: "Education Management",
+  education: "University Management",
+  school: "School Management",
   hospital: "Hospital Operations",
   pharmacy: "Pharmacy",
   laboratory: "Laboratory",
@@ -22,7 +23,7 @@ const moduleLabels: Record<string, string> = {
   developer: "Developer APIs",
   reports: "Reports & Analytics",
   workflows: "Approval Workflows",
-  ai: "OneCore AI",
+  ai: "AI Assistant",
   "customer-admin": "Organization Administration",
   website: "Website & Digital Presence",
   permissions: "Permissions",
@@ -55,7 +56,7 @@ export function WorkspaceSidebar() {
 
   return (
     <nav
-      aria-label="OneCore workspace navigation"
+      aria-label="Workspace navigation"
       className="rounded-2xl border border-border/80 bg-card/95 p-3 shadow-elevated"
     >
       <a

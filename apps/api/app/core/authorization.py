@@ -19,6 +19,10 @@ ROLE_PERMISSIONS = {
     "school_admin": {"read", "create", "update", "delete", "manage"},
     # Higher-education roles reuse the existing Education Management entitlement.
     "student": {"read"},
+    "department_head": {"read", "update", "manage"},
+    "hod": {"read", "update", "manage"},
+    "dean": {"read", "update", "manage"},
+    "faculty_dean": {"read", "update", "manage"},
     "lecturer": {"read", "create", "update"},
     "registrar": {"read", "create", "update", "manage"},
     "education_finance": {"read", "create", "update"},
@@ -108,6 +112,10 @@ ROLE_MODULES = {
     "guardian": {"school"},
     "school_admin": {"school", "billing", "reports", "documents", "workflows"},
     "student": {"school", "documents", "workflows"},
+    "department_head": {"school", "documents", "workflows"},
+    "hod": {"school", "documents", "workflows"},
+    "dean": {"school", "documents", "workflows"},
+    "faculty_dean": {"school", "documents", "workflows"},
     "lecturer": {"school", "documents", "workflows"},
     "registrar": {"school", "documents", "workflows", "reports"},
     "education_finance": {"school", "finance", "billing", "reports", "documents", "workflows"},
@@ -239,7 +247,9 @@ def request_module_action(path: str, method: str) -> tuple[str, str] | None:
             action = "manage" if path.startswith("/api/v1/workflows/definitions/") else "update"
     elif verb == "POST":
         tail = path.rstrip("/").rsplit("/", 1)[-1].lower()
-        if path.rstrip("/") == "/api/v1/workspace/documents/bulk-export":
+        if path.rstrip("/") in {"/api/v1/education/students/me/service-requests", "/api/v1/education/students/me/graduation-applications"}:
+            action = "read"  # Self-owned student requests are route-guarded and do not grant tenant-wide create.
+        elif path.rstrip("/") == "/api/v1/workspace/documents/bulk-export":
             action = "read"
         elif (path.startswith("/api/v1/workspace/documents/") and path.endswith("/assign")):
             action = "update"

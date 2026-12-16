@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import { ChevronDown, LogOut, Menu, Settings, LayoutDashboard, ShieldCheck, Bell } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -8,16 +8,17 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/co
 import { ApiError, api, apiRequest, getAccessToken, getActiveOrganizationId, setActiveOrganizationId } from "@/lib/api";
 import { companyNav, primaryNav } from "@/lib/site";
 import { Logo } from "./Logo";
+import { applyTenantBrand, isPlatformHostname, safeTenantLogoUrl, type TenantHostBrandResponse } from "@/lib/tenant-branding";
 import { ThemeToggle } from "./ThemeToggle";
 
 const linkBase = "rounded-lg px-3 py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
 const moduleLabels: Record<string,string> = {
   crm:"CRM & Sales", billing:"Billing & Invoices", finance:"Finance & Accounting", hr:"HR & Payroll",
-  inventory:"Inventory", procurement:"Procurement", pos:"Point of Sale", school:"School Management",
+  inventory:"Inventory", procurement:"Procurement", pos:"Point of Sale", education:"University Management", school:"School Management",
   hospital:"Hospital Operations", pharmacy:"Pharmacy", laboratory:"Laboratory", sacco:"SACCO Operations",
   property:"Property Management", hotel:"Hotel Operations", restaurant:"Restaurant Operations",
   industry:"Industry Operations", documents:"Files & Documents", developer:"Developer APIs",
-  reports:"Reports & Analytics", workflows:"Approval Workflows", ai:"OneCore AI",
+  reports:"Reports & Analytics", workflows:"Approval Workflows", ai:"AI Assistant",
   "customer-admin":"Organization Settings", permissions:"Permissions", support:"Support",
 };
 type SiteNotice = { id:number; title:string; message:string; severity:string; starts_at:string; expires_at?:string|null; created_at?:string; is_read?:boolean; read_at?:string|null };
@@ -25,9 +26,35 @@ const privilegedRoles = new Set(["root_superadmin","platform_admin","security_ad
 
 export function SiteHeader() {
   const [open,setOpen] = useState(false);
+  const pathname = useLocation({ select: (location) => location.pathname });
   const [ready,setReady] = useState(false);
   const [token,setToken] = useState<string|null>(null);
   const [organizationId,setOrganizationId] = useState<string|null>(null);
+  const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
+  const tenantHost = !!hostname && !isPlatformHostname(hostname);
+  const tenantBrandQuery = useQuery({
+    queryKey: ["tenant-public-brand", hostname],
+    queryFn: () => apiRequest<TenantHostBrandResponse>("/website/resolve-host?host=" + encodeURIComponent(hostname)),
+    enabled: ready && tenantHost,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+  const tenantBrand = tenantBrandQuery.data?.custom_domain ? tenantBrandQuery.data.brand : undefined;
+  const tenantLogoUrl = safeTenantLogoUrl(tenantBrand?.logo_url);
+  useEffect(() => {
+    const restore = applyTenantBrand(tenantBrand);
+    if (tenantHost && tenantBrand?.name) {
+      const routeTitle = document.title.split(" — ")[0];
+      document.title = `${routeTitle} — ${tenantBrand.name}`;
+    }
+    return restore;
+  }, [tenantBrand, tenantHost, pathname]);
+  const brandIdentity = tenantHost ? (
+    <a href="/" className="inline-flex min-w-0 items-center gap-3 font-semibold text-lg" style={{ color: tenantBrand?.primary_color }}>
+      {tenantLogoUrl ? <img src={tenantLogoUrl} alt={tenantBrand?.name || "Organisation"} className="max-h-10 max-w-36 object-contain" /> : null}
+      <span className="truncate">{tenantBrand?.name || "Workspace"}</span>
+    </a>
+  ) : <Logo />;
 
   useEffect(() => {
     const currentToken = getAccessToken();
@@ -126,13 +153,13 @@ export function SiteHeader() {
   return (
     <header className="sticky top-0 z-40 border-b border-border/80 bg-background/90 shadow-[0_8px_30px_-24px_rgba(15,23,42,0.45)] backdrop-blur-xl">
       <div className="container-page flex h-[4.5rem] items-center gap-4">
-        <Logo/>
-        {!authenticated && !token && <nav aria-label="Main" className="ml-4 hidden items-center xl:flex">
+        {brandIdentity}
+        {!tenantHost && !authenticated && !token && <nav aria-label="Main" className="ml-4 hidden items-center xl:flex">
           {primaryNav.map(item=><Link key={item.to} to={item.to} className={linkBase} activeProps={{className:"text-foreground"}} activeOptions={{exact:item.to==="/" }}>{item.label}</Link>)}
           <DropdownMenu><DropdownMenuTrigger className={`${linkBase} inline-flex items-center gap-1`}>Company <ChevronDown className="size-3.5"/></DropdownMenuTrigger><DropdownMenuContent align="start" className="w-72 p-1.5">{companyNav.map(item=><DropdownMenuItem key={item.to} asChild className="cursor-pointer flex-col items-start gap-0.5 px-3 py-2"><Link to={item.to}><span className="text-sm font-medium text-foreground">{item.label}</span><span className="text-xs text-muted-foreground">{item.description}</span></Link></DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>
         </nav>}
         <div className="ml-auto flex items-center gap-2">
-          {!authenticated && !token && ready && <><ThemeToggle/><Button variant="ghost" asChild className="hidden sm:inline-flex"><Link to="/login">Customer login</Link></Button><Button variant="hero" asChild className="hidden sm:inline-flex"><Link to="/register">Get Started</Link></Button></>}
+          {!authenticated && !token && ready && (tenantHost ? <><ThemeToggle/><Button variant="hero" asChild className="hidden sm:inline-flex"><Link to="/login">Sign in</Link></Button></> : <><ThemeToggle/><Button variant="ghost" asChild className="hidden sm:inline-flex"><Link to="/login">Customer login</Link></Button><Button variant="hero" asChild className="hidden sm:inline-flex"><Link to="/register">Get Started</Link></Button></>)}
           {authenticated && <DropdownMenu>
             <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label={`Notifications, ${notices.data?.length??0} unread`} className="relative"><Bell className="size-4"/>{!!notices.data?.length&&<span className="absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-destructive px-1 text-[10px] leading-4 text-destructive-foreground">{notices.data.length>99?"99+":notices.data.length}</span>}</Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-[min(22rem,calc(100vw-2rem))] p-2">
@@ -171,9 +198,9 @@ export function SiteHeader() {
           <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger asChild><Button variant="ghost" size="icon" className="xl:hidden" aria-label="Open menu"><Menu/></Button></SheetTrigger>
             <SheetContent side="right" className="w-full max-w-sm overflow-y-auto">
-              <SheetHeader><SheetTitle className="text-left"><Logo/></SheetTitle></SheetHeader>
+              <SheetHeader><SheetTitle className="text-left">{brandIdentity}</SheetTitle></SheetHeader>
               <nav aria-label="Mobile" className="mt-6 flex flex-col gap-1 px-4 pb-8">
-                {authenticated ? (isPlatformAdmin ? adminLinks : isApplicant ? applicantLinks : workspaceLinks) : token ? <p className="px-3 py-2 text-sm text-muted-foreground">Verifying your account…</p> : <>
+                {authenticated ? (isPlatformAdmin ? adminLinks : isApplicant ? applicantLinks : workspaceLinks) : token ? <p className="px-3 py-2 text-sm text-muted-foreground">Verifying your account…</p> : tenantHost ? <Link to="/login" onClick={()=>setOpen(false)} className="rounded-md px-3 py-2.5 text-base font-medium hover:bg-muted">Sign in</Link> : <>
                   {primaryNav.map(item=><Link key={item.to} to={item.to} onClick={()=>setOpen(false)} className="rounded-md px-3 py-2.5 text-base font-medium hover:bg-muted">{item.label}</Link>)}
                   <p className="eyebrow mt-5 px-3 pb-1 text-muted-foreground">Company</p>
                   {companyNav.map(item=><Link key={item.to} to={item.to} onClick={()=>setOpen(false)} className="rounded-md px-3 py-2.5 text-base font-medium hover:bg-muted">{item.label}</Link>)}

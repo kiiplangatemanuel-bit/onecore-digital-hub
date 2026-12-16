@@ -1326,7 +1326,7 @@ def download_payroll_payslips_pdf(
     document = SimpleDocTemplate(
         output, pagesize=A4, rightMargin=18 * mm, leftMargin=18 * mm,
         topMargin=18 * mm, bottomMargin=18 * mm,
-        title=f"Payroll payslips {run_id}", author="OneCore Technologies Ltd.",
+        title=f"Payroll payslips {run_id}", author=org.name if org else "Organisation",
     )
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle(
@@ -1343,7 +1343,7 @@ def download_payroll_payslips_pdf(
         if index:
             story.append(PageBreak())
         story.extend([
-            Paragraph(escape(org.name if org else "OneCore organisation"), title_style),
+            Paragraph(escape(org.name if org else "Organisation"), title_style),
             Paragraph("CONFIDENTIAL — EMPLOYEE PAYSLIP", styles["Heading2"]),
             Paragraph(f"Pay period: {escape(period)}", muted_style),
             Spacer(1, 5 * mm),
@@ -1403,7 +1403,7 @@ def download_payroll_payslips_pdf(
         story.extend([
             Spacer(1, 8 * mm),
             Paragraph(
-                "Generated from the approved OneCore payroll calculation snapshot. Keep this document confidential.",
+                "Generated from the approved payroll calculation snapshot. Keep this document confidential.",
                 muted_style,
             ),
         ])
@@ -1415,7 +1415,7 @@ def download_payroll_payslips_pdf(
     return StreamingResponse(
         output, media_type="application/pdf",
         headers={
-            "Content-Disposition": f'attachment; filename="onecore-payslips-run-{run_id}.pdf"',
+            "Content-Disposition": f'attachment; filename="payslips-run-{run_id}.pdf"',
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
         },
@@ -1438,7 +1438,7 @@ def _render_single_payslip_pdf(organization, run, slip, db=None) -> bytes:
     muted = ParagraphStyle("OneCoreEmployeePayslipMuted", parent=styles["Normal"], textColor=colors.HexColor("#555555"), fontSize=8)
     document = SimpleDocTemplate(output, pagesize=A4, rightMargin=18*mm, leftMargin=18*mm,
                                  topMargin=18*mm, bottomMargin=18*mm,
-                                 title=f"Payslip {slip.employee_number}", author="OneCore Technologies Ltd.")
+                                 title=f"Payslip {slip.employee_number}", author=organization.name if organization else "Organisation")
     snapshot = slip.snapshot if isinstance(slip.snapshot, dict) else {}
     rows = [
         ("Employee number", slip.employee_number), ("Employee name", slip.employee_name),
@@ -1450,9 +1450,9 @@ def _render_single_payslip_pdf(organization, run, slip, db=None) -> bytes:
         ("Employer NSSF", slip.nssf_employer), ("Employer Housing Levy", slip.housing_levy_employer),
     ]
     story = [
-        Paragraph(escape(organization.name if organization else "OneCore organisation"), title),
+        Paragraph(escape(organization.name if organization else "Organisation"), title),
         Paragraph("CONFIDENTIAL — EMPLOYEE PAYSLIP", styles["Heading2"]),
-        Paragraph("Generated from the approved OneCore payroll calculation snapshot", muted),
+        Paragraph("Generated from the approved payroll calculation snapshot", muted),
         Spacer(1, 6*mm),
     ]
     table = Table([[Paragraph(escape(str(label)), styles["BodyText"]),
@@ -2527,7 +2527,7 @@ def _confirm_payroll_batch_item_from_statement(db, membership, user, item, state
 
     # A bank-confirmed settlement is the only automatic payslip-email trigger.
     # Email is queued only where the employee explicitly opted in and the
-    # recipient matches their authenticated OneCore account email.
+    # recipient matches their authenticated account email.
     try:
         from app.core.hr_workforce_models import HRWorkforceRecord
         from app.api.hr_workforce import _decrypt_hr_onboarding_profile

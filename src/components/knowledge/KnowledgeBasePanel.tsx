@@ -88,7 +88,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
   return <div className="space-y-5">
     <section className="rounded-xl border bg-card p-5">
       <div><h2 className="text-lg font-semibold">{platform?"OneCore platform knowledge base":"Organisation knowledge base"}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">{platform?"Govern internal administration guidance and approved public help articles. Internal articles are Root Superadmin-only.":"Search approved OneCore guides and your organisation's private procedures. Other organisations' private articles are never included."}</p></div>
+        <p className="mt-1 text-sm text-muted-foreground">{platform?"Govern internal administration guidance and approved public help articles. Internal articles are Root Superadmin-only.":"Search approved guides and your organisation's private procedures. Other organisations' private articles are never included."}</p></div>
       <div className="mt-4 flex flex-col gap-2 sm:flex-row">
         <input value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==="Enter")void search();}} placeholder="Search by word, phrase or question…" className="h-11 min-w-0 flex-1 rounded-md border bg-background px-3"/>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={aiAssist} onChange={e=>setAiAssist(e.target.checked)}/> AI rank results</label>
@@ -98,7 +98,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
       {mode&&<p className="mt-3 text-xs text-muted-foreground">Search mode: {mode}. {reason}</p>}
       <div className="mt-3 grid gap-2">
         {visibleResults.map(item=><button key={item.id} type="button" onClick={()=>void openArticle(item.id)} className="rounded-lg border p-3 text-left hover:bg-muted/40">
-          <span className="flex flex-wrap items-center justify-between gap-2"><strong className="text-sm">{item.title}</strong><span className="text-xs text-muted-foreground">{item.category} · {item.audience==="platform_public"?"OneCore public":item.audience==="platform_internal"?"Internal": "Organisation"}</span></span>
+          <span className="flex flex-wrap items-center justify-between gap-2"><strong className="text-sm">{item.title}</strong><span className="text-xs text-muted-foreground">{item.category} · {item.audience==="platform_public"?"Public guide":item.audience==="platform_internal"?"Internal": "Organisation"}</span></span>
           <span className="mt-1 block text-sm text-muted-foreground">{item.summary}</span>
           <span className="mt-1 block text-xs text-muted-foreground">{(item.tags||[]).join(" · ")}</span>
         </button>)}

@@ -14,7 +14,7 @@ Source: OneCore Complete Ecosystem & Workflow Master Specification, addendum pag
 - Audit domain, verification, certificate, redirect and administrative events.
 
 ## Mandatory global OneCore attribution
-Exact footer text: **Powered by OneCore Technologies Ltd**
+Exact footer text: **Powered by OneCore**
 - Render in every customer-facing OneCore page footer, including tenant custom domains.
 - Link to the configured canonical corporate URL.
 - Implement centrally; tenant admins and page builders cannot hide or obscure it.

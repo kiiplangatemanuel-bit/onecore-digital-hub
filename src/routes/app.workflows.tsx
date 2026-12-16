@@ -353,7 +353,7 @@ function WorkflowWorkspace() {
         </div>
 
         <section className="rounded-xl border bg-card p-5 space-y-4">
-          <div><h2 className="font-semibold">Notification preferences</h2><p className="text-sm text-muted-foreground">Choose how OneCore sends workflow assignments and escalation alerts for this organization.</p></div>
+          <div><h2 className="font-semibold">Notification preferences</h2><p className="text-sm text-muted-foreground">Choose how workflow assignments and escalation alerts are sent for this organisation.</p></div>
           {notificationPreferences.isError ? <p role="alert" className="text-sm text-destructive">{describeApiError(notificationPreferences.error)}</p> : notificationPreferences.isPending || !notificationPrefs ? <p className="text-sm text-muted-foreground">Loading notification preferences…</p> : <>
             <div className="grid gap-3 sm:grid-cols-3">
               <label className="flex items-center gap-2 rounded-lg border p-3 text-sm"><input type="checkbox" checked={notificationPrefs.email} onChange={event => setNotificationPrefs(current => current ? { ...current, email: event.target.checked } : current)}/> Email</label>

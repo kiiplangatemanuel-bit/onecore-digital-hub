@@ -145,7 +145,7 @@ def resolve_website_host(
             "primary_color": str(settings.get("primary_color") or "#173b67"),
             "accent_color": str(settings.get("accent_color") or "#e6a23c"),
         },
-        "footer_attribution": "Powered by OneCore Technologies Ltd",
+        "footer_attribution": "Powered by OneCore",
     }
 
 
@@ -157,8 +157,12 @@ def get_website_host_context(
 ):
     """Resolve the signed-in staff member's organisation from its verified portal origin."""
     origin = request.headers.get("origin", "")
+    forwarded_host = request.headers.get("x-forwarded-host", "")
+    host_header = forwarded_host or request.headers.get("host", "")
     try:
         origin_host = urlsplit(origin).hostname if origin else None
+        if not origin_host and host_header:
+            origin_host = urlsplit("//" + host_header).hostname
     except ValueError:
         origin_host = None
     if not origin_host:
@@ -254,7 +258,7 @@ def get_public_website(
             "seo_description": str(settings.get("seo_description") or settings.get("tagline") or "")[:320],
         },
         "pages": public_pages,
-        "footer_attribution": "Powered by OneCore Technologies Ltd",
+        "footer_attribution": "Powered by OneCore",
     }
 
 
@@ -303,7 +307,11 @@ def get_website_admin(membership=Depends(active_membership), db: Session = Depen
             "verification_txt_value": f"onecore-verification={row.verification_token}",
             "created_at": row.created_at.isoformat() if row.created_at else None,
         } for row in domains],
-        "powered_by": "OneCore Technologies Ltd",
+        "powered_by": "Powered by OneCore",
+        "features": {
+            "white_label_branding": bool(_feature_state(db, membership.organization_id, "white-label-branding").get("enabled")),
+            "custom_domain": bool(_feature_state(db, membership.organization_id, "custom-domain").get("enabled")),
+        },
     }
 
 

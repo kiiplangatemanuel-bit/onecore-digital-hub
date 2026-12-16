@@ -105,7 +105,7 @@ function DocumentCentre() {
     const anchor=window.document.createElement("a");anchor.href=url;anchor.download=document.title.replace(/[^A-Za-z0-9_-]+/g,"-")+"-signed.pdf";anchor.click();URL.revokeObjectURL(url);
   };
   const fetchDocumentPdf=async(document:DocumentRecord,previewMode=false,purpose:"preview"|"print"="preview")=>{
-    const base=getApiBaseUrl();if(!base)throw new Error("OneCore API is not configured");
+    const base=getApiBaseUrl();if(!base)throw new Error("The API connection is not configured");
     const headers:Record<string,string>={Accept:"application/pdf"};if(token)headers.Authorization="Bearer "+token;if(orgId)headers["X-Organization-ID"]=orgId;const branchId=getActiveBranchId();if(branchId)headers["X-Branch-ID"]=branchId;
     const suffix=previewMode?"/preview?purpose="+purpose:"/download";
     const response=await fetch(base+"/api/v1/workspace/documents/"+document.id+suffix,{headers,cache:"no-store"});
@@ -128,7 +128,7 @@ function DocumentCentre() {
   };
   const downloadBulk=async()=>{
     if(!selectedExportIds.length)return;
-    const base=getApiBaseUrl();if(!base)throw new Error("OneCore API is not configured");
+    const base=getApiBaseUrl();if(!base)throw new Error("The API connection is not configured");
     const headers:Record<string,string>={"Content-Type":"application/json","Accept":"application/zip"};if(token)headers.Authorization="Bearer "+token;if(orgId)headers["X-Organization-ID"]=orgId;const branchId=getActiveBranchId();if(branchId)headers["X-Branch-ID"]=branchId;
     const response=await fetch(base+"/api/v1/workspace/documents/bulk-export",{method:"POST",headers,body:JSON.stringify({document_ids:selectedExportIds}),cache:"no-store"});
     if(!response.ok)throw new Error("Bulk export failed ("+response.status+")");
@@ -165,7 +165,7 @@ function DocumentCentre() {
       </div>
       <section className="mt-6 rounded-xl border bg-card p-5">
         <h2 className="text-lg font-semibold">Create an official document</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Only published templates can be used. Each generated PDF receives the organisation's private logo and identity plus the mandatory OneCore footer.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Only published templates can be used. Each generated PDF receives the organisation's private logo and identity plus the mandatory Powered by OneCore footer.</p>
         <div className="mt-4 grid gap-3 md:grid-cols-2">
           <label className="text-sm font-medium">Published template<select value={selectedTemplate} onChange={e=>setSelectedTemplate(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="">Select template</option>{templates.data?.filter(item=>item.status==="published").map(item=><option key={item.id} value={item.id}>{item.name} · v{item.version}</option>)}</select></label>
           <label className="text-sm font-medium">Document title<input value={documentTitle} onChange={e=>setDocumentTitle(e.target.value)} maxLength={180} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
@@ -175,7 +175,7 @@ function DocumentCentre() {
       </section>
       <section className="mt-6 rounded-xl border bg-card p-5">
         <h2 className="text-lg font-semibold">My assigned contracts and agreements</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Review the published document before recording your acknowledgement. Acknowledgement is tied to your signed-in OneCore account and the exact document version.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Review the published document before recording your acknowledgement. Acknowledgement is tied to your signed-in account and the exact document version.</p>
         {myAssignments.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(myAssignments.error)}</p>:!myAssignments.data?.length?<p className="mt-2 text-sm text-muted-foreground">You have no assigned contracts or agreements.</p>:<div className="mt-3 space-y-2">{myAssignments.data.map(item=><div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"><div><p className="font-medium">{item.title} · v{item.version}</p><p className="text-xs text-muted-foreground">Status: {item.recipient_assignment?.status??"assigned"}{item.contract_terms?.end_date?" · Ends "+item.contract_terms.end_date:""}</p></div><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={()=>void markAssignmentViewed(item).catch(e=>toast.error(describeApiError(e)))}>Review document</Button><Button size="sm" disabled={item.recipient_assignment?.status!=="viewed"} onClick={()=>void acknowledgeAssignment(item).catch(e=>toast.error(describeApiError(e)))}>{item.recipient_assignment?.status==="acknowledged"?"Acknowledged":"Acknowledge"}</Button></div></div>)}</div>}
       </section>
       <section className="mt-6 rounded-xl border bg-card p-5">

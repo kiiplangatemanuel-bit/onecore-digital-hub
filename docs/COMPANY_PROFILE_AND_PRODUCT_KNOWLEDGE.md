@@ -1,8 +1,8 @@
-# OneCore Technologies Ltd — Company and Product Knowledge Map
+# OneCore Solutions Ltd — Company and Product Knowledge Map
 
 ## Company profile
 
-The public company profile in the OneCore website describes OneCore Technologies Ltd as a Kenyan technology company delivering infrastructure, security, mobile development, data and financial integration services. Its positioning is to bring these disciplines together so customers can work with one accountable technology partner across systems that support day-to-day operations.
+The public company profile in the OneCore website describes OneCore Solutions Ltd as a Kenyan technology company delivering infrastructure, security, mobile development, data and financial integration services. Its positioning is to bring these disciplines together so customers can work with one accountable technology partner across systems that support day-to-day operations.
 
 This profile is based on the repository's public website source and product catalogue. It is not a substitute for verified corporate registration records, statutory filings, certifications, customer references or signed commercial agreements.
 

@@ -1,19 +1,22 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import {
   Outlet,
   Link,
   createRootRouteWithContext,
   useRouter,
+  useLocation,
   HeadContent,
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { Toaster } from "@/components/ui/sonner";
 import { themeInitScript } from "@/components/site/ThemeToggle";
 import { OneCoreAIFloatingAssistant } from "@/components/workspace/OneCoreAIFloatingAssistant";
+import { isPlatformHostname, isTenantRouteAllowed } from "@/lib/tenant-branding";
+import { api, getAccessToken, setActiveBranchId, setActiveOrganizationId } from "@/lib/api";
 
 function NotFoundComponent() {
   return (
@@ -79,14 +82,14 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "OneCore Technologies" },
+      { title: "OneCore Solutions Ltd" },
       {
         name: "description",
         content:
-          "OneCore Technologies Ltd — infrastructure, security, mobile, data and financial integrations.",
+          "OneCore Solutions Ltd — integrated business systems and industry solutions.",
       },
-      { name: "author", content: "OneCore Technologies Ltd" },
-      { property: "og:site_name", content: "OneCore Technologies" },
+      { name: "author", content: "OneCore Solutions Ltd" },
+      { property: "og:site_name", content: "OneCore Solutions" },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
       { name: "theme-color", content: "#111418" },
@@ -126,13 +129,77 @@ function RootShell({ children }: { children: ReactNode }) {
   );
 }
 
+function TenantHostGate({ children }: { children: ReactNode }) {
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const [hostname, setHostname] = useState("");
+  useEffect(() => {
+    setHostname(window.location.hostname.toLowerCase());
+  }, []);
+  const tenantHost = !!hostname && !isPlatformHostname(hostname);
+  const allowed = isTenantRouteAllowed(pathname);
+  const token = getAccessToken();
+  const tenantWorkspacePath =
+    pathname === "/app" ||
+    pathname.startsWith("/app/") ||
+    pathname === "/account" ||
+    pathname.startsWith("/account/") ||
+    pathname === "/files" ||
+    pathname.startsWith("/files/") ||
+    pathname === "/support" ||
+    pathname.startsWith("/support/");
+  const hostContext = useQuery({
+    queryKey: ["website-host-context", hostname],
+    queryFn: api.websiteHostContext,
+    enabled: tenantHost && tenantWorkspacePath && !!token,
+    retry: false,
+    staleTime: 0,
+    refetchOnMount: "always",
+  });
+  const [verifiedOrganizationId, setVerifiedOrganizationId] = useState("");
+  useEffect(() => {
+    const id = hostContext.data?.organization_id;
+    if (id) {
+      const value = String(id);
+      setActiveOrganizationId(value);
+      setActiveBranchId(null);
+      setVerifiedOrganizationId(value);
+    }
+  }, [hostContext.data?.organization_id]);
+  const needsTenantContext = tenantHost && tenantWorkspacePath && !!token;
+  const contextFailed =
+    needsTenantContext &&
+    (hostContext.isError || hostContext.data?.custom_domain !== true);
+  const contextReady =
+    !needsTenantContext ||
+    (!!hostContext.data?.organization_id &&
+      verifiedOrganizationId === String(hostContext.data.organization_id));
+
+  useEffect(() => {
+    if (tenantHost && !allowed) window.location.replace("/");
+  }, [tenantHost, allowed]);
+
+  if (tenantHost && !allowed) {
+    return <main className="grid min-h-screen place-items-center p-8 text-sm text-muted-foreground">Opening your organisation website…</main>;
+  }
+  if (needsTenantContext && hostContext.isPending) {
+    return <main className="grid min-h-screen place-items-center p-8 text-sm text-muted-foreground">Verifying your organisation access…</main>;
+  }
+  if (contextFailed) {
+    return <main className="grid min-h-screen place-items-center p-8"><div className="max-w-md text-center"><h1 className="text-xl font-semibold">This workspace is unavailable</h1><p className="mt-2 text-sm text-muted-foreground">This domain is not connected to an active organisation workspace for your account.</p></div></main>;
+  }
+  if (needsTenantContext && !contextReady) {
+    return <main className="grid min-h-screen place-items-center p-8 text-sm text-muted-foreground">Preparing your organisation workspace…</main>;
+  }
+  return <>{children}</>;
+}
+
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
 
   return (
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      <Outlet />
+      <TenantHostGate><Outlet /></TenantHostGate>
       <OneCoreAIFloatingAssistant />
       <Toaster />
     </QueryClientProvider>

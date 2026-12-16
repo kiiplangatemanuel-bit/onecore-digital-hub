@@ -74,7 +74,7 @@ export function ApiPendingNotice({ feature }: { feature: string }) {
       <PlugZap className="mt-0.5 size-4 shrink-0 text-warning" />
       <p>
         <span className="font-medium">{feature} isn't connected yet.</span>{" "}
-        <span className="text-muted-foreground">This form will work once the OneCore service is linked to the website.</span>
+        <span className="text-muted-foreground">This form will work once the website is connected to the service API.</span>
       </p>
     </div>
   );

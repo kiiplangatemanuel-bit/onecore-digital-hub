@@ -8,23 +8,26 @@ import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
 import { api, describeApiError, getAccessToken, getActiveOrganizationId, setActiveOrganizationId, getActiveBranchId, setActiveBranchId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
+import { isPlatformHostname } from "@/lib/tenant-branding";
 
 export const Route = createFileRoute("/app")({
-  head: () => pageHead({ title: "Workspace", description: "Your secure OneCore customer workspace.", path: "/app", noindex: true }),
+  head: () => pageHead({ title: "Workspace", description: "Your secure organisation workspace.", path: "/app", noindex: true }),
   component: Workspace,
 });
 
 function Workspace() {
   const token = getAccessToken();
   const [activeOrg, setActiveOrg] = useState(getActiveOrganizationId() ?? "");
-  const brandedStaffHost = typeof window !== "undefined" && window.location.hostname.toLowerCase().startsWith("staff.");
-  const hostContext = useQuery({ queryKey: ["website-host-context"], queryFn: api.websiteHostContext, enabled: !!token && brandedStaffHost, retry: false });
+  const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
+  const tenantHost = !!hostname && !isPlatformHostname(hostname);
+  const hostContext = useQuery({ queryKey: ["website-host-context", hostname], queryFn: api.websiteHostContext, enabled: !!token && tenantHost, retry: false });
   const [activeBranch, setActiveBranch] = useState(getActiveBranchId() ?? "");
   const queryClient = useQueryClient();
   const user = useQuery({ queryKey: ["current-user"], queryFn: api.me, enabled: !!token, retry: false });
-  const organizations = useQuery({ queryKey: ["organizations"], queryFn: api.organizations, enabled: !!token, retry: false });
-  const access = useQuery({ queryKey: ["workspace-access", activeOrg], queryFn: api.workspaceAccess, enabled: !!token && !!activeOrg, retry: false });
-  const dashboard = useQuery({ queryKey: ["workspace-dashboard", activeOrg, activeBranch], queryFn: api.workspaceDashboard, enabled: !!token && !!activeOrg, retry: false });
+  const organizations = useQuery({ queryKey: ["organizations"], queryFn: api.organizations, enabled: !!token && !tenantHost, retry: false });
+  const tenantOrganizationReady = !tenantHost || (!!hostContext.data?.organization_id && activeOrg === String(hostContext.data.organization_id));
+  const access = useQuery({ queryKey: ["workspace-access", activeOrg], queryFn: api.workspaceAccess, enabled: !!token && !!activeOrg && tenantOrganizationReady, retry: false });
+  const dashboard = useQuery({ queryKey: ["workspace-dashboard", activeOrg, activeBranch], queryFn: api.workspaceDashboard, enabled: !!token && !!activeOrg && tenantOrganizationReady, retry: false });
   useEffect(() => {
     const hostOrganizationId = hostContext.data?.organization_id;
     if (hostOrganizationId) {
@@ -36,17 +39,19 @@ function Workspace() {
     }
   }, [hostContext.data?.organization_id]);
   useEffect(() => {
-    if (!brandedStaffHost && !activeOrg && organizations.data?.length) {
+    if (!tenantHost && !activeOrg && organizations.data?.length) {
       const first = String(organizations.data[0].id);
       setActiveOrg(first); setActiveOrganizationId(first);
     }
-  }, [activeOrg, organizations.data, brandedStaffHost]);
+  }, [activeOrg, organizations.data, tenantHost]);
   const signOut = () => { api.logout(); window.location.assign("/login"); };
 
   return <SiteLayout>
-    <PageHero eyebrow="Your business, connected" title="Your OneCore workspace" intro="A single secure command centre for your people, finances and day-to-day operations." />
+    <PageHero eyebrow="Your business, connected" title="Your organisation workspace" intro="A single secure command centre for your people, finances and day-to-day operations." />
     <Section>
-      {!token ? <EmptyNotice title="Sign in to continue" body="Your workspace is private. Sign in with your OneCore account to view your organization and services." action={<a className="font-semibold text-primary underline" href="/login">Go to sign in</a>} /> :
+      {!token ? <EmptyNotice title="Sign in to continue" body="Your workspace is private. Sign in with your organisation account to view your services." action={<a className="font-semibold text-primary underline" href="/login">Go to sign in</a>} /> :
+      tenantHost && hostContext.isPending ? <EmptyNotice title="Verifying organisation access" body="Checking your access to this organisation's domain." /> :
+      tenantHost && (hostContext.isError || !hostContext.data?.custom_domain) ? <EmptyNotice title="This workspace is unavailable" body={hostContext.isError ? describeApiError(hostContext.error) : "This domain is not connected to an active organisation workspace."} /> :
       user.isPending ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading your secure account…</div> :
       user.isError ? <EmptyNotice title="Your session could not be verified" body={describeApiError(user.error)} action={<Button onClick={signOut} variant="outline">Return to sign in</Button>} /> :
       <div className="space-y-7 pb-8">
@@ -56,12 +61,14 @@ function Workspace() {
         </div>
         <div className="rounded-2xl border border-border/80 bg-card p-6 shadow-elevated">
           <div className="flex items-center gap-2"><Building2 className="size-5 text-primary" /><h2 className="text-lg font-semibold">Your organizations</h2></div>
-          {organizations.isPending ? <p className="mt-4 text-sm text-muted-foreground">Loading organizations…</p> :
+          {tenantHost ? <p className="mt-4 text-sm text-muted-foreground">Active organisation: <strong>{hostContext.data?.organization_name || "Loading…"}</strong>. Your access is limited to this organisation and your assigned branch scope.</p> :
+           organizations.isPending ? <p className="mt-4 text-sm text-muted-foreground">Loading organizations…</p> :
            organizations.isError ? <p role="alert" className="mt-4 text-sm text-destructive">{describeApiError(organizations.error)}</p> :
            organizations.data.length===0 ? <p className="mt-4 text-sm text-muted-foreground">No active organization memberships were found.</p> :
-           <><label className="mt-4 block text-sm font-medium" htmlFor="active-organization">Active organization</label><select id="active-organization" className="mt-2 h-10 w-full rounded-md border bg-background px-3 text-sm" value={activeOrg} onChange={e=>{setActiveOrg(e.target.value);setActiveOrganizationId(e.target.value);setActiveBranch("");setActiveBranchId(null);}}><option value="" disabled>Select an organization</option>{organizations.data.map(org=><option key={org.id} value={String(org.id)}>{org.name} — {org.role}</option>)}</select><p className="mt-2 text-xs text-muted-foreground">The selected organization is sent as X-Organization-ID on tenant-scoped API requests.</p>{access.data?.branches?.length ? <><label className="mt-4 block text-sm font-medium" htmlFor="active-branch">Active branch</label><select id="active-branch" className="mt-2 h-10 w-full rounded-md border bg-background px-3 text-sm" value={activeBranch} onChange={e=>{setActiveBranch(e.target.value);setActiveBranchId(e.target.value || null);void queryClient.invalidateQueries();}}><option value="">All branches in my assigned scope</option>{access.data.branches.map(branch=><option key={branch.id} value={branch.id}>{branch.name} ({branch.code})</option>)}</select><p className="mt-2 text-xs text-muted-foreground">The API validates X-Branch-ID against your organization and assigned branch scope. PostgreSQL row-level security applies that scope to branch-owned records, including direct API requests.</p></> : null}</>}
+           <><label className="mt-4 block text-sm font-medium" htmlFor="active-organization">Active organization</label><select id="active-organization" className="mt-2 h-10 w-full rounded-md border bg-background px-3 text-sm" value={activeOrg} onChange={e=>{setActiveOrg(e.target.value);setActiveOrganizationId(e.target.value);setActiveBranch("");setActiveBranchId(null);}}><option value="" disabled>Select an organization</option>{organizations.data.map(org=><option key={org.id} value={String(org.id)}>{org.name} — {org.role}</option>)}</select><p className="mt-2 text-xs text-muted-foreground">The selected organization is sent as X-Organization-ID on tenant-scoped API requests.</p></> }
+          {access.data?.branches?.length ? <><label className="mt-4 block text-sm font-medium" htmlFor="active-branch">Active branch</label><select id="active-branch" className="mt-2 h-10 w-full rounded-md border bg-background px-3 text-sm" value={activeBranch} onChange={e=>{setActiveBranch(e.target.value);setActiveBranchId(e.target.value || null);void queryClient.invalidateQueries();}}><option value="">All branches in my assigned scope</option>{access.data.branches.map(branch=><option key={branch.id} value={branch.id}>{branch.name} ({branch.code})</option>)}</select><p className="mt-2 text-xs text-muted-foreground">The API validates X-Branch-ID against your organization and assigned branch scope. PostgreSQL row-level security applies that scope to branch-owned records, including direct API requests.</p></> : null}
         </div>
-        {organizations.data?.some(org => String(org.id) === activeOrg && org.role === "org_admin") ? <div className="rounded-xl border border-primary/30 bg-card p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="font-semibold">Organisation administrator setup</p><p className="mt-1 text-sm text-muted-foreground">Set up branches, invite staff by email and manage your organisation’s access.</p></div><a href="/app/setup" className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">Complete first-time setup</a><a href="/app/organization-admin" className="rounded-md border px-4 py-2 text-sm font-semibold">Manage organisation</a></div></div> : null}
+        {(tenantHost ? access.data?.role === "org_admin" : organizations.data?.some(org => String(org.id) === activeOrg && org.role === "org_admin")) ? <div className="rounded-xl border border-primary/30 bg-card p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="font-semibold">Organisation administrator setup</p><p className="mt-1 text-sm text-muted-foreground">Set up branches, invite staff by email and manage your organisation’s access.</p></div><a href="/app/setup" className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">Complete first-time setup</a><a href="/app/organization-admin" className="rounded-md border px-4 py-2 text-sm font-semibold">Manage organisation</a></div></div> : null}
         {dashboard.isPending ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading your role-specific dashboard…</div> :
           dashboard.isError ? <div role="alert" className="rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive">{describeApiError(dashboard.error)}</div> :
           <section className="space-y-4" aria-label="Role-specific workspace dashboard">

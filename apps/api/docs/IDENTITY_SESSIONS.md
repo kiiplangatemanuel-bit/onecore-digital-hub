@@ -87,4 +87,4 @@ portal handoff is stored separately and checked during exchange; the signed
 token's MFA claim must match its durable session record on every authenticated
 request.
 
-Powered by OneCore Technologies Ltd
+Powered by OneCore

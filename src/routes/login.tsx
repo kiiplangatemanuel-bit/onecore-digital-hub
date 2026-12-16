@@ -18,7 +18,7 @@ import { pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/login")({
   head: () =>
-    pageHead({ title: "Log in", description: "Log in to your OneCore workspace.", path: "/login" }),
+    pageHead({ title: "Log in", description: "Log in to your organisation workspace.", path: "/login" }),
   component: Login,
 });
 
@@ -267,7 +267,7 @@ export function LoginForm({
               ? "Sign in to manage your OneCore job applications."
               : partnerMode
                 ? "Sign in to access your OneCore partner account."
-                : "Access your OneCore customer workspace."
+                : "Access your organisation workspace."
       }
       footer={
         adminMode ? (

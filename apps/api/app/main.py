@@ -64,6 +64,7 @@ from app.api.education_management import router as education_management_router
 from app.api.education_academics import router as education_academics_router
 from app.api.education_examinations import router as education_examinations_router
 from app.api.education_finance import router as education_finance_router
+from app.api.education_student_lifecycle import router as education_student_lifecycle_router
 from app.api.ai_routes import router as ai_router
 from app.api.ai_platform_routes import router as ai_platform_router
 from app.api.ai_module_tools import router as ai_module_tools_router
@@ -407,6 +408,7 @@ app.include_router(education_management_router)
 app.include_router(education_academics_router)
 app.include_router(education_examinations_router)
 app.include_router(education_finance_router)
+app.include_router(education_student_lifecycle_router)
 app.include_router(ai_router)
 app.include_router(ai_platform_router)
 app.include_router(ai_module_tools_router)

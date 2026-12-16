@@ -10,6 +10,7 @@ from app.core import education_academic_models  # noqa: F401 - register universi
 from app.core import education_exam_models  # noqa: F401 - register university examination tables
 from app.core import mpesa_settlement_models  # noqa: F401 - register Safaricom settlement evidence
 from app.core import education_finance_models  # noqa: F401 - register university finance tables
+from app.core import education_student_lifecycle_models  # noqa: F401 - register student services and graduation tables
 from app.core import inventory_models  # noqa: F401 - register extended inventory tables
 from app.core import procurement_workflow_models  # noqa: F401 - register procurement workflow tables
 from app.core import pos_completion_models  # noqa: F401 - register POS completion tables

@@ -474,7 +474,7 @@ def revoke_invitation(invitation_id:int,membership=Depends(active_membership),us
 
 @router.get("/branding/footer")
 def mandatory_footer():
-    return {"text":"Powered by OneCore Technologies Ltd","mandatory":True}
+    return {"text":"Powered by OneCore","mandatory":True}
 
 
 def _require_org_admin_permission(membership, action: str) -> None:
