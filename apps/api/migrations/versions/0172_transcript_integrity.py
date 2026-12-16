@@ -1,4 +1,4 @@
-"""Add transcript snapshot integrity and student verification acknowledgement.
+"""Add transcript HMAC integrity and student verification acknowledgement.
 
 Revision ID: 0172_transcript_integrity
 Revises: 0171_education_student_lifecycle
@@ -8,7 +8,6 @@ import hmac
 import json
 
 from app.core.config import settings
-
 from alembic import op
 import sqlalchemy as sa
 
@@ -26,7 +25,11 @@ def _digest(snapshot):
         ensure_ascii=False,
         default=str,
     )
-    return hmac.new(settings.secret_key.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.new(
+        settings.secret_key.encode("utf-8"),
+        canonical.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
 
 
 def upgrade():
@@ -57,7 +60,8 @@ def upgrade():
             snapshot = json.loads(snapshot)
         bind.execute(
             sa.text(
-                "UPDATE education_transcripts SET snapshot_hmac_sha256 = :digest WHERE id = :id"
+                "UPDATE education_transcripts "
+                "SET snapshot_hmac_sha256 = :digest WHERE id = :id"
             ),
             {"digest": _digest(snapshot), "id": transcript_id},
         )
@@ -84,3 +88,4 @@ def downgrade():
     op.drop_column("education_transcripts", "student_verified_by")
     op.drop_column("education_transcripts", "student_verified_at")
     op.drop_column("education_transcripts", "snapshot_hmac_sha256")
+}

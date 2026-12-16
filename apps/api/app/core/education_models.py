@@ -121,6 +121,7 @@ class EducationStudent(Base):
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id", ondelete="RESTRICT"), nullable=True, index=True)
     programme_id: Mapped[int] = mapped_column(ForeignKey("education_programmes.id", ondelete="RESTRICT"), nullable=False, index=True)
+    curriculum_id: Mapped[int | None] = mapped_column(ForeignKey("education_curricula.id", ondelete="RESTRICT"), nullable=True, index=True)
     department_id: Mapped[int] = mapped_column(ForeignKey("education_departments.id", ondelete="RESTRICT"), nullable=False, index=True)
     applicant_id: Mapped[int | None] = mapped_column(ForeignKey("education_applicants.id", ondelete="RESTRICT"), nullable=True)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
