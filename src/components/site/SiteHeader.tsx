@@ -18,7 +18,7 @@ const moduleLabels: Record<string,string> = {
   hospital:"Hospital Operations", pharmacy:"Pharmacy", laboratory:"Laboratory", sacco:"SACCO Operations",
   property:"Property Management", hotel:"Hotel Operations", restaurant:"Restaurant Operations",
   industry:"Industry Operations", documents:"Files & Documents", developer:"Developer APIs",
-  reports:"Reports & Analytics", workflows:"Approval Workflows", ai:"OneCore AI",
+  reports:"Reports & Analytics", workflows:"Approval Workflows", ai:"AI Assistant",
   "customer-admin":"Organization Settings", permissions:"Permissions", support:"Support",
 };
 type SiteNotice = { id:number; title:string; message:string; severity:string; starts_at:string; expires_at?:string|null; created_at?:string; is_read?:boolean; read_at?:string|null };
