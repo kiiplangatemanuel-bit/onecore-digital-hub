@@ -219,6 +219,18 @@ def record_student_finance_clearance(student_id:int,p:FinanceClearanceIn,m=Depen
     _audit(db,m,u,"education.finance_clearance.recorded","education_finance_clearance",row.id or student.id,p.reason)
     _commit(db);db.refresh(row);return _out(row)
 
+@router.post("/clearances/{clearance_id}/registry-completion")
+def complete_registry_clearance(clearance_id:int,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"manage")
+    if _role(m) not in REGISTRY: raise HTTPException(403,"Only registry staff can complete the final clearance verification")
+    row=_row(db,EducationDepartmentalClearance,m,clearance_id,"Clearance")
+    if row.status not in {"approved","waived"}: raise HTTPException(409,"Department approval or waiver is required before registry completion")
+    if not row.reviewed_by or row.reviewed_by==u.id: raise HTTPException(403,"Registry completion must be performed by a different officer from the department reviewer")
+    if row.registry_completed_at: raise HTTPException(409,"Registry clearance has already been completed")
+    row.registry_completed_by=u.id;row.registry_completed_at=datetime.now(timezone.utc)
+    _audit(db,m,u,"education.clearance.registry_completed","education_departmental_clearance",row.id,row.reason)
+    _commit(db);db.refresh(row);return _out(row)
+
 def _graduation_eligibility(db,m,student):
     programme=db.query(EducationProgramme).filter_by(id=student.programme_id,organization_id=m.organization_id).first()
     if not programme: raise HTTPException(409,"Student programme is missing")
@@ -347,7 +359,7 @@ def issue_graduation_transcript(application_id:int,m=Depends(active_membership),
     results=(db.query(EducationPublishedResult,EducationExam,EducationUnit).join(EducationExam,EducationExam.id==EducationPublishedResult.exam_id).join(EducationUnit,EducationUnit.id==EducationExam.unit_id).filter(EducationPublishedResult.organization_id==m.organization_id,EducationPublishedResult.student_id==student.id,EducationPublishedResult.status=="published").order_by(EducationExam.semester_id,EducationUnit.code).all())
     snapshot={"student_number":student.student_number,"student_name":" ".join(x for x in [student.first_name,student.middle_name,student.last_name] if x),"programme_id":student.programme_id,"department_id":student.department_id,"academic_records":[{"exam_id":exam.id,"unit_id":unit.id,"unit_code":unit.code,"unit_name":unit.name,"credits":unit.credit_value,"score":str(result.total_score),"grade":result.grade,"remarks":result.remarks} for result,exam,unit in results],"graduation_application_id":application.id,"award_approved_by":application.award_approved_by}
     serial="TR-"+datetime.now(timezone.utc).strftime("%Y%m%d")+"-"+secrets.token_hex(5).upper()
-    row=EducationTranscript(organization_id=m.organization_id,branch_id=student.branch_id,student_id=student.id,graduation_application_id=application.id,serial_number=serial,status="issued",academic_snapshot=snapshot,snapshot_hmac_sha256=_snapshot_digest(snapshot),issued_by=u.id)
+    row=EducationTranscript(organization_id=m.organization_id,branch_id=student.branch_id,student_id=student.id,graduation_application_id=application.id,serial_number=serial,status="issued",academic_snapshot=snapshot,snapshot_sha256=hashlib.sha256(json.dumps(snapshot,sort_keys=True,separators=(",",":"),default=str).encode("utf-8")).hexdigest(),snapshot_hmac_sha256=_snapshot_digest(snapshot),issued_by=u.id)
     db.add(row);db.flush();_audit(db,m,u,"education.transcript.issued","education_transcript",row.id,serial)
     _commit(db);db.refresh(row);return _out(row)
 
