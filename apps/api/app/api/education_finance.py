@@ -145,7 +145,7 @@ def _payment_out(row: EducationFeePayment) -> dict[str, Any]:
         "amount": str(row.amount), "method": row.method, "reference": row.reference,
         "payment_date": row.payment_date.date().isoformat(), "status": row.status,
         "payment_account_id": row.payment_account_id, "bank_statement_line_id": row.bank_statement_line_id,
-        "mpesa_intent_id": row.mpesa_intent_id, "mpesa_settlement_line_id": row.mpesa_settlement_line_id,
+        "mpesa_settlement_line_id": row.mpesa_settlement_line_id,
         "provider_receipt": row.provider_receipt,
         "verification_reference": row.verification_reference, "journal_id": row.journal_id,
         "accounting_invoice_payment_id": row.accounting_invoice_payment_id,
@@ -609,7 +609,6 @@ def initiate_student_fee_mpesa(payment_id: int, payload: EducationFeeSTKPushIn,
     )
     db.add(intent)
     db.flush()
-    payment.mpesa_intent_id = intent.id
     payment.status = "pending_provider"
     _commit(db)
     shortcode = runtime.credentials["shortcode"]
@@ -693,9 +692,9 @@ def verify_student_fee_payment(payment_id: int, payload: FeePaymentVerify,
         raise HTTPException(422, "Payment date must be between the invoice issue date and today")
     if payment.method == "mpesa":
         intent = db.query(MpesaPaymentIntent).filter_by(
-            id=payment.mpesa_intent_id, organization_id=membership.organization_id,
+            organization_id=membership.organization_id,
             education_fee_payment_id=payment.id, status="success",
-        ).with_for_update().first()
+        ).order_by(MpesaPaymentIntent.id.desc()).with_for_update().first()
         if not intent or not intent.mpesa_receipt_number:
             raise HTTPException(409, "M-Pesa receipt requires a successful token-bound Daraja callback")
         settlement = db.query(MpesaSettlementLine).filter_by(
@@ -784,12 +783,16 @@ def post_student_fee_payment(payment_id: int, payload: FeePaymentPost,
     if account.account_type != "asset" or not account.allow_posting:
         raise HTTPException(422, "Receipt account must remain an active posting asset account")
     if payment.method == "mpesa":
+        intent = db.query(MpesaPaymentIntent).filter_by(
+            organization_id=membership.organization_id,
+            education_fee_payment_id=payment.id, status="success",
+        ).order_by(MpesaPaymentIntent.id.desc()).first()
         settlement = db.query(MpesaSettlementLine).filter_by(
             id=payment.mpesa_settlement_line_id, organization_id=membership.organization_id,
             receipt_number=payment.provider_receipt, transaction_type="collection",
-            matched_type="collection", matched_id=payment.mpesa_intent_id, status="matched",
+            matched_type="collection", matched_id=intent.id if intent else -1, status="matched",
         ).first()
-        if not settlement or Decimal(str(settlement.amount)).quantize(CENT) != amount:
+        if not intent or not settlement or Decimal(str(settlement.amount)).quantize(CENT) != amount:
             raise HTTPException(409, "Safaricom settlement evidence is missing or no longer reconciled")
     if payment.bank_statement_line_id:
         bank_line = db.query(AccountingBankStatementLine).filter_by(
