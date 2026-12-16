@@ -92,6 +92,11 @@ def _tables():
         "portal_authorization_codes", "password_reset_tokens", "user_mfa_factors",
         "mfa_recovery_codes", "mfa_challenges", "identity_email_deliveries",
     )
+    from app.core.database import Base
+    names = tuple(sorted(set(names) | {
+        table_name for table_name, table in Base.metadata.tables.items()
+        if "organization_id" in table.c
+    }))
     return [
         {"relname": name, "rls_enabled": True, "rls_forced": True, "has_policy": True}
         for name in names
