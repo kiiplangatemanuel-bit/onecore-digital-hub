@@ -41,4 +41,4 @@ Student routes use the existing OneCore user, membership, and linked student pro
 
 ## Reporting and tenant security
 
-Finance reports summarise billed, received, outstanding, overdue, and pending receipts by programme and academic year. Fee structures, fee lines, and fee payments use PostgreSQL tenant and branch RLS policies. The Alembic migration `0168_education_finance_management` is reversible and follows academic migration `0167_education_academic_management`.
+Finance reports summarise billed, received, outstanding, overdue, and pending receipts by programme and academic year. Fee structures, fee lines, and fee payments use PostgreSQL tenant and branch RLS policies. The Alembic migration `0168_education_finance_management` is reversible and follows academic migration `0167_education_academic_management`. The follow-on migration `0169_education_curriculum_unit_author` adds author attribution to curriculum-unit assignments; the complete chain remains reversible.
