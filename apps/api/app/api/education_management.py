@@ -345,7 +345,7 @@ def create_department(
         head_membership = db.query(Membership).filter_by(
             organization_id=membership.organization_id, user_id=payload.head_user_id, status="active"
         ).first()
-        if not head_membership or (head_membership.role or "").lower() not in {"department_head", "hod", "dean", "faculty_dean"}:
+        if not head_membership or (head_membership.role or "").lower() not in {"department_head", "hod", "dean", "faculty_dean"} or not can_access_branch(head_membership, branch_id):
             raise HTTPException(422, "Department head must have an active OneCore membership with an approved department-head role")
     row = EducationDepartment(
         organization_id=membership.organization_id, branch_id=branch_id,
