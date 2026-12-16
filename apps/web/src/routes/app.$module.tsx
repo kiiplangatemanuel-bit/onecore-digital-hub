@@ -456,6 +456,25 @@ export const modules: Record<string, ModuleConfig> = {
     resource("university-progression","Student Progression","/education/progression","/education/progression",{student_id:1,to_level:2,reason:"All compulsory units completed"},[
       {label:"Approve progression (enter progression ID)",path:"/education/progression/{id}/decision",body:json({decision:"approve",reason:"Academic requirements verified"})},
       {label:"Reject progression (enter progression ID)",path:"/education/progression/{id}/decision",body:json({decision:"reject",reason:"Outstanding academic requirements"})}
+    ]),
+    resource("university-fee-structures","University Fee Structures","/education/finance/fee-structures","/education/finance/fee-structures",{programme_id:1,academic_year_id:1,semester_id:1,branch_id:null,code:"BSCIT-2027",name:"BSc IT 2027 Fee Structure",currency:"KES",lines:[{code:"TUITION",description:"Tuition fees",amount:"45000.00",revenue_account_id:1,sort_order:10},{code:"REGISTRATION",description:"Registration fee",amount:"2500.00",revenue_account_id:1,sort_order:20}]},[
+      {label:"Submit fee structure for approval (enter structure ID)",path:"/education/finance/fee-structures/{id}/submit"},
+      {label:"Approve fee structure (enter structure ID)",path:"/education/finance/fee-structures/{id}/decision",body:json({decision:"approve",note:"Fee schedule reviewed and approved"})},
+      {label:"Reject fee structure (enter structure ID)",path:"/education/finance/fee-structures/{id}/decision",body:json({decision:"reject",note:"Fee schedule requires correction"})}
+    ]),
+    resource("university-student-billing","Student Billing & Invoices","/education/finance/invoices","/education/finance/students/{id}/bill",{fee_structure_id:1,control_account_id:1,issue_date:"2027-01-10",due_date:"2027-02-10"},[
+      {label:"Approve student invoice (enter invoice ID)",path:"/accounting/invoices/{id}/approval-decision",body:json({decision:"approved",note:"Student fee invoice reviewed"})},
+      {label:"Post approved student invoice (enter invoice ID)",path:"/accounting/invoices/{id}/post"},
+      {label:"View student fee statement (enter student ID)",method:"GET",path:"/education/finance/students/{id}/statement"}
+    ]),
+    resource("university-fee-payments","Student Fee Payments & Receipts","/education/finance/payments","/education/finance/payments",{invoice_id:1,amount:"10000.00",method:"mpesa",reference:"STK-PENDING-001",idempotency_key:"EDU-FEE-2027-0001",payment_account_id:1,payment_date:"2027-01-20"},[
+      {label:"Request M-Pesa STK Push (enter payment ID)",path:"/education/finance/payments/{id}/mpesa-stk-push",body:json({phone_number:"+254700000000"})},
+      {label:"Verify payment evidence (enter payment ID)",path:"/education/finance/payments/{id}/verify",body:json({payment_date:"2027-01-20",bank_statement_line_id:1,verification_reference:"BANK-REF-001",note:"Verified against imported settlement evidence"})},
+      {label:"Post verified payment to accounting (enter payment ID)",path:"/education/finance/payments/{id}/post",body:json({posting_date:"2027-01-20"})},
+      {label:"View official receipt (enter payment ID)",method:"GET",path:"/education/finance/payments/{id}/receipt"}
+    ]),
+    resource("university-fee-reports","Fee Collection, Balances & Arrears Reports","/education/finance/reports/summary",undefined,undefined,[
+      {label:"Filter by programme and academic year",method:"GET",path:"/education/finance/reports/summary?programme_id=1&academic_year_id=1"}
     ])
   ]},
   hospital: { title:"Hospital Operations", description:"Patient registration, appointments, encounters, clinical orders, admissions, wards, billing and discharge workflows.", resources:[
