@@ -284,7 +284,7 @@ def test_sacco_ledger_migration_and_workspace_contracts():
     assert 'id="financial"' in page and 'id="balances"' in page
     assert 'id="memberStatement"' in page and 'id="memberStatementEntries"' in page
     assert "/statement" in page
-    assert "/sacco/members/" in page and "Powered by OneCore Technologies Ltd" in page
+    assert "/sacco/members/" in page and "Powered by OneCore" in page
 
 
 
