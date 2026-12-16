@@ -21,8 +21,8 @@ export function resolveWorkflowActionPath(template: string, targetId: string): s
   if (template.includes("{id}") && !ids[0]) throw new Error("Enter the record ID");
   if (template.includes("{line_id}") && !ids[1]) throw new Error("Enter statement ID and line ID separated by a comma");
   if (template.includes("{interview_id}") && !ids[1]) throw new Error("Enter candidate ID and interview ID separated by a comma");
-  if (template.includes("{payment_id}") && !ids[1]) throw new Error("Enter student ID and payment ID separated by a comma");
-  return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? "")).replace("{payment_id}", encodeURIComponent(ids[1] ?? ""));
+  if (template.includes("{payment_id}") && !(ids[1] || (!template.includes("{id}") && ids[0]))) throw new Error("Enter payment ID, or student ID and payment ID separated by a comma");
+  return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? "")).replace("{payment_id}", encodeURIComponent(ids[1] ?? ids[0] ?? ""));
 }
 const resource = (id: string, label: string, endpoint: string, createPath?: string, payload?: unknown, actions: Action[] = []): Resource =>
   ({ id, label, endpoint, createPath, payload: payload ? json(payload) : "{}", actions });
@@ -397,10 +397,10 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Approve progression (enter progression ID)",path:"/education/progression/{id}/decision",body:json({decision:"approve",reason:"Academic requirements verified"})},
       {label:"Reject progression (enter progression ID)",path:"/education/progression/{id}/decision",body:json({decision:"reject",reason:"Outstanding academic requirements"})}
     ]),
-    resource("university-student-fee-statements","Student Fee Statements & Receipts","/education/finance/students/1/statement",undefined,undefined,[
-      {label:"View student fee statement (enter student ID)",method:"GET",path:"/education/finance/students/{id}/statement"},
-      {label:"List student payments (enter student ID)",method:"GET",path:"/education/finance/students/{id}/payments"},
-      {label:"View student receipt (enter student ID and payment ID separated by comma)",method:"GET",path:"/education/finance/students/{id}/payments/{payment_id}/receipt"}
+    resource("university-student-fee-statements","My Fee Statement & Receipts","/education/finance/students/me/statement",undefined,undefined,[
+      {label:"View my fee statement",method:"GET",path:"/education/finance/students/me/statement"},
+      {label:"List my fee payments",method:"GET",path:"/education/finance/students/me/payments"},
+      {label:"View my receipt (enter payment ID)",method:"GET",path:"/education/finance/students/me/payments/{payment_id}/receipt"}
     ]),
   ]},
   hospital: { title:"Hospital Operations", description:"Patient registration, appointments, encounters, clinical orders, admissions, wards, billing and discharge workflows.", resources:[
