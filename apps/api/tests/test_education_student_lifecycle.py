@@ -58,7 +58,8 @@ def test_student_lifecycle_migration_is_reversible_and_rls_protected():
 
 def test_department_head_is_an_explicit_existing_identity_assignment():
     from app.core.education_models import EducationDepartment
-    from app.core.authorization import ROLE_PERMISSIONS
+    from app.core.authorization import ROLE_PERMISSIONS, ROLE_MODULES
     assert "head_user_id" in EducationDepartment.__table__.c
     for role in ("department_head", "hod", "dean", "faculty_dean"):
         assert {"read", "update", "manage"}.issubset(ROLE_PERMISSIONS[role])
+        assert "school" in ROLE_MODULES[role]
