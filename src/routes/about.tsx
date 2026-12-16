@@ -7,7 +7,7 @@ export const Route = createFileRoute("/about")({
   head: () =>
     pageHead({
       title: "About OneCore",
-      description: "OneCore Technologies Ltd is a Kenyan technology company delivering infrastructure, security, mobile, data and financial integration services.",
+      description: "OneCore Solutions Ltd is a Kenyan technology company delivering infrastructure, security, mobile, data and financial integration services.",
       path: "/about",
     }),
   component: About,
@@ -23,7 +23,7 @@ const values = [
 function About() {
   return (
     <SiteLayout>
-      <PageHero eyebrow="About OneCore" title="Technology that businesses can depend on." intro="OneCore Technologies Ltd brings infrastructure, security, mobile development, data and financial integrations together under one roof — so our clients deal with one partner instead of five." />
+      <PageHero eyebrow="About us" title="Technology that businesses can depend on." intro="OneCore Solutions Ltd brings infrastructure, security, mobile development, data and financial integrations together under one roof — so our clients deal with one partner instead of five." />
       <Section eyebrow="What we do" title={`${offerings.length} disciplines, one company`}>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           {offerings.map((o) => (
