@@ -49,10 +49,10 @@ def test_examination_endpoints_are_registered():
 
 def test_examination_migration_is_reversible_and_enforces_rls():
     from pathlib import Path
-    path=Path(__file__).resolve().parents[1]/"migrations"/"versions"/"0168_education_examinations.py"
+    path=Path(__file__).resolve().parents[1]/"migrations"/"versions"/"0170_education_examinations.py"
     source=path.read_text(encoding="utf-8")
-    assert 'revision = "0168_education_examinations"' in source
-    assert 'down_revision = "0167_education_academic_management"' in source
+    assert 'revision = "0170_education_examinations"' in source
+    assert 'down_revision = "0169_education_curriculum_unit_author"' in source
     assert "ENABLE ROW LEVEL SECURITY" in source
     assert "FORCE ROW LEVEL SECURITY" in source
     assert "app.organization_id" in source
