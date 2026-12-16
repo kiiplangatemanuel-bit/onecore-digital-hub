@@ -145,6 +145,7 @@ def create_departmental_clearances(p:ClearanceCreate,m=Depends(active_membership
     if not departments: raise HTTPException(409,"No active departments are configured")
     created=[]
     for department in departments:
+        if department.branch_id is not None and department.branch_id != student.branch_id: continue
         if not _branch(m,department.branch_id): continue
         existing=db.query(EducationDepartmentalClearance).filter_by(organization_id=m.organization_id,student_id=student.id,department_id=department.id,clearance_type=p.clearance_type).first()
         if existing:
@@ -202,7 +203,7 @@ def _graduation_eligibility(db,m,student):
     required_departments=required_departments_q.count()
     checks={
       "student_active": student.status in {"active","completed"},
-      "academic_credits_met": programme.total_credits is None or Decimal(earned)>=Decimal(str(programme.total_credits)),
+      "academic_credits_met": programme.total_credits is not None and Decimal(earned)>=Decimal(str(programme.total_credits)),
       "finance_cleared": outstanding<=Decimal("0.00"),
       "departmental_clearance": required_departments>0 and len(clearances)>=required_departments and all(x.status in {"approved","waived"} for x in clearances),
     }
