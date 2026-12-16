@@ -90,7 +90,7 @@ class GraduationDecision(BaseModel):
 
 @router.post("/students/me/service-requests", status_code=201)
 def create_student_service_request(p: ServiceRequestIn, m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
-    require_permission(m, "create")
+    require_permission(m, "read")
     student = _student(db, m, u)
     department = db.query(EducationDepartment).filter_by(id=p.department_id, organization_id=m.organization_id, is_active=True).first()
     if not department or not _branch(m, department.branch_id):
