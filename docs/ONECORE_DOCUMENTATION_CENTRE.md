@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The OneCore Documentation Centre is the governed corporate knowledge system for OneCore Technologies Ltd and OneCore Digital Hub. It serves public visitors, organization users, developers and Root Superadmins from the existing `knowledge_base_articles` database. Version history, approval records, sources, attachments, feedback and audit events remain part of the existing knowledge lifecycle.
+The OneCore Documentation Centre is the governed corporate knowledge system for OneCore Solutions Ltd and OneCore Digital Hub. It serves public visitors, organization users, developers and Root Superadmins from the existing `knowledge_base_articles` database. Version history, approval records, sources, attachments, feedback and audit events remain part of the existing knowledge lifecycle.
 
 ## Four knowledge spaces
 
