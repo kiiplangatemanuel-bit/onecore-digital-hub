@@ -242,7 +242,7 @@ export const offerings: Offering[] = [
   {
     slug: "education-management",
     name: "Education Management",
-    short: "Academic administration, student services and fee operations",
+    short: "Academic administration, examinations and student finance",
     summary:
       "Support both school operations and higher education: university admissions, student information, faculties, departments, programmes, academic years, semesters, unit registration, lecturer assignments, examinations, fee accounts and student self-service—alongside K–12 classes, guardians and assessments.",
     icon: GraduationCap,
@@ -252,7 +252,8 @@ export const offerings: Offering[] = [
       "Faculties, departments, programmes, curricula, units and credit structures",
       "Academic years, semesters, registration windows and course enrolment",
       "Lecturer assignments, class lists, attendance, assessments and moderation",
-      "Examination registration, eligibility, grading, publication and transcripts",
+      "Examination registration, eligibility, assessment marking, moderation and results publication",
+      "Institution-specific grade bands, transcript issuance and graduation policy (phased delivery)",
       "Programme and semester fee structures, student billing and reconciled receipts",
       "Student-service requests, departmental clearance and graduation workflows (phased delivery)",
     ],
