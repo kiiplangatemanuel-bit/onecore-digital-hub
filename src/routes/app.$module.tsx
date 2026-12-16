@@ -21,7 +21,8 @@ export function resolveWorkflowActionPath(template: string, targetId: string): s
   if (template.includes("{id}") && !ids[0]) throw new Error("Enter the record ID");
   if (template.includes("{line_id}") && !ids[1]) throw new Error("Enter statement ID and line ID separated by a comma");
   if (template.includes("{interview_id}") && !ids[1]) throw new Error("Enter candidate ID and interview ID separated by a comma");
-  return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? ""));
+  if (template.includes("{payment_id}") && !ids[1]) throw new Error("Enter student ID and payment ID separated by a comma");
+  return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? "")).replace("{payment_id}", encodeURIComponent(ids[1] ?? ""));
 }
 const resource = (id: string, label: string, endpoint: string, createPath?: string, payload?: unknown, actions: Action[] = []): Resource =>
   ({ id, label, endpoint, createPath, payload: payload ? json(payload) : "{}", actions });
@@ -387,6 +388,11 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Approve student invoice (enter invoice ID)",path:"/accounting/invoices/{id}/approval-decision",body:json({decision:"approved",note:"Student fee invoice reviewed"})},
       {label:"Post approved student invoice (enter invoice ID)",path:"/accounting/invoices/{id}/post"},
       {label:"View student fee statement (enter student ID)",method:"GET",path:"/education/finance/students/{id}/statement"}
+    ]),
+    resource("university-student-fee-statements","Student Fee Statements & Receipts","/education/finance/students/1/statement",undefined,undefined,[
+      {label:"View student fee statement (enter student ID)",method:"GET",path:"/education/finance/students/{id}/statement"},
+      {label:"List student payments (enter student ID)",method:"GET",path:"/education/finance/students/{id}/payments"},
+      {label:"View student receipt (enter student ID and payment ID separated by comma)",method:"GET",path:"/education/finance/students/{id}/payments/{payment_id}/receipt"}
     ]),
     resource("university-fee-payments","Student Fee Payments & Receipts","/education/finance/payments","/education/finance/payments",{invoice_id:1,amount:"10000.00",method:"mpesa",reference:"STK-PENDING-001",idempotency_key:"EDU-FEE-2027-0001",payment_account_id:1,payment_date:"2027-01-20"},[
       {label:"Request M-Pesa STK Push (enter payment ID)",path:"/education/finance/payments/{id}/mpesa-stk-push",body:json({phone_number:"+254700000000"})},
