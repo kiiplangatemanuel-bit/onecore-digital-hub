@@ -71,7 +71,7 @@ def test_public_custom_domain_resolver_never_returns_tenant_identifier():
     source = (Path(__file__).parents[1] / "app" / "api" / "website.py").read_text()
     resolver = source.split('def resolve_website_host', 1)[1].split('@router.get("/host-context")', 1)[0]
     assert '"organization_id"' not in resolver
-    assert '"footer_attribution": "Powered by OneCore Technologies Ltd"' in resolver
+    assert '"footer_attribution": "Powered by OneCore"' in resolver
 
 
 
