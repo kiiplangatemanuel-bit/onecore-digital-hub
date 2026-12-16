@@ -75,8 +75,6 @@ def test_student_lifecycle_migration_is_reversible_and_rls_protected():
     assert "education_finance_clearances" in acceptance_source
     assert "GRANT SELECT, INSERT, UPDATE, DELETE" in source
     assert "head_user_id" in source
-    assert "ix_education_transcript_org_student" in source
-    assert '["organization_id", "student_id"]' in source
     assert "def downgrade()" in source
 
 def test_department_head_is_an_explicit_existing_identity_assignment():
@@ -511,3 +509,26 @@ def test_transcript_model_retains_hmac_and_student_verification_audit():
     assert "student_verified_at" in columns
     assert "student_verified_by" in columns
 
+
+
+def test_transcript_tenant_student_index_has_forward_migration():
+    from app.core.education_student_lifecycle_models import EducationTranscript
+
+    model_index = next(
+        (index for index in EducationTranscript.__table__.indexes
+         if index.name == "ix_education_transcript_org_student"),
+        None,
+    )
+    assert model_index is not None
+    assert tuple(column.name for column in model_index.columns) == (
+        "organization_id",
+        "student_id",
+    )
+
+    path = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0176_transcript_composite_index.py"
+    source = path.read_text(encoding="utf-8")
+    assert 'revision = "0176_transcript_composite_index"' in source
+    assert 'down_revision = "0175_finance_clearance_downgrade_guard"' in source
+    assert '"ix_education_transcript_org_student"' in source
+    assert '["organization_id", "student_id"]' in source
+    assert "def downgrade()" in source
