@@ -21,6 +21,14 @@ TABLES = [
 def _secure(table):
     op.create_index(f"ix_{table}_organization_id", table, ["organization_id"])
     op.create_index(f"ix_{table}_branch_id", table, ["branch_id"])
+    indexed_columns = {
+        "education_student_service_requests": ("student_id", "department_id"),
+        "education_departmental_clearances": ("student_id", "department_id"),
+        "education_graduation_applications": ("student_id",),
+        "education_transcripts": ("student_id",),
+    }
+    for column in indexed_columns[table]:
+        op.create_index(f"ix_{table}_{column}", table, [column])
     bind = op.get_bind()
     if bind.dialect.name != "postgresql":
         return
