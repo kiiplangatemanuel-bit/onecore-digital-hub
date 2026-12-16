@@ -1021,6 +1021,7 @@ def _stk_callback(db: Session, token: str, body: dict):
             if (not fee_payment or not invoice or fee_payment.mpesa_intent_id != intent.id
                     or fee_payment.status != "pending_provider"
                     or fee_payment.branch_id != intent.branch_id
+                    or invoice.branch_id != intent.branch_id
                     or Decimal(str(fee_payment.amount)).quantize(CENT) != paid
                     or invoice.status not in {"posted", "partially_paid"}
                     or Decimal(invoice.total) - Decimal(invoice.amount_paid) < paid):
