@@ -303,7 +303,7 @@ def get_website_admin(membership=Depends(active_membership), db: Session = Depen
             "verification_txt_value": f"onecore-verification={row.verification_token}",
             "created_at": row.created_at.isoformat() if row.created_at else None,
         } for row in domains],
-        "powered_by": "OneCore Technologies Ltd",
+        "powered_by": "Powered by OneCore",
     }
 
 
