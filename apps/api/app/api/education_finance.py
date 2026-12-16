@@ -531,13 +531,6 @@ def create_student_fee_payment(payload: FeePaymentCreate, membership=Depends(act
                                user: User = Depends(current_user), db: Session = Depends(get_db)):
     _finance(membership, "create")
     invoice = _invoice(db, membership, payload.invoice_id, lock=True)
-    if invoice.status not in {"posted", "partially_paid"}:
-        raise HTTPException(409, "Only approved and posted student invoices can receive payments")
-    balance = Decimal(invoice.total) - Decimal(invoice.amount_paid)
-    if payload.amount > balance:
-        raise HTTPException(422, "Payment amount exceeds the outstanding student balance")
-    if payload.payment_date < invoice.issue_date.date() or payload.payment_date > date.today():
-        raise HTTPException(422, "Payment date must be between the invoice issue date and today")
     duplicate = db.query(EducationFeePayment).filter_by(
         organization_id=membership.organization_id, idempotency_key=payload.idempotency_key
     ).first()
@@ -548,6 +541,13 @@ def create_student_fee_payment(payload: FeePaymentCreate, membership=Depends(act
                 and duplicate.payment_date.date() == payload.payment_date):
             return {**_payment_out(duplicate), "already_recorded": True}
         raise HTTPException(409, "Payment idempotency key was already used for another instruction")
+    if invoice.status not in {"posted", "partially_paid"}:
+        raise HTTPException(409, "Only approved and posted student invoices can receive payments")
+    balance = Decimal(invoice.total) - Decimal(invoice.amount_paid)
+    if payload.amount > balance:
+        raise HTTPException(422, "Payment amount exceeds the outstanding student balance")
+    if payload.payment_date < invoice.issue_date.date() or payload.payment_date > date.today():
+        raise HTTPException(422, "Payment date must be between the invoice issue date and today")
     account = _accounting_get_accounts(db, membership.organization_id, {payload.payment_account_id})[payload.payment_account_id]
     if account.account_type != "asset" or not account.allow_posting:
         raise HTTPException(422, "Payment account must be an active posting asset account")
