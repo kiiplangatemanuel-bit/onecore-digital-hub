@@ -472,6 +472,48 @@ def student_fee_statement(student_id: int, membership=Depends(active_membership)
     }
 
 
+@router.get("/students/{student_id}/payments")
+def list_student_payments(student_id: int, membership=Depends(active_membership),
+                          user: User = Depends(current_user), db: Session = Depends(get_db)):
+    student = _student(db, membership, user, student_id)
+    if _role(membership) != "student":
+        _finance(membership, "read")
+    rows = db.query(EducationFeePayment).filter_by(
+        organization_id=membership.organization_id, student_id=student.id
+    ).order_by(EducationFeePayment.created_at.desc()).limit(500).all()
+    return [_payment_out(x) for x in rows]
+
+
+@router.get("/students/{student_id}/payments/{payment_id}/receipt")
+def get_student_portal_fee_receipt(student_id: int, payment_id: int,
+                                   membership=Depends(active_membership), user: User = Depends(current_user),
+                                   db: Session = Depends(get_db)):
+    student = _student(db, membership, user, student_id)
+    if _role(membership) != "student":
+        _finance(membership, "read")
+    payment = db.query(EducationFeePayment).filter_by(
+        id=payment_id, organization_id=membership.organization_id,
+        student_id=student.id, status="posted",
+    ).first()
+    if not payment:
+        raise HTTPException(404, "Posted student fee receipt not found")
+    invoice = _invoice(db, membership, payment.invoice_id)
+    organization = db.query(Organization).filter_by(id=membership.organization_id).first()
+    return {
+        "receipt_number": f"EDU-RCPT-{payment.id:08d}",
+        "organization_name": organization.name if organization else "OneCore organisation",
+        "student_number": student.student_number,
+        "student_name": " ".join(x for x in [student.first_name, student.middle_name, student.last_name] if x),
+        "invoice_number": invoice.invoice_number, "amount": str(payment.amount),
+        "currency": invoice.currency, "method": payment.method,
+        "payment_reference": payment.provider_receipt if payment.method == "mpesa" else payment.reference,
+        "provider_receipt": payment.provider_receipt,
+        "payment_date": payment.payment_date.date().isoformat(),
+        "posted_at": payment.posted_at.isoformat() if payment.posted_at else None,
+        "journal_id": payment.journal_id,
+    }
+
+
 @router.post("/payments", status_code=201)
 def create_student_fee_payment(payload: FeePaymentCreate, membership=Depends(active_membership),
                                user: User = Depends(current_user), db: Session = Depends(get_db)):
