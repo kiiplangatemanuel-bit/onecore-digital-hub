@@ -68,3 +68,37 @@ def test_department_head_is_an_explicit_existing_identity_assignment():
 def test_student_self_service_posts_do_not_grant_tenant_wide_create():
     assert request_module_action("/api/v1/education/students/me/service-requests", "POST") == ("school", "read")
     assert request_module_action("/api/v1/education/students/me/graduation-applications", "POST") == ("school", "read")
+
+def test_lifecycle_row_lookup_rejects_cross_tenant_and_cross_branch_records():
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.api.education_student_lifecycle import _row
+
+    class Query:
+        def __init__(self, row):
+            self.row = row
+            self.filters = {}
+        def filter_by(self, **kwargs):
+            self.filters.update(kwargs)
+            return self
+        def first(self):
+            if any(getattr(self.row, key, None) != value for key, value in self.filters.items()):
+                return None
+            return self.row
+
+    class DB:
+        def __init__(self, row):
+            self.row = row
+        def query(self, model):
+            return Query(self.row)
+
+    membership = SimpleNamespace(organization_id=7, branch_scope="branch-a", _active_branch_id=None)
+    foreign_tenant = SimpleNamespace(id=1, organization_id=8, branch_id="branch-a")
+    with pytest.raises(HTTPException) as tenant_error:
+        _row(DB(foreign_tenant), object, membership, 1, "Lifecycle record")
+    assert tenant_error.value.status_code == 404
+
+    foreign_branch = SimpleNamespace(id=2, organization_id=7, branch_id="branch-b")
+    with pytest.raises(HTTPException) as branch_error:
+        _row(DB(foreign_branch), object, membership, 2, "Lifecycle record")
+    assert branch_error.value.status_code == 404
