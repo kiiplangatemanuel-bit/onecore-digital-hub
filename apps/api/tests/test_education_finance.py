@@ -60,6 +60,7 @@ def test_student_billing_and_payment_payloads_validate_dates_and_methods():
 
 def test_education_finance_routes_are_registered():
     assert module_for_request_path("/api/v1/education/finance/fee-structures") == "finance"
+    assert module_for_request_path("/api/v1/education/finance/billing/students/7/bill") == "finance"
     assert module_for_request_path("/api/v1/education/finance/students/7/statement") == "school"
     assert module_for_request_path("/api/v1/education/finance/students/me/statement") == "school"
     paths = app.openapi()["paths"]
