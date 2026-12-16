@@ -80,7 +80,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "OneCore Technologies" },
-      { name: "description", content: "OneCore Technologies Ltd — infrastructure, security, mobile, data and financial integrations." },
+      {
+        name: "description",
+        content:
+          "OneCore Technologies Ltd — infrastructure, security, mobile, data and financial integrations.",
+      },
       { name: "author", content: "OneCore Technologies Ltd" },
       { property: "og:site_name", content: "OneCore Technologies" },
       { property: "og:type", content: "website" },
