@@ -161,6 +161,7 @@ def test_production_database_boundary_rejects_missing_critical_rls_table():
 
 
 @pytest.mark.parametrize("table_name", [
+    "education_academic_years", "education_semesters", "education_units", "education_curricula", "education_curriculum_units", "education_unit_prerequisites", "education_lecturer_assignments", "education_course_registrations", "education_attendance_sessions", "education_attendance_records", "education_progression_records",
     "hr_employees", "hr_leave_requests", "hr_attendance_records",
     "payroll_rule_sets", "payroll_runs", "payroll_payslips",
     "payroll_accounting_mappings", "payroll_accounting_links",
