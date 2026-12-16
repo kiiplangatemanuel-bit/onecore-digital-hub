@@ -19,6 +19,10 @@ ROLE_PERMISSIONS = {
     "school_admin": {"read", "create", "update", "delete", "manage"},
     # Higher-education roles reuse the existing Education Management entitlement.
     "student": {"read"},
+    "department_head": {"read", "update", "manage"},
+    "hod": {"read", "update", "manage"},
+    "dean": {"read", "update", "manage"},
+    "faculty_dean": {"read", "update", "manage"},
     "lecturer": {"read", "create", "update"},
     "registrar": {"read", "create", "update", "manage"},
     "education_finance": {"read", "create", "update"},
