@@ -590,7 +590,7 @@ export function pageHead(opts: {
   path: string;
   noindex?: boolean;
 }) {
-  const title = opts.path === "/" ? opts.title : `${opts.title} — OneCore Technologies`;
+  const title = opts.path === "/" ? opts.title : `${opts.title} — OneCore Solutions Ltd`;
   const meta: Array<Record<string, string>> = [
     { title },
     { name: "description", content: opts.description },
