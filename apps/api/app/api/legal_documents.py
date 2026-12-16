@@ -310,7 +310,7 @@ def download_legal_document_pdf(
     title_style = ParagraphStyle("OneCoreLegalTitle", parent=styles["Title"], fontSize=16, leading=20)
     meta_style = ParagraphStyle("OneCoreLegalMeta", parent=styles["Normal"], fontSize=8, leading=10)
     story = [
-        Paragraph(_pdf_escape(payload.get("title") or "OneCore Legal Document"), title_style),
+        Paragraph(_pdf_escape(payload.get("title") or "Legal Document"), title_style),
         Paragraph(
             _pdf_escape(f"{payload.get('document_type', '').upper()} · Version {payload.get('version', 1)} · {row.status.upper()}"),
             meta_style,
