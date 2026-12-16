@@ -6,12 +6,15 @@ from app.api.education_student_lifecycle import ServiceRequestIn, ServiceRequest
 from app.core.authorization import request_module_action
 from app.core.education_student_lifecycle_models import (
     EducationStudentServiceRequest, EducationDepartmentalClearance,
-    EducationGraduationApplication, EducationTranscript,
+    EducationGraduationApplication, EducationTranscript, EducationFinanceClearance,
 )
 
 def test_student_lifecycle_models_are_tenant_and_branch_scoped():
     models=[EducationStudentServiceRequest,EducationDepartmentalClearance,EducationGraduationApplication,EducationTranscript]
-    assert len({x.__tablename__ for x in models})==4
+    models.append(EducationFinanceClearance)
+    assert len({x.__tablename__ for x in models})==5
+    assert "registry_completed_by" in EducationDepartmentalClearance.__table__.c
+    assert "snapshot_sha256" in EducationTranscript.__table__.c
     for model in models:
         assert "organization_id" in model.__table__.c
         assert "branch_id" in model.__table__.c
@@ -42,6 +45,9 @@ def test_student_lifecycle_api_routes_are_registered():
         "/api/v1/education/graduation-applications/{application_id}/award-approval",
         "/api/v1/education/graduation-applications/{application_id}/transcripts",
         "/api/v1/education/students/me/transcripts",
+        "/api/v1/education/clearances/{clearance_id}/registry-completion",
+        "/api/v1/education/students/{student_id}/finance-clearance",
+        "/api/v1/education/transcripts/verify/{serial_number}",
     }
     assert expected.issubset(paths)
 
@@ -56,6 +62,14 @@ def test_student_lifecycle_migration_is_reversible_and_rls_protected():
     assert "GRANT SELECT, INSERT, UPDATE, DELETE" in source
     assert "head_user_id" in source
     assert "def downgrade()" in source
+    acceptance = Path(__file__).resolve().parents[1]/"migrations"/"versions"/"0172_education_graduation_acceptance_gates.py"
+    acceptance_source = acceptance.read_text(encoding="utf-8")
+    assert "0172_education_graduation_acceptance_gates" in acceptance_source
+    assert "ENABLE ROW LEVEL SECURITY" in acceptance_source
+    assert "FORCE ROW LEVEL SECURITY" in acceptance_source
+    assert "registry_completed_by" in acceptance_source
+    assert "snapshot_sha256" in acceptance_source
+    assert "education_finance_clearances" in acceptance_source
 
 def test_department_head_is_an_explicit_existing_identity_assignment():
     from app.core.education_models import EducationDepartment
@@ -102,3 +116,12 @@ def test_lifecycle_row_lookup_rejects_cross_tenant_and_cross_branch_records():
     with pytest.raises(HTTPException) as branch_error:
         _row(DB(foreign_branch), object, membership, 2, "Lifecycle record")
     assert branch_error.value.status_code == 404
+
+
+def test_transcript_digest_detects_snapshot_tampering():
+    from app.api.education_student_lifecycle import _transcript_digest
+    original = {"student_number": "SYN-001", "academic_records": [{"unit_code": "ICT101", "grade": "A"}]}
+    digest = _transcript_digest(original)
+    tampered = {"student_number": "SYN-001", "academic_records": [{"unit_code": "ICT101", "grade": "F"}]}
+    assert _transcript_digest(original) == digest
+    assert _transcript_digest(tampered) != digest
