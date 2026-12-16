@@ -7,7 +7,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "0173_student_curriculum"
-down_revision = "0172_transcript_integrity"
+down_revision = "0172_transcript_hmac"
 branch_labels = None
 depends_on = None
 
