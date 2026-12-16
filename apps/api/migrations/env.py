@@ -7,6 +7,7 @@ from app.core.database import Base, normalized_database_url
 from app.core import models  # noqa: F401 - register all mapped tables
 from app.core import education_models  # noqa: F401 - register higher-education tables
 from app.core import education_academic_models  # noqa: F401 - register university academic tables
+from app.core import education_exam_models  # noqa: F401 - register university examination tables
 from app.core import mpesa_settlement_models  # noqa: F401 - register Safaricom settlement evidence
 from app.core import education_finance_models  # noqa: F401 - register university finance tables
 from app.core import inventory_models  # noqa: F401 - register extended inventory tables

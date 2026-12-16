@@ -22,7 +22,8 @@ export function resolveWorkflowActionPath(template: string, targetId: string): s
   if (template.includes("{line_id}") && !ids[1]) throw new Error("Enter statement ID and line ID separated by a comma");
   if (template.includes("{interview_id}") && !ids[1]) throw new Error("Enter candidate ID and interview ID separated by a comma");
   if (template.includes("{payment_id}") && !(ids[1] || (!template.includes("{id}") && ids[0]))) throw new Error("Enter payment ID, or student ID and payment ID separated by a comma");
-  return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? "")).replace("{payment_id}", encodeURIComponent(ids[1] ?? ids[0] ?? ""));
+  if (template.includes("{mark_id}") && !ids[1]) throw new Error("Enter assessment ID and mark ID separated by a comma");
+  return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? "")).replace("{mark_id}", encodeURIComponent(ids[1] ?? "")).replace("{payment_id}", encodeURIComponent(ids[1] ?? ids[0] ?? ""));
 }
 const resource = (id: string, label: string, endpoint: string, createPath?: string, payload?: unknown, actions: Action[] = []): Resource =>
   ({ id, label, endpoint, createPath, payload: payload ? json(payload) : "{}", actions });
@@ -392,6 +393,28 @@ const modules: Record<string, ModuleConfig> = {
     resource("university-attendance","University Attendance Sessions","/education/attendance-sessions","/education/attendance-sessions",{semester_id:1,unit_id:1,session_date:"2027-02-01",session_code:"LEC-01",topic:"Week 1 lecture"},[
       {label:"Mark attendance (enter session ID)",path:"/education/attendance-sessions/{id}/records",body:json({records:[{student_id:1,status:"present"}]})},
       {label:"View attendance register (enter session ID)",method:"GET",path:"/education/attendance-sessions/{id}/records"}
+    ]),
+    resource("university-examinations","University Examinations & Candidate Eligibility","/education/examinations","/education/examinations",{semester_id:1,unit_id:1,code:"EXAM-2027-S1-CSC101",name:"Semester 1 Final Examination",exam_date:"2027-05-10T09:00:00+03:00",registration_opens_at:"2027-04-01T00:00:00+03:00",registration_closes_at:"2027-04-20T23:59:00+03:00",minimum_attendance_percent:75},[
+      {label:"Open candidate registration (enter examination ID)",method:"PATCH",path:"/education/examinations/{id}/status",body:json({status:"registration_open"})},
+      {label:"Register eligible candidate (enter examination ID)",path:"/education/examinations/{id}/registrations",body:json({student_id:null,override_reason:""})},
+      {label:"View candidate eligibility register (enter examination ID)",method:"GET",path:"/education/examinations/{id}/registrations"},
+      {label:"Close candidate registration (enter examination ID)",method:"PATCH",path:"/education/examinations/{id}/status",body:json({status:"registration_closed"})},
+      {label:"Mark examination in progress (enter examination ID)",method:"PATCH",path:"/education/examinations/{id}/status",body:json({status:"in_progress"})},
+      {label:"Open marking (enter examination ID)",method:"PATCH",path:"/education/examinations/{id}/status",body:json({status:"marking"})},
+      {label:"Move examination to moderation (enter examination ID)",method:"PATCH",path:"/education/examinations/{id}/status",body:json({status:"moderation"})}
+    ]),
+    resource("university-assessments","Assessment Setup, Marks & Moderation","/education/examinations",undefined,undefined,[
+      {label:"List assessments (enter examination ID)",method:"GET",path:"/education/examinations/{id}/assessments"},
+      {label:"Create assessment component (enter examination ID)",path:"/education/examinations/{id}/assessments",body:json({code:"CAT1",name:"Continuous Assessment",maximum_score:"100",weight_percent:"30"})},
+      {label:"Enter or update marks (enter assessment ID)",path:"/education/examinations/assessments/{id}/marks",body:json({marks:[{student_id:1,score:"75",feedback:""}]})},
+      {label:"Close assessment marking (enter assessment ID)",path:"/education/examinations/assessments/{id}/close-marking"},
+      {label:"Reopen rejected marks for correction (enter assessment ID)",path:"/education/examinations/assessments/{id}/reopen"},
+      {label:"Moderate a mark (enter assessment ID, mark ID separated by a comma)",path:"/education/examinations/assessments/{id}/moderation/{mark_id}",body:json({decision:"approve",reason:"Independently checked against the marking scheme"})},
+      {label:"Approve fully moderated assessment (enter assessment ID)",path:"/education/examinations/assessments/{id}/approve"},
+      {label:"Publish approved examination results (enter examination ID)",path:"/education/examinations/{id}/publish"}
+    ]),
+    resource("university-exam-results","Published University Results","/education/examinations/results",undefined,undefined,[
+      {label:"View results for an examination (enter examination ID)",method:"GET",path:"/education/examinations/results?exam_id={id}"}
     ]),
     resource("university-progression","Student Progression","/education/progression","/education/progression",{student_id:1,to_level:2,reason:"All compulsory units completed"},[
       {label:"Approve progression (enter progression ID)",path:"/education/progression/{id}/decision",body:json({decision:"approve",reason:"Academic requirements verified"})},

@@ -11,7 +11,7 @@
 The repository already contains a substantial modular-monolith foundation for the BOS direction. A rebuild or second API/database is not recommended.
 
 The existing architecture should be preserved and completed:
-- Root `src/` is the Lovable-managed frontend source.
+- Root `src/` is the canonical frontend source.
 - `apps/web/` is the generated/synchronized frontend copy used by the Vercel deployment.
 - `apps/api/` is the shared FastAPI backend and domain modular monolith.
 - The existing PostgreSQL database and Alembic migrations remain the system of record.
@@ -98,7 +98,7 @@ Verify public, organization and administrator sign-in separately against the dep
 7. Make module-to-module flows explicit through stable service contracts/events, idempotency and audit records.
 8. Keep AI as a controlled assistant; sensitive operations require human approval and API-side revalidation.
 9. Preserve the existing staging/prod separation and do not use production as a test environment.
-10. Preserve the root frontend/Lovable source-of-truth and generated `apps/web/` synchronization rules.
+10. Preserve the root frontend/canonical frontend source-of-truth and generated `apps/web/` synchronization rules.
 
 ## 6. Recommended execution order
 
