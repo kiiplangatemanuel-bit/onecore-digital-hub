@@ -133,8 +133,18 @@ def test_student_can_use_read_permission_for_self_service_graduation_submission(
 def test_transcript_integrity_migration_backfills_hash_and_adds_student_acknowledgement():
     path = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0172_transcript_integrity.py"
     source = path.read_text(encoding="utf-8")
-    assert 'revision = "0172_transcript_hmac"' in source
-    assert 'down_revision = "0172_education_graduation_acceptance_gates"' in source
+    assert 'revision = "0172_transcript_integrity"' in source
+    assert 'down_revision = "0171_education_student_lifecycle"' in source
+
+    merge_path = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0172_merge_graduation_transcript_integrity.py"
+    merge_source = merge_path.read_text(encoding="utf-8")
+    assert 'revision = "0172_merge_graduation_transcript_integrity"' in merge_source
+    assert '"0172_education_graduation_acceptance_gates"' in merge_source
+    assert '"0172_transcript_integrity"' in merge_source
+
+    curriculum_path = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0173_student_curriculum.py"
+    curriculum_source = curriculum_path.read_text(encoding="utf-8")
+    assert 'down_revision = "0172_merge_graduation_transcript_integrity"' in curriculum_source
     assert "snapshot_hmac_sha256" in source
     assert "student_verified_at" in source
     assert "student_verified_by" in source
