@@ -431,7 +431,7 @@ export const modules: Record<string, ModuleConfig> = {
     resource("university-students","University Student Profiles","/education/students",undefined,undefined,[
       {label:"Link existing OneCore student account (enter student record ID)",path:"/education/students/{id}/link-account",body:json({user_id:1})}
     ]),
-    resource("university-academic-years","Academic Years","/education/academic-years","/education/academic-years",{code:"AY-2027",name:"2027 Academic Year",start_date:"2027-01-01",end_date:"2027-12-31",status:"planned",branch_id:null}),
+    resource("university-academic-years","Academic Years","/education/academic-years","/education/academic-years",{code:"AY-2027",name:"2027 Academic Year",start_date:"2027-01-01",end_date:"2027-12-31",status:"active",branch_id:null}),
     resource("university-semesters","Semesters & Intakes","/education/semesters","/education/semesters",{academic_year_id:1,code:"SEM-1",name:"Semester 1",start_date:"2027-01-10",end_date:"2027-05-15",status:"open"}),
     resource("university-units","Academic Units","/education/units","/education/units",{department_id:1,code:"CSC101",name:"Introduction to Computing",description:"Foundational computing concepts",credit_value:3,branch_id:null}),
     resource("university-curricula","Programme Curricula","/education/curricula","/education/curricula",{programme_id:1,code:"BSCIT-L1",name:"BSc IT Year 1 Curriculum",level:1,branch_id:null},[
