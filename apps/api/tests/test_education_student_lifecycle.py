@@ -52,4 +52,13 @@ def test_student_lifecycle_migration_is_reversible_and_rls_protected():
     assert "ENABLE ROW LEVEL SECURITY" in source
     assert "FORCE ROW LEVEL SECURITY" in source
     assert "app.organization_id" in source and "app.branch_scope" in source
+    assert "GRANT SELECT, INSERT, UPDATE, DELETE" in source
+    assert "head_user_id" in source
     assert "def downgrade()" in source
+
+def test_department_head_is_an_explicit_existing_identity_assignment():
+    from app.core.education_models import EducationDepartment
+    from app.core.authorization import ROLE_PERMISSIONS
+    assert "head_user_id" in EducationDepartment.__table__.c
+    for role in ("department_head", "hod", "dean", "faculty_dean"):
+        assert {"read", "update", "manage"}.issubset(ROLE_PERMISSIONS[role])
