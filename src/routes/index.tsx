@@ -13,7 +13,8 @@ import hero from "@/assets/hero-infrastructure.jpg";
 export const Route = createFileRoute("/")({
   head: () =>
     pageHead({
-      title: "OneCore Technologies — Business systems, industry solutions and digital transformation",
+      title:
+        "OneCore Technologies — Business systems, industry solutions and digital transformation",
       description:
         "OneCore designs, implements and operates integrated business systems for universities, healthcare providers, SACCOs, enterprises and growing organisations.",
       path: "/",
@@ -240,7 +241,9 @@ function Home() {
             Business systems that connect every part of your organisation.
           </h1>
           <p className="animate-rise mt-6 max-w-xl text-base text-ink-muted md:text-lg">
-            We bring strategy, software, integrations and operational workflows together—from finance and people to university, healthcare and financial services—on one secure, extensible platform.
+            We bring strategy, software, integrations and operational workflows together—from
+            finance and people to university, healthcare and financial services—on one secure,
+            extensible platform.
           </p>
           <div className="animate-rise mt-9 flex flex-wrap gap-3">
             <Button variant="hero" size="lg" asChild>
