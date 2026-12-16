@@ -53,6 +53,10 @@ class AcademicYearCreate(BaseModel):
     def valid_dates(self):
         if self.end_date <= self.start_date: raise ValueError("Academic year end must follow its start")
         return self
+class AcademicYearStatusUpdate(BaseModel):
+    status:str=Field(pattern="^(planned|active|closed)$")
+class SemesterStatusUpdate(BaseModel):
+    status:str=Field(pattern="^(planned|open|closed)$")
 class SemesterCreate(BaseModel):
     academic_year_id:int=Field(gt=0)
     code:str=Field(min_length=2,max_length=32)
@@ -129,6 +133,29 @@ def create_academic_year(p:AcademicYearCreate,m=Depends(active_membership),u:Use
     _branch(db,m,p.branch_id)
     x=EducationAcademicYear(organization_id=m.organization_id,branch_id=p.branch_id,code=p.code.strip().upper(),name=p.name.strip(),start_date=p.start_date,end_date=p.end_date,status=p.status,created_by=u.id)
     db.add(x);db.flush();_audit(db,m,u,"education.academic_year.created","education_academic_year",x.id,x.code);_commit(db);db.refresh(x);return _out(x)
+
+@router.patch("/academic-years/{academic_year_id}/status")
+def update_academic_year_status(academic_year_id:int,p:AcademicYearStatusUpdate,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"manage")
+    if _role(m) not in REGISTRY: raise HTTPException(403,"Academic year lifecycle is restricted to registry staff")
+    year=_row(db,EducationAcademicYear,m,academic_year_id,"Academic year")
+    if p.status=="closed":
+        open_semester=db.query(EducationSemester).filter_by(organization_id=m.organization_id,academic_year_id=year.id,status="open").first()
+        if open_semester: raise HTTPException(409,"Close all open semesters before closing the academic year")
+    year.status=p.status
+    _audit(db,m,u,"education.academic_year.status_changed","education_academic_year",year.id,p.status)
+    _commit(db);db.refresh(year);return _out(year)
+
+@router.patch("/semesters/{semester_id}/status")
+def update_semester_status(semester_id:int,p:SemesterStatusUpdate,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"manage")
+    if _role(m) not in REGISTRY: raise HTTPException(403,"Semester lifecycle is restricted to registry staff")
+    semester=_row(db,EducationSemester,m,semester_id,"Semester")
+    year=_row(db,EducationAcademicYear,m,semester.academic_year_id,"Academic year")
+    if p.status=="open" and year.status!="active": raise HTTPException(409,"An open semester requires an active academic year")
+    semester.status=p.status
+    _audit(db,m,u,"education.semester.status_changed","education_semester",semester.id,p.status)
+    _commit(db);db.refresh(semester);return _out(semester)
 
 @router.get("/semesters")
 def list_semesters(academic_year_id:int|None=Query(default=None,gt=0),m=Depends(active_membership),db:Session=Depends(get_db)):
@@ -304,6 +331,24 @@ def create_attendance_session(p:AttendanceSessionCreate,m=Depends(active_members
     if p.session_date < sem.start_date or p.session_date > sem.end_date: raise HTTPException(422,"Attendance date must fall within the semester")
     x=EducationAttendanceSession(organization_id=m.organization_id,branch_id=sem.branch_id or unit.branch_id,semester_id=sem.id,unit_id=unit.id,session_date=p.session_date,session_code=p.session_code.strip().upper(),topic=p.topic.strip(),created_by=u.id)
     db.add(x);db.flush();_audit(db,m,u,"education.attendance.session_created","education_attendance_session",x.id,x.session_code);_commit(db);db.refresh(x);return _out(x)
+
+@router.get("/attendance-sessions/{session_id}/records")
+def list_attendance_records(session_id:int,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"read")
+    session=_row(db,EducationAttendanceSession,m,session_id,"Attendance session")
+    role=_role(m)
+    q=db.query(EducationAttendanceRecord).filter_by(organization_id=m.organization_id,session_id=session.id)
+    if role=="student":
+        own=db.query(EducationStudent).filter_by(organization_id=m.organization_id,user_id=u.id).first()
+        if not own: return []
+        registered=db.query(EducationCourseRegistration).filter_by(organization_id=m.organization_id,student_id=own.id,semester_id=session.semester_id,unit_id=session.unit_id,status="registered").first()
+        if not registered: raise HTTPException(404,"Attendance session not found")
+        q=q.filter_by(student_id=own.id)
+    elif role=="lecturer":
+        assigned=db.query(EducationLecturerAssignment).filter_by(organization_id=m.organization_id,semester_id=session.semester_id,unit_id=session.unit_id,lecturer_user_id=u.id).first()
+        if not assigned: raise HTTPException(404,"Attendance session not found")
+    elif role not in REGISTRY: raise HTTPException(403,"Attendance records are restricted to enrolled students, assigned lecturers and registry staff")
+    return [_out(x) for x in q.order_by(EducationAttendanceRecord.student_id).all() if can_access_branch(m,x.branch_id)]
 
 @router.post("/attendance-sessions/{session_id}/records")
 def mark_attendance(session_id:int,p:AttendanceBatch,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
