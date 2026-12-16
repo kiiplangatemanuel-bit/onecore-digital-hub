@@ -2,7 +2,7 @@
 from datetime import date
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
@@ -48,6 +48,10 @@ class AcademicYearCreate(BaseModel):
     start_date:date
     end_date:date
     branch_id:str|None=Field(default=None,max_length=36)
+    @model_validator(mode="after")
+    def valid_dates(self):
+        if self.end_date <= self.start_date: raise ValueError("Academic year end must follow its start")
+        return self
 class SemesterCreate(BaseModel):
     academic_year_id:int=Field(gt=0)
     code:str=Field(min_length=2,max_length=32)
@@ -55,6 +59,10 @@ class SemesterCreate(BaseModel):
     start_date:date
     end_date:date
     status:str=Field(default="planned",pattern="^(planned|open|closed)$")
+    @model_validator(mode="after")
+    def valid_dates(self):
+        if self.end_date <= self.start_date: raise ValueError("Semester end must follow its start")
+        return self
 class UnitCreate(BaseModel):
     department_id:int=Field(gt=0)
     code:str=Field(min_length=2,max_length=40)
