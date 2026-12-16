@@ -11,6 +11,7 @@ from app.core.education_finance_models import (
     EducationFeeStructure, EducationFeeStructureLine, EducationFeePayment,
 )
 from app.core.models import AccountingInvoice, MpesaPaymentIntent
+from app.core.authorization import module_for_request_path
 from app.main import app
 
 
@@ -54,6 +55,7 @@ def test_student_billing_and_payment_payloads_validate_dates_and_methods():
 
 
 def test_education_finance_routes_are_registered():
+    assert module_for_request_path("/api/v1/education/finance/fee-structures") == "finance"
     paths = app.openapi()["paths"]
     expected = {
         "/api/v1/education/finance/fee-structures",
