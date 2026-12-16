@@ -45,7 +45,7 @@ async function biApiRequest<T>(path: string): Promise<T> {
 }
 
 export const Route = createFileRoute("/app/reports")({
-  head: () => pageHead({ title: "Reports & Analytics", description: "Permission-aware OneCore executive and operational reporting.", path: "/app/reports", noindex: true }),
+  head: () => pageHead({ title: "Reports & Analytics", description: "Permission-aware executive and operational reporting.", path: "/app/reports", noindex: true }),
   component: BusinessIntelligenceWorkspace,
 });
 
@@ -95,7 +95,7 @@ function BusinessIntelligenceWorkspace() {
   const busy = dashboard.isFetching || report.isFetching || reconciliation.isFetching;
 
   return <SiteLayout>
-    <PageHero eyebrow="Organization reporting" title="Reports & Analytics" intro="Explore operational performance and financial activity from OneCore source records. Every report is restricted by your organization, branch scope, module permissions and selected date range.">
+    <PageHero eyebrow="Organization reporting" title="Reports & Analytics" intro="Explore operational performance and financial activity from your organisation's records. Every report is restricted by your organization, branch scope, module permissions and selected date range.">
       <Link to="/app" className="inline-flex items-center gap-2 text-sm font-semibold text-primary-foreground underline"><ArrowLeft className="size-4" /> Back to workspace</Link>
     </PageHero>
     <Section>
