@@ -350,7 +350,7 @@ def decide_fee_structure(structure_id: int, payload: FeeStructureDecision,
     return {"id": row.id, "status": row.status, "approved_by": row.approved_by}
 
 
-@router.post("/students/{student_id}/bill", status_code=201)
+@router.post("/billing/students/{student_id}/bill", status_code=201)
 def bill_student(student_id: int, payload: StudentBillIn, membership=Depends(active_membership),
                  user: User = Depends(current_user), db: Session = Depends(get_db)):
     _finance(membership, "create")
