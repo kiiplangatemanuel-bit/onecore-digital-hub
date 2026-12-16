@@ -396,7 +396,7 @@ const modules: Record<string, ModuleConfig> = {
     ]),
     resource("university-examinations","University Examinations & Candidate Eligibility","/education/examinations","/education/examinations",{semester_id:1,unit_id:1,code:"EXAM-2027-S1-CSC101",name:"Semester 1 Final Examination",exam_date:"2027-05-10T09:00:00+03:00",registration_opens_at:"2027-04-01T00:00:00+03:00",registration_closes_at:"2027-04-20T23:59:00+03:00",minimum_attendance_percent:75},[
       {label:"Open candidate registration (enter examination ID)",method:"PATCH",path:"/education/examinations/{id}/status",body:json({status:"registration_open"})},
-      {label:"Register eligible candidate (enter examination ID)",path:"/education/examinations/{id}/registrations",body:json({student_id:1,override_reason:""})},
+      {label:"Register eligible candidate (enter examination ID)",path:"/education/examinations/{id}/registrations",body:json({student_id:null,override_reason:""})},
       {label:"View candidate eligibility register (enter examination ID)",method:"GET",path:"/education/examinations/{id}/registrations"},
       {label:"Close candidate registration (enter examination ID)",method:"PATCH",path:"/education/examinations/{id}/status",body:json({status:"registration_closed"})},
       {label:"Mark examination in progress (enter examination ID)",method:"PATCH",path:"/education/examinations/{id}/status",body:json({status:"in_progress"})},
