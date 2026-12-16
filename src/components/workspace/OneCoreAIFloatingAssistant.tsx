@@ -11,6 +11,7 @@ import {
   getActiveOrganizationId,
   api,
 } from "@/lib/api";
+import { isPlatformHostname } from "@/lib/tenant-branding";
 
 type AiStatus = { configured: boolean; notice?: string | null; primary_model?: string | null };
 type AdminOverview = { provider_configured: boolean };
@@ -59,7 +60,9 @@ export function OneCoreAIFloatingAssistant() {
     setAuthenticated(Boolean(getAccessToken()));
   }, [pathname]);
 
-  const surface = resolveOneCoreAiSurface(pathname, authenticated, adminIdentity.data?.platform_role);
+  const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
+  const tenantHost = !!hostname && !isPlatformHostname(hostname);
+  const surface = tenantHost ? "hidden" : resolveOneCoreAiSurface(pathname, authenticated, adminIdentity.data?.platform_role);
   const adminMode = surface === "platform-admin";
   const publicMode = surface === "public";
   const visible = surface !== "hidden";
