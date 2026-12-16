@@ -190,7 +190,8 @@ def add_prerequisite(unit_id:int,p:PrerequisiteCreate,m=Depends(active_membershi
 def list_lecturer_assignments(semester_id:int|None=Query(default=None,gt=0),m=Depends(active_membership),db:Session=Depends(get_db)):
     require_permission(m,"read")
     q=db.query(EducationLecturerAssignment).filter_by(organization_id=m.organization_id)
-    if _role(m)=="lecturer":q=q.filter_by(lecturer_user_id=m.user_id)
+    if _role(m)=="lecturer":q=q.filter_by(lecturer_user_id=u.id)
+    elif _role(m) not in REGISTRY: raise HTTPException(403,"Lecturer assignments are restricted to lecturers and registry staff")
     if semester_id:q=q.filter_by(semester_id=semester_id)
     return [_out(x) for x in q.all() if can_access_branch(m,x.branch_id)]
 
@@ -212,7 +213,11 @@ def list_course_registrations(student_id:int|None=Query(default=None,gt=0),semes
         student=db.query(EducationStudent).filter_by(organization_id=m.organization_id,user_id=u.id).first()
         if not student: return []
         q=q.filter_by(student_id=student.id)
-    elif _role(m) not in STAFF|{"lecturer"}:raise HTTPException(403,"Course registrations are restricted to students and authorised staff")
+    elif _role(m)=="lecturer":
+        assigned=[x.unit_id for x in db.query(EducationLecturerAssignment).filter_by(organization_id=m.organization_id,lecturer_user_id=u.id).all()]
+        q=q.filter(EducationCourseRegistration.unit_id.in_(assigned or [-1]))
+        if student_id:q=q.filter_by(student_id=student_id)
+    elif _role(m) not in REGISTRY:raise HTTPException(403,"Course registrations are restricted to students and authorised staff")
     elif student_id:q=q.filter_by(student_id=student_id)
     if semester_id:q=q.filter_by(semester_id=semester_id)
     return [_out(x) for x in q.all() if can_access_branch(m,x.branch_id)]
@@ -251,6 +256,11 @@ def list_attendance_sessions(semester_id:int|None=Query(default=None,gt=0),unit_
     if _role(m)=="lecturer":
         assigned=[x.unit_id for x in db.query(EducationLecturerAssignment).filter_by(organization_id=m.organization_id,lecturer_user_id=u.id).all()]
         q=q.filter(EducationAttendanceSession.unit_id.in_(assigned or [-1]))
+    elif _role(m)=="student":
+        own=db.query(EducationStudent).filter_by(organization_id=m.organization_id,user_id=u.id).first()
+        registrations=db.query(EducationCourseRegistration).filter_by(organization_id=m.organization_id,student_id=own.id,status="registered").all() if own else []
+        q=q.filter(EducationAttendanceSession.unit_id.in_([x.unit_id for x in registrations] or [-1]))
+    elif _role(m) not in REGISTRY: raise HTTPException(403,"Attendance sessions are restricted to enrolled students, lecturers and registry staff")
     if semester_id:q=q.filter_by(semester_id=semester_id)
     if unit_id:q=q.filter_by(unit_id=unit_id)
     return [_out(x) for x in q.order_by(EducationAttendanceSession.session_date.desc()).all() if can_access_branch(m,x.branch_id)]
