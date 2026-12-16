@@ -10,7 +10,7 @@ from app.core.database import get_db
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
-from app.core.models import AuditEvent, AccountingInvoice, User
+from app.core.models import AuditEvent, AccountingInvoice, Membership, User
 from app.core.education_models import EducationStudent, EducationProgramme, EducationDepartment
 from app.core.education_academic_models import EducationAcademicYear, EducationUnit
 from app.core.education_exam_models import EducationExam, EducationPublishedResult
@@ -94,7 +94,7 @@ def create_student_service_request(p: ServiceRequestIn, m=Depends(active_members
     if _role(m) != "student": raise HTTPException(403,"Only students can submit their own service requests")
     student = _student(db, m, u)
     department = db.query(EducationDepartment).filter_by(id=p.department_id, organization_id=m.organization_id, is_active=True).first()
-    if not department or not _branch(m, department.branch_id):
+    if not department or not _branch(m, department.branch_id) or (department.branch_id is not None and department.branch_id != student.branch_id):
         raise HTTPException(404, "Department not found")
     row = EducationStudentServiceRequest(organization_id=m.organization_id, branch_id=student.branch_id, student_id=student.id, department_id=department.id, category=p.category.strip().lower(), subject=p.subject.strip(), description=p.description.strip(), created_by=u.id)
     db.add(row); db.flush()
@@ -125,7 +125,7 @@ def action_student_service_request(request_id:int,p:ServiceRequestAction,m=Depen
     row=_row(db,EducationStudentServiceRequest,m,request_id,"Service request")
     department=db.query(EducationDepartment).filter_by(id=row.department_id,organization_id=m.organization_id).first()
     if _role(m) not in REGISTRY and (not department or department.head_user_id != u.id): raise HTTPException(403,"Only the assigned head of this department may process its requests")
-    if p.assigned_to and not db.query(User).filter_by(id=p.assigned_to).first(): raise HTTPException(404,"Assignee not found")
+    if p.assigned_to and not db.query(Membership).filter_by(organization_id=m.organization_id,user_id=p.assigned_to,status="active").first(): raise HTTPException(404,"Active organisation assignee not found")
     if p.status in {"approved","rejected","resolved"} and row.created_by==u.id: raise HTTPException(403,"A request creator cannot approve or resolve their own request")
     allowed={"submitted":{"assigned","in_review","rejected"},"assigned":{"in_review","awaiting_student","approved","rejected"},"in_review":{"awaiting_student","approved","rejected","resolved"},"awaiting_student":{"in_review","resolved","rejected"},"approved":{"resolved"},"rejected":set(),"resolved":set(),"withdrawn":set()}
     if p.status not in allowed.get(row.status,set()): raise HTTPException(409,f"Invalid request transition: {row.status} to {p.status}")
