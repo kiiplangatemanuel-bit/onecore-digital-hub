@@ -74,3 +74,9 @@ describe("site search", () => {
     expect(searchSite("etims").map((r) => r.to)).toContain("/products/fintech");
   });
 });
+
+describe("university workspace", () => {
+  it("resolves the shared Education Management workspace route", () => {
+    expect(resolves("/app/school")).toBe(true);
+  });
+});
