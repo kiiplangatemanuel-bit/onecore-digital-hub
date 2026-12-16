@@ -1018,7 +1018,11 @@ def _stk_callback(db: Session, token: str, body: dict):
                 organization_id=intent.organization_id,
                 education_student_id=fee_payment.student_id if fee_payment else -1,
             ).with_for_update().first()
-            if (not fee_payment or not invoice or fee_payment.mpesa_intent_id != intent.id
+            latest_fee_intent = db.query(MpesaPaymentIntent).filter_by(
+                organization_id=intent.organization_id,
+                education_fee_payment_id=fee_payment.id if fee_payment else -1,
+            ).order_by(MpesaPaymentIntent.id.desc()).first()
+            if (not fee_payment or not invoice or not latest_fee_intent or latest_fee_intent.id != intent.id
                     or fee_payment.status != "pending_provider"
                     or fee_payment.branch_id != intent.branch_id
                     or invoice.branch_id != intent.branch_id
