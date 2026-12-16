@@ -8,7 +8,7 @@ import { SiteLayout } from "@/components/site/SiteLayout";
 import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
 import { CtaBand, Section } from "@/components/site/blocks";
 import { getOffering, offerings, pageHead } from "@/lib/site";
-import { isPlatformHostname } from "@/lib/tenant-branding";
+import { applyTenantBrand, isPlatformHostname } from "@/lib/tenant-branding";
 import hero from "@/assets/hero-infrastructure.jpg";
 
 export const Route = createFileRoute("/")({
@@ -44,6 +44,7 @@ type PublicTenantWebsite = {
     name: string;
     tagline: string;
     logo_url: string;
+    favicon_url?: string;
     primary_color: string;
     accent_color: string;
     font_family: string;
@@ -82,6 +83,11 @@ function Home() {
   useEffect(() => {
     if (staffHost) window.location.replace(getAccessToken() ? "/app" : "/login");
   }, [staffHost]);
+  useEffect(() => {
+    if (!platformHost && tenantWebsite.data?.brand) {
+      return applyTenantBrand(tenantWebsite.data.brand);
+    }
+  }, [platformHost, tenantWebsite.data?.brand]);
   useEffect(() => {
     if (!platformHost && tenantWebsite.data?.brand) {
       document.title = tenantWebsite.data.brand.seo_title || tenantWebsite.data.brand.name;
