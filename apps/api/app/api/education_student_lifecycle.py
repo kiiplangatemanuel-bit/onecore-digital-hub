@@ -289,7 +289,7 @@ def _graduation_eligibility(db,m,student):
       "curriculum_assigned": curriculum_complete and bool(curriculum_unit_ids),
       "compulsory_units_met": compulsory_units_met,
       "academic_credits_met": curriculum_complete and compulsory_units_met and programme.total_credits is not None and Decimal(earned)>=Decimal(str(programme.total_credits)),
-      "finance_cleared": outstanding<=Decimal("0.00") and finance_attestation is not None and Decimal(str(finance_attestation.balance_snapshot or 0))<=Decimal("0.00"),
+      "finance_cleared": outstanding<=Decimal("0.00") and finance_attestation is not None and finance_attestation.verified_by is not None and finance_attestation.verified_at is not None and Decimal(str(finance_attestation.balance_snapshot or 0))<=Decimal("0.00"),
       "departmental_clearance": required_departments>0 and len(clearances)>=required_departments and all(x.status in {"approved","waived"} and x.registry_completed_by is not None and x.registry_completed_at is not None for x in clearances),
     }
     return {"eligible":all(checks.values()),"checks":checks,"curriculum_id":curriculum.id if curriculum else None,"curriculum_levels_assigned":len(set(curriculum_levels)),"curriculum_levels_required":student.current_level,"compulsory_units_required":len(required_unit_ids),"compulsory_units_passed":len(required_unit_ids.intersection(passed_units)),"earned_credits":earned,"required_credits":float(programme.total_credits) if programme.total_credits is not None else None,"outstanding_balance":str(outstanding),"passed_units":len(passed_units),"clearances_approved":sum(x.status in {"approved","waived"} for x in clearances),"clearances_required":required_departments}
