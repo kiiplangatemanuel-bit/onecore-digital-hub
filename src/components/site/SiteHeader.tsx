@@ -40,7 +40,14 @@ export function SiteHeader() {
   });
   const tenantBrand = tenantBrandQuery.data?.custom_domain ? tenantBrandQuery.data.brand : undefined;
   const tenantLogoUrl = safeTenantLogoUrl(tenantBrand?.logo_url);
-  useEffect(() => applyTenantBrand(tenantBrand), [tenantBrand]);
+  useEffect(() => {
+    const restore = applyTenantBrand(tenantBrand);
+    if (tenantHost && tenantBrand?.name) {
+      const routeTitle = document.title.split(" — ")[0];
+      document.title = `${routeTitle} — ${tenantBrand.name}`;
+    }
+    return restore;
+  }, [tenantBrand, tenantHost]);
   const brandIdentity = tenantHost ? (
     <a href="/" className="inline-flex min-w-0 items-center gap-3 font-semibold text-lg" style={{ color: tenantBrand?.primary_color }}>
       {tenantLogoUrl ? <img src={tenantLogoUrl} alt={tenantBrand?.name || "Organisation"} className="max-h-10 max-w-36 object-contain" /> : null}
