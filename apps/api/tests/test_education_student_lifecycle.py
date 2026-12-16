@@ -139,3 +139,95 @@ def test_transcript_integrity_migration_backfills_hash_and_adds_student_acknowle
     assert "student_verified_at" in source
     assert "student_verified_by" in source
     assert "def downgrade()" in source
+
+
+def test_graduation_award_cannot_be_approved_before_registry_approval(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    import app.api.education_student_lifecycle as lifecycle
+
+    monkeypatch.setattr(lifecycle, "require_permission", lambda *args: None)
+    monkeypatch.setattr(lifecycle, "_row", lambda *args: SimpleNamespace(status="submitted"))
+    with pytest.raises(HTTPException) as error:
+        lifecycle.approve_graduation_award(
+            10, m=SimpleNamespace(role="university_admin"),
+            u=SimpleNamespace(id=20), db=object(),
+        )
+    assert error.value.status_code == 409
+
+
+def test_transcript_cannot_be_issued_before_independent_award_approval(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    import app.api.education_student_lifecycle as lifecycle
+
+    monkeypatch.setattr(lifecycle, "require_permission", lambda *args: None)
+    application = SimpleNamespace(status="approved", award_approved_by=None)
+    monkeypatch.setattr(lifecycle, "_row", lambda *args: application)
+    with pytest.raises(HTTPException) as error:
+        lifecycle.issue_graduation_transcript(
+            10, m=SimpleNamespace(role="registrar"),
+            u=SimpleNamespace(id=20), db=object(),
+        )
+    assert error.value.status_code == 409
+
+
+def test_award_approver_cannot_issue_the_same_transcript(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    import app.api.education_student_lifecycle as lifecycle
+
+    monkeypatch.setattr(lifecycle, "require_permission", lambda *args: None)
+    application = SimpleNamespace(status="awarded", award_approved_by=20, student_id=30)
+    monkeypatch.setattr(lifecycle, "_row", lambda *args: application)
+    with pytest.raises(HTTPException) as error:
+        lifecycle.issue_graduation_transcript(
+            10, m=SimpleNamespace(role="registrar"),
+            u=SimpleNamespace(id=20), db=object(),
+        )
+    assert error.value.status_code == 403
+
+
+def test_graduation_application_creator_cannot_approve_own_application(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    import app.api.education_student_lifecycle as lifecycle
+
+    monkeypatch.setattr(lifecycle, "require_permission", lambda *args: None)
+    application = SimpleNamespace(requested_by=20, status="submitted")
+    monkeypatch.setattr(lifecycle, "_row", lambda *args: application)
+    with pytest.raises(HTTPException) as error:
+        lifecycle.decide_graduation_application(
+            10, lifecycle.GraduationDecision(decision="approve", reason="Reviewed"),
+            m=SimpleNamespace(role="registrar"), u=SimpleNamespace(id=20), db=object(),
+        )
+    assert error.value.status_code == 403
+
+
+def test_only_student_role_can_submit_own_graduation_application(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    import app.api.education_student_lifecycle as lifecycle
+
+    monkeypatch.setattr(lifecycle, "require_permission", lambda *args: None)
+    with pytest.raises(HTTPException) as error:
+        lifecycle.submit_graduation_application(
+            lifecycle.GraduationSubmit(academic_year_id=4),
+            m=SimpleNamespace(role="department_head"),
+            u=SimpleNamespace(id=20), db=object(),
+        )
+    assert error.value.status_code == 403
+
+
+def test_only_student_role_can_acknowledge_transcript_verification(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    import app.api.education_student_lifecycle as lifecycle
+
+    monkeypatch.setattr(lifecycle, "require_permission", lambda *args: None)
+    with pytest.raises(HTTPException) as error:
+        lifecycle.verify_my_transcript(
+            10, m=SimpleNamespace(role="registrar"),
+            u=SimpleNamespace(id=20), db=object(),
+        )
+    assert error.value.status_code == 403
