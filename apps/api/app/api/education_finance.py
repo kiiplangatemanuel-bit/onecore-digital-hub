@@ -463,14 +463,20 @@ def student_fee_statement(student_id: int, membership=Depends(active_membership)
     student = _student(db, membership, user, student_id)
     if _role(membership) != "student":
         _finance(membership, "read")
-    invoices = db.query(AccountingInvoice).filter_by(
+    invoice_q = db.query(AccountingInvoice).filter_by(
         organization_id=membership.organization_id, education_student_id=student.id,
         invoice_type="receivable",
-    ).filter(AccountingInvoice.status.in_(("posted", "partially_paid", "paid"))).order_by(AccountingInvoice.issue_date, AccountingInvoice.id).all()
-    payments = db.query(EducationFeePayment).filter(
+    ).filter(AccountingInvoice.status.in_(("posted", "partially_paid", "paid")))
+    payment_q = db.query(EducationFeePayment).filter(
         EducationFeePayment.organization_id == membership.organization_id,
         EducationFeePayment.student_id == student.id,
-    ).order_by(EducationFeePayment.created_at).all()
+    )
+    allowed_branches = branch_scope_ids(membership)
+    if allowed_branches is not None:
+        invoice_q = invoice_q.filter(AccountingInvoice.branch_id.is_(None) | AccountingInvoice.branch_id.in_(allowed_branches))
+        payment_q = payment_q.filter(EducationFeePayment.branch_id.is_(None) | EducationFeePayment.branch_id.in_(allowed_branches))
+    invoices = invoice_q.order_by(AccountingInvoice.issue_date, AccountingInvoice.id).all()
+    payments = payment_q.order_by(EducationFeePayment.created_at).all()
     billed = sum((Decimal(x.total) for x in invoices), Decimal("0.00"))
     paid = sum((Decimal(x.amount_paid) for x in invoices), Decimal("0.00"))
     outstanding = sum((Decimal(x.total) - Decimal(x.amount_paid) for x in invoices), Decimal("0.00"))
@@ -493,9 +499,13 @@ def list_student_payments(student_id: int, membership=Depends(active_membership)
     student = _student(db, membership, user, student_id)
     if _role(membership) != "student":
         _finance(membership, "read")
-    rows = db.query(EducationFeePayment).filter_by(
+    q = db.query(EducationFeePayment).filter_by(
         organization_id=membership.organization_id, student_id=student.id
-    ).order_by(EducationFeePayment.created_at.desc()).limit(500).all()
+    )
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        q = q.filter(EducationFeePayment.branch_id.is_(None) | EducationFeePayment.branch_id.in_(allowed))
+    rows = q.order_by(EducationFeePayment.created_at.desc()).limit(500).all()
     return [_payment_out(x) for x in rows]
 
 
