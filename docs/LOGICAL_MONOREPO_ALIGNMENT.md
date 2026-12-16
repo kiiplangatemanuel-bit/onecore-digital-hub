@@ -8,8 +8,8 @@ This repository is the coordinated OneCore Digital Hub monorepo. The source tree
 
 | Area | Canonical location | Responsibility |
 | --- | --- | --- |
-| Lovable-managed frontend source | `src/` | Public site, customer workspace, support, developer routes and protected administration UI |
-| Deployed frontend mirror | `apps/web/` | Vercel build source; synchronized from root frontend files by `.github/workflows/sync-lovable-frontend.yml` |
+| Canonical frontend source | `src/` | Public site, customer workspace, support, developer routes and protected administration UI |
+| Deployed frontend mirror | `apps/web/` | Vercel build source; synchronized from root frontend files by `.github/workflows/sync-canonical-frontend.yml` |
 | Shared backend | `apps/api/` | FastAPI application, API routers, domain services, authorization, SQLAlchemy models, Alembic migrations, integrations and tests |
 | Shared packages | `packages/` | Cross-boundary contracts, types and validation where already established |
 | Deployment | `render.yaml`, `render.staging.yaml`, `render.ai-worker.yaml` | Existing Render API, isolated staging blueprint and internal AI worker blueprint |
