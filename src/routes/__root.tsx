@@ -152,7 +152,8 @@ function TenantHostGate({ children }: { children: ReactNode }) {
     queryFn: api.websiteHostContext,
     enabled: tenantHost && tenantWorkspacePath && !!token,
     retry: false,
-    staleTime: 30_000,
+    staleTime: 0,
+    refetchOnMount: "always",
   });
   const [verifiedOrganizationId, setVerifiedOrganizationId] = useState("");
   useEffect(() => {
