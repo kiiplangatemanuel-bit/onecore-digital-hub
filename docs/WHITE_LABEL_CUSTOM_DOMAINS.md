@@ -92,8 +92,11 @@ All customer-facing website, authentication and workspace footers use the small 
 
 - `GET /api/v1/website/resolve-host?host=...` — safe public login branding.
 - `GET /api/v1/website/host-context` — authenticated organisation resolution.
+- `GET /api/v1/website/admin` — tenant branding, page list, domain list and entitlement state.
 - `GET/PUT /api/v1/website/settings` — tenant branding settings.
 - `GET/POST /api/v1/website/domains` — domain request/list.
+- `GET/POST /api/v1/website/pages` — list/create tenant website pages.
+- `PUT/DELETE /api/v1/website/pages/{id}` — update/remove a tenant website page.
 - `POST /api/v1/website/domains/{id}/verify` — TXT ownership verification.
 - `POST /api/v1/website/domains/{id}/primary` — select active HTTPS primary.
 - `GET /api/v1/admin/white-label/organizations` — Root Superadmin overview.
