@@ -106,7 +106,7 @@ def _assert_org_ai_feature(db, membership, feature_key: str):
         for module in ALL_TENANT_MODULES if module not in {"customer-admin", "website"}
     )
     if not accessible:
-        raise HTTPException(403, "AI requires access to at least one enabled OneCore business module")
+        raise HTTPException(403, "AI requires access to at least one enabled organisation module")
     row = db.query(Record).filter_by(
         organization_id=membership.organization_id, module_key=MODULE,
         record_type="ai_org_settings", branch_id=None,
@@ -252,7 +252,7 @@ def public_ai_chat(
     language = payload.language if payload.language in SUPPORTED_LANGUAGES else "en"
     system = (
         "You are the public website information assistant for the organisation represented by the verified request host. "
-        "Help visitors understand OneCore products, platform capabilities, onboarding, account setup, "
+        "Help visitors understand the organisation represented by the verified request host, using its approved public website content, products, services and contact details. "
         "support options and general service information. You have no access to customer accounts, "
         "organisation records, private tickets, payments, employee data, databases or internal systems. "
         "Never claim to check or change an account, submit a ticket, make a payment, activate a module, "
@@ -302,7 +302,7 @@ VOICE_AUDIO_EXTENSIONS = {".webm", ".ogg", ".wav", ".mp3", ".mp4", ".m4a", ".aac
 
 def _voice_provider_config():
     if not settings.integration_ai_voice_enabled:
-        raise HTTPException(503, "Server-side OneCore Voice AI is not enabled. Ask your administrator to configure voice services.")
+        raise HTTPException(503, "Voice AI is not enabled. Ask your administrator to configure voice services.")
     providers = _configured_providers()
     if not providers or not settings.ai_stt_model or not settings.ai_tts_model:
         raise HTTPException(503, "Voice provider configuration is incomplete. Configure AI_STT_MODEL and AI_TTS_MODEL.")
