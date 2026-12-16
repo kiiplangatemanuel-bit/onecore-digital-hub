@@ -119,6 +119,8 @@ def action_student_service_request(request_id:int,p:ServiceRequestAction,m=Depen
     require_permission(m,"manage")
     if _role(m) not in DEPARTMENT_APPROVERS: raise HTTPException(403,"Department or registry approval role required")
     row=_row(db,EducationStudentServiceRequest,m,request_id,"Service request")
+    department=db.query(EducationDepartment).filter_by(id=row.department_id,organization_id=m.organization_id).first()
+    if _role(m) not in REGISTRY and (not department or department.head_user_id != u.id): raise HTTPException(403,"Only the assigned head of this department may process its requests")
     if p.assigned_to and not db.query(User).filter_by(id=p.assigned_to).first(): raise HTTPException(404,"Assignee not found")
     if p.status in {"approved","rejected","resolved"} and row.created_by==u.id: raise HTTPException(403,"A request creator cannot approve or resolve their own request")
     allowed={"submitted":{"assigned","in_review","rejected"},"assigned":{"in_review","awaiting_student","approved","rejected"},"in_review":{"awaiting_student","approved","rejected","resolved"},"awaiting_student":{"in_review","resolved","rejected"},"approved":{"resolved"},"rejected":set(),"resolved":set(),"withdrawn":set()}
@@ -165,6 +167,8 @@ def decide_departmental_clearance(clearance_id:int,p:ClearanceDecision,m=Depends
     require_permission(m,"manage")
     if _role(m) not in DEPARTMENT_APPROVERS: raise HTTPException(403,"Departmental approver role required")
     row=_row(db,EducationDepartmentalClearance,m,clearance_id,"Clearance")
+    department=db.query(EducationDepartment).filter_by(id=row.department_id,organization_id=m.organization_id).first()
+    if _role(m) not in REGISTRY and (not department or department.head_user_id != u.id): raise HTTPException(403,"Only the assigned head of this department may decide its clearance")
     if row.requested_by==u.id: raise HTTPException(403,"A clearance requester cannot approve their own clearance")
     if row.status not in {"pending","rejected"}: raise HTTPException(409,"Clearance has already been decided")
     row.status={"approve":"approved","reject":"rejected","waive":"waived"}[p.decision]
