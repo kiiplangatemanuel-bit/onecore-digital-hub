@@ -91,6 +91,7 @@ def upgrade():
         sa.Column("student_id", sa.Integer(), sa.ForeignKey("education_students.id", ondelete="RESTRICT"), nullable=False),
         sa.Column("invoice_id", sa.Integer(), sa.ForeignKey("accounting_invoices.id", ondelete="RESTRICT"), nullable=False),
         sa.Column("amount", sa.Numeric(18, 2), nullable=False),
+        sa.Column("payment_date", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column("method", sa.String(16), nullable=False),
         sa.Column("reference", sa.String(120), nullable=False),
         sa.Column("idempotency_key", sa.String(100), nullable=False),
@@ -153,6 +154,14 @@ def upgrade():
         op.create_index(f"ix_{table}_organization_id", table, ["organization_id"])
         op.create_index(f"ix_{table}_branch_id", table, ["branch_id"])
         _enable_tenant_rls(table)
+    op.create_index("ix_education_fee_structures_programme_id", "education_fee_structures", ["programme_id"])
+    op.create_index("ix_education_fee_structures_academic_year_id", "education_fee_structures", ["academic_year_id"])
+    op.create_index("ix_education_fee_structures_semester_id", "education_fee_structures", ["semester_id"])
+    op.create_index("ix_education_fee_structure_lines_fee_structure_id", "education_fee_structure_lines", ["fee_structure_id"])
+    op.create_index("ix_education_fee_structure_line_order", "education_fee_structure_lines", ["organization_id", "fee_structure_id", "sort_order"])
+    op.create_index("ix_education_fee_payments_student_id", "education_fee_payments", ["student_id"])
+    op.create_index("ix_education_fee_payments_invoice_id", "education_fee_payments", ["invoice_id"])
+    op.create_index("ix_education_fee_payment_org_status", "education_fee_payments", ["organization_id", "status"])
 
 
 def downgrade():
@@ -190,4 +199,13 @@ def downgrade():
     for table in TABLES:
         op.drop_index(f"ix_{table}_branch_id", table_name=table)
         op.drop_index(f"ix_{table}_organization_id", table_name=table)
+    op.drop_index("ix_education_fee_payment_org_status", table_name="education_fee_payments")
+    op.drop_index("ix_education_fee_payments_invoice_id", table_name="education_fee_payments")
+    op.drop_index("ix_education_fee_payments_student_id", table_name="education_fee_payments")
+    op.drop_index("ix_education_fee_structure_line_order", table_name="education_fee_structure_lines")
+    op.drop_index("ix_education_fee_structure_lines_fee_structure_id", table_name="education_fee_structure_lines")
+    op.drop_index("ix_education_fee_structures_semester_id", table_name="education_fee_structures")
+    op.drop_index("ix_education_fee_structures_academic_year_id", table_name="education_fee_structures")
+    op.drop_index("ix_education_fee_structures_programme_id", table_name="education_fee_structures")
+    for table in TABLES:
         op.drop_table(table)
