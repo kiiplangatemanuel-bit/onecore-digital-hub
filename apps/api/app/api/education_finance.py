@@ -525,7 +525,7 @@ def create_my_student_fee_stk_payment(payload: StudentFeeSTKPaymentCreate,
     if duplicate:
         if (duplicate.student_id == student.id and duplicate.invoice_id == invoice.id
                 and duplicate.amount == payload.amount and duplicate.method == "mpesa"
-                and duplicate.reference == reference):
+                and duplicate.payment_account_id == account.id and duplicate.reference == reference):
             return {**_student_payment_out(duplicate), "already_recorded": True}
         raise HTTPException(409, "Payment idempotency key was already used for another instruction")
     balance = Decimal(invoice.total) - Decimal(invoice.amount_paid)
