@@ -29,6 +29,16 @@ def test_website_routes_are_registered():
     assert "/api/v1/website/settings" in paths
     assert "/api/v1/website/pages" in paths
     assert "/api/v1/website/domains" in paths
+    assert "/api/v1/website/admin" in paths
+
+def test_tenant_host_context_supports_same_origin_and_forwarded_host_resolution():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "app" / "api" / "website.py").read_text()
+    context = source.split('def get_website_host_context', 1)[1].split('@router.get("/public")', 1)[0]
+    assert 'request.headers.get("x-forwarded-host"' in context
+    assert 'request.headers.get("host"' in context
+
 
 def test_white_label_features_are_enforced_by_subscription_or_superadmin_override(monkeypatch):
     from app.api import platform_admin
