@@ -84,6 +84,18 @@ def _student(db: Session, membership, user: User, student_id: int) -> EducationS
     return row
 
 
+def _current_student(db: Session, membership, user: User) -> EducationStudent:
+    if _role(membership) != "student":
+        raise HTTPException(403, "This portal route is reserved for the signed-in student")
+    row = db.query(EducationStudent).filter_by(
+        organization_id=membership.organization_id, user_id=user.id
+    ).first()
+    if not row:
+        raise HTTPException(404, "Student profile is not linked to this OneCore account")
+    _branch_check(membership, row.branch_id)
+    return row
+
+
 def _structure(db: Session, membership, structure_id: int, lock: bool = False) -> EducationFeeStructure:
     q = db.query(EducationFeeStructure).filter_by(
         id=structure_id, organization_id=membership.organization_id
@@ -455,6 +467,27 @@ def list_student_fee_invoices(membership=Depends(active_membership), user: User 
         q = q.filter(AccountingInvoice.branch_id.is_(None) | AccountingInvoice.branch_id.in_(allowed))
     rows = q.order_by(AccountingInvoice.due_date, AccountingInvoice.id.desc()).limit(500).all()
     return [_invoice_out(x) for x in rows]
+
+
+@router.get("/students/me/statement")
+def my_student_fee_statement(membership=Depends(active_membership), user: User = Depends(current_user),
+                             db: Session = Depends(get_db)):
+    student = _current_student(db, membership, user)
+    return student_fee_statement(student.id, membership, user, db)
+
+
+@router.get("/students/me/payments")
+def my_student_fee_payments(membership=Depends(active_membership), user: User = Depends(current_user),
+                            db: Session = Depends(get_db)):
+    student = _current_student(db, membership, user)
+    return list_student_payments(student.id, membership, user, db)
+
+
+@router.get("/students/me/payments/{payment_id}/receipt")
+def my_student_fee_receipt(payment_id: int, membership=Depends(active_membership),
+                           user: User = Depends(current_user), db: Session = Depends(get_db)):
+    student = _current_student(db, membership, user)
+    return get_student_portal_fee_receipt(student.id, payment_id, membership, user, db)
 
 
 @router.get("/students/{student_id}/statement")
