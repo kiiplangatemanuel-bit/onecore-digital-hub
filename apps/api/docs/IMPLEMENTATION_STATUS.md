@@ -46,7 +46,7 @@ coverage:
   applications with real models/migrations, APIs, validation, authorization,
   audit and tests; their presence does not mean their full master requirements
   or production acceptance are complete.
-- OneCore attribution uses the required footer wording: **Powered by OneCore Technologies Ltd**.
+- OneCore attribution uses the required footer wording: **Powered by OneCore**.
 
 ## Verification evidence
 
