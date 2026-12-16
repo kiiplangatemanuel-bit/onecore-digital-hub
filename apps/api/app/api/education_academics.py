@@ -316,8 +316,13 @@ def update_course_registration(registration_id:int,p:RegistrationStatus,m=Depend
 def list_attendance_sessions(semester_id:int|None=Query(default=None,gt=0),unit_id:int|None=Query(default=None,gt=0),m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(m,"read");q=db.query(EducationAttendanceSession).filter_by(organization_id=m.organization_id)
     if _role(m)=="lecturer":
-        assigned=[x.unit_id for x in db.query(EducationLecturerAssignment).filter_by(organization_id=m.organization_id,lecturer_user_id=u.id).all()]
-        q=q.filter(EducationAttendanceSession.unit_id.in_(assigned or [-1]))
+        assigned=db.query(EducationLecturerAssignment).filter_by(organization_id=m.organization_id,lecturer_user_id=u.id).all()
+        pairs={(x.unit_id,x.semester_id) for x in assigned}
+        rows=q.all()
+        rows=[x for x in rows if (x.unit_id,x.semester_id) in pairs and can_access_branch(m,x.branch_id)]
+        if semester_id: rows=[x for x in rows if x.semester_id==semester_id]
+        if unit_id: rows=[x for x in rows if x.unit_id==unit_id]
+        return [_out(x) for x in rows]
     elif _role(m)=="student":
         own=db.query(EducationStudent).filter_by(organization_id=m.organization_id,user_id=u.id).first()
         registrations=db.query(EducationCourseRegistration).filter_by(organization_id=m.organization_id,student_id=own.id).filter(EducationCourseRegistration.status != "dropped").all() if own else []
