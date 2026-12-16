@@ -1039,8 +1039,6 @@ def _stk_callback(db: Session, token: str, body: dict):
                 db.commit()
                 return True
             fee_payment.provider_receipt = receipt[:40]
-            fee_payment.reference = receipt[:120]
-            fee_payment.payment_date = datetime.now(timezone.utc)
             fee_payment.status = "pending_verification"
             intent.mpesa_receipt_number = receipt[:40]
             intent.status = "success"
