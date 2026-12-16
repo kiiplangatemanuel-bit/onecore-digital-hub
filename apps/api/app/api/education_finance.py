@@ -148,6 +148,23 @@ def _invoice_out(row: AccountingInvoice) -> dict[str, Any]:
     }
 
 
+def _student_invoice_out(row: AccountingInvoice) -> dict[str, Any]:
+    result = _invoice_out(row)
+    for key in ("fee_structure_id", "branch_id", "control_account_id"):
+        result.pop(key, None)
+    return result
+
+
+def _student_payment_out(row: EducationFeePayment) -> dict[str, Any]:
+    return {
+        "id": row.id, "invoice_id": row.invoice_id, "amount": str(row.amount),
+        "method": row.method, "reference": row.provider_receipt if row.method == "mpesa" else row.reference,
+        "provider_receipt": row.provider_receipt,
+        "payment_date": row.payment_date.date().isoformat(), "status": row.status,
+        "verification_reference": row.verification_reference,
+    }
+
+
 def _payment_out(row: EducationFeePayment) -> dict[str, Any]:
     return {
         "id": row.id, "student_id": row.student_id, "invoice_id": row.invoice_id,
@@ -466,7 +483,7 @@ def list_student_fee_invoices(membership=Depends(active_membership), user: User 
             return []
         q = q.filter(AccountingInvoice.branch_id.is_(None) | AccountingInvoice.branch_id.in_(allowed))
     rows = q.order_by(AccountingInvoice.due_date, AccountingInvoice.id.desc()).limit(500).all()
-    return [_invoice_out(x) for x in rows]
+    return [_student_invoice_out(x) if _role(membership) == "student" else _invoice_out(x) for x in rows]
 
 
 @router.get("/students/me/statement")
@@ -520,8 +537,8 @@ def student_fee_statement(student_id: int, membership=Depends(active_membership)
         "currency": db.query(Organization.currency).filter_by(id=membership.organization_id).scalar() or "KES",
         "total_billed": str(billed), "total_paid": str(paid), "outstanding": str(outstanding),
         "pending_receipts": str(pending),
-        "invoices": [_invoice_out(x) for x in invoices],
-        "payments": [_payment_out(x) for x in payments],
+        "invoices": [_student_invoice_out(x) if _role(membership) == "student" else _invoice_out(x) for x in invoices],
+        "payments": [_student_payment_out(x) if _role(membership) == "student" else _payment_out(x) for x in payments],
         "overdue": [_invoice_out(x) for x in invoices if x.due_date.date() < date.today() and Decimal(x.total) > Decimal(x.amount_paid) and x.status in {"posted", "partially_paid"}],
     }
 
@@ -539,7 +556,7 @@ def list_student_payments(student_id: int, membership=Depends(active_membership)
     if allowed is not None:
         q = q.filter(EducationFeePayment.branch_id.is_(None) | EducationFeePayment.branch_id.in_(allowed))
     rows = q.order_by(EducationFeePayment.created_at.desc()).limit(500).all()
-    return [_payment_out(x) for x in rows]
+    return [_student_payment_out(x) if _role(membership) == "student" else _payment_out(x) for x in rows]
 
 
 @router.get("/students/{student_id}/payments/{payment_id}/receipt")
