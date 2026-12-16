@@ -75,6 +75,7 @@ class EducationCurriculumUnit(Base):
     unit_id: Mapped[int] = mapped_column(ForeignKey("education_units.id",ondelete="RESTRICT"),nullable=False,index=True)
     semester_number: Mapped[int] = mapped_column(Integer,nullable=False)
     is_compulsory: Mapped[bool] = mapped_column(Boolean,nullable=False,default=True,server_default=text("true"))
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id",ondelete="SET NULL"),nullable=True)
 
 class EducationUnitPrerequisite(Base):
     __tablename__ = "education_unit_prerequisites"

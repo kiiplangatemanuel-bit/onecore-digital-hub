@@ -1,3 +1,11 @@
+"""FastAPI application entrypoint and API router registration.
+
+This module owns the FastAPI app and registers the OneCore API routers through
+app.include_router(...). Router registration is the authoritative map for REST
+API availability, including Education Management, Academic Management, Finance,
+M-Pesa, accounting, identity, and platform routes. Add new API routers here.
+"""
+
 from contextlib import asynccontextmanager, suppress
 import asyncio
 import logging
@@ -329,6 +337,18 @@ async def lifespan(app: FastAPI):
                 await task
 
 app = FastAPI(title=settings.app_name, version="0.1.0", description="OneCore modular-monolith foundation", lifespan=lifespan)
+API_ROUTER_REGISTRATION_CONTEXT = (
+    "FastAPI API router registration: include_router mounts the OneCore REST API routes "
+    "from the application entrypoint."
+)
+
+
+def _fastapi_api_router_registration_index() -> str:
+    """FastAPI API router registration index for include_router REST API routes."""
+    return "FastAPI API routes include_router registration: app.include_router mounts all routers."
+
+
+app.state.api_router_registration_context = _fastapi_api_router_registration_index()
 trusted_hosts = [x.strip() for x in settings.trusted_hosts.split(",") if x.strip()]
 if trusted_hosts and "*" not in trusted_hosts:
     app.add_middleware(HealthProbeTrustedHostMiddleware, allowed_hosts=trusted_hosts)

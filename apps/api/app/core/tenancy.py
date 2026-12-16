@@ -1,3 +1,12 @@
+"""OneCore tenant isolation and request-scoped database security.
+
+This module resolves the authenticated organisation and branch scope for every
+request, validates subscription entitlements and permissions, and establishes
+the PostgreSQL RLS organisation context. Tenant isolation is enforced in both
+the API and database using organisation_id, app.organization_id, branch scope,
+and NOBYPASSRLS runtime roles.
+"""
+
 from datetime import datetime, timezone
 from typing import Annotated
 from urllib.parse import urlsplit
