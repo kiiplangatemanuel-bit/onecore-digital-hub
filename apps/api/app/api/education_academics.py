@@ -299,9 +299,17 @@ def register_course(p:RegistrationCreate,m=Depends(active_membership),u:User=Dep
 
 @router.patch("/course-registrations/{registration_id}")
 def update_course_registration(registration_id:int,p:RegistrationStatus,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
-    require_permission(m,"manage")
-    if _role(m) not in REGISTRY:raise HTTPException(403,"Only registry staff can change course registration outcomes")
+    role=_role(m)
     x=_row(db,EducationCourseRegistration,m,registration_id,"Course registration")
+    if role=="student":
+        own=db.query(EducationStudent).filter_by(organization_id=m.organization_id,user_id=u.id).first()
+        if not own or x.student_id!=own.id: raise HTTPException(404,"Course registration not found")
+        if p.status!="dropped" or x.status!="registered": raise HTTPException(403,"Students may only drop an active course registration")
+        semester=_row(db,EducationSemester,m,x.semester_id,"Semester")
+        if semester.status!="open": raise HTTPException(409,"Courses can only be dropped while the semester is open")
+    else:
+        require_permission(m,"manage")
+        if role not in REGISTRY:raise HTTPException(403,"Only registry staff can change course registration outcomes")
     x.status=p.status;_audit(db,m,u,"education.course_registration.updated","education_course_registration",x.id,p.status);_commit(db);db.refresh(x);return _out(x)
 
 @router.get("/attendance-sessions")
@@ -312,7 +320,7 @@ def list_attendance_sessions(semester_id:int|None=Query(default=None,gt=0),unit_
         q=q.filter(EducationAttendanceSession.unit_id.in_(assigned or [-1]))
     elif _role(m)=="student":
         own=db.query(EducationStudent).filter_by(organization_id=m.organization_id,user_id=u.id).first()
-        registrations=db.query(EducationCourseRegistration).filter_by(organization_id=m.organization_id,student_id=own.id,status="registered").all() if own else []
+        registrations=db.query(EducationCourseRegistration).filter_by(organization_id=m.organization_id,student_id=own.id).filter(EducationCourseRegistration.status != "dropped").all() if own else []
         pairs={(x.unit_id,x.semester_id) for x in registrations}
         rows=q.all()
         rows=[x for x in rows if (x.unit_id,x.semester_id) in pairs and can_access_branch(m,x.branch_id)]
@@ -342,7 +350,7 @@ def list_attendance_records(session_id:int,m=Depends(active_membership),u:User=D
     if role=="student":
         own=db.query(EducationStudent).filter_by(organization_id=m.organization_id,user_id=u.id).first()
         if not own: return []
-        registered=db.query(EducationCourseRegistration).filter_by(organization_id=m.organization_id,student_id=own.id,semester_id=session.semester_id,unit_id=session.unit_id,status="registered").first()
+        registered=db.query(EducationCourseRegistration).filter_by(organization_id=m.organization_id,student_id=own.id,semester_id=session.semester_id,unit_id=session.unit_id).filter(EducationCourseRegistration.status != "dropped").first()
         if not registered: raise HTTPException(404,"Attendance session not found")
         q=q.filter_by(student_id=own.id)
     elif role=="lecturer":
