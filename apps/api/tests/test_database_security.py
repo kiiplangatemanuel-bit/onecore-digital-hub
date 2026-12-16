@@ -67,13 +67,14 @@ def _tables():
         "accounting_accounts", "accounting_journals", "accounting_journal_lines",
         "crm_contacts", "crm_leads", "procurement_suppliers",
         "procurement_purchase_orders", "pos_shifts", "pos_sales",
-        "school_classes", "school_learners", "accounting_invoices", "sacco_members",
+        "school_classes", "school_learners", "education_departments", "education_programmes", "education_applicants", "education_students", "education_applicant_documents", "accounting_invoices", "sacco_members",
         "sacco_financial_transactions", "sacco_ledger_entries", "sacco_loan_products",
         "sacco_loan_applications", "sacco_loan_guarantors", "sacco_loan_collateral",
         "sacco_loan_installments", "sacco_loan_repayments",
         "sacco_loan_repayment_allocations", "sacco_loan_repayment_journal_lines",
         "status_alert_deliveries",
-        "hr_employees", "hr_leave_requests", "hr_attendance_records", "hr_job_offers", "hr_workforce_records",
+        "education_departments", "education_programmes", "education_applicants", "education_students",
+    "hr_employees", "hr_leave_requests", "hr_attendance_records", "hr_job_offers", "hr_workforce_records",
         "hr_interviews", "hr_interview_panelists", "hr_interview_evaluations",
         "hr_interview_evaluation_scores", "hr_onboarding_tasks", "hr_job_offers",
         "payroll_rule_sets", "payroll_runs", "payroll_payslips",
@@ -102,10 +103,6 @@ def test_production_database_boundary_accepts_nobypassrls_role_and_forced_polici
     ))
 
 
-@pytest.mark.parametrize("role", [
-    {"role_name": "postgres", "is_superuser": True, "bypasses_rls": True},
-    {"role_name": "unsafe_runtime", "is_superuser": False, "bypasses_rls": True},
-])
 def test_production_readiness_rejects_missing_audit_insert_policy():
     from app.main import _verify_rls_database_boundary
     with pytest.raises(RuntimeError, match="audit_events INSERT RLS policy"):
@@ -133,6 +130,10 @@ def test_production_readiness_rejects_replica_only_audit_immutability_trigger():
         ))
 
 
+@pytest.mark.parametrize("role", [
+    {"role_name": "postgres", "is_superuser": True, "bypasses_rls": True},
+    {"role_name": "unsafe_runtime", "is_superuser": False, "bypasses_rls": True},
+])
 def test_production_database_boundary_rejects_privileged_roles(role):
     from app.main import _verify_rls_database_boundary
     with pytest.raises(RuntimeError, match="NOBYPASSRLS"):

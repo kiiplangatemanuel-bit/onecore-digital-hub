@@ -197,12 +197,15 @@ def test_ai_worker_sets_cross_tenant_rls_context_only_after_token_validation(mon
     assert "app.ai_worker" in db.statements[0]
 
 
-def test_ai_agent_job_rls_migration_refuses_permissive_downgrade():
+def test_ai_agent_job_rls_migration_preserves_tenant_policy_on_downgrade():
     from pathlib import Path
     migration = Path(__file__).parents[1] / "migrations" / "versions" / "0094_ai_agent_job_tenant_rls.py"
     source = migration.read_text(encoding="utf-8")
     assert 'down_revision = "0093_merge_onecore_release_heads"' in source
+    assert "def _ensure_tenant_scoped_policy():" in source
+    upgrade = source.split("def upgrade():", 1)[1].split("def downgrade():", 1)[0]
     downgrade = source.split("def downgrade():", 1)[1]
-    assert "RuntimeError" in downgrade
+    assert "_ensure_tenant_scoped_policy()" in upgrade
+    assert "_ensure_tenant_scoped_policy()" in downgrade
     assert "USING (true)" not in downgrade
     assert "WITH CHECK (true)" not in downgrade

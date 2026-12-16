@@ -41,4 +41,4 @@ def test_corporate_management_migration_is_additive_and_platform_restricted():
     assert "ENABLE ROW LEVEL SECURITY" in source
     assert "FORCE ROW LEVEL SECURITY" in source
     assert "root_superadmin" in source and "platform_admin" in source
-    assert "DROP TABLE" in source
+    assert "op.drop_table(table)" in source
