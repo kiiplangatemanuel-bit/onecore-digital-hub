@@ -1090,7 +1090,11 @@ def _stk_callback(db: Session, token: str, body: dict):
                 id=intent.education_fee_payment_id,
                 organization_id=intent.organization_id,
             ).with_for_update().first()
-            if fee_payment and fee_payment.status == "pending_provider":
+            latest_fee_intent = db.query(MpesaPaymentIntent).filter_by(
+                organization_id=intent.organization_id,
+                education_fee_payment_id=fee_payment.id if fee_payment else -1,
+            ).order_by(MpesaPaymentIntent.id.desc()).first()
+            if fee_payment and latest_fee_intent and latest_fee_intent.id == intent.id and fee_payment.status == "pending_provider":
                 fee_payment.status = "failed"
                 fee_payment.verification_note = intent.result_description[:500]
         if intent.sacco_financial_transaction_id is not None:
