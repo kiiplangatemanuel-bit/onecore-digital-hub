@@ -80,7 +80,7 @@ class EducationFeePayment(Base):
     verification_note: Mapped[str] = mapped_column(Text, default="")
     verified_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    accounting_invoice_payment_id: Mapped[int | None] = mapped_column(ForeignKey("accounting_invoice_payments.id", ondelete="RESTRICT"), nullable=True, unique=True)
+    accounting_invoice_payment_id: Mapped[int | None] = mapped_column(ForeignKey("accounting_invoice_payments.id", ondelete="RESTRICT"), nullable=True)
     journal_id: Mapped[int | None] = mapped_column(ForeignKey("accounting_journals.id", ondelete="RESTRICT"), nullable=True)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
@@ -90,6 +90,7 @@ class EducationFeePayment(Base):
         UniqueConstraint("organization_id", "reference", name="uq_education_fee_payment_org_reference"),
         UniqueConstraint("organization_id", "bank_statement_line_id", name="uq_education_fee_payment_bank_line"),
         UniqueConstraint("organization_id", "mpesa_intent_id", name="uq_education_fee_payment_mpesa_intent"),
+        UniqueConstraint("accounting_invoice_payment_id", name="uq_education_fee_payment_accounting_payment"),
         CheckConstraint("amount > 0", name="ck_education_fee_payment_amount"),
         CheckConstraint("method IN ('mpesa','bank','cash','card','other')", name="ck_education_fee_payment_method"),
         CheckConstraint("status IN ('pending_provider','pending_verification','verified','posted','failed','reversed')", name="ck_education_fee_payment_status"),
