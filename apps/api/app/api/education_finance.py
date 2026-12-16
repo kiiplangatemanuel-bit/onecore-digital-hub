@@ -24,7 +24,6 @@ from app.core.models import (
     Organization, User,
 )
 from app.core.mpesa_settlement_models import MpesaSettlementLine
-from app.core.mpesa_accounting_models import MpesaAccountingMapping
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import branch_scope_ids, can_access_branch, require_permission
@@ -448,7 +447,6 @@ def student_fee_statement(student_id: int, membership=Depends(active_membership)
         organization_id=membership.organization_id, education_student_id=student.id,
         invoice_type="receivable",
     ).order_by(AccountingInvoice.issue_date, AccountingInvoice.id).all()
-    invoice_ids = [x.id for x in invoices]
     payments = db.query(EducationFeePayment).filter(
         EducationFeePayment.organization_id == membership.organization_id,
         EducationFeePayment.student_id == student.id,
@@ -494,6 +492,10 @@ def create_student_fee_payment(payload: FeePaymentCreate, membership=Depends(act
         organization_currency = db.query(Organization.currency).filter_by(id=membership.organization_id).scalar()
         if invoice.currency != "KES" or organization_currency != "KES":
             raise HTTPException(422, "Safaricom Daraja payments require KES invoice and organisation currency")
+        from app.core.mpesa_accounting_models import MpesaAccountingMapping
+        mapping = db.query(MpesaAccountingMapping).filter_by(organization_id=membership.organization_id).first()
+        if not mapping or mapping.collection_clearing_account_id != account.id:
+            raise HTTPException(409, "Configure the OneCore M-Pesa collection clearing account before recording an STK payment")
     payment = EducationFeePayment(
         organization_id=membership.organization_id, branch_id=invoice.branch_id,
         student_id=invoice.education_student_id, invoice_id=invoice.id,
@@ -504,8 +506,9 @@ def create_student_fee_payment(payload: FeePaymentCreate, membership=Depends(act
         payment_account_id=account.id, created_by=user.id,
     )
     db.add(payment)
+    db.flush()
     _audit(db, membership, user, "education.fee_payment.recorded",
-           "education_fee_payment", 0, f"invoice_id={invoice.id};amount={payload.amount};method={payload.method}")
+           "education_fee_payment", payment.id, f"invoice_id={invoice.id};amount={payload.amount};method={payload.method}")
     _commit(db)
     db.refresh(payment)
     return {**_payment_out(payment), "already_recorded": False}
@@ -814,6 +817,7 @@ def education_finance_summary(membership=Depends(active_membership), user: User 
     invoices = q.all()
     by_programme: dict[int, dict[str, Any]] = {}
     billed = received = outstanding = overdue = Decimal("0.00")
+    invoice_count = 0
     today = date.today()
     for invoice in invoices:
         student = db.query(EducationStudent).filter_by(
@@ -826,6 +830,7 @@ def education_finance_summary(membership=Depends(active_membership), user: User 
         ).first()
         if academic_year_id and (not structure or structure.academic_year_id != academic_year_id):
             continue
+        invoice_count += 1
         total = Decimal(invoice.total)
         paid = Decimal(invoice.amount_paid)
         balance = total - paid
@@ -851,7 +856,7 @@ def education_finance_summary(membership=Depends(active_membership), user: User 
         "currency": db.query(Organization.currency).filter_by(id=membership.organization_id).scalar() or "KES",
         "billed": str(billed), "received": str(received), "outstanding": str(outstanding),
         "overdue": str(overdue), "pending_receipts": str(pending_total),
-        "invoice_count": len(invoices),
+        "invoice_count": invoice_count,
         "by_programme": [
             {**row, "billed": str(row["billed"]), "received": str(row["received"]), "outstanding": str(row["outstanding"])}
             for row in by_programme.values()
