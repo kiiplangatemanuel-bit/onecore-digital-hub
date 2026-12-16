@@ -1,6 +1,7 @@
 """Typed higher-education student services, clearance, graduation and transcript records."""
 from datetime import datetime, timezone
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, JSON, String, Text, UniqueConstraint
+from decimal import Decimal
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, JSON, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
@@ -36,7 +37,7 @@ class EducationDepartmentalClearance(Base):
     __table_args__ = (
         UniqueConstraint("organization_id", "student_id", "department_id", "clearance_type", name="uq_education_student_department_clearance"),
         CheckConstraint("status IN ('pending','approved','rejected','waived')", name="ck_education_clearance_status"),
-        CheckConstraint("clearance_type IN ('departmental','graduation','finance')", name="ck_education_clearance_type"),
+        CheckConstraint("clearance_type IN ('departmental','graduation')", name="ck_education_clearance_type"),
         Index("ix_education_clearance_org_status", "organization_id", "status", "clearance_type"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -50,7 +51,22 @@ class EducationDepartmentalClearance(Base):
     reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     reason: Mapped[str] = mapped_column(String(1200), nullable=False, default="", server_default="")
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    registry_completed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    registry_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
+
+class EducationFinanceClearance(Base):
+    __tablename__ = "education_finance_clearances"
+    __table_args__ = (UniqueConstraint("organization_id", "student_id", name="uq_education_finance_clearance_student"), CheckConstraint("status IN ('pending','cleared','rejected')", name="ck_education_finance_clearance_status"), Index("ix_education_finance_clearance_org_status", "organization_id", "status"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id", ondelete="RESTRICT"), nullable=True, index=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("education_students.id", ondelete="RESTRICT"), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending", server_default="pending")
+    balance_snapshot: Mapped[Decimal] = mapped_column(Numeric(14,2), nullable=False, default=Decimal("0.00"))
+    verified_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reason: Mapped[str] = mapped_column(String(1200), nullable=False, default="", server_default="")
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 class EducationGraduationApplication(Base):
     __tablename__ = "education_graduation_applications"
@@ -89,10 +105,11 @@ class EducationTranscript(Base):
     serial_number: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="issued", server_default="issued")
     academic_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
+    snapshot_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     snapshot_hmac_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    student_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    student_verified_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     issued_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
-    student_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    student_verified_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     revoked_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     revoked_reason: Mapped[str] = mapped_column(String(1200), nullable=False, default="", server_default="")
