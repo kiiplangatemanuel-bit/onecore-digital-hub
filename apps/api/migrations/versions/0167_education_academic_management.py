@@ -18,6 +18,18 @@ TABLES = [
     "education_curriculum_units", "education_curricula", "education_units",
     "education_semesters", "education_academic_years",
 ]
+INDEX_COLUMNS = {
+    "education_semesters": ["academic_year_id"],
+    "education_units": ["department_id"],
+    "education_curricula": ["programme_id"],
+    "education_curriculum_units": ["curriculum_id", "unit_id"],
+    "education_unit_prerequisites": ["unit_id", "prerequisite_unit_id"],
+    "education_lecturer_assignments": ["semester_id", "unit_id", "lecturer_user_id"],
+    "education_course_registrations": ["student_id", "semester_id", "unit_id"],
+    "education_attendance_sessions": ["semester_id", "unit_id"],
+    "education_attendance_records": ["session_id", "student_id"],
+    "education_progression_records": ["student_id"],
+}
 
 def _tenant_columns():
     return [
@@ -122,6 +134,8 @@ def upgrade():
         op.create_index(f"ix_{table}_organization_id",table,["organization_id"])
         if table != "education_unit_prerequisites":
             op.create_index(f"ix_{table}_branch_id",table,["branch_id"])
+        for column in INDEX_COLUMNS.get(table, []):
+            op.create_index(f"ix_{table}_{column}",table,[column])
         bind=op.get_bind()
         if bind.dialect.name=="postgresql":
             roles=[r[0] for r in bind.execute(sa.text("SELECT rolname FROM pg_roles WHERE rolname IN ('onecore_api','onecore_ci_runtime')")).all()]
@@ -143,6 +157,8 @@ def downgrade():
             op.execute(f"DROP POLICY IF EXISTS onecore_tenant_scope ON public.{table}")
     for table in TABLES:
         op.drop_index(f"ix_{table}_branch_id",table_name=table) if table != "education_unit_prerequisites" else None
+        for column in INDEX_COLUMNS.get(table, []):
+            op.drop_index(f"ix_{table}_{column}",table_name=table)
         op.drop_index(f"ix_{table}_organization_id",table_name=table)
     for table in TABLES:
         op.drop_table(table)
