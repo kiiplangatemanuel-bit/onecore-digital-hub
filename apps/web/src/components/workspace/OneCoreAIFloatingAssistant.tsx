@@ -12,7 +12,7 @@ import {
   api,
 } from "@/lib/api";
 
-type AiStatus = { configured: boolean; notice?: string | null; primary_model?: string | null; messages_remaining?: number; message_limit?: number };
+type AiStatus = { configured: boolean; notice?: string | null; primary_model?: string | null };
 type AdminOverview = { provider_configured: boolean };
 type ChatResult = { session_id?: number; answer: string };
 type ChatMessage = { role: "user" | "assistant"; content: string };
@@ -110,12 +110,8 @@ export function OneCoreAIFloatingAssistant() {
       if (typeof result.session_id === "number") setSessionId(result.session_id);
       setPrompt("");
       setError(null);
-      if (publicMode) void status.refetch();
     },
-    onError: (reason) => {
-      setError(describeApiError(reason));
-      if (publicMode) void status.refetch();
-    },
+    onError: (reason) => setError(describeApiError(reason)),
   });
 
   if (!visible) return null;
@@ -169,7 +165,7 @@ export function OneCoreAIFloatingAssistant() {
                   {adminMode
                     ? "I can explain authorised aggregate platform metrics and operational anomalies. I cannot change platform configuration or access private tenant content."
                     : publicMode
-                      ? "I can help visitors learn about OneCore services, account setup and support. You can send two free messages without an account. I cannot access private customer or organisation records."
+                      ? "I can help visitors learn about OneCore services, account setup and support. I cannot access private customer or organisation records."
                       : "Ask about your OneCore workspace, get help understanding workflows, draft content or analyse information."}
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
@@ -177,13 +173,6 @@ export function OneCoreAIFloatingAssistant() {
                     <button key={example} type="button" onClick={() => setPrompt(example)} className="rounded-full border bg-background px-3 py-1.5 text-left text-xs hover:bg-accent">{example}</button>
                   ))}
                 </div>
-              </div>
-            )}
-            {publicMode && status.data && (
-              <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs" role="status">
-                {status.data.messages_remaining === 0
-                  ? <span>You've used both free messages. <a href="/login" className="font-semibold text-primary underline underline-offset-2">Sign in</a> to continue with authenticated OneCore AI.</span>
-                  : <span>{status.data.messages_remaining ?? 2} of 2 free messages remaining. Sign in for the authenticated OneCore AI experience.</span>}
               </div>
             )}
             {messages.map((message, index) => (
@@ -223,9 +212,9 @@ export function OneCoreAIFloatingAssistant() {
               {adminMode
                 ? <Link to="/admin" className="text-xs font-medium text-primary underline underline-offset-2">Platform administration</Link>
                 : publicMode
-                  ? <span className="flex items-center gap-3"><Link to="/support" className="text-xs font-medium text-primary underline underline-offset-2">Contact support</Link><a href="/login" className="text-xs font-medium text-primary underline underline-offset-2">Sign in</a></span>
+                  ? <Link to="/support" className="text-xs font-medium text-primary underline underline-offset-2">Contact support</Link>
                   : <Link to="/app/ai" className="text-xs font-medium text-primary underline underline-offset-2">Open full AI workspace</Link>}
-              <button type="submit" disabled={!configured || busy || !prompt.trim() || (publicMode && status.data?.messages_remaining === 0)} className="inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50">
+              <button type="submit" disabled={!configured || busy || !prompt.trim()} className="inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50">
                 <Send className="size-3.5" /> {busy ? "Sending…" : "Send"}
               </button>
             </div>

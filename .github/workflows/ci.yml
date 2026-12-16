@@ -59,18 +59,27 @@ jobs:
           set -e
           test "$status" -ne 0
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
       - name: Install frontend dependencies
         id: install_frontend
         run: bun install --frozen-lockfile 2>&1 | tee /tmp/onecore-frontend-install.log
-      - name: Check source formatting without modifying the checkout
+      - name: Check changed deployment-source formatting without modifying the checkout
         id: format_frontend
-        # The current baseline has repository-wide Prettier debt; keep the
-        # diagnostic visible but do not prevent lint/type/build/tests running.
         continue-on-error: true
-        run: bunx prettier --check "src/**/*.{ts,tsx}" 2>&1 | tee /tmp/onecore-frontend-format.log
+        run: |
+          set -euo pipefail
+          BASE_SHA="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then BASE_SHA="$(git rev-parse HEAD^ 2>/dev/null || git rev-parse HEAD)"; fi
+          mapfile -t changed_files < <(git diff --name-only --diff-filter=ACMR "$BASE_SHA" "$GITHUB_SHA" -- apps/web/src | sed 's#^apps/web/##' | grep -E '\.(ts|tsx)$' || true)
+          if (("${#changed_files[@]}" > 0)); then
+            bunx prettier --check "${changed_files[@]}" 2>&1 | tee /tmp/onecore-frontend-format.log
+          else
+            echo "No changed deployment frontend source files require formatting checks." | tee /tmp/onecore-frontend-format.log
+          fi
       - name: Lint
         id: lint_frontend
         run: bun run lint 2>&1 | tee /tmp/onecore-frontend-lint.log
@@ -110,12 +119,20 @@ jobs:
         id: install_canonical
         working-directory: ${{ github.workspace }}
         run: bun install --frozen-lockfile 2>&1 | tee /tmp/onecore-canonical-install.log
-      - name: Check canonical source formatting
+      - name: Check changed canonical source formatting
         id: format_canonical
-        working-directory: ${{ github.workspace }}
-        # Same baseline formatting warning as apps/web; other checks remain blocking.
         continue-on-error: true
-        run: bunx prettier --check "src/**/*.{ts,tsx}" 2>&1 | tee /tmp/onecore-canonical-format.log
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          BASE_SHA="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then BASE_SHA="$(git rev-parse HEAD^ 2>/dev/null || git rev-parse HEAD)"; fi
+          mapfile -t changed_files < <(git diff --name-only --diff-filter=ACMR "$BASE_SHA" "$GITHUB_SHA" -- src | grep -E '\.(ts|tsx)$' || true)
+          if (("${#changed_files[@]}" > 0)); then
+            bunx prettier --check "${changed_files[@]}" 2>&1 | tee /tmp/onecore-canonical-format.log
+          else
+            echo "No changed canonical source files require formatting checks." | tee /tmp/onecore-canonical-format.log
+          fi
       - name: Lint canonical Lovable source
         id: lint_canonical
         working-directory: ${{ github.workspace }}

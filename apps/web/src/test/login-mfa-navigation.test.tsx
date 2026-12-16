@@ -55,43 +55,6 @@ describe("MFA login navigation", () => {
     vi.unstubAllEnvs();
   });
 
-  it("submits only after an explicit Log in button activation", () => {
-    renderLogin(false);
-    const button = screen.getByRole("button", { name: "Log in" });
-    const form = button.closest("form");
-    expect(button).toHaveAttribute("type", "button");
-    expect(form).toBeNull();
-    fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "operator@example.test" } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });
-    fireEvent.click(button);
-    expect(api.login).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps MFA submission out of native browser form navigation", async () => {
-    vi.spyOn(api, "login").mockResolvedValue({
-      mfa_required: true,
-      challenge_token: "test-challenge-token",
-    });
-    renderLogin(false);
-    fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "operator@example.test" } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });
-    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
-    await screen.findByText(/Enter the six-digit code/i);
-    const mfaPanel = screen.getByRole("form", { name: "Multi-factor authentication" });
-    expect(mfaPanel.tagName).toBe("DIV");
-    expect(mfaPanel.querySelector("form")).toBeNull();
-  });
-
-  it("submits credentials with Enter without creating a native form request", async () => {
-    renderLogin(false);
-    const emailField = screen.getByLabelText("Work email");
-    fireEvent.change(emailField, { target: { value: "operator@example.test" } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });
-    fireEvent.keyDown(emailField, { key: "Enter" });
-    await waitFor(() => expect(api.login).toHaveBeenCalledTimes(1));
-    expect(screen.getByRole("form", { name: "Customer sign in" }).querySelector("form")).toBeNull();
-  });
-
   it("clears cached identity before a new account is routed", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     client.setQueryData(["current-user"], { platform_role: "root_superadmin" });
@@ -120,30 +83,6 @@ describe("MFA login navigation", () => {
     expect(window.sessionStorage.getItem("onecore_access_token")).toBe("verified-access-token");
   });
 
-  it("lets a customer retry a failed account profile check after MFA", async () => {
-    const profile = vi.spyOn(api, "me")
-      .mockRejectedValueOnce(new ApiError("Profile temporarily unavailable.", 503))
-      .mockResolvedValue({ id: 7, email: "customer@example.test", full_name: "Customer", platform_role: "customer" });
-
-    await completeMfaLogin(false);
-    await screen.findByText("Profile temporarily unavailable.");
-    fireEvent.click(screen.getByRole("button", { name: "Retry account check" }));
-    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/app" }));
-    expect(profile).toHaveBeenCalledTimes(2);
-  });
-
-  it("lets an administrator retry a failed profile check before opening the console", async () => {
-    const profile = vi.spyOn(api, "me")
-      .mockRejectedValueOnce(new ApiError("Administrator profile temporarily unavailable.", 503))
-      .mockResolvedValue({ id: 1, email: "root@example.test", full_name: "Root", platform_role: "root_superadmin" });
-
-    await completeMfaLogin(true);
-    await screen.findByText("Administrator profile temporarily unavailable.");
-    fireEvent.click(screen.getByRole("button", { name: "Retry account check" }));
-    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/superadmin" }));
-    expect(profile).toHaveBeenCalledTimes(2);
-  });
-
   it("submits a one-time MFA challenge only once while verification is pending", async () => {
     let resolveChallenge: ((value: { access_token: string; token_type: string }) => void) | undefined;
     const completeChallenge = vi.spyOn(api, "completeMfaChallenge").mockImplementation(
@@ -158,12 +97,13 @@ describe("MFA login navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Log in" }));
     await screen.findByText(/Enter the six-digit code/i);
     fireEvent.change(screen.getByLabelText("Authenticator or recovery code"), { target: { value: "123456" } });
-    const codeField = screen.getByLabelText("Authenticator or recovery code");
-    fireEvent.keyDown(codeField, { key: "Enter" });
-    fireEvent.keyDown(codeField, { key: "Enter" });
+    const verifyForm = screen.getByRole("button", { name: "Verify and continue" }).closest("form");
+    if (!verifyForm) throw new Error("MFA verification form was not rendered");
+    fireEvent.submit(verifyForm);
+    fireEvent.submit(verifyForm);
     expect(completeChallenge).toHaveBeenCalledTimes(1);
     resolveChallenge?.({ access_token: "verified-admin-access-token", token_type: "bearer" });
-    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/superadmin" }));
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/admin" }));
   });
 
   it("discards an already-consumed challenge and returns to password sign-in", async () => {

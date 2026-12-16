@@ -16,9 +16,9 @@ from app.api import public_site_admin as cms
 from app.core.security import current_user, require_platform_permission
 from app.api.portal_workflows import list_public_portal_content
 from app.api.public_site_admin import (
-    ContentIn, create_content, submit_content, review_content,
+    ContentIn, ContentPatch, create_content, submit_content, review_content,
     publish_content, withdraw_content, public_content, publish_due_scheduled_content, update_content,
-    archive_content,
+    archive_content, list_content_revisions, restore_content_revision,
 )
 
 
@@ -40,7 +40,7 @@ def test_cms_accepts_managed_products_solutions_testimonials_awards_and_homepage
     engine = _db()
     with Session(engine) as db:
         author, reviewer = _users(db)
-        for section in ("products", "solutions", "testimonials", "awards", "homepage"):
+        for section in ("products", "solutions", "testimonials", "awards", "homepage", "faqs"):
             item = create_content(ContentIn(
                 section=section, title=f"{section.title()} entry",
                 slug=f"{section}-entry", body="Published website content",
@@ -69,6 +69,32 @@ def test_archive_content_removes_item_from_public_delivery():
             action="public_site.content.archived", resource_id=str(item["id"]),
         ).one()
         assert "Retired testimonial" in audit.detail
+    engine.dispose()
+
+
+def test_cms_revision_history_can_restore_previous_content_as_private_draft():
+    engine = _db()
+    with Session(engine) as db:
+        author, reviewer = _users(db)
+        item = create_content(ContentIn(
+            section="pages", title="Original title", slug="revision-example",
+            summary="Original summary", body="Original body",
+        ), author, db)
+        update_content(item["id"], ContentPatch(title="Updated title", body="Updated body"), author, db)
+        revisions = list_content_revisions(item["id"], author, db)
+        assert [revision["version"] for revision in revisions] == [1, 2]
+        assert revisions[0]["snapshot"]["title"] == "Original title"
+        restored = restore_content_revision(item["id"], 1, "Restore approved wording", author, db)
+        assert restored["title"] == "Original title"
+        assert restored["status"] == "draft"
+        row = db.query(PortalWorkflowRecord).filter_by(id=item["id"]).one()
+        assert row.visibility == "private"
+        assert row.payload["restored_from_version"] == 1
+        assert len(row.payload["_revisions"]) == 3
+        audit = db.query(AuditEvent).filter_by(
+            action="public_site.content.revision_restored", resource_id=str(item["id"]),
+        ).one()
+        assert "Restore approved wording" in audit.detail
     engine.dispose()
 
 

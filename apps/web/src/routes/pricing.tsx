@@ -34,7 +34,7 @@ function Pricing() {
   return (
     <SiteLayout>
       <PageHero eyebrow="Pricing" title="Priced to your scope — never a surprise." intro="Choose the engagement model that fits. Every proposal states exactly what's included and what it costs." />
-      <Section eyebrow="Engagement models" title="Choose the way we work together" intro="Pricing is agreed before delivery begins. Your proposal sets out scope, assumptions, milestones, service levels and any recurring or usage-based charges.">
+      <Section>
         <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-4">
           {models.map((m) => (
             <article key={m.name} className={`flex flex-col rounded-xl border bg-card p-6 ${m.featured ? "border-primary shadow-glow" : "shadow-elevated"}`}>

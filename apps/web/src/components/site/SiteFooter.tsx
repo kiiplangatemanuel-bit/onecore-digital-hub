@@ -2,14 +2,12 @@ import { Link } from "@tanstack/react-router";
 import { COMPANY, companyNav, offerings, type NavLink } from "@/lib/site";
 import { Logo } from "./Logo";
 
-const platform = [
+const platform: NavLink[] = [
   { label: "Solutions", to: "/solutions" },
   { label: "Pricing", to: "/pricing" },
   { label: "Developers", to: "/developers" },
   { label: "Documentation", to: "/docs" },
   { label: "Search", to: "/search" },
-  { label: "Terms & Conditions", to: "/terms" },
-  { label: "Privacy Policy", to: "/privacy" },
 ];
 
 const account: NavLink[] = [
@@ -42,7 +40,20 @@ function Column({ title, links }: { title: string; links: { label: string; to: s
 }
 
 export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
-  if (minimal) return <footer className="surface-ink border-t border-ink-border"><div className="container-page py-5 text-center text-xs text-ink-muted">© 2026 All Rights Reserved</div></footer>;
+  if (minimal) {
+    const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
+    const platformHost = !hostname || hostname === "onecore.co.ke" || hostname === "www.onecore.co.ke" ||
+      hostname === "onecore-digital-hub.vercel.app" || hostname.endsWith(".vercel.app") ||
+      hostname === "localhost" || hostname === "127.0.0.1";
+    return (
+      <footer className="surface-ink border-t border-ink-border">
+        <div className="container-page py-5 text-center text-xs text-ink-muted">
+          {platformHost ? "© 2026 All Rights Reserved OneCore Technologies Ltd" : "Powered by OneCore Technologies Ltd"}
+        </div>
+      </footer>
+    );
+  }
+
   return (
     <footer className="surface-ink">
       <div className="container-page grid gap-10 py-16 md:grid-cols-2 lg:grid-cols-6">

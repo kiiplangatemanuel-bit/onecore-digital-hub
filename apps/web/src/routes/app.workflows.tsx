@@ -3,8 +3,9 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Clock3, GitBranch, RefreshCw, ShieldCheck, Workflow, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { EmptyNotice } from "@/components/site/blocks";
 import { SiteLayout } from "@/components/site/SiteLayout";
+import { WorkspaceSidebar } from "@/components/workspace/WorkspaceSidebar";
+import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
 import { apiRequest, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
@@ -175,6 +176,16 @@ function WorkflowWorkspace() {
     void queryClient.invalidateQueries({ queryKey: ["department-members", organizationId] });
     void queryClient.invalidateQueries({ queryKey: ["employee-dashboard", organizationId] });
   };
+  useEffect(() => {
+    if (notificationPreferences.data) setNotificationPrefs({ email: notificationPreferences.data.email, sms: notificationPreferences.data.sms, whatsapp: notificationPreferences.data.whatsapp });
+  }, [notificationPreferences.data]);
+
+  const saveNotificationPreferences = useMutation({
+    mutationFn: () => apiRequest("/workflows/notifications/preferences", { method: "PUT", body: notificationPrefs ?? {} }),
+    onSuccess: () => { toast.success("Notification preferences saved"); void queryClient.invalidateQueries({ queryKey: ["workflow-notification-preferences", organizationId] }); },
+    onError: error => toast.error(describeApiError(error)),
+  });
+
   const createDefinition = useMutation({
     mutationFn: () => apiRequest<WorkflowRow>("/workflows/definitions", {
       method: "POST",
@@ -183,15 +194,7 @@ function WorkflowWorkspace() {
         maker_checker: makerChecker,
         module_keys: definitionModules.split(",").map(value => value.trim()).filter(Boolean),
         branch_id: branchId.trim() || null,
-        steps: [{
-          name: "Approval",
-          approval_mode: approvalMode,
-          assignee_role: approvalMode === "any" ? definitionRole.trim() : "",
-          assignee_user_ids: approvalMode === "any" ? [] : approverIds,
-          required_approvals: approvalMode === "quorum" ? Number(requiredApprovals) : undefined,
-          escalation_role: definitionEscalationRole.trim(),
-          sla_hours: Number(slaHours),
-        }],
+        steps: [{ name: "Approval", approval_mode: approvalMode, assignee_role: approvalMode === "any" ? definitionRole.trim() : "", assignee_user_ids: approvalMode === "any" ? [] : approverIds, required_approvals: approvalMode === "quorum" ? Number(requiredApprovals) : undefined, escalation_role: definitionEscalationRole.trim(), sla_hours: Number(slaHours) }],
       },
     }),
     onSuccess: () => { toast.success("Approval workflow created"); setDefinitionName(""); refresh(); },
@@ -203,17 +206,6 @@ function WorkflowWorkspace() {
       body: { definition_id: Number(definitionId), module_key: moduleKey, title: title.trim(), description: "", branch_id: branchId.trim() || null },
     }),
     onSuccess: () => { toast.success("Approval request submitted"); setTitle(""); refresh(); },
-    onError: error => toast.error(describeApiError(error)),
-  });
-  useEffect(() => {
-    if (notificationPreferences.data) {
-      setNotificationPrefs({ email: notificationPreferences.data.email, sms: notificationPreferences.data.sms, whatsapp: notificationPreferences.data.whatsapp });
-    }
-  }, [notificationPreferences.data]);
-
-  const saveNotificationPreferences = useMutation({
-    mutationFn: () => apiRequest("/workflows/notifications/preferences", { method: "PUT", body: notificationPrefs ?? {} }),
-    onSuccess: () => { toast.success("Notification preferences saved"); void queryClient.invalidateQueries({ queryKey: ["workflow-notification-preferences", organizationId] }); },
     onError: error => toast.error(describeApiError(error)),
   });
   const markNotificationRead = useMutation({
@@ -261,11 +253,6 @@ function WorkflowWorkspace() {
     onError: error => toast.error(describeApiError(error)),
   });
 
-  const role = (workspaceAccess.data?.role ?? "").toLowerCase();
-  const actions = workspaceAccess.data?.workflow_actions ?? workspaceAccess.data?.actions ?? [];
-  const canManageWorkflows = actions.includes("manage");
-  const canCreateWorkflows = actions.includes("create");
-  const canReviewWorkflows = actions.includes("update");
   const activeDefinitions = useMemo(() => (definitions.data ?? []).filter(item => item.status === "active"), [definitions.data]);
   const pendingTasks = tasks.data ?? [];
   const unreadNotifications = (notifications.data ?? []).filter(item => !item.is_read);
@@ -274,30 +261,22 @@ function WorkflowWorkspace() {
   const submitRequest = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); startWorkflow.mutate(); };
 
   return <SiteLayout>
-        <div className="mx-auto max-w-[1500px] space-y-6 p-4 md:p-7">
-          <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-[#0b0d10] text-white p-5 shadow-sm md:p-6">
-            <div><p className="text-xs font-bold uppercase tracking-widest text-[#d92332]">Workspace operations</p><h1 className="mt-2 text-2xl font-extrabold tracking-tight md:text-3xl">Tasks & Approvals</h1><p className="mt-2 max-w-2xl text-sm text-slate-300">Manage assigned work, approval requests, department tasks and notifications with organization and branch-level access controls.</p></div>
-            <div className="flex items-center gap-2 rounded-xl border bg-white px-4 py-3 text-sm"><span className="size-2.5 rounded-full bg-emerald-500"/><span className="font-semibold capitalize">{role.replaceAll("_"," ") || "Workspace member"}</span></div>
-          </section>
-          <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="rounded-xl border bg-white p-4 shadow-sm"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Pending approvals</p><p className="mt-2 text-2xl font-extrabold tabular-nums">{tasks.data?.length ?? "—"}</p><p className="mt-1 text-xs text-slate-500">Assigned to you or your role</p></div>
-            <div className="rounded-xl border bg-white p-4 shadow-sm"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Unread notifications</p><p className="mt-2 text-2xl font-extrabold tabular-nums">{unreadNotifications.length}</p><p className="mt-1 text-xs text-slate-500">Workflow updates</p></div>
-            <div className="rounded-xl border bg-white p-4 shadow-sm"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Overdue approvals</p><p className="mt-2 text-2xl font-extrabold tabular-nums">{escalations.data?.length ?? "—"}</p><p className="mt-1 text-xs text-slate-500">Awaiting escalation</p></div>
-            <div className="rounded-xl border bg-white p-4 shadow-sm"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Departments</p><p className="mt-2 text-2xl font-extrabold tabular-nums">{departments.data?.length ?? "—"}</p><p className="mt-1 text-xs text-slate-500">Within your permitted scope</p></div>
-          </section>
-      <div className="grid gap-6">
+    <PageHero eyebrow="Operations and governance" title="Approvals and workflows" intro="Coordinate requests, review assigned decisions, enforce maker-checker controls and monitor overdue work across your organization." />
+    <Section>
+      <div className="grid gap-5 pb-8 lg:grid-cols-[232px_minmax(0,1fr)] xl:gap-7">
+        <WorkspaceSidebar />
         <div>
       {!token ? <EmptyNotice title="Sign in required" body="Approval tasks are private to your organization." action={<Link to="/login" className="font-semibold text-primary underline">Sign in</Link>} /> :
       !organizationId ? <EmptyNotice title="Select an organization" body="Choose an active organization before opening its approval queue." action={<Link to="/app" className="font-semibold text-primary underline">Open workspace</Link>} /> :
-      <div className="space-y-6">
+      <div className="min-w-0 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="text-sm text-muted-foreground">Organization-scoped approvals · branch access is enforced by the API</div>
           <Button variant="outline" onClick={refresh} disabled={definitions.isFetching || tasks.isFetching || escalations.isFetching}><RefreshCw className="mr-2 size-4"/>Refresh queue</Button>
         </div>
         {(definitions.isError || tasks.isError) && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{describeApiError(definitions.error ?? tasks.error)}</div>}
 
-        <section className="space-y-4 rounded-xl border bg-white p-5 shadow-sm">
-          <div><h2 className="text-lg font-semibold">My work summary</h2><p className="text-sm text-muted-foreground">Assigned work, submissions, performance and notifications.</p></div>
+        <section className="space-y-4 rounded-2xl border border-border/80 bg-card p-5 shadow-elevated">
+          <div><h2 className="text-lg font-semibold">My employee dashboard</h2><p className="text-sm text-muted-foreground">Assigned work, submissions, performance and notifications.</p></div>
           {employeeDashboard.isError ? <p className="text-sm text-muted-foreground">{describeApiError(employeeDashboard.error)}</p> : employeeDashboard.isPending ? <p className="text-sm text-muted-foreground">Loading dashboard…</p> :
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Assigned</p><p className="text-2xl font-semibold">{employeeDashboard.data?.summary.assigned_tasks}</p></div>
@@ -310,7 +289,7 @@ function WorkflowWorkspace() {
               <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Approved on time</p><p className="text-2xl font-semibold">{employeeDashboard.data?.summary.on_time_approved_tasks}</p></div>
             </div>}
         </section>
-        <section className="space-y-5 rounded-xl border bg-white p-5 shadow-sm">
+        <section className="space-y-5 rounded-2xl border border-border/80 bg-card p-5 shadow-elevated">
           <div><h2 className="text-lg font-semibold">Department operations</h2><p className="text-sm text-muted-foreground">Organization setup, manager task assignment, employee submissions and department reporting.</p></div>
           <div className="grid gap-5 xl:grid-cols-2">
             {["org_admin","hr_admin"].includes(workspaceAccess.data?.role ?? "") && <form onSubmit={event => { event.preventDefault(); createDepartment.mutate(); }} className="space-y-3 rounded-lg border p-4">
@@ -338,29 +317,28 @@ function WorkflowWorkspace() {
         </section>
 
         <div className="grid gap-6 lg:grid-cols-2">
-          {canCreateWorkflows && <form onSubmit={submitRequest} className="space-y-3 rounded-xl border bg-white p-5 shadow-sm">
+          <form onSubmit={submitRequest} className="space-y-3 rounded-xl border bg-card p-5">
             <div className="flex items-center gap-2"><Workflow className="size-5 text-primary"/><h2 className="font-semibold">Submit an approval request</h2></div>
             <label className="block text-sm font-medium">Workflow definition<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionId} onChange={event => setDefinitionId(event.target.value)} required><option value="">Select a workflow</option>{activeDefinitions.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
             <label className="block text-sm font-medium">Request title<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={title} onChange={event => setTitle(event.target.value)} maxLength={180} required placeholder="e.g. Approve supplier payment batch"/></label>
             <label className="block text-sm font-medium">Module<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={moduleKey} onChange={event => setModuleKey(event.target.value)}>{["finance","accounting","procurement","hr","billing","school","hospital","pharmacy","laboratory","sacco","property","hotel","restaurant","industry"].map(value => <option key={value}>{value}</option>)}</select></label>
-            <label className="block text-sm font-medium">Branch <span className="text-muted-foreground font-normal">(choose from your authorized branches)</span><select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={branchId} onChange={event => setBranchId(event.target.value)}><option value="">Organization-wide / no branch</option>{(workspaceAccess.data?.branches ?? []).map(branch => <option key={branch.id} value={branch.id}>{branch.name} ({branch.code})</option>)}</select></label>
+            <label className="block text-sm font-medium">Branch ID <span className="text-muted-foreground font-normal">(required for branch-scoped memberships)</span><input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={branchId} onChange={event => setBranchId(event.target.value)} placeholder="Branch UUID; leave blank for organization-wide access"/></label>
             <Button type="submit" disabled={startWorkflow.isPending || !definitionId || !title.trim() || activeDefinitions.length === 0}>{startWorkflow.isPending ? "Submitting…" : "Submit for approval"}</Button>
-          </form>}
-          {canManageWorkflows && <form onSubmit={submitDefinition} className="space-y-3 rounded-xl border bg-white p-5 shadow-sm">
+          </form>
+          <form onSubmit={submitDefinition} className="space-y-3 rounded-xl border bg-card p-5">
             <div className="flex items-center gap-2"><ShieldCheck className="size-5 text-primary"/><h2 className="font-semibold">Configure an approval chain</h2></div>
             <label className="block text-sm font-medium">Workflow name<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionName} onChange={event => setDefinitionName(event.target.value)} maxLength={120} required placeholder="e.g. Purchase approval"/></label>
-            <label className="block text-sm font-medium">Approval rule<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={approvalMode} onChange={event => setApprovalMode(event.target.value as "any" | "all" | "quorum")}><option value="any">Any one eligible approver</option><option value="all">All selected approvers</option><option value="quorum">Required quorum of selected approvers</option></select></label>
-            {approvalMode === "any" ? <label className="block text-sm font-medium">Approver role<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionRole} onChange={event => setDefinitionRole(event.target.value)} required placeholder="manager"/></label> : <fieldset className="space-y-2 rounded-lg border p-3"><legend className="px-1 text-sm font-medium">Select active approvers</legend>{workflowApprovers.isPending ? <p className="text-xs text-muted-foreground">Loading organization members…</p> : workflowApprovers.isError ? <p role="alert" className="text-xs text-destructive">{describeApiError(workflowApprovers.error)}</p> : (workflowApprovers.data ?? []).map(member => <label key={member.user_id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={approverIds.includes(member.user_id)} onChange={event => setApproverIds(current => event.target.checked ? [...new Set([...current, member.user_id])] : current.filter(id => id !== member.user_id))}/><span>{member.full_name || member.email} <span className="text-xs text-muted-foreground">· {member.role}</span></span></label>)}{approvalMode === "quorum" && <label className="block text-sm">Approvals required<input type="number" min="2" max={approverIds.length} value={requiredApprovals} onChange={event => setRequiredApprovals(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>}<p className="text-xs text-muted-foreground">The API revalidates that every selected approver is active in this organization and authorized for the workflow branch.</p></fieldset>}
+            <label className="block text-sm font-medium">Approval rule<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={approvalMode} onChange={event => setApprovalMode(event.target.value as "any" | "all" | "quorum")}><option value="any">Any one eligible approver</option><option value="all">All selected approvers</option><option value="quorum">Required quorum of selected approvers</option></select></label>{approvalMode === "any" ? <label className="block text-sm font-medium">Approver role<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionRole} onChange={event => setDefinitionRole(event.target.value)} required placeholder="manager"/></label> : <fieldset className="space-y-2 rounded-lg border p-3"><legend className="px-1 text-sm font-medium">Select active approvers</legend>{workflowApprovers.isPending ? <p className="text-xs text-muted-foreground">Loading organization members…</p> : workflowApprovers.isError ? <p role="alert" className="text-xs text-destructive">{describeApiError(workflowApprovers.error)}</p> : (workflowApprovers.data ?? []).map(member => <label key={member.user_id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={approverIds.includes(member.user_id)} onChange={event => setApproverIds(current => event.target.checked ? [...new Set([...current, member.user_id])] : current.filter(id => id !== member.user_id))}/><span>{member.full_name || member.email} <span className="text-xs text-muted-foreground">· {member.role}</span></span></label>)}{approvalMode === "quorum" && <label className="block text-sm">Approvals required<input type="number" min="2" max={approverIds.length} value={requiredApprovals} onChange={event => setRequiredApprovals(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>}<p className="text-xs text-muted-foreground">The API revalidates active membership and branch eligibility when the workflow starts.</p></fieldset>}
             <label className="block text-sm font-medium">Escalation role<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionEscalationRole} onChange={event => setDefinitionEscalationRole(event.target.value)} required placeholder="org_admin"/></label>
             <label className="block text-sm font-medium">Applicable modules<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionModules} onChange={event => setDefinitionModules(event.target.value)} placeholder="finance,procurement"/></label>
             <label className="block text-sm font-medium">Approval SLA (hours)<input type="number" min="1" max="8760" className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={slaHours} onChange={event => setSlaHours(event.target.value)} required/></label>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={makerChecker} onChange={event => setMakerChecker(event.target.checked)}/> Enforce maker/checker separation</label>
             <p className="text-xs text-muted-foreground">The API requires workflow-management permission and validates all assignees against active organization membership.</p>
             <Button type="submit" variant="outline" disabled={createDefinition.isPending || !definitionName.trim() || (approvalMode === "any" ? !definitionRole.trim() : approverIds.length < 2) || (approvalMode === "quorum" && (!Number.isInteger(Number(requiredApprovals)) || Number(requiredApprovals) < 2 || Number(requiredApprovals) > approverIds.length))}>{createDefinition.isPending ? "Saving…" : "Create workflow definition"}</Button>
-          </form>}
+          </form>
         </div>
 
-        <div className="rounded-xl border bg-white p-5 shadow-sm">
+        <div className="rounded-xl border bg-card p-5">
           <div className="mb-4 flex items-center justify-between"><div><h2 className="font-semibold">Workflow notifications</h2><p className="text-sm text-muted-foreground">New assignments, decisions and automated overdue escalations</p></div><span className="rounded-full bg-muted px-3 py-1 text-sm tabular-nums">{unreadNotifications.length} unread</span></div>
           {notifications.isError ? <p className="text-sm text-muted-foreground">{describeApiError(notifications.error)}</p> :
           notifications.isPending ? <p className="text-sm text-muted-foreground">Loading notifications…</p> :
@@ -374,7 +352,7 @@ function WorkflowWorkspace() {
           })}</div>}
         </div>
 
-        <section className="rounded-xl border bg-white p-5 shadow-sm space-y-4">
+        <section className="rounded-xl border bg-card p-5 space-y-4">
           <div><h2 className="font-semibold">Notification preferences</h2><p className="text-sm text-muted-foreground">Choose how OneCore sends workflow assignments and escalation alerts for this organization.</p></div>
           {notificationPreferences.isError ? <p role="alert" className="text-sm text-destructive">{describeApiError(notificationPreferences.error)}</p> : notificationPreferences.isPending || !notificationPrefs ? <p className="text-sm text-muted-foreground">Loading notification preferences…</p> : <>
             <div className="grid gap-3 sm:grid-cols-3">
@@ -382,23 +360,23 @@ function WorkflowWorkspace() {
               <label className="flex items-center gap-2 rounded-lg border p-3 text-sm"><input type="checkbox" checked={notificationPrefs.sms} disabled={!notificationPreferences.data?.sms_available && !notificationPrefs.sms} onChange={event => setNotificationPrefs(current => current ? { ...current, sms: event.target.checked } : current)}/> SMS {notificationPreferences.data?.sms_available ? "" : "(not configured)"}</label>
               <label className="flex items-center gap-2 rounded-lg border p-3 text-sm"><input type="checkbox" checked={notificationPrefs.whatsapp} disabled={!notificationPreferences.data?.whatsapp_available && !notificationPrefs.whatsapp} onChange={event => setNotificationPrefs(current => current ? { ...current, whatsapp: event.target.checked } : current)}/> WhatsApp {notificationPreferences.data?.whatsapp_available ? "" : "(not configured)"}</label>
             </div>
-            <p className="text-xs text-muted-foreground">SMS and WhatsApp require a verified phone number in international E.164 format and an enabled provider integration. Provider availability is checked again by the API when saving.</p>
+            <p className="text-xs text-muted-foreground">SMS and WhatsApp require a verified E.164 phone number and an enabled provider integration. The API checks this again when saving.</p>
             <Button size="sm" onClick={() => saveNotificationPreferences.mutate()} disabled={saveNotificationPreferences.isPending}>{saveNotificationPreferences.isPending ? "Saving…" : "Save notification preferences"}</Button>
           </>}
         </section>
-        {canManageWorkflows && <section className="rounded-xl border bg-white p-5 shadow-sm space-y-3">
-          <div><h2 className="font-semibold">Notification delivery monitor</h2><p className="text-sm text-muted-foreground">Recent SMS and WhatsApp delivery attempts for this organization. Message contents and secrets are never shown here.</p></div>
+        {(workspaceAccess.data?.actions ?? []).includes("manage") && <section className="rounded-xl border bg-card p-5 space-y-3">
+          <div><h2 className="font-semibold">Notification delivery monitor</h2><p className="text-sm text-muted-foreground">Recent SMS and WhatsApp delivery attempts. Message contents and secrets are not shown.</p></div>
           {notificationDeliveries.isError ? <p role="alert" className="text-sm text-destructive">{describeApiError(notificationDeliveries.error)}</p> : notificationDeliveries.isPending ? <p className="text-sm text-muted-foreground">Loading delivery history…</p> : (notificationDeliveries.data ?? []).length === 0 ? <p className="text-sm text-muted-foreground">No external notification deliveries have been queued.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[720px] text-left text-xs"><thead><tr className="border-b text-muted-foreground"><th className="p-2">Created</th><th className="p-2">Recipient</th><th className="p-2">Channel</th><th className="p-2">Status</th><th className="p-2">Attempts</th><th className="p-2">Provider reference</th><th className="p-2">Last error</th></tr></thead><tbody>{notificationDeliveries.data?.map(item => <tr key={item.id} className="border-b"><td className="p-2 whitespace-nowrap">{new Date(item.created_at).toLocaleString()}</td><td className="p-2">User #{item.recipient_user_id}</td><td className="p-2 uppercase">{item.channel}</td><td className="p-2">{item.provider_status || item.status}</td><td className="p-2 tabular-nums">{item.attempts}</td><td className="p-2 break-all">{item.provider_message_id || "—"}</td><td className="p-2">{item.last_error || "—"}</td></tr>)}</tbody></table></div>}
           <Button size="sm" variant="outline" onClick={() => void notificationDeliveries.refetch()} disabled={notificationDeliveries.isFetching}>Refresh delivery history</Button>
         </section>}
-        <div className="rounded-xl border bg-white p-5 shadow-sm">
+        <div className="rounded-xl border bg-card p-5">
           <div className="mb-4 flex items-center justify-between"><div><h2 className="font-semibold">My pending approvals</h2><p className="text-sm text-muted-foreground">Tasks assigned to your user or organization role</p></div><span className="rounded-full bg-muted px-3 py-1 text-sm tabular-nums">{pendingTasks.length}</span></div>
           {tasks.isPending ? <p className="text-sm text-muted-foreground">Loading assigned tasks…</p> : pendingTasks.length === 0 ? <p className="text-sm text-muted-foreground">No pending approvals assigned to you.</p> :
           <div className="space-y-3">{pendingTasks.map(task => <article key={task.id} className="rounded-lg border p-4">
             <div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="font-medium">{task.title}</h3><p className="mt-1 text-xs text-muted-foreground">{task.module_key || "General"} · {task.branch_id ? `Branch ${task.branch_id}` : "Organization-wide"}</p></div><span className="text-xs text-muted-foreground">Step {(task.current_step ?? 0) + 1} of {task.steps?.length ?? 1}</span></div>
             {task.due_at && <p className="mt-2 flex items-center gap-2 text-xs text-muted-foreground"><Clock3 className="size-3.5"/>Due {new Date(task.due_at).toLocaleString()}</p>}
             <textarea className="mt-3 min-h-20 w-full rounded-md border bg-background p-3 text-sm" value={comment[task.id] ?? ""} onChange={event => setComment(current => ({ ...current, [task.id]: event.target.value }))} placeholder="Decision note (optional)"/>
-            {canReviewWorkflows && <div className="mt-3 flex flex-wrap gap-2"><Button size="sm" disabled={decide.isPending} onClick={() => decide.mutate({id:task.id,decision:"approve"})}><CheckCircle2 className="mr-2 size-4"/>Approve</Button><Button size="sm" variant="destructive" disabled={decide.isPending} onClick={() => decide.mutate({id:task.id,decision:"reject"})}><XCircle className="mr-2 size-4"/>Reject</Button></div>}
+            <div className="mt-3 flex flex-wrap gap-2"><Button size="sm" disabled={decide.isPending} onClick={() => decide.mutate({id:task.id,decision:"approve"})}><CheckCircle2 className="mr-2 size-4"/>Approve</Button><Button size="sm" variant="destructive" disabled={decide.isPending} onClick={() => decide.mutate({id:task.id,decision:"reject"})}><XCircle className="mr-2 size-4"/>Reject</Button></div>
           </article>)}</div>}
         </div>
 
@@ -412,6 +390,6 @@ function WorkflowWorkspace() {
       </div>}
         </div>
       </div>
-        </div>
+    </Section>
   </SiteLayout>;
 }

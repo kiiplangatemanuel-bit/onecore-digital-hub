@@ -21,7 +21,7 @@ from fastapi.responses import Response
 from app.core.security import require_platform_permission
 
 router = APIRouter(tags=["public website governance"])
-SECTIONS = {"pages", "homepage", "products", "solutions", "testimonials", "awards", "news", "community", "events", "careers", "docs",
+SECTIONS = {"pages", "homepage", "products", "solutions", "testimonials", "awards", "news", "faqs", "community", "events", "careers", "docs",
             "partners", "developers", "trust", "status", "maintenance"}
 
 class ContentIn(BaseModel):
@@ -36,6 +36,7 @@ class ContentIn(BaseModel):
     seo_description: str = Field(default="", max_length=320)
     expires_at: datetime | None = None
     media_id: str | None = Field(default=None, max_length=64)
+    sort_order: int = Field(default=100, ge=0, le=10000)
 
 class ContentPatch(BaseModel):
     title: str | None = Field(default=None, min_length=2, max_length=200)
@@ -49,11 +50,12 @@ class ContentPatch(BaseModel):
     section: str | None = Field(default=None, min_length=2, max_length=32)
     slug: str | None = Field(default=None, min_length=1, max_length=180, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
     media_id: str | None = Field(default=None, max_length=64)
+    sort_order: int | None = Field(default=None, ge=0, le=10000)
 
 def _out(row):
     payload = row.payload or {}
     return {"id": row.id, "section": payload.get("section"), "title": payload.get("title"),
-            "slug": payload.get("slug"), "summary": payload.get("summary", ""),
+            "slug": payload.get("slug"), "summary": payload.get("summary", ""), "sort_order": (payload.get("sort_order") if payload.get("sort_order") is not None else 100),
             "body": payload.get("body", ""), "image_url": ("/api/v1/public-site/media/" + payload["media_id"] if payload.get("media_id") else payload.get("image_url")), "media_id": payload.get("media_id"),
             "audience": payload.get("audience", "public"), "seo_title": payload.get("seo_title", ""),
             "seo_description": payload.get("seo_description", ""), "status": row.status,
@@ -100,6 +102,11 @@ def create_content(data: ContentIn, user: User = Depends(require_platform_permis
         raise HTTPException(409, "A content item with this section and slug already exists")
     _ensure_media_exists(db, data.media_id)
     payload = data.model_dump(mode="json")
+    payload["_revisions"] = [{
+        "version": 1, "changed_at": datetime.now(timezone.utc).isoformat(),
+        "changed_by": user.id,
+        "snapshot": {key: value for key, value in payload.items() if key != "_revisions"},
+    }]
     row = PortalWorkflowRecord(portal_key="website", record_type="content", organization_id=None,
         owner_user_id=user.id, visibility="private", status="draft", payload=payload)
     db.add(row); db.flush(); _audit(db, user, row, "public_site.content.created")
@@ -124,11 +131,62 @@ def update_content(content_id: int, data: ContentPatch,
         if any(other.id != row.id and (other.payload or {}).get("section") == next_section and (other.payload or {}).get("slug") == next_slug and other.status != "archived" for other in duplicates):
             raise HTTPException(409, "A content item with this section and slug already exists")
     _ensure_media_exists(db, changes.get("media_id", (row.payload or {}).get("media_id")))
-    row.payload = {**(row.payload or {}), **changes}
+    existing_payload = row.payload or {}
+    revision_snapshot = {key: existing_payload.get(key) for key in (
+        "section", "title", "slug", "summary", "body", "image_url", "audience",
+        "seo_title", "seo_description", "expires_at", "media_id", "sort_order",
+    )}
+    revision_snapshot.update(changes)
+    revisions = list(existing_payload.get("_revisions") or [])
+    revisions.append({
+        "version": len(revisions) + 1, "changed_at": datetime.now(timezone.utc).isoformat(),
+        "changed_by": user.id, "snapshot": revision_snapshot,
+    })
+    row.payload = {**existing_payload, **changes, "_revisions": revisions}
     row.status = "draft"; row.visibility = "private"; row.updated_at = datetime.now(timezone.utc)
     _audit(db, user, row, "public_site.content.updated")
     db.commit(); db.refresh(row)
     return _out(row)
+
+@router.get("/api/v1/admin/public-site/content/{content_id}/revisions")
+def list_content_revisions(content_id: int,
+    user: User = Depends(require_platform_permission("notices.read")), db: Session = Depends(get_db)):
+    row = db.query(PortalWorkflowRecord).filter_by(id=content_id, portal_key="website",
+        record_type="content", organization_id=None).first()
+    if not row: raise HTTPException(404, "Content not found")
+    return (row.payload or {}).get("_revisions", [])
+
+
+@router.post("/api/v1/admin/public-site/content/{content_id}/restore/{version}")
+def restore_content_revision(content_id: int, version: int,
+    reason: str = Query(min_length=3, max_length=500),
+    user: User = Depends(require_platform_permission("notices.create")), db: Session = Depends(get_db)):
+    row = db.query(PortalWorkflowRecord).filter_by(id=content_id, portal_key="website",
+        record_type="content", organization_id=None).with_for_update().first()
+    if not row: raise HTTPException(404, "Content not found")
+    if row.status not in {"draft", "archived"}:
+        raise HTTPException(409, "Withdraw published or in-review content to draft before restoring a revision")
+    payload = row.payload or {}
+    revisions = list(payload.get("_revisions") or [])
+    selected = next((item for item in revisions if item.get("version") == version), None)
+    if selected is None or not isinstance(selected.get("snapshot"), dict):
+        raise HTTPException(404, "Content revision not found")
+    snapshot = selected["snapshot"]
+    _ensure_media_exists(db, snapshot.get("media_id"))
+    current_snapshot = {key: payload.get(key) for key in (
+        "section", "title", "slug", "summary", "body", "image_url", "audience",
+        "seo_title", "seo_description", "expires_at", "media_id", "sort_order",
+    )}
+    revisions.append({
+        "version": len(revisions) + 1, "changed_at": datetime.now(timezone.utc).isoformat(),
+        "changed_by": user.id, "restored_from": version, "snapshot": current_snapshot,
+    })
+    row.payload = {**payload, **snapshot, "_revisions": revisions,
+        "restored_from_version": version, "restore_reason": reason}
+    row.status = "draft"; row.visibility = "private"; row.updated_at = datetime.now(timezone.utc)
+    _audit(db, user, row, "public_site.content.revision_restored", reason)
+    db.commit(); db.refresh(row); return _out(row)
+
 
 @router.post("/api/v1/admin/public-site/content/{content_id}/submit")
 def submit_content(content_id: int, user: User = Depends(require_platform_permission("notices.create")),
@@ -437,9 +495,11 @@ def public_content(section: str, db: Session = Depends(get_db), slug: str | None
         output.append({
             "id": row.id, "section": payload.get("section"), "title": payload.get("title"),
             "slug": payload.get("slug"), "summary": payload.get("summary", ""),
+            "sort_order": (payload.get("sort_order") if payload.get("sort_order") is not None else 100),
             "body": payload.get("body", ""), "image_url": ("/api/v1/public-site/media/" + payload["media_id"] if payload.get("media_id") else payload.get("image_url")),
             "seo_title": payload.get("seo_title", ""),
             "seo_description": payload.get("seo_description", ""),
             "published_at": payload.get("published_at"), "updated_at": row.updated_at.isoformat(),
         })
+    output.sort(key=lambda item: (item.get("sort_order", 100), item.get("published_at") or ""))
     return output

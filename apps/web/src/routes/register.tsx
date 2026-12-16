@@ -23,7 +23,7 @@ function Register() {
   const [billingInterval, setBillingInterval] = useState<"monthly" | "annual">("monthly");
   const options = useQuery({
     queryKey: ["public-registration-options", solutionCategories],
-    queryFn: () => api.listRegistrationOptions(solutionCategories),
+    queryFn: () => api.registrationOptions(solutionCategories),
     enabled: configured,
     retry: 1,
   });
@@ -33,7 +33,7 @@ function Register() {
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
-    const parsed = registerSchema.safeParse({ name: fd.get("name"), organization: fd.get("organization"), email: fd.get("email"), password: fd.get("password"), phone: fd.get("phone") });
+    const parsed = registerSchema.safeParse({ name: fd.get("name"), organization: fd.get("organization"), email: fd.get("email"), password: fd.get("password") });
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     const phone = String(fd.get("phone") ?? "").trim();
     const companyRegistrationNumber = String(fd.get("company_registration_number") ?? "").trim();

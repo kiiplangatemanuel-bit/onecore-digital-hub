@@ -1,10 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
 import { BookOpen, Code2, MessagesSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section } from "@/components/site/blocks";
-import { api, describeApiError, isApiConfigured, type PublicPortalRecord } from "@/lib/api";
 import { pageHead, type StaticPath } from "@/lib/site";
 
 export const Route = createFileRoute("/community")({
@@ -13,8 +11,6 @@ export const Route = createFileRoute("/community")({
 });
 
 function Community() {
-  const configured = isApiConfigured();
-  const announcements = useQuery({ queryKey: ["public-community-announcements"], queryFn: ({ signal }) => api.listPublicPortalContent("community", "announcement", signal), enabled: configured, staleTime: 60_000, retry: 1 });
   const items: { icon: typeof Code2; t: string; b: string; to: StaticPath; cta: string }[] = [
     { icon: Code2, t: "Developers", b: "Integration conventions and API resources.", to: "/developers", cta: "Developer hub" },
     { icon: BookOpen, t: "Learn", b: "Guides on payments, compliance and infrastructure.", to: "/docs", cta: "Documentation" },
@@ -23,14 +19,7 @@ function Community() {
   return (
     <SiteLayout>
       <PageHero eyebrow="Community" title="Builders helping builders." intro="Resources and conversations for the people who run and integrate with OneCore systems." />
-      <Section eyebrow="Community updates" title="Latest announcements">
-        {!configured ? <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">Community announcements will appear here when the OneCore API is configured.</p> :
-          announcements.isPending ? <div className="h-24 animate-pulse rounded-xl bg-muted/40"/> :
-          announcements.isError ? <p role="alert" className="rounded-xl border p-5 text-sm text-muted-foreground">{describeApiError(announcements.error)}</p> :
-          announcements.data?.length ? <div className="space-y-3">{announcements.data.map((item: PublicPortalRecord)=><article key={item.id} className="rounded-xl border bg-card p-5"><h2 className="font-semibold">{String(item.payload.title ?? "Community announcement")}</h2><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">{String(item.payload.body ?? "")}</p><p className="mt-3 text-xs text-muted-foreground">Updated {new Date(item.updated_at).toLocaleDateString()}</p></article>)}</div> :
-          <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">No community announcements have been published yet.</p>}
-      </Section>
-      <Section eyebrow="Explore" title="Connect, learn and build">
+      <Section>
         <div className="grid gap-5 md:grid-cols-3">
           {items.map((i) => (
             <div key={i.t} className="flex flex-col rounded-xl border bg-card p-6">

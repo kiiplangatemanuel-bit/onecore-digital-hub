@@ -5,6 +5,7 @@ import { ArrowLeft, RefreshCw, Save, ShieldCheck, UserRound, Trash2 } from "luci
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
+import { WorkspaceSidebar } from "@/components/workspace/WorkspaceSidebar";
 import { EmptyNotice, PageHero, Section } from "@/components/site/blocks";
 import { apiRequest, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
@@ -116,7 +117,8 @@ function PermissionsWorkspace() {
       <Link to="/app" className="inline-flex items-center gap-2 text-sm font-semibold text-primary-foreground underline"><ArrowLeft className="size-4"/> Back to workspace</Link>
     </PageHero>
     <Section>
-      <div className="grid gap-6">
+      <div className="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
+        <WorkspaceSidebar />
         <div>
       {!organizationId ? <EmptyNotice title="Select an organization" body="Choose an organization in your workspace before managing its permissions." action={<Link to="/app" className="text-primary underline">Open workspace</Link>}/> :
       <div className="space-y-6">
