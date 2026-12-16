@@ -217,6 +217,7 @@ def add_curriculum_unit(curriculum_id:int,p:CurriculumUnitCreate,m=Depends(activ
 @router.post("/units/{unit_id}/prerequisites",status_code=201)
 def add_prerequisite(unit_id:int,p:PrerequisiteCreate,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(m,"manage");unit=_row(db,EducationUnit,m,unit_id,"Unit");pre=_row(db,EducationUnit,m,p.prerequisite_unit_id,"Prerequisite unit")
+    if unit.branch_id and pre.branch_id and unit.branch_id!=pre.branch_id: raise HTTPException(422,"Prerequisite and unit branches do not match")
     graph={}
     for edge in db.query(EducationUnitPrerequisite).filter_by(organization_id=m.organization_id).all():
         graph.setdefault(edge.unit_id,[]).append(edge.prerequisite_unit_id)
