@@ -290,6 +290,13 @@ def test_graduation_eligibility_blocks_outstanding_finance_balance(monkeypatch):
     assert eligibility["eligible"] is False
     assert eligibility["outstanding_balance"] == "10.00"
 
+    # A student at level two cannot graduate against only a level-one curriculum.
+    student.current_level = 2
+    missing_level = lifecycle._graduation_eligibility(DB(), membership, student)
+    assert missing_level["checks"]["curriculum_assigned"] is False
+    assert missing_level["curriculum_levels_assigned"] == 1
+    assert missing_level["curriculum_levels_required"] == 2
+
 
 def test_student_transcript_verification_rejects_tampered_snapshot(monkeypatch):
     from types import SimpleNamespace
