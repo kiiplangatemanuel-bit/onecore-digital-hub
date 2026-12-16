@@ -4,7 +4,10 @@ Revision ID: 0172_transcript_integrity
 Revises: 0171_education_student_lifecycle
 """
 import hashlib
+import hmac
 import json
+
+from app.core.config import settings
 
 from alembic import op
 import sqlalchemy as sa
@@ -23,13 +26,13 @@ def _digest(snapshot):
         ensure_ascii=False,
         default=str,
     )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return hmac.new(settings.secret_key.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def upgrade():
     op.add_column(
         "education_transcripts",
-        sa.Column("snapshot_sha256", sa.String(length=64), nullable=True),
+        sa.Column("snapshot_hmac_sha256", sa.String(length=64), nullable=True),
     )
     op.add_column(
         "education_transcripts",
