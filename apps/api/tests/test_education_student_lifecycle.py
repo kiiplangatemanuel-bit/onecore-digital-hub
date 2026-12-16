@@ -3,6 +3,7 @@ import pytest
 from pydantic import ValidationError
 from app.main import app
 from app.api.education_student_lifecycle import ServiceRequestIn, ServiceRequestAction, ClearanceDecision, GraduationSubmit, GraduationDecision
+from app.core.authorization import request_module_action
 from app.core.education_student_lifecycle_models import (
     EducationStudentServiceRequest, EducationDepartmentalClearance,
     EducationGraduationApplication, EducationTranscript,
@@ -63,3 +64,7 @@ def test_department_head_is_an_explicit_existing_identity_assignment():
     for role in ("department_head", "hod", "dean", "faculty_dean"):
         assert {"read", "update", "manage"}.issubset(ROLE_PERMISSIONS[role])
         assert "school" in ROLE_MODULES[role]
+
+def test_student_self_service_posts_do_not_grant_tenant_wide_create():
+    assert request_module_action("/api/v1/education/students/me/service-requests", "POST") == ("school", "read")
+    assert request_module_action("/api/v1/education/students/me/graduation-applications", "POST") == ("school", "read")
