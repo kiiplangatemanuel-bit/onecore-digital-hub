@@ -509,8 +509,8 @@ def create_my_student_fee_stk_payment(payload: StudentFeeSTKPaymentCreate,
         raise HTTPException(422, "Student M-Pesa payments require KES invoice and organisation currency")
     if invoice.branch_id is None:
         raise HTTPException(422, "The student invoice must be assigned to a branch before M-Pesa payment")
-    if payload.payment_date < invoice.issue_date.date() or payload.payment_date > date.today():
-        raise HTTPException(422, "Payment date must be between the invoice issue date and today")
+    if payload.payment_date != date.today() or payload.payment_date < invoice.issue_date.date():
+        raise HTTPException(422, "Student M-Pesa STK requests must use today's date, on or after the invoice issue date")
     from app.core.mpesa_accounting_models import MpesaAccountingMapping
     mapping = db.query(MpesaAccountingMapping).filter_by(organization_id=membership.organization_id).first()
     if not mapping:
@@ -686,6 +686,8 @@ def create_student_fee_payment(payload: FeePaymentCreate, membership=Depends(act
         raise HTTPException(422, "Payment amount exceeds the outstanding student balance")
     if payload.payment_date < invoice.issue_date.date() or payload.payment_date > date.today():
         raise HTTPException(422, "Payment date must be between the invoice issue date and today")
+    if payload.method == "mpesa" and payload.payment_date != date.today():
+        raise HTTPException(422, "M-Pesa STK requests must use today's date")
     account = _accounting_get_accounts(db, membership.organization_id, {payload.payment_account_id})[payload.payment_account_id]
     if account.account_type != "asset" or not account.allow_posting:
         raise HTTPException(422, "Payment account must be an active posting asset account")
