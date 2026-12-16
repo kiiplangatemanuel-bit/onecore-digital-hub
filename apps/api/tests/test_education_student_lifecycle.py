@@ -243,8 +243,8 @@ def test_graduation_eligibility_blocks_outstanding_finance_balance(monkeypatch):
     from app.core.models import AccountingInvoice
 
     programme = SimpleNamespace(total_credits=Decimal("3.00"))
-    curriculum = SimpleNamespace(id=10, branch_id=None)
-    curriculum_unit = SimpleNamespace(unit_id=5, is_compulsory=True)
+    curriculum = SimpleNamespace(id=10, branch_id=None, level=1)
+    curriculum_unit = SimpleNamespace(curriculum_id=10, unit_id=5, is_compulsory=True)
     unit = SimpleNamespace(id=5, credit_value=3)
     exam = SimpleNamespace(unit_id=5)
     result = SimpleNamespace(grade="A", total_score=85, remarks="Pass")
