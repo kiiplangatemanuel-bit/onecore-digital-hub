@@ -398,7 +398,7 @@ def propose_progression(p:ProgressionCreate,m=Depends(active_membership),u:User=
     require_permission(m,"manage")
     if _role(m) not in REGISTRY:raise HTTPException(403,"Only registry staff can propose progression")
     student=_row(db,EducationStudent,m,p.student_id,"Student")
-    if student.status!="active" or p.to_level<=student.current_level:raise HTTPException(422,"Progression must advance an active student to a higher level")
+    if student.status!="active" or p.to_level!=student.current_level+1:raise HTTPException(422,"Progression must advance an active student to the next sequential level")
     curriculum=db.query(EducationCurriculum).filter_by(organization_id=m.organization_id,programme_id=student.programme_id,level=student.current_level,is_active=True).first()
     if not curriculum: raise HTTPException(409,"An active curriculum is required before progression can be proposed")
     required=db.query(EducationCurriculumUnit).filter_by(organization_id=m.organization_id,curriculum_id=curriculum.id,is_compulsory=True).all()
@@ -418,6 +418,16 @@ def decide_progression(record_id:int,p:ProgressionDecision,m=Depends(active_memb
     student=_row(db,EducationStudent,m,x.student_id,"Student")
     if p.decision=="approve":
         if student.current_level!=x.from_level:raise HTTPException(409,"Student level changed after this progression was proposed")
+        next_curricula=db.query(EducationCurriculum).filter_by(
+            organization_id=m.organization_id,
+            programme_id=student.programme_id,
+            level=x.to_level,
+            is_active=True,
+        ).all()
+        next_curricula=[item for item in next_curricula if item.branch_id is None or item.branch_id==student.branch_id]
+        if len(next_curricula)!=1:
+            raise HTTPException(409,"Exactly one active curriculum must be configured for the student's next level before progression")
         student.current_level=x.to_level
+        student.curriculum_id=next_curricula[0].id
     x.status="approved" if p.decision=="approve" else "rejected";x.reason=(x.reason+"\nDecision: "+p.reason.strip())[:1200];x.decided_by=u.id
     _audit(db,m,u,f"education.progression.{p.decision}","education_progression_record",x.id,p.reason);_commit(db);db.refresh(x);return _out(x)

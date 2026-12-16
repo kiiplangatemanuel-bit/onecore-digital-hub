@@ -32,6 +32,7 @@ def upgrade():
     op.create_index("ix_education_finance_clearances_organization_id","education_finance_clearances",["organization_id"])
     op.create_index("ix_education_finance_clearances_branch_id","education_finance_clearances",["branch_id"])
     op.create_index("ix_education_finance_clearance_org_status","education_finance_clearances",["organization_id","status"])
+    op.create_index("ix_education_finance_clearances_student_id","education_finance_clearances",["student_id"])
     bind=op.get_bind()
     if bind.dialect.name=="postgresql":
         roles=[r[0] for r in bind.execute(sa.text("SELECT rolname FROM pg_roles WHERE rolname IN ('onecore_api','onecore_ci_runtime')")).all()]
@@ -53,6 +54,7 @@ def downgrade():
     if bind.dialect.name=="postgresql":
         op.execute("DROP POLICY IF EXISTS onecore_branch_scope_restrictive ON public.education_finance_clearances")
         op.execute("DROP POLICY IF EXISTS onecore_tenant_scope ON public.education_finance_clearances")
+    op.drop_index("ix_education_finance_clearances_student_id", table_name="education_finance_clearances")
     op.drop_table("education_finance_clearances")
     op.drop_column("education_transcripts","snapshot_sha256")
     op.drop_column("education_departmental_clearances","registry_completed_at")
