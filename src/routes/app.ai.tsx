@@ -18,7 +18,7 @@ type AiMessage = { id?: number; role: "user" | "assistant"; content: string; mod
 type AiUsage = { request_count: number; total_tokens: number };
 type AiResult = { session_id: number; answer: string };
 
-const tasks = [["chat", "Ask OneCore AI"], ["summarize", "Summarize"], ["explain", "Explain"], ["analyze", "Analyze text / CSV"], ["draft", "Draft content"], ["code", "Coding help"]] as const;
+const tasks = [["chat", "Ask AI Assistant"], ["summarize", "Summarize"], ["explain", "Explain"], ["analyze", "Analyze text / CSV"], ["draft", "Draft content"], ["code", "Coding help"]] as const;
 const languages = [["en", "English"], ["sw", "Kiswahili"], ["fr", "French"], ["ar", "Arabic"], ["so", "Somali"], ["am", "Amharic"], ["ha", "Hausa"], ["yo", "Yoruba"], ["zu", "Zulu"], ["pt", "Portuguese"]];
 const capabilityLabels: Array<[string, string]> = [
   ["chat", "AI chat"], ["summarization", "Summarization"], ["text_analysis", "Text analysis"], ["csv_analysis", "CSV analysis"],
@@ -67,7 +67,7 @@ function AiWorkspace() {
       setSessionId(result.session_id);
       await refreshAll();
       await client.invalidateQueries({ queryKey: ["ai-session", organizationId, result.session_id] });
-      toast.success("OneCore AI response received");
+      toast.success("AI Assistant response received");
     },
     onError: (error) => toast.error(describeApiError(error)),
   });
@@ -99,15 +99,15 @@ function AiWorkspace() {
     onError: (error) => toast.error(describeApiError(error)),
   });
 
-  if (!token) return <SiteLayout><Section><EmptyNotice title="Sign in required" body="OneCore AI is available to authenticated organization members." action={<Link to="/login" className="text-primary underline">Sign in</Link>} /></Section></SiteLayout>;
-  if (!organizationId) return <SiteLayout><Section><EmptyNotice title="Select an organization" body="To use OneCore AI for Nexus Digital, open the workspace organization switcher and select Nexus Digital. OneCore AI will then send the selected organization ID, and the API will verify your active membership before accessing tenant data." action={<Link to="/app" className="text-primary underline">Return to workspace and select Nexus Digital</Link>} /></Section></SiteLayout>;
+  if (!token) return <SiteLayout><Section><EmptyNotice title="Sign in required" body="AI Assistant is available to authenticated organization members." action={<Link to="/login" className="text-primary underline">Sign in</Link>} /></Section></SiteLayout>;
+  if (!organizationId) return <SiteLayout><Section><EmptyNotice title="Select an organization" body="Your workspace organisation is selected automatically from your verified domain. If you are not using a custom domain, return to the workspace and select an organisation before continuing." action={<Link to="/app" className="text-primary underline">Return to workspace and select Nexus Digital</Link>} /></Section></SiteLayout>;
 
   const configured = status.data?.configured === true;
   const busy = sendMessage.isPending || analyzeFile.isPending;
   const supportedLanguages = status.data?.languages?.length ? status.data.languages : languages.map(([code]) => code);
 
   return <SiteLayout>
-    <PageHero eyebrow="Shared platform capability" title="AI tools" intro="OneCore AI is integrated across eligible business modules and OneCore Technologies Ltd operations. This workspace provides a shared assistant; it is not a separately subscribed product or module.">
+    <PageHero eyebrow="Shared platform capability" title="AI tools" intro="AI Assistant is integrated across eligible business modules and your organisation's operations. This workspace provides a shared assistant; it is not a separately subscribed product or module.">
       <Link to="/app" className="inline-flex items-center gap-2 text-sm font-semibold text-primary-foreground underline"><ArrowLeft className="size-4" /> Back to workspace</Link>
     </PageHero>
     <Section><OneCoreAiPlatformPanel /></Section>
@@ -165,15 +165,15 @@ function AiWorkspace() {
                     {["Summarize the key points in this text…", "Analyze this CSV and identify trends…", "Explain an accounting concept…", "Help design an approval workflow…"].map((example) => <button key={example} className="rounded-lg border p-3 text-left text-xs text-muted-foreground transition-colors hover:bg-muted" onClick={() => setPrompt(example)}>{example}</button>)}
                   </div>
                 </div>}
-              {busy && <p className="text-sm text-muted-foreground">OneCore AI is thinking…</p>}
+              {busy && <p className="text-sm text-muted-foreground">AI Assistant is thinking…</p>}
             </div>
             <form className="space-y-3 border-t p-4" onSubmit={(event) => { event.preventDefault(); if (configured && prompt.trim() && !busy) sendMessage.mutate(); }}>
               <div className="flex flex-wrap gap-3">
                 <label className="grid gap-1 text-xs font-medium text-muted-foreground">Task<select className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" value={task} onChange={(event) => setTask(event.target.value as typeof task)}>{tasks.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
                 <label className="grid gap-1 text-xs font-medium text-muted-foreground">Language<select className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" value={language} onChange={(event) => setLanguage(event.target.value)}>{languages.filter(([code]) => supportedLanguages.includes(code)).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
               </div>
-              <label className="sr-only" htmlFor="ai-prompt">Message OneCore AI</label>
-              <textarea id="ai-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={20000} rows={4} placeholder="Message OneCore AI… Avoid sharing passwords, credentials or sensitive personal data." className="w-full resize-y rounded-lg border bg-background p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+              <label className="sr-only" htmlFor="ai-prompt">Message AI Assistant</label>
+              <textarea id="ai-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={20000} rows={4} placeholder="Message your AI assistant… Avoid sharing passwords, credentials or sensitive personal data." className="w-full resize-y rounded-lg border bg-background p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <span className="text-xs text-muted-foreground">{prompt.length.toLocaleString()} / 20,000 characters · Stored in your organization database</span>
                 <Button type="submit" disabled={!configured || busy || !prompt.trim()}><Send className="mr-2 size-4" /> {busy ? "Working…" : "Send message"}</Button>
