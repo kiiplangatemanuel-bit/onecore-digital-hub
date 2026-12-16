@@ -37,6 +37,7 @@ class EducationExamRegistration(Base):
     __table_args__ = (
         UniqueConstraint("organization_id", "exam_id", "student_id", name="uq_education_exam_candidate"),
         CheckConstraint("status IN ('eligible','ineligible','approved_override','withdrawn')", name="ck_education_exam_registration_status"),
+        CheckConstraint("attendance_percent >= 0 AND attendance_percent <= 100", name="ck_education_exam_registration_attendance"),
         Index("ix_education_exam_registration_org_exam_status", "organization_id", "exam_id", "status"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
