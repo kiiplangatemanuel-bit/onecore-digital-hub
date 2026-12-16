@@ -58,7 +58,7 @@ class _Connection:
 def _tables():
     names = (
         "portal_workflow_records", "support_tickets", "support_messages",
-        "support_attachments", "support_ticket_verifications", "support_ticket_events", "support_notifications", "support_email_outbox", "developer_api_keys", "developer_api_key_usages",
+        "support_attachments", "support_ticket_verifications", "support_ticket_events", "support_notifications", "support_email_outbox", "workflow_notification_deliveries", "developer_api_keys", "developer_api_key_usages",
         "memberships", "audit_events", "mpesa_payment_intents",
         "mpesa_refund_intents", "mpesa_settlement_batches", "mpesa_settlement_lines",
         "procurement_settlements", "crm_campaign_deliveries",
@@ -85,6 +85,7 @@ def _tables():
         "accounting_fx_rates", "accounting_fx_postings",
         "accounting_fx_revaluations", "accounting_fx_settlements",
         "payroll_statutory_batches", "user_sessions", "portal_authorization_assurance",
+        "platform_products", "platform_modules", "platform_global_configs", "tenant_entitlements",
         "subscription_plans", "organization_subscriptions", "subscription_payments", "subscription_change_requests", "organization_registration_orders", "managed_files", "managed_file_shares", "managed_file_versions",
         "organization_role_permissions", "membership_permission_overrides",
         "users", "organizations", "notice_dismissals", "email_verifications",
