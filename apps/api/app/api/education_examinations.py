@@ -117,7 +117,7 @@ def update_exam_status(exam_id:int,p:ExamStatus,m=Depends(active_membership),u:U
     require_permission(m,"manage")
     if _role(m) not in REGISTRY: raise HTTPException(403,"Only registry staff can manage examination lifecycle")
     exam=_row(db,EducationExam,m,exam_id,"Examination")
-    allowed={"draft":{"registration_open","cancelled"},"registration_open":{"registration_closed","cancelled"},"registration_closed":{"in_progress","cancelled"},"in_progress":{"marking","cancelled"},"marking":{"moderation","cancelled"},"moderation":set(),"published":set(),"cancelled":set()}
+    allowed={"draft":{"registration_open","cancelled"},"registration_open":{"registration_closed","cancelled"},"registration_closed":{"in_progress","cancelled"},"in_progress":{"marking","cancelled"},"marking":{"moderation","cancelled"},"moderation":{"marking"},"published":set(),"cancelled":set()}
     if p.status not in allowed.get(exam.status,set()): raise HTTPException(409,f"Invalid examination transition: {exam.status} to {p.status}")
     if p.status=="moderation":
         assessments=db.query(EducationAssessment).filter_by(organization_id=m.organization_id,exam_id=exam.id).all()
@@ -142,7 +142,6 @@ def _eligibility(db,m,exam,student):
 
 @router.post("/{exam_id}/registrations",status_code=201)
 def register_exam_candidate(exam_id:int,p:ExamRegistrationCreate,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
-    require_permission(m,"create")
     exam=_row(db,EducationExam,m,exam_id,"Examination")
     if exam.status!="registration_open": raise HTTPException(409,"Examination registration is not open")
     now=datetime.now(timezone.utc)
@@ -241,6 +240,20 @@ def close_assessment_marking(assessment_id:int,m=Depends(active_membership),u:Us
     marks=db.query(EducationAssessmentMark).filter_by(organization_id=m.organization_id,assessment_id=assessment.id).count()
     if marks<candidates:raise HTTPException(409,"Every eligible candidate must have a mark before marking can close")
     assessment.status="marking_closed";_audit(db,m,u,"education.assessment.marking_closed","education_assessment",assessment.id);_commit(db);db.refresh(assessment);return _out(assessment)
+
+@router.post("/assessments/{assessment_id}/reopen")
+def reopen_assessment_marking(assessment_id:int,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(m,"manage")
+    if _role(m) not in REGISTRY:raise HTTPException(403,"Only registry staff can reopen assessment marking")
+    assessment=_row(db,EducationAssessment,m,assessment_id,"Assessment")
+    exam=_row(db,EducationExam,m,assessment.exam_id,"Examination")
+    rejected=db.query(EducationAssessmentMark).filter_by(organization_id=m.organization_id,assessment_id=assessment.id,moderation_status="rejected").count()
+    if assessment.status not in {"marking_closed","moderation"} or rejected==0:raise HTTPException(409,"Only an assessment with rejected marks can be reopened")
+    if exam.status not in {"marking","moderation"}:raise HTTPException(409,"Examination is not in a mark-correction stage")
+    assessment.status="open"
+    if exam.status=="moderation":exam.status="marking"
+    _audit(db,m,u,"education.assessment.reopened","education_assessment",assessment.id,f"rejected_marks={rejected}")
+    _commit(db);db.refresh(assessment);return _out(assessment)
 
 @router.post("/assessments/{assessment_id}/moderation/{mark_id}")
 def moderate_assessment_mark(assessment_id:int,mark_id:int,p:ModerationDecision,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
