@@ -446,7 +446,8 @@ export const modules: Record<string, ModuleConfig> = {
     ]),
     resource("university-lecturer-assignments","Lecturer & Unit Assignments","/education/lecturer-assignments","/education/lecturer-assignments",{semester_id:1,unit_id:1,lecturer_user_id:1}),
     resource("university-course-registrations","Course Registration","/education/course-registrations","/education/course-registrations",{student_id:1,semester_id:1,unit_id:1},[
-      {label:"Update registration outcome (enter registration ID)",method:"PATCH",path:"/education/course-registrations/{id}",body:json({status:"completed"})}
+      {label:"Drop course (enter registration ID)",method:"PATCH",path:"/education/course-registrations/{id}",body:json({status:"dropped"})},
+      {label:"Record final outcome (enter registration ID)",method:"PATCH",path:"/education/course-registrations/{id}",body:json({status:"completed"})}
     ]),
     resource("university-attendance","University Attendance Sessions","/education/attendance-sessions","/education/attendance-sessions",{semester_id:1,unit_id:1,session_date:"2027-02-01",session_code:"LEC-01",topic:"Week 1 lecture"},[
       {label:"Mark attendance (enter session ID)",path:"/education/attendance-sessions/{id}/records",body:json({records:[{student_id:1,status:"present"}]})},
