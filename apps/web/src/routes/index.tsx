@@ -104,7 +104,11 @@ function Home() {
     }
   }, [platformHost, tenantWebsite.data]);
   if (staffHost) {
-    return <main className="grid min-h-screen place-items-center p-8 text-sm text-muted-foreground">Opening your organisation workspace…</main>;
+    return (
+      <main className="grid min-h-screen place-items-center p-8 text-sm text-muted-foreground">
+        Opening your organisation workspace…
+      </main>
+    );
   }
 
   if (!platformHost) {
@@ -239,7 +243,9 @@ function Home() {
         <div className="bg-fade-ink absolute inset-0 hidden lg:block" />
         <div className="grid-lines pointer-events-none absolute inset-0 opacity-30 lg:hidden" />
         <div className="container-page relative py-20 md:py-32">
-          <p className="eyebrow animate-rise text-primary">OneCore Solutions Ltd · Industry technology partner</p>
+          <p className="eyebrow animate-rise text-primary">
+            OneCore Solutions Ltd · Industry technology partner
+          </p>
           <h1 className="animate-rise mt-5 max-w-2xl text-4xl font-semibold leading-[1.05] md:text-6xl lg:text-7xl">
             Business systems that connect every part of your organisation.
           </h1>
@@ -276,16 +282,48 @@ function Home() {
       >
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
           {[
-            { title: "Universities & education", detail: "Admissions, student records, programmes, academic operations, examinations and fee management.", slug: "education-management", icon: "🎓" },
-            { title: "Healthcare", detail: "Patient administration, clinical workflows, pharmacy, laboratory and billing.", slug: "healthcare-management", icon: "🏥" },
-            { title: "SACCOs & microfinance", detail: "Member onboarding, KYC, savings, lending, repayments and statements.", slug: "financial-institutions", icon: "🤝" },
-            { title: "Enterprise", detail: "Finance, HR, procurement, CRM, projects, approvals and executive insight.", slug: "corporate-management", icon: "🏢" },
+            {
+              title: "Universities & education",
+              detail:
+                "Admissions, student records, programmes, academic operations, examinations and fee management.",
+              slug: "education-management",
+              icon: "🎓",
+            },
+            {
+              title: "Healthcare",
+              detail:
+                "Patient administration, clinical workflows, pharmacy, laboratory and billing.",
+              slug: "healthcare-management",
+              icon: "🏥",
+            },
+            {
+              title: "SACCOs & microfinance",
+              detail: "Member onboarding, KYC, savings, lending, repayments and statements.",
+              slug: "financial-institutions",
+              icon: "🤝",
+            },
+            {
+              title: "Enterprise",
+              detail: "Finance, HR, procurement, CRM, projects, approvals and executive insight.",
+              slug: "corporate-management",
+              icon: "🏢",
+            },
           ].map((sector) => (
-            <Link key={sector.slug} to="/products/$slug" params={{ slug: sector.slug }} className="group rounded-xl border bg-card p-6 transition hover:-translate-y-1 hover:border-primary/50 hover:shadow-elevated">
-              <span className="text-3xl" aria-hidden="true">{sector.icon}</span>
+            <Link
+              key={sector.slug}
+              to="/products/$slug"
+              params={{ slug: sector.slug }}
+              className="group rounded-xl border bg-card p-6 transition hover:-translate-y-1 hover:border-primary/50 hover:shadow-elevated"
+            >
+              <span className="text-3xl" aria-hidden="true">
+                {sector.icon}
+              </span>
               <h3 className="mt-4 text-lg font-semibold">{sector.title}</h3>
               <p className="mt-2 min-h-16 text-sm text-muted-foreground">{sector.detail}</p>
-              <span className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-primary">Explore solution <ArrowUpRight className="size-4 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" /></span>
+              <span className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-primary">
+                Explore solution{" "}
+                <ArrowUpRight className="size-4 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+              </span>
             </Link>
           ))}
         </div>
@@ -295,26 +333,48 @@ function Home() {
         <div className="container-page grid gap-10 py-16 md:py-24 lg:grid-cols-[1.1fr_1fr] lg:items-center">
           <div>
             <p className="eyebrow text-primary">Flagship solution · Higher education</p>
-            <h2 className="mt-3 text-3xl font-semibold md:text-4xl">A University Management System for the full academic lifecycle.</h2>
+            <h2 className="mt-3 text-3xl font-semibold md:text-4xl">
+              A University Management System for the full academic lifecycle.
+            </h2>
             <p className="mt-4 max-w-2xl text-muted-foreground">
-              Bring admissions, student records, faculties, departments, programmes, semesters, unit registration, lecturer assignments, attendance, examinations, assessment moderation, results and student finance into one institution-branded system.
+              Bring admissions, student records, faculties, departments, programmes, semesters, unit
+              registration, lecturer assignments, attendance, examinations, assessment moderation,
+              results and student finance into one institution-branded system.
             </p>
             <p className="mt-3 max-w-2xl text-sm text-muted-foreground">
-              Student services, clearance, transcripts, graduation and institution-specific academic policies are being completed and validated in staged releases before they are represented as production-ready.
+              Student services, clearance, transcripts, graduation and institution-specific academic
+              policies are being completed and validated in staged releases before they are
+              represented as production-ready.
             </p>
             <Button className="mt-7" asChild>
-              <Link to="/products/$slug" params={{ slug: "education-management" }}>Explore the university solution <ArrowRight /></Link>
+              <Link to="/products/$slug" params={{ slug: "education-management" }}>
+                Explore the university solution <ArrowRight />
+              </Link>
             </Button>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             {[
               ["🎓", "Student", "Admissions, registration, academic progress and fee visibility."],
-              ["🧑‍🏫", "Lecturer", "Teaching assignments, class lists, attendance and assessment workflows."],
-              ["📚", "Registry", "Academic structures, candidate eligibility, moderation and results control."],
-              ["💳", "Finance", "Fee structures, student billing, receipts and reconciled payments."],
+              [
+                "🧑‍🏫",
+                "Lecturer",
+                "Teaching assignments, class lists, attendance and assessment workflows.",
+              ],
+              [
+                "📚",
+                "Registry",
+                "Academic structures, candidate eligibility, moderation and results control.",
+              ],
+              [
+                "💳",
+                "Finance",
+                "Fee structures, student billing, receipts and reconciled payments.",
+              ],
             ].map(([icon, role, detail]) => (
               <article key={role} className="rounded-xl border bg-card p-5">
-                <span className="text-2xl" aria-hidden="true">{icon}</span>
+                <span className="text-2xl" aria-hidden="true">
+                  {icon}
+                </span>
                 <h3 className="mt-3 font-semibold">{role} portal</h3>
                 <p className="mt-2 text-sm text-muted-foreground">{detail}</p>
               </article>
@@ -390,16 +450,34 @@ function Home() {
         <div className="container-page grid gap-8 py-14 md:grid-cols-[1.2fr_1fr] md:items-center md:py-20">
           <div>
             <p className="eyebrow text-primary">Your brand. Your domain. Your system.</p>
-            <h2 className="mt-3 text-3xl font-semibold md:text-4xl">A digital platform that looks and feels like your organisation.</h2>
+            <h2 className="mt-3 text-3xl font-semibold md:text-4xl">
+              A digital platform that looks and feels like your organisation.
+            </h2>
             <p className="mt-4 max-w-2xl text-muted-foreground">
-              Each client can use its own organisation name, logo, colours, login experience and verified domain. Staff, students, members and customers access only the modules and records permitted for their organisation, branch and role.
+              Each client can use its own organisation name, logo, colours, login experience and
+              verified domain. Staff, students, members and customers access only the modules and
+              records permitted for their organisation, branch and role.
             </p>
           </div>
           <div className="rounded-xl border bg-card p-6 shadow-elevated">
             <ul className="space-y-3 text-sm">
-              {["Guided organisation registration and provisioning", "Tenant-specific logo, colours, website and login branding", "Custom-domain ownership verification and HTTPS activation", "Shared identity with tenant, branch, role and module isolation"].map((item) => <li key={item} className="flex gap-3"><Check className="mt-0.5 size-4 shrink-0 text-primary" />{item}</li>)}
+              {[
+                "Guided organisation registration and provisioning",
+                "Tenant-specific logo, colours, website and login branding",
+                "Custom-domain ownership verification and HTTPS activation",
+                "Shared identity with tenant, branch, role and module isolation",
+              ].map((item) => (
+                <li key={item} className="flex gap-3">
+                  <Check className="mt-0.5 size-4 shrink-0 text-primary" />
+                  {item}
+                </li>
+              ))}
             </ul>
-            <Button className="mt-6 w-full" asChild><Link to="/register">Start organisation onboarding <ArrowRight /></Link></Button>
+            <Button className="mt-6 w-full" asChild>
+              <Link to="/register">
+                Start organisation onboarding <ArrowRight />
+              </Link>
+            </Button>
           </div>
         </div>
       </section>

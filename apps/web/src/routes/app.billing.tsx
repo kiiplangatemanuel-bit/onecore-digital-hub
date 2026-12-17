@@ -393,8 +393,9 @@ function BillingWorkspace() {
         </section>
         <p className="mt-5 text-xs text-muted-foreground">
           This release records external payment references only. It does not initiate recurring card
-          charges or M-Pesa STK Push for existing subscriptions. The platform provider must verify settlement
-          before activation or renewal; plan changes do not alter entitlements until approved.
+          charges or M-Pesa STK Push for existing subscriptions. The platform provider must verify
+          settlement before activation or renewal; plan changes do not alter entitlements until
+          approved.
         </p>
       </Section>
     </SiteLayout>

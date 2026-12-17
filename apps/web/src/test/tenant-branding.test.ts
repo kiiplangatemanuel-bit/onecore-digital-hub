@@ -19,16 +19,37 @@ describe("tenant white-label host rules", () => {
   });
 
   it("allows only tenant website, authentication and workspace routes on client domains", () => {
-    for (const path of ["/", "/login", "/forgot-password", "/verify-email", "/accept-invitation", "/app", "/app/education", "/account/security", "/files", "/support"]) {
+    for (const path of [
+      "/",
+      "/login",
+      "/forgot-password",
+      "/verify-email",
+      "/accept-invitation",
+      "/app",
+      "/app/education",
+      "/account/security",
+      "/files",
+      "/support",
+    ]) {
       expect(isTenantRouteAllowed(path)).toBe(true);
     }
-    for (const path of ["/products", "/solutions", "/about", "/register", "/admin", "/superadmin-white-label", "/developers"]) {
+    for (const path of [
+      "/products",
+      "/solutions",
+      "/about",
+      "/register",
+      "/admin",
+      "/superadmin-white-label",
+      "/developers",
+    ]) {
       expect(isTenantRouteAllowed(path)).toBe(false);
     }
   });
 
   it("accepts only HTTP(S) tenant logo URLs", () => {
-    expect(safeTenantLogoUrl("https://cdn.example.org/logo.svg")).toBe("https://cdn.example.org/logo.svg");
+    expect(safeTenantLogoUrl("https://cdn.example.org/logo.svg")).toBe(
+      "https://cdn.example.org/logo.svg",
+    );
     expect(safeTenantLogoUrl("javascript:alert(1)")).toBe("");
     expect(safeTenantLogoUrl("data:image/svg+xml,unsafe")).toBe("");
     expect(safeTenantLogoUrl(undefined)).toBe("");

@@ -172,9 +172,9 @@ export function EducationModuleWorkspace({ profile, sectionKey, branchId }: Prop
 
   return (
     <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">
-      Operational controls for <strong className="text-foreground">{sectionKey}</strong> are
-      active for {profile.display_name}. Use the API endpoints associated with this module or
-      return to the workspace dashboard.
+      Operational controls for <strong className="text-foreground">{sectionKey}</strong> are active
+      for {profile.display_name}. Use the API endpoints associated with this module or return to the
+      workspace dashboard.
     </div>
   );
 }
@@ -290,7 +290,9 @@ function AcademicStructureSection({
               </li>
             ))}
             {!years.isPending && (years.data ?? []).length === 0 && (
-              <li className="py-3 text-xs text-muted-foreground">No academic years configured yet.</li>
+              <li className="py-3 text-xs text-muted-foreground">
+                No academic years configured yet.
+              </li>
             )}
           </ul>
         </div>
@@ -459,7 +461,10 @@ function TertiaryAcademicsSection({
 
   const units = useQuery({
     queryKey: ["edu-units"],
-    queryFn: () => apiRequest<Array<{ id: number; code: string; name: string; credit_value: number }>>("/education/units"),
+    queryFn: () =>
+      apiRequest<Array<{ id: number; code: string; name: string; credit_value: number }>>(
+        "/education/units",
+      ),
     enabled: sectionKey !== "edu.faculties_departments_programmes",
     retry: false,
   });
@@ -840,9 +845,9 @@ function AttendanceSection({
   const schoolAttendance = useQuery({
     queryKey: ["school-attendance"],
     queryFn: () =>
-      apiRequest<Array<{ id: number; learner_id: number; status: string; attendance_date: string }>>(
-        "/school/attendance",
-      ),
+      apiRequest<
+        Array<{ id: number; learner_id: number; status: string; attendance_date: string }>
+      >("/school/attendance"),
     enabled: !isTertiary,
     retry: false,
   });

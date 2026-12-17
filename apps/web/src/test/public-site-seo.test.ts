@@ -26,10 +26,22 @@ describe("public website CMS route coverage", () => {
   });
 
   it.each([
-    "index.tsx", "about.tsx", "pricing.tsx", "products.index.tsx",
-    "products.$slug.tsx", "solutions.tsx", "community.tsx", "events.tsx",
-    "careers.tsx", "docs.tsx", "developers.tsx", "partners.tsx",
-    "trust.tsx", "status.tsx", "support.tsx", "search.tsx",
+    "index.tsx",
+    "about.tsx",
+    "pricing.tsx",
+    "products.index.tsx",
+    "products.$slug.tsx",
+    "solutions.tsx",
+    "community.tsx",
+    "events.tsx",
+    "careers.tsx",
+    "docs.tsx",
+    "developers.tsx",
+    "partners.tsx",
+    "trust.tsx",
+    "status.tsx",
+    "support.tsx",
+    "search.tsx",
   ])("retains route-level SEO metadata for %s", (file) => {
     const source = readFileSync(new URL("../routes/" + file, import.meta.url), "utf8");
     expect(source).toContain("head:");

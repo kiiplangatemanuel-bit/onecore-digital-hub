@@ -21,7 +21,9 @@ describe("administrator nested routes", () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByRole("heading", { name: /administrator sign in/i })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: /administrator sign in/i }),
+    ).toBeInTheDocument();
     expect(screen.getByLabelText("Work email")).toBeInTheDocument();
     expect(screen.getByLabelText("Password")).toBeInTheDocument();
   });

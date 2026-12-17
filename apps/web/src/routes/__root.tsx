@@ -85,8 +85,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { title: "OneCore Solutions Ltd" },
       {
         name: "description",
-        content:
-          "OneCore Solutions Ltd — integrated business systems and industry solutions.",
+        content: "OneCore Solutions Ltd — integrated business systems and industry solutions.",
       },
       { name: "author", content: "OneCore Solutions Ltd" },
       { property: "og:site_name", content: "OneCore Solutions" },
@@ -167,8 +166,7 @@ function TenantHostGate({ children }: { children: ReactNode }) {
   }, [hostContext.data?.organization_id]);
   const needsTenantContext = tenantHost && tenantWorkspacePath && !!token;
   const contextFailed =
-    needsTenantContext &&
-    (hostContext.isError || hostContext.data?.custom_domain !== true);
+    needsTenantContext && (hostContext.isError || hostContext.data?.custom_domain !== true);
   const contextReady =
     !needsTenantContext ||
     (!!hostContext.data?.organization_id &&
@@ -179,16 +177,37 @@ function TenantHostGate({ children }: { children: ReactNode }) {
   }, [tenantHost, allowed]);
 
   if (tenantHost && !allowed) {
-    return <main className="grid min-h-screen place-items-center p-8 text-sm text-muted-foreground">Opening your organisation website…</main>;
+    return (
+      <main className="grid min-h-screen place-items-center p-8 text-sm text-muted-foreground">
+        Opening your organisation website…
+      </main>
+    );
   }
   if (needsTenantContext && hostContext.isPending) {
-    return <main className="grid min-h-screen place-items-center p-8 text-sm text-muted-foreground">Verifying your organisation access…</main>;
+    return (
+      <main className="grid min-h-screen place-items-center p-8 text-sm text-muted-foreground">
+        Verifying your organisation access…
+      </main>
+    );
   }
   if (contextFailed) {
-    return <main className="grid min-h-screen place-items-center p-8"><div className="max-w-md text-center"><h1 className="text-xl font-semibold">This workspace is unavailable</h1><p className="mt-2 text-sm text-muted-foreground">This domain is not connected to an active organisation workspace for your account.</p></div></main>;
+    return (
+      <main className="grid min-h-screen place-items-center p-8">
+        <div className="max-w-md text-center">
+          <h1 className="text-xl font-semibold">This workspace is unavailable</h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            This domain is not connected to an active organisation workspace for your account.
+          </p>
+        </div>
+      </main>
+    );
   }
   if (needsTenantContext && !contextReady) {
-    return <main className="grid min-h-screen place-items-center p-8 text-sm text-muted-foreground">Preparing your organisation workspace…</main>;
+    return (
+      <main className="grid min-h-screen place-items-center p-8 text-sm text-muted-foreground">
+        Preparing your organisation workspace…
+      </main>
+    );
   }
   return <>{children}</>;
 }
@@ -199,7 +218,9 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      <TenantHostGate><Outlet /></TenantHostGate>
+      <TenantHostGate>
+        <Outlet />
+      </TenantHostGate>
       <OneCoreAIFloatingAssistant />
       <Toaster />
     </QueryClientProvider>

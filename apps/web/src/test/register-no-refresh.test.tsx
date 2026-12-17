@@ -7,67 +7,101 @@ import { Register } from "@/routes/register";
 
 vi.mock("@tanstack/react-router", () => ({
   createFileRoute: () => (options: unknown) => options,
-  Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) =>
-    <a href={to} className={className}>{children}</a>,
+  Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) => (
+    <a href={to} className={className}>
+      {children}
+    </a>
+  ),
 }));
 
 vi.mock("@/components/site/AuthShell", () => ({
-  AuthShell: ({ children, title }: { children: ReactNode; title: string }) =>
-    <main><h1>{title}</h1>{children}</main>,
+  AuthShell: ({ children, title }: { children: ReactNode; title: string }) => (
+    <main>
+      <h1>{title}</h1>
+      {children}
+    </main>
+  ),
 }));
 
 function renderRegistration() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  return render(<QueryClientProvider client={client}><Register /></QueryClientProvider>);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <Register />
+    </QueryClientProvider>,
+  );
 }
 
 const starterCatalogue = {
-  products: [{
-    product_key: "business",
-    name: "Business",
-    description: "Business tools",
-    modules: [{
-      module_key: "finance",
-      name: "Finance",
-      description: "Finance tools",
+  products: [
+    {
       product_key: "business",
-      product_name: "Business",
-      currency: "KES",
+      name: "Business",
+      description: "Business tools",
+      modules: [
+        {
+          module_key: "finance",
+          name: "Finance",
+          description: "Finance tools",
+          product_key: "business",
+          product_name: "Business",
+          currency: "KES",
+          monthly_amount: "1500",
+          annual_amount: "15000",
+          dependencies: [],
+        },
+      ],
+    },
+  ],
+  plans: [
+    {
+      code: "starter" as const,
+      name: "Starter",
+      description: "Essential tools",
+      discount_percent: 0,
+      module_keys: ["finance"],
       monthly_amount: "1500",
       annual_amount: "15000",
-      dependencies: [],
-    }],
-  }],
-  plans: [{
-    code: "starter" as const,
-    name: "Starter",
-    description: "Essential tools",
-    discount_percent: 0,
-    module_keys: ["finance"],
-    monthly_amount: "1500",
-    annual_amount: "15000",
-    currency: "KES",
-    modules: [{
-      module_key: "finance",
-      name: "Finance",
-      description: "Finance tools",
-      product_key: "business",
-      product_name: "Business",
       currency: "KES",
-      monthly_amount: "1500",
-      annual_amount: "15000",
-    }],
-  }],
+      modules: [
+        {
+          module_key: "finance",
+          name: "Finance",
+          description: "Finance tools",
+          product_key: "business",
+          product_name: "Business",
+          currency: "KES",
+          monthly_amount: "1500",
+          annual_amount: "15000",
+        },
+      ],
+    },
+  ],
 };
 const catalogue = {
   ...starterCatalogue,
   plans: [
     starterCatalogue.plans[0],
-    { ...starterCatalogue.plans[0], code: "business" as const, name: "Business", discount_percent: 10, monthly_amount: "1350", annual_amount: "13500" },
-    { ...starterCatalogue.plans[0], code: "enterprise" as const, name: "Enterprise", discount_percent: 15, monthly_amount: "1275", annual_amount: "12750" },
+    {
+      ...starterCatalogue.plans[0],
+      code: "business" as const,
+      name: "Business",
+      discount_percent: 10,
+      monthly_amount: "1350",
+      annual_amount: "13500",
+    },
+    {
+      ...starterCatalogue.plans[0],
+      code: "enterprise" as const,
+      name: "Enterprise",
+      discount_percent: 15,
+      monthly_amount: "1275",
+      annual_amount: "12750",
+    },
   ],
 };
-
 
 describe("business registration submission", () => {
   beforeEach(() => {
@@ -92,10 +126,18 @@ describe("business registration submission", () => {
   async function completeDetails() {
     await screen.findByLabelText("Full name");
     fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "Jane Doe" } });
-    fireEvent.change(screen.getByLabelText("Organisation"), { target: { value: "Example Limited" } });
-    fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "jane@example.test" } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "strong-password-123" } });
-    fireEvent.change(screen.getByLabelText("M-Pesa phone number"), { target: { value: "0712345678" } });
+    fireEvent.change(screen.getByLabelText("Organisation"), {
+      target: { value: "Example Limited" },
+    });
+    fireEvent.change(screen.getByLabelText("Work email"), {
+      target: { value: "jane@example.test" },
+    });
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "strong-password-123" },
+    });
+    fireEvent.change(screen.getByLabelText("M-Pesa phone number"), {
+      target: { value: "0712345678" },
+    });
   }
 
   it("does not create a native browser form that can reload before hydration", async () => {
@@ -104,7 +146,10 @@ describe("business registration submission", () => {
     const registrationPanel = screen.getByRole("form", { name: "Create a business account" });
     expect(registrationPanel.tagName).toBe("DIV");
     expect(registrationPanel.querySelector("form")).toBeNull();
-    expect(screen.getByRole("button", { name: "Submit business account request" })).toHaveAttribute("type", "button");
+    expect(screen.getByRole("button", { name: "Submit business account request" })).toHaveAttribute(
+      "type",
+      "button",
+    );
   });
 
   it("submits the fixed Starter plan by plan code", async () => {
@@ -113,11 +158,17 @@ describe("business registration submission", () => {
     fireEvent.click(screen.getByRole("button", { name: "Submit business account request" }));
     await waitFor(() => expect(api.register).toHaveBeenCalledTimes(1));
     expect(api.register).toHaveBeenCalledWith({
-      name: "Jane Doe", organization: "Example Limited", email: "jane@example.test",
-      phone: "0712345678", password: "strong-password-123",
-      plan_code: "starter", billing_interval: "monthly",
+      name: "Jane Doe",
+      organization: "Example Limited",
+      email: "jane@example.test",
+      phone: "0712345678",
+      password: "strong-password-123",
+      plan_code: "starter",
+      billing_interval: "monthly",
     });
-    expect(await screen.findByText("Your business account request has been received")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Your business account request has been received"),
+    ).toBeInTheDocument();
   });
 
   it("submits selected Custom modules with module keys", async () => {
@@ -126,11 +177,17 @@ describe("business registration submission", () => {
     fireEvent.click(screen.getByRole("button", { name: "Custom" }));
     fireEvent.click(await screen.findByRole("checkbox", { name: /Finance/ }));
     fireEvent.click(screen.getByRole("button", { name: "Submit business account request" }));
-    await waitFor(() => expect(api.register).toHaveBeenCalledWith({
-      name: "Jane Doe", organization: "Example Limited", email: "jane@example.test",
-      phone: "0712345678", password: "strong-password-123",
-      module_keys: ["finance"], billing_interval: "monthly",
-    }));
+    await waitFor(() =>
+      expect(api.register).toHaveBeenCalledWith({
+        name: "Jane Doe",
+        organization: "Example Limited",
+        email: "jane@example.test",
+        phone: "0712345678",
+        password: "strong-password-123",
+        module_keys: ["finance"],
+        billing_interval: "monthly",
+      }),
+    );
   });
 
   it("submits when Enter is pressed in the password field", async () => {
@@ -142,7 +199,9 @@ describe("business registration submission", () => {
 
   it("ignores repeated Enter submissions while the registration request is pending", async () => {
     let finish!: (value: Awaited<ReturnType<typeof api.register>>) => void;
-    const pending = new Promise<Awaited<ReturnType<typeof api.register>>>((resolve) => { finish = resolve; });
+    const pending = new Promise<Awaited<ReturnType<typeof api.register>>>((resolve) => {
+      finish = resolve;
+    });
     vi.spyOn(api, "register").mockReturnValue(pending);
     renderRegistration();
     await completeDetails();
@@ -151,13 +210,17 @@ describe("business registration submission", () => {
     fireEvent.keyDown(password, { key: "Enter" });
     expect(api.register).toHaveBeenCalledTimes(1);
     finish({
-      status: "payment_required", message: "Registration request received.", payment_url: "",
+      status: "payment_required",
+      message: "Registration request received.",
+      payment_url: "",
       organization: { name: "Example Limited", slug: "example-limited" },
-      amount: "1500.00", currency: "KES", billing_interval: "monthly",
+      amount: "1500.00",
+      currency: "KES",
+      billing_interval: "monthly",
     });
     await screen.findByText("Your business account request has been received");
   });
- 
+
   it("shows the Starter included modules and submits the selected Business or Enterprise plan code", async () => {
     renderRegistration();
     await completeDetails();
@@ -165,7 +228,9 @@ describe("business registration submission", () => {
     expect(screen.getAllByText("Included modules (1)").length).toBe(3);
     fireEvent.click(screen.getByRole("button", { name: /Business/ }));
     fireEvent.click(screen.getByRole("button", { name: "Submit business account request" }));
-    await waitFor(() => expect(api.register).toHaveBeenCalledWith(expect.objectContaining({ plan_code: "business" })));
+    await waitFor(() =>
+      expect(api.register).toHaveBeenCalledWith(expect.objectContaining({ plan_code: "business" })),
+    );
   });
 
   it("submits Enterprise using its server-defined plan code", async () => {
@@ -173,6 +238,10 @@ describe("business registration submission", () => {
     await completeDetails();
     fireEvent.click(await screen.findByRole("button", { name: /Enterprise/ }));
     fireEvent.click(screen.getByRole("button", { name: "Submit business account request" }));
-    await waitFor(() => expect(api.register).toHaveBeenCalledWith(expect.objectContaining({ plan_code: "enterprise" })));
+    await waitFor(() =>
+      expect(api.register).toHaveBeenCalledWith(
+        expect.objectContaining({ plan_code: "enterprise" }),
+      ),
+    );
   });
 });

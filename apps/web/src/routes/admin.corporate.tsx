@@ -41,15 +41,7 @@ const columns: Record<Tab, string[]> = {
     "next_follow_up_at",
   ],
   customers: ["legal_name", "email", "phone", "country", "status", "account_owner_id"],
-  contracts: [
-    "contract_number",
-    "title",
-    "customer_id",
-    "status",
-    "value",
-    "currency",
-    "end_date",
-  ],
+  contracts: ["contract_number", "title", "customer_id", "status", "value", "currency", "end_date"],
   projects: [
     "name",
     "customer_id",
@@ -315,9 +307,7 @@ function CorporateManagement() {
             <p className="text-xs font-bold uppercase tracking-[.2em] text-rose-400">
               OneCore · Internal Operations
             </p>
-            <h1 className="mt-2 text-2xl font-bold md:text-3xl">
-              Corporate Management Suite
-            </h1>
+            <h1 className="mt-2 text-2xl font-bold md:text-3xl">Corporate Management Suite</h1>
             <p className="mt-1 text-sm text-slate-300">
               Global sales, customer accounts, contracts, delivery and support.
             </p>
@@ -335,7 +325,8 @@ function CorporateManagement() {
             role="alert"
             className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900"
           >
-            {errorText} — this workspace requires a platform administrator account with verified MFA.
+            {errorText} — this workspace requires a platform administrator account with verified
+            MFA.
           </div>
         )}
 
@@ -400,32 +391,38 @@ function CorporateManagement() {
             {field("Contact name", leadForm.contact_name, (value) =>
               setLeadForm({ ...leadForm, contact_name: value }),
             )}
-            {field("Email", leadForm.email, (value) =>
-              setLeadForm({ ...leadForm, email: value }),
-            "email")}
-            {field("Phone", leadForm.phone, (value) =>
-              setLeadForm({ ...leadForm, phone: value }),
+            {field(
+              "Email",
+              leadForm.email,
+              (value) => setLeadForm({ ...leadForm, email: value }),
+              "email",
             )}
+            {field("Phone", leadForm.phone, (value) => setLeadForm({ ...leadForm, phone: value }))}
             {field("Service interest", leadForm.service_interest, (value) =>
               setLeadForm({ ...leadForm, service_interest: value }),
             )}
-            {field("Estimated value", leadForm.estimated_value, (value) =>
-              setLeadForm({ ...leadForm, estimated_value: value }),
-            "number")}
+            {field(
+              "Estimated value",
+              leadForm.estimated_value,
+              (value) => setLeadForm({ ...leadForm, estimated_value: value }),
+              "number",
+            )}
             {field("Currency", leadForm.currency, (value) =>
               setLeadForm({ ...leadForm, currency: value }),
             )}
-            {field("Next follow-up", leadForm.next_follow_up_at, (value) =>
-              setLeadForm({ ...leadForm, next_follow_up_at: value }),
-            "datetime-local", false)}
+            {field(
+              "Next follow-up",
+              leadForm.next_follow_up_at,
+              (value) => setLeadForm({ ...leadForm, next_follow_up_at: value }),
+              "datetime-local",
+              false,
+            )}
             <label className="grid gap-1 text-sm sm:col-span-2">
               <span className="font-medium">Notes</span>
               <textarea
                 className="rounded-lg border p-2"
                 value={leadForm.notes}
-                onChange={(event) =>
-                  setLeadForm({ ...leadForm, notes: event.target.value })
-                }
+                onChange={(event) => setLeadForm({ ...leadForm, notes: event.target.value })}
               />
             </label>
             <button className="rounded-lg bg-rose-700 px-4 py-2 font-semibold text-white">
@@ -442,12 +439,13 @@ function CorporateManagement() {
             <h2 className="font-semibold sm:col-span-3">
               Add an existing OneCore user to the corporate staff directory
             </h2>
-            {field("Existing user ID", staffForm.user_id, (value) =>
-              setStaffForm({ ...staffForm, user_id: value }),
-            "number")}
-            {field("Team", staffForm.team, (value) =>
-              setStaffForm({ ...staffForm, team: value }),
+            {field(
+              "Existing user ID",
+              staffForm.user_id,
+              (value) => setStaffForm({ ...staffForm, user_id: value }),
+              "number",
             )}
+            {field("Team", staffForm.team, (value) => setStaffForm({ ...staffForm, team: value }))}
             {field("Job title", staffForm.job_title, (value) =>
               setStaffForm({ ...staffForm, job_title: value }),
             )}
@@ -469,12 +467,20 @@ function CorporateManagement() {
             {field("Contact name", customerForm.contact_name, (value) =>
               setCustomerForm({ ...customerForm, contact_name: value }),
             )}
-            {field("Email", customerForm.email, (value) =>
-              setCustomerForm({ ...customerForm, email: value }),
-            "email", false)}
-            {field("Phone", customerForm.phone, (value) =>
-              setCustomerForm({ ...customerForm, phone: value }),
-            "text", false)}
+            {field(
+              "Email",
+              customerForm.email,
+              (value) => setCustomerForm({ ...customerForm, email: value }),
+              "email",
+              false,
+            )}
+            {field(
+              "Phone",
+              customerForm.phone,
+              (value) => setCustomerForm({ ...customerForm, phone: value }),
+              "text",
+              false,
+            )}
             {field("Country code", customerForm.country, (value) =>
               setCustomerForm({ ...customerForm, country: value }),
             )}
@@ -490,24 +496,34 @@ function CorporateManagement() {
             className="grid gap-3 rounded-xl border bg-white p-4 shadow-sm sm:grid-cols-3"
           >
             <h2 className="font-semibold sm:col-span-3">Create customer contract</h2>
-            {field("Customer ID", contractForm.customer_id, (value) =>
-              setContractForm({ ...contractForm, customer_id: value }),
-            "number")}
+            {field(
+              "Customer ID",
+              contractForm.customer_id,
+              (value) => setContractForm({ ...contractForm, customer_id: value }),
+              "number",
+            )}
             {field("Contract number", contractForm.contract_number, (value) =>
               setContractForm({ ...contractForm, contract_number: value }),
             )}
             {field("Title", contractForm.title, (value) =>
               setContractForm({ ...contractForm, title: value }),
             )}
-            {field("Value", contractForm.value, (value) =>
-              setContractForm({ ...contractForm, value: value }),
-            "number")}
+            {field(
+              "Value",
+              contractForm.value,
+              (value) => setContractForm({ ...contractForm, value: value }),
+              "number",
+            )}
             {field("Currency", contractForm.currency, (value) =>
               setContractForm({ ...contractForm, currency: value }),
             )}
-            {field("Private document storage key", contractForm.document_key, (value) =>
-              setContractForm({ ...contractForm, document_key: value }),
-            "text", false)}
+            {field(
+              "Private document storage key",
+              contractForm.document_key,
+              (value) => setContractForm({ ...contractForm, document_key: value }),
+              "text",
+              false,
+            )}
             <button className="rounded-lg bg-rose-700 px-4 py-2 font-semibold text-white">
               Create contract
             </button>
@@ -520,18 +536,28 @@ function CorporateManagement() {
             className="grid gap-3 rounded-xl border bg-white p-4 shadow-sm sm:grid-cols-3"
           >
             <h2 className="font-semibold sm:col-span-3">Create service delivery project</h2>
-            {field("Customer ID", projectForm.customer_id, (value) =>
-              setProjectForm({ ...projectForm, customer_id: value }),
-            "number")}
-            {field("Contract ID", projectForm.contract_id, (value) =>
-              setProjectForm({ ...projectForm, contract_id: value }),
-            "number", false)}
+            {field(
+              "Customer ID",
+              projectForm.customer_id,
+              (value) => setProjectForm({ ...projectForm, customer_id: value }),
+              "number",
+            )}
+            {field(
+              "Contract ID",
+              projectForm.contract_id,
+              (value) => setProjectForm({ ...projectForm, contract_id: value }),
+              "number",
+              false,
+            )}
             {field("Project name", projectForm.name, (value) =>
               setProjectForm({ ...projectForm, name: value }),
             )}
-            {field("Budget", projectForm.budget, (value) =>
-              setProjectForm({ ...projectForm, budget: value }),
-            "number")}
+            {field(
+              "Budget",
+              projectForm.budget,
+              (value) => setProjectForm({ ...projectForm, budget: value }),
+              "number",
+            )}
             {field("Currency", projectForm.currency, (value) =>
               setProjectForm({ ...projectForm, currency: value }),
             )}
@@ -587,9 +613,7 @@ function CorporateManagement() {
                             <select
                               className="rounded border p-1"
                               value={String(row.stage)}
-                              onChange={(event) =>
-                                void updateLeadStage(row.id, event.target.value)
-                              }
+                              onChange={(event) => void updateLeadStage(row.id, event.target.value)}
                             >
                               {["new", "qualified", "proposal", "negotiation", "won", "lost"].map(
                                 (stage) => (

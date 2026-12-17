@@ -4,8 +4,18 @@ import { buildModuleActivationPayload } from "@/routes/app.customer-admin";
 describe("Organization Admin module assignment", () => {
   it("keeps every selected entitled module without imposing a two-module cap", () => {
     const entitled = [
-      "crm", "billing", "finance", "hr", "inventory", "procurement",
-      "pos", "school", "hospital", "pharmacy", "laboratory", "sacco",
+      "crm",
+      "billing",
+      "finance",
+      "hr",
+      "inventory",
+      "procurement",
+      "pos",
+      "school",
+      "hospital",
+      "pharmacy",
+      "laboratory",
+      "sacco",
     ];
     const result = buildModuleActivationPayload(entitled, entitled);
     expect(result.modules).toHaveLength(12);

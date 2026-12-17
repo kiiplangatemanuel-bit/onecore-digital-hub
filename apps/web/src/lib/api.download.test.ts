@@ -18,9 +18,12 @@ describe("authenticated file downloads", () => {
   });
 
   it("sends authenticated tenant and branch context and returns a PDF blob", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response("%PDF-1.4 test", {
-      status: 200, headers: { "Content-Type": "application/pdf" },
-    }));
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response("%PDF-1.4 test", {
+        status: 200,
+        headers: { "Content-Type": "application/pdf" },
+      }),
+    );
     vi.stubGlobal("fetch", fetchMock);
 
     const blob = await apiDownload("/api/v1/hr/self-service/payslips/71.pdf");
@@ -28,22 +31,33 @@ describe("authenticated file downloads", () => {
     expect(blob.type).toBe("application/pdf");
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.onecore.test/api/v1/hr/self-service/payslips/71.pdf",
-      expect.objectContaining({ cache: "no-store", headers: {
-        Accept: "application/pdf", Authorization: "Bearer employee-session-token",
-        "X-Organization-ID": "51", "X-Branch-ID": "branch-7",
-      } }),
+      expect.objectContaining({
+        cache: "no-store",
+        headers: {
+          Accept: "application/pdf",
+          Authorization: "Bearer employee-session-token",
+          "X-Organization-ID": "51",
+          "X-Branch-ID": "branch-7",
+        },
+      }),
     );
   });
 
   it("rejects unexpected response content types", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("not a PDF", {
-      status: 200, headers: { "Content-Type": "text/html" },
-    })));
-    await expect(apiDownload("/api/v1/hr/self-service/payslips/71.pdf"))
-      .rejects.toBeInstanceOf(ApiError);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response("not a PDF", {
+          status: 200,
+          headers: { "Content-Type": "text/html" },
+        }),
+      ),
+    );
+    await expect(apiDownload("/api/v1/hr/self-service/payslips/71.pdf")).rejects.toBeInstanceOf(
+      ApiError,
+    );
   });
 });
-
 
 describe("authenticated CSV downloads", () => {
   beforeEach(() => {
@@ -62,9 +76,12 @@ describe("authenticated CSV downloads", () => {
   });
 
   it("sends authenticated tenant and branch context and returns a CSV blob", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response("supplier_id,name\\n1,Example Ltd\\n", {
-      status: 200, headers: { "Content-Type": "text/csv; charset=utf-8" },
-    }));
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response("supplier_id,name\\n1,Example Ltd\\n", {
+        status: 200,
+        headers: { "Content-Type": "text/csv; charset=utf-8" },
+      }),
+    );
     vi.stubGlobal("fetch", fetchMock);
 
     const blob = await apiDownloadCsv("/api/v1/procurement/suppliers/export.csv");
@@ -72,18 +89,30 @@ describe("authenticated CSV downloads", () => {
     expect(blob.type).toContain("text/csv");
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.onecore.test/api/v1/procurement/suppliers/export.csv",
-      expect.objectContaining({ cache: "no-store", headers: {
-        Accept: "text/csv", Authorization: "Bearer employee-session-token",
-        "X-Organization-ID": "51", "X-Branch-ID": "branch-7",
-      } }),
+      expect.objectContaining({
+        cache: "no-store",
+        headers: {
+          Accept: "text/csv",
+          Authorization: "Bearer employee-session-token",
+          "X-Organization-ID": "51",
+          "X-Branch-ID": "branch-7",
+        },
+      }),
     );
   });
 
   it("rejects unexpected response content types", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("not a CSV", {
-      status: 200, headers: { "Content-Type": "text/html" },
-    })));
-    await expect(apiDownloadCsv("/api/v1/procurement/suppliers/export.csv"))
-      .rejects.toBeInstanceOf(ApiError);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response("not a CSV", {
+          status: 200,
+          headers: { "Content-Type": "text/html" },
+        }),
+      ),
+    );
+    await expect(apiDownloadCsv("/api/v1/procurement/suppliers/export.csv")).rejects.toBeInstanceOf(
+      ApiError,
+    );
   });
 });

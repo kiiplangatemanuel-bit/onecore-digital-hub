@@ -9,13 +9,18 @@ const { navigateMock } = vi.hoisted(() => ({ navigateMock: vi.fn() }));
 
 vi.mock("@tanstack/react-router", () => ({
   createFileRoute: () => (options: unknown) => options,
-  Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) =>
-    <a href={to} className={className}>{children}</a>,
+  Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) => (
+    <a href={to} className={className}>
+      {children}
+    </a>
+  ),
   useNavigate: () => navigateMock,
 }));
 
 function renderLogin(adminMode = false) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
   return render(
     <QueryClientProvider client={client}>
       <LoginForm adminMode={adminMode} />
@@ -25,12 +30,16 @@ function renderLogin(adminMode = false) {
 
 async function completeMfaLogin(adminMode = false) {
   renderLogin(adminMode);
-  fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "operator@example.test" } });
+  fireEvent.change(screen.getByLabelText("Work email"), {
+    target: { value: "operator@example.test" },
+  });
   fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });
   fireEvent.click(screen.getByRole("button", { name: "Log in" }));
 
   await screen.findByText(/Enter the six-digit code/i);
-  fireEvent.change(screen.getByLabelText("Authenticator or recovery code"), { target: { value: "123456" } });
+  fireEvent.change(screen.getByLabelText("Authenticator or recovery code"), {
+    target: { value: "123456" },
+  });
   fireEvent.click(screen.getByRole("button", { name: "Verify and continue" }));
 }
 
@@ -43,10 +52,18 @@ describe("MFA login navigation", () => {
       mfa_required: true,
       challenge_token: "test-challenge-token",
     });
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
-      access_token: "verified-access-token",
-      token_type: "bearer",
-    }), { status: 200, headers: { "Content-Type": "application/json" } })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            access_token: "verified-access-token",
+            token_type: "bearer",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      ),
+    );
   });
 
   afterEach(() => {
@@ -56,7 +73,9 @@ describe("MFA login navigation", () => {
   });
 
   it("clears cached identity before a new account is routed", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
     client.setQueryData(["current-user"], { platform_role: "root_superadmin" });
     client.setQueryData(["login-account-profile"], { platform_role: "root_superadmin" });
     render(
@@ -64,7 +83,9 @@ describe("MFA login navigation", () => {
         <LoginForm />
       </QueryClientProvider>,
     );
-    fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "customer@example.test" } });
+    fireEvent.change(screen.getByLabelText("Work email"), {
+      target: { value: "customer@example.test" },
+    });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });
     fireEvent.click(screen.getByRole("button", { name: "Log in" }));
     await waitFor(() => {
@@ -84,19 +105,30 @@ describe("MFA login navigation", () => {
   });
 
   it("submits a one-time MFA challenge only once while verification is pending", async () => {
-    let resolveChallenge: ((value: { access_token: string; token_type: string }) => void) | undefined;
+    let resolveChallenge:
+      ((value: { access_token: string; token_type: string }) => void) | undefined;
     const completeChallenge = vi.spyOn(api, "completeMfaChallenge").mockImplementation(
-      () => new Promise((resolve) => { resolveChallenge = resolve; }),
+      () =>
+        new Promise((resolve) => {
+          resolveChallenge = resolve;
+        }),
     );
     vi.spyOn(api, "me").mockResolvedValue({
-      id: 1, email: "root@example.test", full_name: "Root Admin", platform_role: "root_superadmin",
+      id: 1,
+      email: "root@example.test",
+      full_name: "Root Admin",
+      platform_role: "root_superadmin",
     });
     renderLogin(true);
-    fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "root@example.test" } });
+    fireEvent.change(screen.getByLabelText("Work email"), {
+      target: { value: "root@example.test" },
+    });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });
     fireEvent.click(screen.getByRole("button", { name: "Log in" }));
     await screen.findByText(/Enter the six-digit code/i);
-    fireEvent.change(screen.getByLabelText("Authenticator or recovery code"), { target: { value: "123456" } });
+    fireEvent.change(screen.getByLabelText("Authenticator or recovery code"), {
+      target: { value: "123456" },
+    });
     const verifyForm = screen.getByRole("button", { name: "Verify and continue" }).closest("form");
     if (!verifyForm) throw new Error("MFA verification form was not rendered");
     fireEvent.submit(verifyForm);
@@ -108,7 +140,10 @@ describe("MFA login navigation", () => {
 
   it("discards an already-consumed challenge and returns to password sign-in", async () => {
     vi.spyOn(api, "completeMfaChallenge").mockRejectedValue(
-      new ApiError("MFA challenge has already been used. Sign in again to request a new challenge.", 401),
+      new ApiError(
+        "MFA challenge has already been used. Sign in again to request a new challenge.",
+        401,
+      ),
     );
     await completeMfaLogin(true);
     await screen.findByLabelText("Work email");
@@ -152,5 +187,4 @@ describe("MFA login navigation", () => {
     renderLogin(false);
     expect(screen.queryByRole("link", { name: /administrator sign in/i })).not.toBeInTheDocument();
   });
-
 });

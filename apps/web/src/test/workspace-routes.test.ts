@@ -9,7 +9,34 @@ const resolves = (path: string) => router.matchRoutes(path).at(-1)?.routeId !== 
 
 describe("private workspace routes", () => {
   it("registers the customer workspace and its module routes", () => {
-    for (const path of ["/admin/login", "/app", "/app/crm", "/app/billing", "/app/finance", "/app/hr", "/app/inventory", "/app/procurement", "/app/pos", "/app/documents", "/app/developer", "/app/customer-admin", "/app/platform-admin", "/app/reports", "/app/support", "/app/ai", "/app/school", "/app/hospital", "/app/pharmacy", "/app/laboratory", "/app/sacco", "/app/property", "/app/hotel", "/app/restaurant", "/app/industry", "/app/workflows"]) {
+    for (const path of [
+      "/admin/login",
+      "/app",
+      "/app/crm",
+      "/app/billing",
+      "/app/finance",
+      "/app/hr",
+      "/app/inventory",
+      "/app/procurement",
+      "/app/pos",
+      "/app/documents",
+      "/app/developer",
+      "/app/customer-admin",
+      "/app/platform-admin",
+      "/app/reports",
+      "/app/support",
+      "/app/ai",
+      "/app/school",
+      "/app/hospital",
+      "/app/pharmacy",
+      "/app/laboratory",
+      "/app/sacco",
+      "/app/property",
+      "/app/hotel",
+      "/app/restaurant",
+      "/app/industry",
+      "/app/workflows",
+    ]) {
       expect(resolves(path), path).toBe(true);
     }
   });

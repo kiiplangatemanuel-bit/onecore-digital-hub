@@ -1,11 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  ApiError,
-  ApiNotConfiguredError,
-  apiRequest,
-  apiUpload,
-  publicApiRequest,
-} from "./api";
+import { ApiError, ApiNotConfiguredError, apiRequest, apiUpload, publicApiRequest } from "./api";
 
 describe("frontend API request contract", () => {
   beforeEach(() => {
@@ -24,10 +18,12 @@ describe("frontend API request contract", () => {
     window.sessionStorage.setItem("onecore_access_token", "user-session-token");
     window.sessionStorage.setItem("onecore_active_organization_id", "52");
     window.sessionStorage.setItem("onecore_active_branch_id", "branch-9");
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: 7 }), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    }));
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: 7 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(apiRequest("/workspace/dashboard")).resolves.toEqual({ id: 7 });
@@ -51,15 +47,18 @@ describe("frontend API request contract", () => {
     window.sessionStorage.setItem("onecore_access_token", "user-session-token");
     window.sessionStorage.setItem("onecore_active_organization_id", "52");
     window.sessionStorage.setItem("onecore_active_branch_id", "branch-9");
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: "created" }), {
-      status: 201,
-      headers: { "Content-Type": "application/json" },
-    }));
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ status: "created" }), {
+        status: 201,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
     vi.stubGlobal("fetch", fetchMock);
     const payload = { name: "Test department" };
 
-    await expect(apiRequest("/departments", { method: "POST", body: payload }))
-      .resolves.toEqual({ status: "created" });
+    await expect(apiRequest("/departments", { method: "POST", body: payload })).resolves.toEqual({
+      status: "created",
+    });
 
     const [, request] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(request.method).toBe("POST");
@@ -89,10 +88,12 @@ describe("frontend API request contract", () => {
     window.sessionStorage.setItem("onecore_access_token", "must-not-leak");
     window.sessionStorage.setItem("onecore_active_organization_id", "52");
     window.sessionStorage.setItem("onecore_active_branch_id", "branch-9");
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify([]), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    }));
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(publicApiRequest("/catalog/products")).resolves.toEqual([]);
@@ -115,10 +116,12 @@ describe("frontend API request contract", () => {
     window.sessionStorage.setItem("onecore_access_token", "user-session-token");
     window.sessionStorage.setItem("onecore_active_organization_id", "52");
     window.sessionStorage.setItem("onecore_active_branch_id", "branch-9");
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: 81 }), {
-      status: 201,
-      headers: { "Content-Type": "application/json" },
-    }));
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: 81 }), {
+        status: 201,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
     vi.stubGlobal("fetch", fetchMock);
     const file = new File(["evidence"], "evidence.txt", { type: "text/plain" });
 
@@ -139,13 +142,21 @@ describe("frontend API request contract", () => {
   });
 
   it("preserves structured API errors for the UI to display", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
-      detail: "Permission denied",
-      code: "permission_denied",
-    }), {
-      status: 403,
-      headers: { "Content-Type": "application/json" },
-    })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            detail: "Permission denied",
+            code: "permission_denied",
+          }),
+          {
+            status: 403,
+            headers: { "Content-Type": "application/json" },
+          },
+        ),
+      ),
+    );
 
     try {
       await apiRequest("/finance/journals");

@@ -25,27 +25,37 @@ describe("frontend authentication API contract", () => {
     async (audience) => {
       vi.mocked(fetch)
         .mockResolvedValueOnce(new Response(JSON.stringify({ status: "ready" }), { status: 200 }))
-        .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "session-token" }), { status: 200 }));
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ access_token: "session-token" }), { status: 200 }),
+        );
       const onStatus = vi.fn();
 
-      await expect(api.login({
-        email: "operator@example.test",
-        password: "correct-password",
-        audience,
-        onStatus,
-      })).resolves.toMatchObject({ access_token: "session-token" });
+      await expect(
+        api.login({
+          email: "operator@example.test",
+          password: "correct-password",
+          audience,
+          onStatus,
+        }),
+      ).resolves.toMatchObject({ access_token: "session-token" });
 
-      expect(fetch).toHaveBeenNthCalledWith(1, "https://onecore-digital-hub.onrender.com/ready", expect.objectContaining({
-        headers: { Accept: "application/json" },
-        cache: "no-store",
-      }));
+      expect(fetch).toHaveBeenNthCalledWith(
+        1,
+        "https://onecore-digital-hub.onrender.com/ready",
+        expect.objectContaining({
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+        }),
+      );
       const [loginUrl, loginInit] = vi.mocked(fetch).mock.calls[1]!;
       const parsedUrl = new URL(String(loginUrl));
       expect(parsedUrl.origin).toBe("https://onecore-digital-hub.onrender.com");
       expect(parsedUrl.pathname).toBe("/api/v1/auth/login");
       expect(parsedUrl.searchParams.get("audience")).toBe(audience);
       expect(loginInit?.method).toBe("POST");
-      expect(loginInit?.headers).toMatchObject({ "Content-Type": "application/x-www-form-urlencoded" });
+      expect(loginInit?.headers).toMatchObject({
+        "Content-Type": "application/x-www-form-urlencoded",
+      });
       expect(String(loginInit?.body)).toContain(`scope=${audience}`);
       expect(String(loginInit?.body)).toContain("username=operator%40example.test");
       expect(onStatus).toHaveBeenCalledWith(expect.stringContaining("Waking up"));

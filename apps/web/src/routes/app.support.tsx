@@ -69,8 +69,18 @@ function SupportWorkspace() {
     enabled: !!token,
     retry: false,
   });
-  const notifications = useQuery({queryKey:["my-support-notifications",organizationId],queryFn:api.mySupportNotifications,enabled:!!token&&session.isSuccess,retry:false});
-  const branches = useQuery({queryKey:["support-branches",organizationId],queryFn:()=>apiRequest<Array<{id:string;code:string;name:string}>>("/branches"),enabled:!!token&&!!organizationId&&session.isSuccess,retry:false});
+  const notifications = useQuery({
+    queryKey: ["my-support-notifications", organizationId],
+    queryFn: api.mySupportNotifications,
+    enabled: !!token && session.isSuccess,
+    retry: false,
+  });
+  const branches = useQuery({
+    queryKey: ["support-branches", organizationId],
+    queryFn: () => apiRequest<Array<{ id: string; code: string; name: string }>>("/branches"),
+    enabled: !!token && !!organizationId && session.isSuccess,
+    retry: false,
+  });
   const tickets = useQuery({
     queryKey: ["my-support-tickets", organizationId],
     queryFn: api.mySupportTickets,
@@ -80,24 +90,22 @@ function SupportWorkspace() {
 
   const [subject, setSubject] = useState("");
   const [category, setCategory] = useState("technical");
-  const [priority,setPriority] = useState("normal");
-  const [moduleKey,setModuleKey] = useState("general");
-  const [branchId,setBranchId] = useState("");
+  const [priority, setPriority] = useState("normal");
+  const [moduleKey, setModuleKey] = useState("general");
+  const [branchId, setBranchId] = useState("");
   const [message, setMessage] = useState("");
   const [selectedTicket, setSelectedTicket] = useState("");
   const [reply, setReply] = useState("");
-  const [attachmentFile,setAttachmentFile] = useState<File|null>(null);
-  const [attachmentBusy,setAttachmentBusy] = useState(false);
-  const [feedbackRating,setFeedbackRating] = useState(5);
-  const [feedbackComment,setFeedbackComment] = useState("");
-  const [reopenReason,setReopenReason] = useState("");
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
+  const [attachmentBusy, setAttachmentBusy] = useState(false);
+  const [feedbackRating, setFeedbackRating] = useState(5);
+  const [feedbackComment, setFeedbackComment] = useState("");
+  const [reopenReason, setReopenReason] = useState("");
 
   const detail = useQuery({
     queryKey: ["my-support-ticket", organizationId, selectedTicket],
     queryFn: () =>
-      apiRequest<SupportTicket>(
-        `/support/tickets/${encodeURIComponent(selectedTicket)}`,
-      ),
+      apiRequest<SupportTicket>(`/support/tickets/${encodeURIComponent(selectedTicket)}`),
     enabled: !!token && session.isSuccess && !!selectedTicket,
     retry: false,
   });
@@ -113,8 +121,7 @@ function SupportWorkspace() {
           module_key: moduleKey,
           branch_id: branchId || null,
           message: message.trim(),
-          contact_name:
-            session.data?.full_name || session.data?.email || "Customer",
+          contact_name: session.data?.full_name || session.data?.email || "Customer",
           contact_email: session.data?.email || "",
           contact_phone: "",
           organization_id: organizationId ? Number(organizationId) : null,
@@ -135,36 +142,79 @@ function SupportWorkspace() {
     onError: (error) => toast.error(describeApiError(error)),
   });
 
-  async function uploadAttachment(){
-    if(!detail.data||!attachmentFile)return;
-    if(attachmentFile.size>10*1024*1024){toast.error("Attachments must be 10 MB or smaller.");return;}
-    if(!["application/pdf","image/jpeg","image/png","text/plain","text/csv"].includes(attachmentFile.type)){toast.error("Upload a PDF, JPG, PNG, TXT or CSV file.");return;}
+  async function uploadAttachment() {
+    if (!detail.data || !attachmentFile) return;
+    if (attachmentFile.size > 10 * 1024 * 1024) {
+      toast.error("Attachments must be 10 MB or smaller.");
+      return;
+    }
+    if (
+      !["application/pdf", "image/jpeg", "image/png", "text/plain", "text/csv"].includes(
+        attachmentFile.type,
+      )
+    ) {
+      toast.error("Upload a PDF, JPG, PNG, TXT or CSV file.");
+      return;
+    }
     setAttachmentBusy(true);
-    try{
-      const intent=await apiRequest<{id:number;upload_url:string;method:"PUT";required_headers:Record<string,string>}>(`/support/tickets/${encodeURIComponent(detail.data.ticket_number)}/attachments`,{method:"POST",body:{file_name:attachmentFile.name,content_type:attachmentFile.type,size_bytes:attachmentFile.size}});
-      const uploaded=await fetch(intent.upload_url,{method:intent.method,headers:intent.required_headers,body:attachmentFile});
-      if(!uploaded.ok)throw new Error("Private attachment upload failed. Check storage configuration and try again.");
-      await apiRequest(`/support/tickets/${encodeURIComponent(detail.data.ticket_number)}/attachments/${intent.id}/complete`,{method:"POST"});
-      setAttachmentFile(null);await queryClient.invalidateQueries({queryKey:["my-support-ticket",organizationId,selectedTicket]});toast.success("Attachment uploaded and submitted for security scanning.");
-    }catch(error){toast.error(describeApiError(error));}finally{setAttachmentBusy(false);}
+    try {
+      const intent = await apiRequest<{
+        id: number;
+        upload_url: string;
+        method: "PUT";
+        required_headers: Record<string, string>;
+      }>(`/support/tickets/${encodeURIComponent(detail.data.ticket_number)}/attachments`, {
+        method: "POST",
+        body: {
+          file_name: attachmentFile.name,
+          content_type: attachmentFile.type,
+          size_bytes: attachmentFile.size,
+        },
+      });
+      const uploaded = await fetch(intent.upload_url, {
+        method: intent.method,
+        headers: intent.required_headers,
+        body: attachmentFile,
+      });
+      if (!uploaded.ok)
+        throw new Error(
+          "Private attachment upload failed. Check storage configuration and try again.",
+        );
+      await apiRequest(
+        `/support/tickets/${encodeURIComponent(detail.data.ticket_number)}/attachments/${intent.id}/complete`,
+        { method: "POST" },
+      );
+      setAttachmentFile(null);
+      await queryClient.invalidateQueries({
+        queryKey: ["my-support-ticket", organizationId, selectedTicket],
+      });
+      toast.success("Attachment uploaded and submitted for security scanning.");
+    } catch (error) {
+      toast.error(describeApiError(error));
+    } finally {
+      setAttachmentBusy(false);
+    }
   }
-  async function downloadAttachment(id:number){
-    if(!detail.data)return;
-    try{const result=await apiRequest<{download_url:string;expires_in:number}>(`/support/tickets/${encodeURIComponent(detail.data.ticket_number)}/attachments/${id}/download`);window.location.assign(result.download_url);}
-    catch(error){toast.error(describeApiError(error));}
+  async function downloadAttachment(id: number) {
+    if (!detail.data) return;
+    try {
+      const result = await apiRequest<{ download_url: string; expires_in: number }>(
+        `/support/tickets/${encodeURIComponent(detail.data.ticket_number)}/attachments/${id}/download`,
+      );
+      window.location.assign(result.download_url);
+    } catch (error) {
+      toast.error(describeApiError(error));
+    }
   }
   const sendReply = useMutation({
     mutationFn: () =>
-      apiRequest<SupportTicket>(
-        `/support/tickets/${encodeURIComponent(selectedTicket)}/messages`,
-        { method: "POST", body: { body: reply.trim() } },
-      ),
+      apiRequest<SupportTicket>(`/support/tickets/${encodeURIComponent(selectedTicket)}/messages`, {
+        method: "POST",
+        body: { body: reply.trim() },
+      }),
     onSuccess: async (ticket) => {
       setReply("");
-      queryClient.setQueryData(
-        ["my-support-ticket", organizationId, selectedTicket],
-        ticket,
-      );
+      queryClient.setQueryData(["my-support-ticket", organizationId, selectedTicket], ticket);
       await queryClient.invalidateQueries({
         queryKey: ["my-support-tickets"],
       });
@@ -173,19 +223,43 @@ function SupportWorkspace() {
     onError: (error) => toast.error(describeApiError(error)),
   });
 
-  async function markNotificationRead(id:number){
-    try{await api.markMySupportNotificationRead(id);await queryClient.invalidateQueries({queryKey:["my-support-notifications",organizationId]});}
-    catch(error){toast.error(describeApiError(error));}
+  async function markNotificationRead(id: number) {
+    try {
+      await api.markMySupportNotificationRead(id);
+      await queryClient.invalidateQueries({
+        queryKey: ["my-support-notifications", organizationId],
+      });
+    } catch (error) {
+      toast.error(describeApiError(error));
+    }
   }
-  async function submitFeedback(){
-    if(!currentTicket)return;
-    try{const updated=await api.submitMySupportFeedback(currentTicket.ticket_number,feedbackRating,feedbackComment) as SupportTicket;queryClient.setQueryData(["my-support-ticket",organizationId,selectedTicket],updated);toast.success("Thank you for your feedback.");}
-    catch(error){toast.error(describeApiError(error));}
+  async function submitFeedback() {
+    if (!currentTicket) return;
+    try {
+      const updated = (await api.submitMySupportFeedback(
+        currentTicket.ticket_number,
+        feedbackRating,
+        feedbackComment,
+      )) as SupportTicket;
+      queryClient.setQueryData(["my-support-ticket", organizationId, selectedTicket], updated);
+      toast.success("Thank you for your feedback.");
+    } catch (error) {
+      toast.error(describeApiError(error));
+    }
   }
-  async function reopenTicket(){
-    if(!currentTicket||reopenReason.trim().length<5)return;
-    try{const updated=await api.reopenMySupportTicket(currentTicket.ticket_number,reopenReason.trim()) as SupportTicket;queryClient.setQueryData(["my-support-ticket",organizationId,selectedTicket],updated);setReopenReason("");toast.success("Ticket reopened.");}
-    catch(error){toast.error(describeApiError(error));}
+  async function reopenTicket() {
+    if (!currentTicket || reopenReason.trim().length < 5) return;
+    try {
+      const updated = (await api.reopenMySupportTicket(
+        currentTicket.ticket_number,
+        reopenReason.trim(),
+      )) as SupportTicket;
+      queryClient.setQueryData(["my-support-ticket", organizationId, selectedTicket], updated);
+      setReopenReason("");
+      toast.success("Ticket reopened.");
+    } catch (error) {
+      toast.error(describeApiError(error));
+    }
   }
 
   function submit(e: FormEvent) {
@@ -208,7 +282,9 @@ function SupportWorkspace() {
 
   const currentTicket = detail.data;
   const isClosed =
-    currentTicket?.status === "resolved" || currentTicket?.status === "closed" || currentTicket?.status === "rejected";
+    currentTicket?.status === "resolved" ||
+    currentTicket?.status === "closed" ||
+    currentTicket?.status === "rejected";
 
   return (
     <SiteLayout>
@@ -230,13 +306,43 @@ function SupportWorkspace() {
             Verifying your account…
           </p>
         ) : session.isError ? (
-          <div role="alert" className="rounded-xl border border-destructive/40 p-6 text-sm text-destructive">
+          <div
+            role="alert"
+            className="rounded-xl border border-destructive/40 p-6 text-sm text-destructive"
+          >
             {describeApiError(session.error)}
           </div>
         ) : (
           <div className="grid gap-6 xl:grid-cols-[minmax(280px,0.8fr)_minmax(0,1.2fr)]">
             <div className="space-y-6">
-              {!!notifications.data?.unread_count && <section className="rounded-xl border bg-card p-4"><h2 className="font-semibold">Support notifications · {notifications.data.unread_count} unread</h2><div className="mt-2 space-y-2">{notifications.data.items.filter(item=>!item.is_read).slice(0,5).map(item=><div key={String(item.id)} className="flex items-start justify-between gap-2 text-sm"><span>{String(item.title)} — {String(item.message)}</span><button className="shrink-0 text-xs text-primary underline" onClick={()=>markNotificationRead(Number(item.id))}>Mark read</button></div>)}</div></section> }
+              {!!notifications.data?.unread_count && (
+                <section className="rounded-xl border bg-card p-4">
+                  <h2 className="font-semibold">
+                    Support notifications · {notifications.data.unread_count} unread
+                  </h2>
+                  <div className="mt-2 space-y-2">
+                    {notifications.data.items
+                      .filter((item) => !item.is_read)
+                      .slice(0, 5)
+                      .map((item) => (
+                        <div
+                          key={String(item.id)}
+                          className="flex items-start justify-between gap-2 text-sm"
+                        >
+                          <span>
+                            {String(item.title)} — {String(item.message)}
+                          </span>
+                          <button
+                            className="shrink-0 text-xs text-primary underline"
+                            onClick={() => markNotificationRead(Number(item.id))}
+                          >
+                            Mark read
+                          </button>
+                        </div>
+                      ))}
+                  </div>
+                </section>
+              )}
               <form onSubmit={submit} className="space-y-4 rounded-xl border bg-card p-5">
                 <div>
                   <h2 className="font-semibold">Create a support ticket</h2>
@@ -255,15 +361,73 @@ function SupportWorkspace() {
                     className="mt-1 h-11 w-full rounded-lg border bg-background px-3"
                   />
                 </label>
-                <label className="block text-sm">Priority (subject to your role permissions)<select value={priority} onChange={e=>setPriority(e.target.value)} className="mt-1 h-11 w-full rounded-lg border bg-background px-3">{["low","normal","high","urgent"].map(x=><option key={x} value={x}>{x}</option>)}</select></label>
+                <label className="block text-sm">
+                  Priority (subject to your role permissions)
+                  <select
+                    value={priority}
+                    onChange={(e) => setPriority(e.target.value)}
+                    className="mt-1 h-11 w-full rounded-lg border bg-background px-3"
+                  >
+                    {["low", "normal", "high", "urgent"].map((x) => (
+                      <option key={x} value={x}>
+                        {x}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <label className="block text-sm">
                   Affected module
-                  <select value={moduleKey} onChange={e=>setModuleKey(e.target.value)} className="mt-1 h-11 w-full rounded-lg border bg-background px-3">{["general","billing","subscriptions","invoices","payments","finance","accounting","payroll","pos","inventory","procurement","school","healthcare","pharmacy","laboratory","sacco","property","hotel","restaurant","services","developer"].map(x=><option key={x} value={x}>{x.replaceAll("-"," ")}</option>)}</select>
+                  <select
+                    value={moduleKey}
+                    onChange={(e) => setModuleKey(e.target.value)}
+                    className="mt-1 h-11 w-full rounded-lg border bg-background px-3"
+                  >
+                    {[
+                      "general",
+                      "billing",
+                      "subscriptions",
+                      "invoices",
+                      "payments",
+                      "finance",
+                      "accounting",
+                      "payroll",
+                      "pos",
+                      "inventory",
+                      "procurement",
+                      "school",
+                      "healthcare",
+                      "pharmacy",
+                      "laboratory",
+                      "sacco",
+                      "property",
+                      "hotel",
+                      "restaurant",
+                      "services",
+                      "developer",
+                    ].map((x) => (
+                      <option key={x} value={x}>
+                        {x.replaceAll("-", " ")}
+                      </option>
+                    ))}
+                  </select>
                 </label>
-                {!!organizationId && <label className="block text-sm">
-                  Affected branch (optional)
-                  <select value={branchId} onChange={e=>setBranchId(e.target.value)} className="mt-1 h-11 w-full rounded-lg border bg-background px-3"><option value="">All branches / not branch-specific</option>{(branches.data??[]).map(b=><option key={b.id} value={b.id}>{b.code} · {b.name}</option>)}</select>
-                </label>}
+                {!!organizationId && (
+                  <label className="block text-sm">
+                    Affected branch (optional)
+                    <select
+                      value={branchId}
+                      onChange={(e) => setBranchId(e.target.value)}
+                      className="mt-1 h-11 w-full rounded-lg border bg-background px-3"
+                    >
+                      <option value="">All branches / not branch-specific</option>
+                      {(branches.data ?? []).map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.code} · {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <label className="block text-sm">
                   Category
                   <select
@@ -369,7 +533,8 @@ function SupportWorkspace() {
                   <div>
                     <h2 className="font-semibold">Ticket conversation</h2>
                     <p className="mt-2 max-w-sm text-sm text-muted-foreground">
-                      Choose one of your support requests to see its messages, status and attachments.
+                      Choose one of your support requests to see its messages, status and
+                      attachments.
                     </p>
                   </div>
                 </div>
@@ -433,21 +598,102 @@ function SupportWorkspace() {
                       <h3 className="text-sm font-semibold">Attachments</h3>
                       <ul className="mt-2 space-y-2">
                         {currentTicket.attachments.map((attachment) => (
-                          <li key={attachment.id} className="flex flex-wrap justify-between gap-2 text-sm">
+                          <li
+                            key={attachment.id}
+                            className="flex flex-wrap justify-between gap-2 text-sm"
+                          >
                             <span>{attachment.file_name}</span>
-                            {attachment.status === "available"
-                              ? <Button type="button" size="sm" variant="outline" onClick={()=>downloadAttachment(attachment.id)}>Download</Button>
-                              : <span className="text-xs text-muted-foreground">{attachment.status.replaceAll("_", " ")}</span>}
+                            {attachment.status === "available" ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => downloadAttachment(attachment.id)}
+                              >
+                                Download
+                              </Button>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">
+                                {attachment.status.replaceAll("_", " ")}
+                              </span>
+                            )}
                           </li>
                         ))}
                       </ul>
                     </div>
                   )}
 
-                  {!isClosed && <div className="space-y-2 rounded-lg border p-3"><h3 className="text-sm font-semibold">Add a supporting attachment</h3><p className="text-xs text-muted-foreground">PDF, JPG, PNG, TXT or CSV · maximum 10 MB. Files remain private until security scanning completes.</p><input type="file" accept=".pdf,.jpg,.jpeg,.png,.txt,.csv,application/pdf,image/jpeg,image/png,text/plain,text/csv" onChange={e=>setAttachmentFile(e.target.files?.[0]??null)} className="block w-full text-xs"/><Button type="button" size="sm" variant="outline" disabled={!attachmentFile||attachmentBusy} onClick={uploadAttachment}>{attachmentBusy?"Uploading and scanning…":"Upload attachment"}</Button></div>}
+                  {!isClosed && (
+                    <div className="space-y-2 rounded-lg border p-3">
+                      <h3 className="text-sm font-semibold">Add a supporting attachment</h3>
+                      <p className="text-xs text-muted-foreground">
+                        PDF, JPG, PNG, TXT or CSV · maximum 10 MB. Files remain private until
+                        security scanning completes.
+                      </p>
+                      <input
+                        type="file"
+                        accept=".pdf,.jpg,.jpeg,.png,.txt,.csv,application/pdf,image/jpeg,image/png,text/plain,text/csv"
+                        onChange={(e) => setAttachmentFile(e.target.files?.[0] ?? null)}
+                        className="block w-full text-xs"
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={!attachmentFile || attachmentBusy}
+                        onClick={uploadAttachment}
+                      >
+                        {attachmentBusy ? "Uploading and scanning…" : "Upload attachment"}
+                      </Button>
+                    </div>
+                  )}
 
                   {isClosed ? (
-                    <div className="space-y-3 rounded-lg border p-4"><p className="text-sm text-muted-foreground">This ticket is {currentTicket.status}. You can rate the resolution or request reopening within the configured support window.</p><div className="flex flex-wrap gap-2"><select value={feedbackRating} onChange={e=>setFeedbackRating(Number(e.target.value))} className="h-10 rounded-md border bg-background px-2 text-sm">{[5,4,3,2,1].map(x=><option key={x} value={x}>{x} / 5</option>)}</select><input value={feedbackComment} onChange={e=>setFeedbackComment(e.target.value)} placeholder="Optional feedback" className="h-10 min-w-0 flex-1 rounded-md border bg-background px-3 text-sm"/><Button type="button" variant="outline" onClick={submitFeedback}>Submit feedback</Button></div><label className="block text-sm">Reopening reason<textarea value={reopenReason} onChange={e=>setReopenReason(e.target.value)} rows={2} className="mt-1 w-full rounded-md border bg-background p-3"/></label><Button type="button" variant="outline" onClick={reopenTicket} disabled={reopenReason.trim().length<5}>Request reopening</Button></div>
+                    <div className="space-y-3 rounded-lg border p-4">
+                      <p className="text-sm text-muted-foreground">
+                        This ticket is {currentTicket.status}. You can rate the resolution or
+                        request reopening within the configured support window.
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <select
+                          value={feedbackRating}
+                          onChange={(e) => setFeedbackRating(Number(e.target.value))}
+                          className="h-10 rounded-md border bg-background px-2 text-sm"
+                        >
+                          {[5, 4, 3, 2, 1].map((x) => (
+                            <option key={x} value={x}>
+                              {x} / 5
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          value={feedbackComment}
+                          onChange={(e) => setFeedbackComment(e.target.value)}
+                          placeholder="Optional feedback"
+                          className="h-10 min-w-0 flex-1 rounded-md border bg-background px-3 text-sm"
+                        />
+                        <Button type="button" variant="outline" onClick={submitFeedback}>
+                          Submit feedback
+                        </Button>
+                      </div>
+                      <label className="block text-sm">
+                        Reopening reason
+                        <textarea
+                          value={reopenReason}
+                          onChange={(e) => setReopenReason(e.target.value)}
+                          rows={2}
+                          className="mt-1 w-full rounded-md border bg-background p-3"
+                        />
+                      </label>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={reopenTicket}
+                        disabled={reopenReason.trim().length < 5}
+                      >
+                        Request reopening
+                      </Button>
+                    </div>
                   ) : (
                     <form onSubmit={submitReply} className="space-y-3 border-t pt-4">
                       <label className="block text-sm font-medium">

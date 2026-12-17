@@ -7,23 +7,40 @@ export const Route = createFileRoute("/about")({
   head: () =>
     pageHead({
       title: "About OneCore",
-      description: "OneCore Solutions Ltd is a Kenyan technology company delivering infrastructure, security, mobile, data and financial integration services.",
+      description:
+        "OneCore Solutions Ltd is a Kenyan technology company delivering infrastructure, security, mobile, data and financial integration services.",
       path: "/about",
     }),
   component: About,
 });
 
 const values = [
-  { t: "Accountable", b: "One team owns the outcome — from design through to operating it in production." },
-  { t: "Secure by default", b: "Access control, audit trails and data protection are part of every build, not an add-on." },
-  { t: "Built for local realities", b: "M-Pesa, KRA, SHA and real-world connectivity are first-class concerns in our designs." },
-  { t: "Plain-spoken", b: "Clear scopes, honest timelines and documentation you can actually use." },
+  {
+    t: "Accountable",
+    b: "One team owns the outcome — from design through to operating it in production.",
+  },
+  {
+    t: "Secure by default",
+    b: "Access control, audit trails and data protection are part of every build, not an add-on.",
+  },
+  {
+    t: "Built for local realities",
+    b: "M-Pesa, KRA, SHA and real-world connectivity are first-class concerns in our designs.",
+  },
+  {
+    t: "Plain-spoken",
+    b: "Clear scopes, honest timelines and documentation you can actually use.",
+  },
 ];
 
 function About() {
   return (
     <SiteLayout>
-      <PageHero eyebrow="About us" title="Technology that businesses can depend on." intro="OneCore Solutions Ltd brings infrastructure, security, mobile development, data and financial integrations together under one roof — so our clients deal with one partner instead of five." />
+      <PageHero
+        eyebrow="About us"
+        title="Technology that businesses can depend on."
+        intro="OneCore Solutions Ltd brings infrastructure, security, mobile development, data and financial integrations together under one roof — so our clients deal with one partner instead of five."
+      />
       <Section eyebrow="What we do" title={`${offerings.length} disciplines, one company`}>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           {offerings.map((o) => (
@@ -44,7 +61,10 @@ function About() {
           ))}
         </div>
       </Section>
-      <CtaBand title="Work with OneCore." body="Tell us about your systems and where you want them to be." />
+      <CtaBand
+        title="Work with OneCore."
+        body="Tell us about your systems and where you want them to be."
+      />
     </SiteLayout>
   );
 }

@@ -11,7 +11,11 @@ function Harness({ initial }: { initial: string }) {
 
 describe("guided multi-line workflow forms", () => {
   it("edits numeric line fields and adds and removes line items", () => {
-    render(<Harness initial={JSON.stringify({ lines: [{ product_id: 7, quantity: 2, unit_cost: "125.00" }] })} />);
+    render(
+      <Harness
+        initial={JSON.stringify({ lines: [{ product_id: 7, quantity: 2, unit_cost: "125.00" }] })}
+      />,
+    );
     expect(screen.getByLabelText("Product Id")).toHaveValue(7);
     fireEvent.change(screen.getByLabelText("Quantity"), { target: { value: "5" } });
     expect(screen.getByLabelText("Quantity")).toHaveValue(5);
@@ -22,14 +26,17 @@ describe("guided multi-line workflow forms", () => {
     expect(screen.getAllByLabelText("Quantity")).toHaveLength(1);
   });
 
-
-
   it("keeps UUID branch identifiers as text while treating employee manager IDs as optional numbers", () => {
     const onChange = vi.fn();
-    render(<GuidedPayloadForm value={JSON.stringify({
-      branch_id: "branch-uuid-001",
-      manager_employee_id: null,
-    })} onChange={onChange} />);
+    render(
+      <GuidedPayloadForm
+        value={JSON.stringify({
+          branch_id: "branch-uuid-001",
+          manager_employee_id: null,
+        })}
+        onChange={onChange}
+      />,
+    );
 
     const branch = screen.getByLabelText("Branch Id");
     const manager = screen.getByLabelText("Manager Employee Id");
@@ -51,23 +58,32 @@ describe("guided multi-line workflow forms", () => {
   });
 
   it("renders nested cash-count controls as guided numeric inputs", () => {
-    render(<Harness initial={JSON.stringify({ cash_count: { "100": 2, "500": 1 }, closing_cash: "700" })} />);
+    render(
+      <Harness
+        initial={JSON.stringify({ cash_count: { "100": 2, "500": 1 }, closing_cash: "700" })}
+      />,
+    );
     expect(screen.getByLabelText("100")).toHaveValue(2);
     expect(screen.getByLabelText("500")).toHaveValue(1);
     expect(screen.getByLabelText("Closing Cash")).toHaveValue(700);
   });
 });
 
-
 describe("OneCore API path routing", () => {
-  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
 
   it("does not double-prefix explicitly versioned finance API routes", async () => {
     vi.stubEnv("VITE_ONECORE_API_URL", "https://api.onecore.test");
     setActiveOrganizationId("42");
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), {
-      status: 200, headers: { "Content-Type": "application/json" },
-    }));
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
     vi.stubGlobal("fetch", fetchMock);
 
     await apiRequest("/api/v1/accounting/fx/rates");
