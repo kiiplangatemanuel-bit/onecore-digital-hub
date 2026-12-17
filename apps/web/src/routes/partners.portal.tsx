@@ -757,7 +757,7 @@ function Metric({ icon, label, value }: { icon: ReactNode; label: string; value:
         {icon}
         <span className="text-xs">{label}</span>
       </div>
-      <p className="mt-2 text-xl font-semibold tabular-nums">{value}</p>
+      <p className="mt-2 text-xl font-semibold tabular-nums">{String(value ?? "—")}</p>
     </div>
   );
 }
