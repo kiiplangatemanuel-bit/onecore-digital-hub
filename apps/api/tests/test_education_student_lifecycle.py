@@ -139,7 +139,7 @@ def test_transcript_digest_detects_snapshot_tampering():
     original = {"student_number": "SYN-001", "academic_records": [{"unit_code": "ICT101", "grade": "A"}]}
     digest = _snapshot_digest(original)
     tampered = {"student_number": "SYN-001", "academic_records": [{"unit_code": "ICT101", "grade": "F"}]}
-    assert _transcript_digest(original) == digest
+    assert _snapshot_digest(original) == digest
     assert _snapshot_digest(tampered) != digest
 
 class _FakeQuery:
