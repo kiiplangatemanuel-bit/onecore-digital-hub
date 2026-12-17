@@ -154,25 +154,23 @@ export function getOffering(slug: string): Offering | undefined {
   return offerings.find((item) => item.slug === slug);
 }
 
-export function pageHead(title: string, description?: string, path = "/") {
-  if (typeof document === "undefined") return;
+export type PageHeadInput = {
+  title: string;
+  description: string;
+  path: string;
+  noindex?: boolean;
+};
+
+export function pageHead({ title, description, path, noindex = false }: PageHeadInput) {
   const fullTitle = title.includes(COMPANY) ? title : `${title} — ${COMPANY}`;
-  document.title = fullTitle;
-  if (description) {
-    let meta = document.querySelector('meta[name="description"]') as HTMLMetaElement | null;
-    if (!meta) {
-      meta = document.createElement("meta");
-      meta.name = "description";
-      document.head.appendChild(meta);
-    }
-    meta.content = description;
-  }
-  let canonical = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
-  if (!canonical) {
-    canonical = document.createElement("link");
-    canonical.rel = "canonical";
-    document.head.appendChild(canonical);
-  }
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
-  canonical.href = `${CANONICAL_ORIGIN}${normalizedPath}`;
+
+  return {
+    meta: [
+      { title: fullTitle },
+      { name: "description", content: description },
+      ...(noindex ? [{ name: "robots", content: "noindex,nofollow" }] : []),
+    ],
+    links: [{ rel: "canonical", href: `${CANONICAL_ORIGIN}${normalizedPath}` }],
+  };
 }
