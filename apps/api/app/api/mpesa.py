@@ -1187,6 +1187,7 @@ def _stk_callback(db: Session, token: str, body: dict):
                 "provider_intent_id": intent.id, "provider_receipt": receipt[:40],
                 "verification_method": "daraja_stk_callback",
                 "provider_status": "confirmed",
+                "settlement_status": "awaiting_settlement_reconciliation",
                 "provider_checkout_request_id": checkout_id[:100],
                 "provider_confirmed_at": datetime.now(timezone.utc).isoformat(),
             })
