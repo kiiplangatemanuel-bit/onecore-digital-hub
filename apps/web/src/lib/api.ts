@@ -357,6 +357,7 @@ export function resetAuthSessionForTest(ready = true) {
   csrfToken = null;
   sessionInitPromise = null;
   refreshPromise = null;
+  mfaSetupToken = null;
   notifySessionListeners();
 }
 
@@ -431,7 +432,7 @@ async function ensureCsrfToken(): Promise<string | null> {
   const response = await fetch(buildApiUrl("/auth/session/csrf"), {
     method: "GET",
     headers: { Accept: "application/json" },
-    credentials: "include",
+    credentials: options.credentials ?? "include",
   });
   if (!response.ok) return null;
   const payload = (await response.json()) as {
@@ -844,14 +845,14 @@ export const api = {
     apiRequest<{ status: string; current_session: boolean }>(`/auth/sessions/${sessionId}`, {
       method: "DELETE",
     }),
-  listPublicProducts: () => publicApiRequest<PublicProduct[]>("/catalog/products"),
+  listPublicProducts: () => publicApiRequest<PublicProduct[]>("/catalog/products", { credentials: "omit" }),
   listPublicPortalContent: (portal: string, recordType: string, signal?: AbortSignal) =>
     publicApiRequest<PublicPortalRecord[]>(
       `/portals/${encodeURIComponent(portal)}/public/${encodeURIComponent(recordType)}`,
-      { signal },
+      { signal, credentials: "omit" },
     ),
   listPublicVacancies: () =>
-    publicApiRequest<PublicPortalRecord[]>("/portals/careers/public/vacancy"),
+    publicApiRequest<PublicPortalRecord[]>("/portals/careers/public/vacancy", { credentials: "omit" }),
   getPublicSupportTicket: (ticketNumber: string, token: string) =>
     publicTicketRequest<Record<string, unknown>>(
       `/support/public/tickets/${encodeURIComponent(ticketNumber)}`,
@@ -897,6 +898,7 @@ export const api = {
         contact_phone: body.phone?.trim() ?? "",
         module_key: body.module_key ?? null,
       },
+      credentials: "omit",
     });
   },
   catalogProducts: () => publicApiRequest<PublicProduct[]>("/catalog/products"),
