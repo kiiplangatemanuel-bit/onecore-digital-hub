@@ -69,7 +69,6 @@ type PublicTenantWebsite = {
 };
 
 function Home() {
-  const fintech = getOffering("fintech")!;
   const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
   const staffHost = hostname.startsWith("staff.");
   const platformHost = isPlatformHostname(hostname);
@@ -326,7 +325,7 @@ function Home() {
               Student services, clearance, transcripts, graduation and institution-specific academic policies are being completed and validated in staged releases before they are represented as production-ready.
             </p>
             <Button className="mt-7" asChild>
-              <Link to="/products/$slug" params={{ slug: "education-management" }}>Explore the university solution <ArrowRight /></Link>
+              <Link to="/products/$slug" params={{ slug: "education-suite" }}>Explore the university solution <ArrowRight /></Link>
             </Button>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -380,34 +379,6 @@ function Home() {
           </Link>
         </div>
       </Section>
-
-      <section className="border-y bg-secondary/50">
-        <div className="container-page grid gap-12 py-16 md:py-24 lg:grid-cols-2">
-          <div>
-            <p className="eyebrow text-primary">Financial technology</p>
-            <h2 className="mt-3 text-3xl font-semibold md:text-4xl">
-              Payments collected. Finance reconciled. Operations connected.
-            </h2>
-            <p className="mt-4 max-w-lg text-muted-foreground">{fintech.summary}</p>
-            <Button className="mt-8" asChild>
-              <Link to="/products/$slug" params={{ slug: "fintech" }}>
-                Explore integrations <ArrowRight />
-              </Link>
-            </Button>
-          </div>
-          <ul className="grid gap-3 sm:grid-cols-2">
-            {fintech.capabilities.map((c) => (
-              <li
-                key={c}
-                className="flex items-start gap-3 rounded-lg border bg-card p-4 text-sm shadow-elevated"
-              >
-                <Check className="mt-0.5 size-4 shrink-0 text-primary" />
-                {c}
-              </li>
-            ))}
-          </ul>
-        </div>
-      </section>
 
       <section className="border-y bg-secondary/50">
         <div className="container-page grid gap-8 py-14 md:grid-cols-[1.2fr_1fr] md:items-center md:py-20">
