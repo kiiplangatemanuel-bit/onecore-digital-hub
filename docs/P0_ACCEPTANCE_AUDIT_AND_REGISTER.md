@@ -169,3 +169,17 @@ On branch `fix/p0-ci-evidence-reconciliation-2026-12-17`, commit `c0857025dc0b1d
 ### Updated decision
 
 P0 remains **BLOCKED**. Migration round-trip and the focused AI knowledge checks passed, but the full backend suite has 206 failures, frontend lint fails, later frontend gates did not run, backup/restore and API smoke did not run, and the index-artifact workflow correction is awaiting verification. No P1 work is authorized by this evidence update.
+
+
+## 10. Follow-up verification — 2026-12-17
+
+The knowledge-index workflow correction is no longer pending:
+
+- Workflow run `49976285033`: **SUCCESS**.
+- Focused knowledge tests: **22/22 PASS**.
+- Retrieval regression: **6/6 PASS**.
+- Generated compressed index and 21 module dossiers were committed by the workflow as commit `678419033fa98344bbc4dfcddbead978396bf128`.
+- The committed compressed index is 3,454,171 bytes at `apps/api/app/data/onecore_knowledge_index.json.gz`.
+- The workflow's previously failing artifact-commit step completed successfully. Only the exact generated index is force-added; other ignored `apps/api/app/data/` content remains excluded.
+
+This verifies the repository indexing workflow on the PR branch. It does **not** prove the artifact is present in a deployed API image or that the live API returns citations for that deployed commit; staging/runtime acceptance remains open. P0 remains **BLOCKED** by the full backend suite, frontend lint and unrun downstream acceptance checks.
