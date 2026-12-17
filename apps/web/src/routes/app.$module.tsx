@@ -25,9 +25,9 @@ export function resolveWorkflowActionPath(template: string, targetId: string): s
   if (template.includes("{mark_id}") && !ids[1]) throw new Error("Enter assessment ID and mark ID separated by a comma");
   return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? "")).replace("{mark_id}", encodeURIComponent(ids[1] ?? "")).replace("{payment_id}", encodeURIComponent(ids[1] ?? ids[0] ?? ""));
 }
-const resource = (id: string, label: string, endpoint: string, createPath?: string, payload?: unknown, actions: Action[] = []): Resource =>
+const resource = (id: string, label: string, endpoint: Resource["endpoint"], createPath?: string, payload?: unknown, actions: Action[] = []): Resource =>
   ({ id, label, endpoint, createPath, payload: payload ? json(payload) : "{}", actions });
-const modules: Record<string, ModuleConfig> = {
+export const modules: Record<string, ModuleConfig> = {
   website: { title: "Website & Digital Presence", description: "Manage your branded public website, pages, SEO and customer-owned public and staff domains. Existing OneCore staff, roles, permissions, branches and subscriptions remain unchanged.", resources: [
     resource("settings", "Website identity, branding & SEO", "/website/settings", undefined, undefined, [
       { label: "Save website settings and publish state", method: "PUT", path: "/website/settings", body: json({ site_name: "", tagline: "", logo_url: "", favicon_url: "", primary_color: "#173b67", accent_color: "#e6a23c", font_family: "system", contact_email: "", contact_phone: "", address: "", about: "", social_links: {}, seo_title: "", seo_description: "", published: false }) }
@@ -528,6 +528,7 @@ const modules: Record<string, ModuleConfig> = {
 };
  
 export const Route = createFileRoute("/app/$module")({
+  validateSearch: (search: Record<string, unknown>) => ({ section: typeof search.section === "string" ? search.section : undefined }),
   head: ({ params }) => pageHead({ title: "OneCore workspace module", description: "Authenticated OneCore business operations.", path: "/app/" + params.module, noindex: true }),
   component: ModulePage,
 });
