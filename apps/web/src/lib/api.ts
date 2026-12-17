@@ -565,11 +565,11 @@ export const api = {
       },
     }),
   listPublicVacancies: () =>
-    rootRequest<Array<{ id: number; payload: Record<string, unknown>; status: string }>>(
+    rootRequest<Array<{ id: number; payload: Record<string, unknown>; status: string; created_at?: string; updated_at?: string }>>(
       "/api/v1/portals/careers/public/vacancy",
     ),
   myCareerApplications: () =>
-    apiRequest<Array<{ id: number; payload: Record<string, unknown>; status: string }>>(
+    apiRequest<Array<{ id: number; payload: Record<string, unknown>; status: string; created_at?: string; updated_at?: string }>>(
       "/portals/careers/records?record_type=application",
     ),
   applyForCareer: (body: { vacancy_id: number; cover_letter: string }) =>
@@ -801,7 +801,7 @@ export const api = {
   createSupportRequest: (body: {
     name: string;
     email: string;
-    phone?: string;
+    phone?: string | undefined;
     topic: string;
     message: string;
     module_key?: string | null;
