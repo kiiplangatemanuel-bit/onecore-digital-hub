@@ -67,6 +67,10 @@ def _snapshot_digest(snapshot):
     canonical = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
     return hmac.new(settings.secret_key.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
 
+# Backwards-compatible name used by transcript integrity callers and tests.
+def _transcript_digest(snapshot):
+    return _snapshot_digest(snapshot)
+
 def _out(row):
     return {c.name: (getattr(row, c.name).isoformat() if isinstance(getattr(row, c.name), datetime) else getattr(row, c.name)) for c in row.__table__.columns}
 
@@ -305,7 +309,7 @@ def get_graduation_eligibility(student_id:int,m=Depends(active_membership),u:Use
 
 @router.post("/students/me/graduation-applications",status_code=201)
 def submit_graduation_application(p:GraduationSubmit,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
-    require_permission(m,"read")
+    require_permission(m, "read")
     if _role(m)!="student": raise HTTPException(403,"Only the student can submit their graduation application")
     student=_student(db,m,u)
     year=db.query(EducationAcademicYear).filter_by(id=p.academic_year_id,organization_id=m.organization_id).first()
