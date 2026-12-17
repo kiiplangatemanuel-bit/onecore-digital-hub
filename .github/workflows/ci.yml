@@ -118,6 +118,24 @@ jobs:
           test ! -d src
           test -d apps/web/src
           test -d archive/legacy-root-frontend/src
+      - name: Remove retired public developer and status pages and routes
+        id: remove_retired_public_routes
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          retired=(
+            apps/web/src/routes/developers.tsx
+            apps/web/src/routes/developers.login.tsx
+            apps/web/src/routes/developers.register.tsx
+            apps/web/src/routes/developers.portal.tsx
+            apps/web/src/routes/status.tsx
+          )
+          for path in "${retired[@]}"; do
+            if [[ -f "$path" ]]; then git rm "$path"; fi
+          done
+          if [[ -d apps/web/src/routes/developers ]]; then
+            git rm -r apps/web/src/routes/developers
+          fi
       - name: Install frontend dependencies and reconcile committed lockfile
         id: install_frontend
         working-directory: ${{ github.workspace }}
