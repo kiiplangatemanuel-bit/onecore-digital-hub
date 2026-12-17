@@ -140,3 +140,32 @@ P0 remains blocked until all of the following are attached to this register:
 P0 remains **BLOCKED**. The migration syntax correction is present, and the PostgreSQL migration round-trip passed. Backend pytest, frontend lint/type/build/tests, backup/restore, API smoke and tenant/security acceptance remain incomplete or failed.
 
 No production database, Superadmin account, production deployment, or paid infrastructure was changed as part of these checks. Do not merge into `main` or begin P1.
+
+
+## 9. Execution update — 2026-12-17 (integration HEAD ee3d74619c22df3fa6fa42d0790b86901f297274)
+
+This update supersedes earlier statements that backend pytest had not executed or stopped at collection. The lifecycle collection repair merged in PR #532; the full backend suite now executes, but it does not pass.
+
+| Gate | Run / job | Observed result | Interpretation |
+|---|---|---|---|
+| Runner allocation | Run 49973217835 | PASS | Hosted runner completed its probe steps. |
+| PostgreSQL 17 service and dependencies | Run 49973217826 / job 154036272412 | PASS | Disposable PostgreSQL service and backend dependencies provisioned. |
+| Alembic one-head check and clean upgrade | Run 49973217826 / job 154036272412 | PASS | Migration step succeeded on disposable PostgreSQL 17. |
+| Full PostgreSQL downgrade/re-upgrade | Run 49973217826 / job 154036272412 | PASS | Disposable database round-trip succeeded. |
+| Full backend pytest | Run 49973217826 / job 154036272412 | FAIL | 206 failed, 1,874 passed, 17 warnings in 105.64s. This is a completed test run, not a collection failure. |
+| Education lifecycle tests | Same backend job | FAIL | Four failures remain in `test_education_student_lifecycle.py`: stale/mismatched transcript digest helper reference, self-service permission source assertion, graduation eligibility fixture/contract mismatch, and finance approval assertion. |
+| Frontend lint | Run 49973217766 / job 154036401537 | FAIL | 4,359 problems: 4,336 errors and 23 warnings. The visible output is dominated by Prettier formatting violations. |
+| Frontend TypeScript/build/route smoke/unit tests | Same frontend job | NOT RUN | Skipped because lint failed. Canonical root frontend checks were also skipped. |
+| AI knowledge focused tests | Run 49973217993 / job 154036302458 | PASS | 22 focused tests passed. |
+| AI retrieval regression | Same AI job | PASS | 6 of 6 retrieval cases passed. |
+| AI knowledge-index artifact commit | Same AI job | FAIL | The workflow tried to stage `apps/api/app/data/onecore_knowledge_index.json.gz`, but `apps/api/.gitignore` intentionally ignores `data/`; `git add` exited 1. The runtime operations guide confirms the compressed index must be packaged with the API image. |
+| Backup/restore, API smoke, live frontend/API integration | Backend job | SKIPPED | Backend pytest failure stopped subsequent steps. |
+| Production DB, Superadmin, Vercel | Not touched | PRESERVED | No production mutation or deployment was performed. |
+
+### New corrective action
+
+On branch `fix/p0-ci-evidence-reconciliation-2026-12-17`, commit `c0857025dc0b1d612336f6526fa06e05a846182c` changes only `.github/workflows/onecore-ai-knowledge-index.yml`: it stages generated module dossiers normally and force-adds only the exact generated, redacted knowledge-index artifact. It does not unignore or force-add the rest of `apps/api/app/data/`. The crawler excludes data/private directories and common credential files and redacts common secret patterns. This workflow correction is **pending a new successful Actions run** and is not yet accepted.
+
+### Updated decision
+
+P0 remains **BLOCKED**. Migration round-trip and the focused AI knowledge checks passed, but the full backend suite has 206 failures, frontend lint fails, later frontend gates did not run, backup/restore and API smoke did not run, and the index-artifact workflow correction is awaiting verification. No P1 work is authorized by this evidence update.
