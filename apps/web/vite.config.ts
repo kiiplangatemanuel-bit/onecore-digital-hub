@@ -1,11 +1,10 @@
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  plugins: [tanstackRouter({ target: "react", routesDirectory: "./src/routes", generatedRouteTree: "./src/routeTree.gen.ts" }), react(), tailwindcss()],
+  plugins: [react(), tailwindcss()],"remove unused file-router plugin
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
