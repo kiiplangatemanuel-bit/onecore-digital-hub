@@ -92,6 +92,33 @@ export type OrganizationSummary = {
 
 export type OrganizationMembership = OrganizationSummary;
 
+export type Organization = OrganizationSummary;
+
+export type PublicPortalRecord = {
+  id: number;
+  portal?: string;
+  record_type?: string;
+  status: string;
+  payload: Record<string, unknown>;
+  created_at?: string;
+  updated_at?: string;
+};
+
+export function resolveActiveOrganizationId(
+  selected: string | null,
+  memberships: Organization[],
+): string | null {
+  if (selected && memberships.some((item) => String(item.id) === selected)) return selected;
+  return memberships.length ? String(memberships[0].id) : null;
+}
+
+export function resolveActiveBranchId(
+  selected: string | null,
+  branches: Array<{ id: string }>,
+): string | null {
+  return selected && branches.some((item) => item.id === selected) ? selected : null;
+}
+
 export type WorkspaceAccess = {
   organization_id?: number;
   role?: string;
@@ -307,6 +334,16 @@ export function setActiveOrganizationId(organizationId: string | null) {
 
 export function getActiveBranchId(): string | null {
   return activeBranchId;
+}
+
+let mfaSetupToken: string | null = null;
+
+export function setMfaSetupToken(value: string | null) {
+  mfaSetupToken = value;
+}
+
+export function getMfaSetupToken() {
+  return mfaSetupToken;
 }
 
 export function setActiveBranchId(branchId: string | null) {
@@ -628,6 +665,31 @@ export function apiRequest<T>(path: string, options: RequestOptions = {}): Promi
   return executeRequest<T>(path, options, true);
 }
 
+async function publicTicketRequest<T>(
+  path: string,
+  token: string,
+  options: { method?: string; body?: unknown } = {},
+): Promise<T> {
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    "X-Support-Access-Token": token,
+  };
+  const request: RequestInit = {
+    method: options.method ?? "GET",
+    headers,
+    cache: "no-store",
+    credentials: "omit",
+  };
+  if (options.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    request.body = JSON.stringify(options.body);
+  }
+  const response = await fetch(buildApiUrl(path), request);
+  if (!response.ok) throw await parseErrorResponse(response);
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
 export async function apiUpload<T>(
   path: string,
   payload: FormData | File,
@@ -638,6 +700,33 @@ export async function apiUpload<T>(
     formData.append("file", payload);
   }
   return apiRequest<T>(path, { method, body: formData });
+}
+
+async function authenticatedDownload(path: string, accept: string, expectedType: "application/pdf" | "text/csv"): Promise<Blob> {
+  const headers: Record<string, string> = { Accept: accept };
+  if (sessionState.token) headers.Authorization = `Bearer ${sessionState.token}`;
+  if (activeOrganizationId) headers["X-Organization-ID"] = activeOrganizationId;
+  if (activeBranchId) headers["X-Branch-ID"] = activeBranchId;
+  const response = await fetch(buildApiUrl(path), {
+    headers,
+    cache: "no-store",
+    credentials: "include",
+  });
+  if (!response.ok) throw await parseErrorResponse(response);
+  const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+  const valid = expectedType === "application/pdf"
+    ? contentType.includes("application/pdf")
+    : contentType.includes("text/csv") || contentType.includes("application/csv") || contentType.includes("application/octet-stream");
+  if (!valid) throw new ApiError("The server returned an unexpected document type.", 502);
+  return response.blob();
+}
+
+export function apiDownload(path: string): Promise<Blob> {
+  return authenticatedDownload(path, "application/pdf", "application/pdf");
+}
+
+export function apiDownloadCsv(path: string): Promise<Blob> {
+  return authenticatedDownload(path, "text/csv", "text/csv");
 }
 
 export async function apiDownloadAsset(path: string): Promise<Blob> {
@@ -755,6 +844,61 @@ export const api = {
     apiRequest<{ status: string; current_session: boolean }>(`/auth/sessions/${sessionId}`, {
       method: "DELETE",
     }),
+  listPublicProducts: () => publicApiRequest<PublicProduct[]>("/catalog/products"),
+  listPublicPortalContent: (portal: string, recordType: string, signal?: AbortSignal) =>
+    publicApiRequest<PublicPortalRecord[]>(
+      `/portals/${encodeURIComponent(portal)}/public/${encodeURIComponent(recordType)}`,
+      { signal },
+    ),
+  listPublicVacancies: () =>
+    publicApiRequest<PublicPortalRecord[]>("/portals/careers/public/vacancy"),
+  getPublicSupportTicket: (ticketNumber: string, token: string) =>
+    publicTicketRequest<Record<string, unknown>>(
+      `/support/public/tickets/${encodeURIComponent(ticketNumber)}`,
+      token,
+    ),
+  readPublicSupportTicket: (ticketNumber: string, token: string) =>
+    api.getPublicSupportTicket(ticketNumber, token),
+  replyPublicSupportTicket: (ticketNumber: string, token: string, body: string) =>
+    publicTicketRequest<Record<string, unknown>>(
+      `/support/public/tickets/${encodeURIComponent(ticketNumber)}/messages`,
+      token,
+      { method: "POST", body: { body } },
+    ),
+  createSupportRequest: (body: {
+    name: string;
+    email: string;
+    phone?: string;
+    topic: string;
+    message: string;
+    module_key?: string | null;
+  }) => {
+    const topic = body.topic.toLowerCase();
+    const category = topic.includes("bill") || topic.includes("pricing") ? "billing"
+      : topic.includes("technical") ? "technical"
+      : topic.includes("security") ? "security"
+      : topic.includes("integration") ? "integration"
+      : topic.includes("account") ? "account" : "general";
+    return publicApiRequest<{
+      ticket_number: string;
+      status: string;
+      verification_required?: boolean;
+      verification_delivery_status?: string;
+      verification_expires_at?: string;
+      access_token?: string;
+    }>("/support/public/tickets", {
+      method: "POST",
+      body: {
+        subject: body.topic.trim(),
+        category,
+        message: body.message.trim(),
+        contact_name: body.name.trim(),
+        contact_email: body.email.trim().toLowerCase(),
+        contact_phone: body.phone?.trim() ?? "",
+        module_key: body.module_key ?? null,
+      },
+    });
+  },
   catalogProducts: () => publicApiRequest<PublicProduct[]>("/catalog/products"),
   registrationOptions: (solutionCategories?: string[]) => {
     const qs = new URLSearchParams();
