@@ -134,13 +134,16 @@ The release evidence bundle must contain:
 | Gate | Status | Evidence / next action |
 |---|---|---|
 | Public redesign isolated from Education | VERIFIED | Separate draft PR #536; no merge or deployment |
-| Frontend frozen-install mismatch | IN PROGRESS | Separate draft PR #537; frozen install and dependency audit passed on its initial repair run; lint/typecheck/build/browser remain unverified |
+| Frontend frozen-install mismatch | VERIFIED | Separate draft PR #537; frozen install, dependency audit and ESLint passed on run #50132756405 after aligning manifests and lockfile ranges. |
+| Frontend TypeScript | FAILED | Same run reports 542 TypeScript diagnostics across production routes, API contracts and stale tests; build, route smoke and browser tests were skipped. This is a broader canonical frontend contract drift, not an install issue. |
 | University student lifecycle test contract | IN PROGRESS | Separate P0 test-contract PR #534; re-run with current Education changes |
 | School M-Pesa STK/refund callbacks | NOT VERIFIED | Draft PR #538; callback, independent settlement verification and ledger-posting tests pending |
 | School/TVET/University complete journeys | NOT VERIFIED | Execute five-institution acceptance matrix |
-| Full backend regression suite | FAILED (baseline) | Previous full-suite run reported 202 failures; rerun and classify/fix Education/shared-platform regressions |
+| PostgreSQL role and migration gates | VERIFIED (CI) | Run #50133021889 passed least-privilege role provisioning, NOBYPASSRLS runtime-role setup, one Alembic head, full downgrade/re-upgrade and explicit append-only audit grant assertions. |
+| Full backend regression suite | FAILED (baseline; rerun pending) | Latest completed pytest output snapshot reported 199 failures; three school M-Pesa source-contract failures were corrected in a subsequent commit and require rerun. Failures also span unrelated shared/platform modules; Healthcare/SACCO implementation remains out of scope. |
 | PostgreSQL roles/RLS/cross-tenant | NOT VERIFIED | Disposable five-tenant runtime-role test evidence required |
-| Backup and independent restore assertions | NOT VERIFIED | Restore command previously completed; post-restore assertions still required |
-| Frontend lint/typecheck/build/browser | NOT VERIFIED | Must pass on the final Education candidate |
+| Backup and independent restore assertions | IN PROGRESS | CI now runs the restore rehearsal even if backend tests fail and compares table inventory, every public-table row count, Alembic revision, RLS flags/policies, constraints, indexes and sequence state; this updated step has not yet completed. |
+| Frontend lint | VERIFIED (CI) | ESLint passed on PR #537 run #50132756405; Prettier remains a separate changed-file check. |
+| Frontend typecheck/build/browser | FAILED / NOT RUN | TypeScript reported 542 diagnostics; build, smoke and browser steps were skipped. Must be reconciled and rerun on the final Education candidate. |
 | Release runbook and production sign-off | BLOCKED | Produce evidence bundle; obtain explicit authorized approvals |
 
