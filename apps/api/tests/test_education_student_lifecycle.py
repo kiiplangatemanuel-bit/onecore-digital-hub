@@ -403,6 +403,7 @@ def test_graduation_eligibility_blocks_outstanding_finance_balance(monkeypatch):
             if models == (AccountingInvoice,): return Query([invoice])
             if models == (lifecycle.EducationDepartmentalClearance,): return Query([clearance])
             if models == (EducationDepartment,): return Query([SimpleNamespace(id=1)])
+            if models == (lifecycle.EducationFinanceClearance,): return Query([])
             raise AssertionError(f"Unexpected query: {models}")
 
     monkeypatch.setattr(lifecycle, "_branch", lambda *args: True)
