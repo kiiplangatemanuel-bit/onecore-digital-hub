@@ -610,5 +610,5 @@ export function pageHead(opts: {
     { name: "twitter:description", content: opts.description },
   ];
   if (opts.noindex) meta.push({ name: "robots", content: "noindex, nofollow" });
-  return { meta, links: [{ rel: "canonical", href: `${SITE_URL}${opts.path}` }] };
+  return { title, meta, links: [{ rel: "canonical", href: `${SITE_URL}${opts.path}` }] };
 }
