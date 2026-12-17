@@ -282,7 +282,7 @@ def test_postgresql_17_five_institution_provisioning_rls_and_security_isolation(
                     "auto_resolve_dependencies": True,
                     "package_code": "enterprise",
                     "name": f"Sec {label} {suffix}",
-                    "slug": f"sec-{institution_type}-{suffix}",
+                    "slug": f"sec-{institution_type.replace('_', '-')}-{suffix}",
                     "academic_year_label": "2026/2027",
                     "calendar_cycle_type": calendar_type,
                     "period_names": periods,
