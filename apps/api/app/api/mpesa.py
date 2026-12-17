@@ -1140,6 +1140,7 @@ def _stk_callback(db: Session, token: str, body: dict):
                 return True
             data.update({
                 "provider_intent_id": intent.id, "provider_receipt": receipt[:40],
+                "verification_method": "daraja_stk_callback",
                 "provider_status": "confirmed",
                 "provider_checkout_request_id": checkout_id[:100],
                 "provider_confirmed_at": datetime.now(timezone.utc).isoformat(),
@@ -1481,7 +1482,7 @@ def initiate_school_fee_b2c_refund(
     if not payment or payment.data.get("status") != "posted" or payment.data.get("method") != "mpesa" or not payment.data.get("journal_id"):
         raise HTTPException(409, "The original M-Pesa school receipt must be verified and posted before refund payout")
     try:
-        expected_phone = normalize_phone(str(data.get("destination_reference", "")))
+        expected_phone=normalize_phone(str(data.get("destination_reference","")))
         phone = normalize_phone(payload.phone_number)
     except ValueError as exc:
         raise HTTPException(409, "The approved school refund destination must be a valid Kenyan M-Pesa phone number") from exc
