@@ -39,7 +39,13 @@ jobs:
           test -d apps/web/src
           test ! -d src
           test -d archive/legacy-root-frontend/src
-          echo "The duplicate root source is preserved under archive/legacy-root-frontend; apps/web/src is the only active frontend source tree."
+          test ! -e apps/web/src/routes/developers.tsx
+          test ! -e apps/web/src/routes/status.tsx
+          test ! -d apps/web/src/routes/developers
+          test ! -e archive/legacy-root-frontend/src/routes/developers.tsx
+          test ! -e archive/legacy-root-frontend/src/routes/status.tsx
+          test ! -d archive/legacy-root-frontend/src/routes/developers
+          echo "One active frontend source tree; retired Developers and Status pages/routes are absent from active and archived source."
           test -f apps/web/src/lib/api.ts
           test -f apps/web/src/lib/site.ts
           test -f apps/web/package.json
