@@ -30,7 +30,7 @@ const helpCards: { icon: typeof LifeBuoy; t: string; b: string; to: StaticPath; 
   { icon: ShieldAlert, t: "Security issues", b: "Read how to report a vulnerability responsibly.", to: "/trust", cta: "Trust and security" },
 ];
 
-const topics = ["General enquiry", "New project or quote", "Technical issue", "Billing", "Integrations", "Security report", "Partnerships", "Careers"];
+const topics = ["Education demonstration", "New project or quote", "General enquiry", "Technical issue", "Billing", "Integrations", "Security report", "Partnerships", "Careers"];
 
 function Support() {
   const token = getAccessToken();
@@ -40,8 +40,8 @@ function Support() {
   }, [token, session.isSuccess]);
   const configured = isApiConfigured();
   const [errors, setErrors] = useState<FieldErrors>({});
-  const [topic, setTopic] = useState("");
-  const [moduleKey,setModuleKey] = useState("general");
+  const [topic, setTopic] = useState("Education demonstration");
+  const [moduleKey,setModuleKey] = useState("education");
   const [submittedEmail, setSubmittedEmail] = useState("");
   const mutation = useMutation({
     mutationFn: api.createSupportRequest,
@@ -62,7 +62,7 @@ function Support() {
 
   return (
     <SiteLayout>
-      <PageHero eyebrow="Support" title="How can we help?" intro="Customers can raise and track tickets in their workspace. Public requests require email verification before private tracking is available." />
+      <PageHero eyebrow="Support" title="Talk to OneCore about your institution." intro="Request an Education demonstration, discuss an implementation or get support. Existing customers can log in to raise and track service tickets." />
       <Section className="grid gap-12 lg:grid-cols-[1fr_1.3fr]">
         <div className="space-y-4">
           {helpCards.map((c) => (
@@ -78,7 +78,7 @@ function Support() {
         </div>
 
         <div className="rounded-xl border bg-card p-6 shadow-elevated md:p-8">
-          <h2 className="text-2xl font-semibold">Send us a request</h2>
+          <h2 className="text-2xl font-semibold">Request a demonstration or consultation</h2>
           <p className="mt-2 text-sm text-muted-foreground">Already submitted a public request? <a className="font-medium text-primary underline" href="/support/track">Track a ticket with your reference and private access key</a>.</p>
           {mutation.isSuccess ? (
             <div role="status" className="mt-6 flex flex-col items-center py-10 text-center">
@@ -112,7 +112,7 @@ function Support() {
                 </Select>
                 {errors["topic"] && <p className="text-xs text-destructive">{errors["topic"]}</p>}
               </div>
-              <TextareaField id="message" label="How can we help?" rows={6} error={errors["message"]} />
+              <TextareaField id="message" label="Tell us about your institution and what you want to improve." rows={6} error={errors["message"]} />
                 <p className="text-xs text-muted-foreground">To protect private files, verify your email first, then upload supporting attachments from your ticket tracker.</p>
               <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || mutation.isPending}>
                 {mutation.isPending ? "Sending…" : "Send request"}
