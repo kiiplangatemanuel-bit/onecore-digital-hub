@@ -265,7 +265,7 @@ def test_postgresql_17_five_institution_provisioning_rls_and_security_isolation(
             ("college", "College", college_admin, tertiary_modules,
              "intakes", ["January Intake", "September Intake"], "percentage",
              {"departments": ["Information Technology"], "programmes": ["Diploma in ICT"]}),
-            ("tvet", "TVET", tvet_admin, tertiary_modules + ["edu.tvet_competency_assessment"],
+            ("tvet", "TVET", tvet_admin, [module for module in tertiary_modules if module != "edu.course_registration"] + ["edu.tvet_competency_assessment"],
              "intakes", ["January Intake", "May Intake", "September Intake"], "competency",
              {"departments": ["Electrical Engineering"], "programmes": ["Diploma in Electrical Installation"]}),
         ]
