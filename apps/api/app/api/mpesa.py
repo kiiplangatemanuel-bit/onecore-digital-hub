@@ -1480,11 +1480,11 @@ def initiate_school_fee_b2c_refund(
     ).with_for_update().first()
     if not payment or payment.data.get("status") != "posted" or payment.data.get("method") != "mpesa" or not payment.data.get("journal_id"):
         raise HTTPException(409, "The original M-Pesa school receipt must be verified and posted before refund payout")
-    expected_phone = normalize_phone(str(data.get("destination_reference", "")))
     try:
+        expected_phone = normalize_phone(str(data.get("destination_reference", "")))
         phone = normalize_phone(payload.phone_number)
     except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
+        raise HTTPException(409, "The approved school refund destination must be a valid Kenyan M-Pesa phone number") from exc
     if phone != expected_phone:
         raise HTTPException(422, "M-Pesa payout phone must match the approved refund destination")
     amount = Decimal(str(data.get("amount", "0"))).quantize(CENT)
