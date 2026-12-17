@@ -474,7 +474,7 @@ export function SiteHeader() {
                   <Link to="/login">Customer login</Link>
                 </Button>
                 <Button variant="hero" asChild className="hidden sm:inline-flex">
-                  <Link to="/register">Get Started</Link>
+                  <Link to="/support">Request a demo</Link>
                 </Button>
               </>
             ))}
