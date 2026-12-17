@@ -73,19 +73,6 @@ jobs:
         id: install_frontend
         working-directory: ${{ github.workspace }}
         run: bun install --frozen-lockfile 2>&1 | tee /tmp/onecore-frontend-install.log
-      - name: Format targeted legacy routes for CI verification
-        working-directory: ${{ github.workspace }}/apps/web
-        run: bunx prettier --write src/routes/careers.tsx src/routes/developers.tsx src/routes/partners.tsx
-      - name: Upload formatted route candidates
-        uses: actions/upload-artifact@v4
-        with:
-          name: onecore-frontend-formatted-route-candidates
-          path: |
-            apps/web/src/routes/careers.tsx
-            apps/web/src/routes/developers.tsx
-            apps/web/src/routes/partners.tsx
-          if-no-files-found: error
-          retention-days: 1
       - name: Check changed canonical frontend formatting without modifying the checkout
         id: format_frontend
         continue-on-error: true
