@@ -225,16 +225,7 @@ export type WorkspaceAccess = {
   permissions?: string[];
   branch_id?: string | null;
   active_branch_id?: string | null;
-  product_profile?: {
-    organization_id?: number;
-    organization_name?: string;
-    product_key?: string;
-    product_name?: string;
-    industry?: string;
-    institution_type?: string;
-    custom_domain?: string | null;
-    branding?: Record<string, unknown>;
-  } | null;
+  product_profile?: import("@/lib/product-centre").WorkspaceProductProfile | null;
 };
 
 export type WorkspaceAccessSnapshot = WorkspaceAccess;
