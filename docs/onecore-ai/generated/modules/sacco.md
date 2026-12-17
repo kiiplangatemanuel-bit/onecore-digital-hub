@@ -1,0 +1,349 @@
+# Sacco — repository evidence dossier
+
+> Generated from repository source. Discovery evidence is not proof of deployed acceptance.
+
+**Status:** repository_discovery_only
+
+## API routes
+
+## Database tables
+- `sacco_financial_transactions`
+- `sacco_ledger_entries`
+- `sacco_loan_accounting_mappings`
+- `sacco_loan_applications`
+- `sacco_loan_collateral`
+- `sacco_loan_disbursements`
+- `sacco_loan_guarantors`
+- `sacco_loan_installments`
+- `sacco_loan_products`
+- `sacco_loan_repayment_allocations`
+- `sacco_loan_repayment_journal_lines`
+- `sacco_loan_repayments`
+- `sacco_members`
+
+## Migrations
+- `0065_identity_email_outbox`
+- `0066_sacco_membership_kyc`
+- `0067_sacco_member_ledger`
+- `0068_sacco_loan_origination`
+- `0069_sacco_loan_disbursement`
+- `0079_healthcare_accounting_bridge`
+- `0080_sacco_disbursement_general_ledger_link`
+- `0083_merge_workflow_sacco`
+
+## Permission references
+- `require_permission(SimpleNamespace(role="sacco_manager"), "manage")`
+- `require_permission(SimpleNamespace(role="sacco_officer"), "create")`
+- `require_permission(membership, "add_collateral")`
+- `require_permission(membership, "add_guarantor")`
+- `require_permission(membership, "assess")`
+- `require_permission(membership, "create_application")`
+- `require_permission(membership, "decide")`
+- `require_permission(membership, "manage_products")`
+- `require_permission(membership, "read")`
+- `require_permission(membership, "record_consent")`
+- `require_permission(membership, "request_disbursement")`
+- `require_permission(membership, "request_repayment")`
+- `require_permission(membership, "verify_collateral")`
+- `require_permission(membership, "verify_disbursement")`
+- `require_permission(membership, action_permission)`
+- `require_permission(membership: Membership, action: str) -> None:`
+
+## Test references
+- `test_consolidated_member_statement_includes_savings_share_and_loan_schedule_scope`
+- `test_consolidated_member_statement_rejects_inverted_period`
+- `test_daraja_callback_to_sacco_repayment_review_and_general_ledger`
+- `test_financial_idempotency_and_active_member_requirement`
+- `test_financial_queries_and_decisions_enforce_tenant_and_branch_scope`
+- `test_financial_roles_are_least_privilege_and_routes_are_registered`
+- `test_kyc_fails_closed_when_encryption_or_hmac_key_is_missing`
+- `test_kyc_is_encrypted_and_identity_fingerprint_is_keyed`
+- `test_loan_application_contract_requires_future_due_date_and_safe_financial_inputs`
+- `test_loan_application_idempotency_and_tenant_branch_scope`
+- `test_loan_arrears_report_ages_contractual_outstanding_and_is_tenant_scoped`
+- `test_loan_arrears_report_excludes_future_and_waived_installments`
+- `test_loan_assessment_blocks_excessive_debt_service_ratio_from_approval`
+- `test_loan_disbursement_contract_normalizes_and_rejects_invalid_evidence`
+- `test_loan_disbursement_requires_independent_review_and_activates_schedule`
+- `test_loan_origination_requires_independent_assessment_guarantor_consent_and_collateral`
+- `test_loan_product_contract_normalizes_and_rejects_invalid_ranges`
+- `test_loan_product_currency_and_role_boundaries_are_enforced`
+- `test_loan_schedule_calculation_handles_zero_interest_and_month_end`
+- `test_member_creation_idempotency_branch_scope_and_four_eyes_kyc_review`
+- `test_member_statement_reconciles_to_append_only_savings_and_share_ledger`
+- `test_member_statement_rejects_inverted_date_range_and_registers_route`
+- `test_rejected_loan_disbursement_can_be_resubmitted_without_duplicate_activation`
+- `test_repayment_allocation_is_oldest_due_and_interest_first`
+- `test_repayment_general_ledger_reconciliation_checks_reference_date_and_line_branch`
+- `test_repayment_rejection_does_not_post_and_allows_a_new_evidence_request`
+- `test_repayment_requires_independent_verification_and_posts_balanced_partial_allocations`
+- `test_repayment_schema_normalizes_evidence_and_rejects_future_value_dates`
+- `test_sacco_application_reconciliation_checks_disbursement_and_installment_subledger`
+- `test_sacco_daraja_stk_initiation_persists_one_active_intent`
+- `test_sacco_financial_contract_restricts_account_transaction_combinations`
+- `test_sacco_ledger_migration_and_workspace_contracts`
+- `test_sacco_loan_portfolio_reconciliation_matches_principal_control_account`
+- `test_sacco_loan_portfolio_reconciliation_route_is_registered`
+- `test_sacco_loan_routes_migration_and_workspace_are_registered`
+- `test_sacco_member_contract_normalizes_fields_and_rejects_invalid_identity_or_phone`
+- `test_sacco_member_model_constraints_and_route_registration`
+- `test_sacco_migration_is_chained_reversible_and_forces_tenant_rls`
+- `test_sacco_portfolio_accounting_reconciliation_reports_empty_tenant_scope`
+- `test_sacco_portfolio_reconciliation_enforces_tenant_and_branch_scope`
+- `test_sacco_roles_are_assignable_through_tenant_invitations`
+- `test_sacco_roles_are_module_scoped_and_least_privilege`
+- `test_sacco_workspace_exposes_ledger_mapping_and_portfolio_reconciliation`
+- `test_sacco_workspace_exposes_member_and_kyc_controls`
+- `test_sacco_workspace_supports_mfa_challenge_and_never_persists_token`
+- `test_savings_deposit_and_withdrawal_require_four_eyes_and_preserve_ledger`
+- `test_share_contributions_are_separate_from_savings_and_cannot_be_withdrawn`
+- `test_withdrawal_insufficient_balance_and_rejection_do_not_change_ledger`
+
+## Source files
+- `apps/api/app/api/sacco.py`
+- `apps/api/app/api/sacco_loans.py`
+- `apps/api/app/core/sacco_loan_models.py`
+- `apps/api/app/core/sacco_loan_schemas.py`
+- `apps/api/app/core/sacco_models.py`
+- `apps/api/app/core/sacco_schemas.py`
+- `apps/api/app/services/sacco_loans.py`
+- `apps/api/app/services/sacco_membership.py`
+- `apps/api/docs/SACCO_LOAN_ORIGINATION.md`
+- `apps/api/docs/SACCO_MEMBERSHIP_KYC.md`
+- `apps/api/docs/SACCO_SAVINGS_LEDGER.md`
+- `apps/api/docs/STAGE_24_SACCO_ACCEPTANCE.md`
+- `apps/api/migrations/versions/0066_sacco_membership_kyc.py`
+- `apps/api/migrations/versions/0067_sacco_member_ledger.py`
+- `apps/api/migrations/versions/0068_sacco_loan_origination.py`
+- `apps/api/migrations/versions/0069_sacco_loan_disbursement.py`
+- `apps/api/migrations/versions/0080_sacco_disbursement_general_ledger_link.py`
+- `apps/api/migrations/versions/0083_merge_workflow_sacco.py`
+- `apps/api/tests/test_sacco_loans.py`
+- `apps/api/tests/test_sacco_membership.py`
+- `apps/api/tests/test_sacco_savings_ledger.py`
+- `docs/STAGE_24_SACCO_ACCEPTANCE.md`
+
+## Symbols
+- `KYCConfigurationError`
+- `SaccoFinancialTransaction`
+- `SaccoFinancialTransactionIn`
+- `SaccoKycReviewIn`
+- `SaccoLedgerEntry`
+- `SaccoLoanAccountingMapping`
+- `SaccoLoanAccountingMappingIn`
+- `SaccoLoanApplication`
+- `SaccoLoanApplicationCreateIn`
+- `SaccoLoanAssessmentIn`
+- `SaccoLoanCollateral`
+- `SaccoLoanCollateralCreateIn`
+- `SaccoLoanCollateralVerificationIn`
+- `SaccoLoanDecisionIn`
+- `SaccoLoanDisbursement`
+- `SaccoLoanDisbursementCreateIn`
+- `SaccoLoanDisbursementVerificationIn`
+- `SaccoLoanGuarantor`
+- `SaccoLoanGuarantorConsentIn`
+- `SaccoLoanGuarantorCreateIn`
+- `SaccoLoanInstallment`
+- `SaccoLoanProduct`
+- `SaccoLoanProductCreateIn`
+- `SaccoLoanRepayment`
+- `SaccoLoanRepaymentAllocation`
+- `SaccoLoanRepaymentCreateIn`
+- `SaccoLoanRepaymentJournalLine`
+- `SaccoLoanRepaymentVerificationIn`
+- `SaccoMember`
+- `SaccoMemberCreateIn`
+- `SaccoWithdrawalDecisionIn`
+- `_active_loan_for_repayment`
+- `_add_months`
+- `_advance_application`
+- `_application_for_membership`
+- `_application_out`
+- `_application_payload`
+- `_application_query`
+- `_audit`
+- `_audit_financial`
+- `_collateral_out`
+- `_configure_keys`
+- `_create_application`
+- `_create_product`
+- `_database`
+- `_disbursement_out`
+- `_fernet`
+- `_financial_out`
+- `_guarantor_out`
+- `_guarantor_query`
+- `_hmac_key`
+- `_installment_out`
+- `_ledger_balance`
+- `_loan_balance_values`
+- `_member_for_membership`
+- `_member_out`
+- `_member_query`
+- `_membership`
+- `_money`
+- `_now`
+- `_payload`
+- `_post_sacco_disbursement_to_general_ledger`
+- `_post_sacco_repayment_to_general_ledger`
+- `_product_for_application`
+- `_product_out`
+- `_product_payload`
+- `_product_query`
+- `_repayment_allocation_out`
+- `_repayment_for_membership`
+- `_repayment_journal_out`
+- `_repayment_out`
+- `_repayment_payload`
+- `_repayment_query`
+- `_require_kyc_approver`
+- `_require_permission`
+- `_require_sacco_permission`
+- `_seed`
+- `_tenant_policy`
+- `_transaction`
+- `_validate_branch`
+- `add_loan_collateral`
+- `add_loan_guarantor`
+- `allocate_due_repayment`
+- `assess_loan_application`
+- `create_loan_application`
+- `create_loan_product`
+- `create_member`
+- `create_member_transaction`
+- `decide_loan_application`
+- `decide_member_withdrawal`
+- `decrypt_kyc_payload`
+- `downgrade`
+- `encrypt_kyc_payload`
+- `get_loan_accounting_mapping`
+- `get_loan_application`
+- `get_loan_application_summary`
+- `get_loan_arrears`
+- `get_loan_balance`
+- `get_loan_schedule`
+- `get_member`
+- `get_member_consolidated_statement`
+- `get_member_kyc_details`
+- `get_member_statement`
+- `identity_fingerprint`
+- `list_loan_applications`
+- `list_loan_collateral`
+- `list_loan_disbursements`
+- `list_loan_guarantors`
+- `list_loan_products`
+- `list_loan_repayments`
+- `list_member_transactions`
+- `list_members`
+- `member_balances`
+- `module:Assign:11`
+- `module:Assign:12`
+- `module:Assign:23`
+- `module:Assign:24`
+- `module:Assign:25`
+- `module:Assign:31`
+- `module:Assign:33`
+- `module:Assign:5`
+- `module:Assign:6`
+- `module:Assign:7`
+- `module:Assign:8`
+- `module:Expr:1`
+- `module:Import:2`
+- `module:Import:3`
+- `module:Import:4`
+- `module:Import:5`
+- `module:Import:6`
+- `module:Import:7`
+- `module:ImportFrom:1`
+- `module:ImportFrom:10`
+- `module:ImportFrom:11`
+- `module:ImportFrom:12`
+- `module:ImportFrom:13`
+- `module:ImportFrom:14`
+- `module:ImportFrom:15`
+- `module:ImportFrom:16`
+- `module:ImportFrom:17`
+- `module:ImportFrom:18`
+- `module:ImportFrom:19`
+- `module:ImportFrom:2`
+- `module:ImportFrom:22`
+- `module:ImportFrom:26`
+- `module:ImportFrom:27`
+- `module:ImportFrom:28`
+- `module:ImportFrom:29`
+- `module:ImportFrom:3`
+- `module:ImportFrom:4`
+- `module:ImportFrom:5`
+- `module:ImportFrom:6`
+- `module:ImportFrom:7`
+- `module:ImportFrom:8`
+- `module:ImportFrom:9`
+- `monthly_installment`
+- `normalize_identity_number`
+- `projected_schedule`
+- `put_loan_accounting_mapping`
+- `reconcile_loan_disbursement_general_ledger`
+- `reconcile_loan_portfolio_accounting`
+- `reconcile_loan_repayment_general_ledger`
+- `reconcile_sacco_loan_portfolio_general_ledger`
+- `record_loan_guarantor_consent`
+- `request_fingerprint`
+- `request_loan_disbursement`
+- `request_loan_repayment`
+- `review_member_kyc`
+- `test_consolidated_member_statement_includes_savings_share_and_loan_schedule_scope`
+- `test_consolidated_member_statement_rejects_inverted_period`
+- `test_daraja_callback_to_sacco_repayment_review_and_general_ledger`
+- `test_financial_idempotency_and_active_member_requirement`
+- `test_financial_queries_and_decisions_enforce_tenant_and_branch_scope`
+- `test_financial_roles_are_least_privilege_and_routes_are_registered`
+- `test_kyc_fails_closed_when_encryption_or_hmac_key_is_missing`
+- `test_kyc_is_encrypted_and_identity_fingerprint_is_keyed`
+- `test_loan_application_contract_requires_future_due_date_and_safe_financial_inputs`
+- `test_loan_application_idempotency_and_tenant_branch_scope`
+- `test_loan_arrears_report_ages_contractual_outstanding_and_is_tenant_scoped`
+- `test_loan_arrears_report_excludes_future_and_waived_installments`
+- `test_loan_assessment_blocks_excessive_debt_service_ratio_from_approval`
+- `test_loan_disbursement_contract_normalizes_and_rejects_invalid_evidence`
+- `test_loan_disbursement_requires_independent_review_and_activates_schedule`
+- `test_loan_origination_requires_independent_assessment_guarantor_consent_and_collateral`
+- `test_loan_product_contract_normalizes_and_rejects_invalid_ranges`
+- `test_loan_product_currency_and_role_boundaries_are_enforced`
+- `test_loan_schedule_calculation_handles_zero_interest_and_month_end`
+- `test_member_creation_idempotency_branch_scope_and_four_eyes_kyc_review`
+- `test_member_statement_reconciles_to_append_only_savings_and_share_ledger`
+- `test_member_statement_rejects_inverted_date_range_and_registers_route`
+- `test_rejected_loan_disbursement_can_be_resubmitted_without_duplicate_activation`
+- `test_repayment_allocation_is_oldest_due_and_interest_first`
+- `test_repayment_general_ledger_reconciliation_checks_reference_date_and_line_branch`
+- `test_repayment_rejection_does_not_post_and_allows_a_new_evidence_request`
+- `test_repayment_requires_independent_verification_and_posts_balanced_partial_allocations`
+- `test_repayment_schema_normalizes_evidence_and_rejects_future_value_dates`
+- `test_sacco_application_reconciliation_checks_disbursement_and_installment_subledger`
+- `test_sacco_daraja_stk_initiation_persists_one_active_intent`
+- `test_sacco_financial_contract_restricts_account_transaction_combinations`
+- `test_sacco_ledger_migration_and_workspace_contracts`
+- `test_sacco_loan_portfolio_reconciliation_matches_principal_control_account`
+- `test_sacco_loan_portfolio_reconciliation_route_is_registered`
+- `test_sacco_loan_routes_migration_and_workspace_are_registered`
+- `test_sacco_member_contract_normalizes_fields_and_rejects_invalid_identity_or_phone`
+- `test_sacco_member_model_constraints_and_route_registration`
+- `test_sacco_migration_is_chained_reversible_and_forces_tenant_rls`
+- `test_sacco_portfolio_accounting_reconciliation_reports_empty_tenant_scope`
+- `test_sacco_portfolio_reconciliation_enforces_tenant_and_branch_scope`
+- `test_sacco_roles_are_assignable_through_tenant_invitations`
+- `test_sacco_roles_are_module_scoped_and_least_privilege`
+- `test_sacco_workspace_exposes_ledger_mapping_and_portfolio_reconciliation`
+- `test_sacco_workspace_exposes_member_and_kyc_controls`
+- `test_sacco_workspace_supports_mfa_challenge_and_never_persists_token`
+- `test_savings_deposit_and_withdrawal_require_four_eyes_and_preserve_ledger`
+- `test_share_contributions_are_separate_from_savings_and_cannot_be_withdrawn`
+- `test_withdrawal_insufficient_balance_and_rejection_do_not_change_ledger`
+- `transaction_fingerprint`
+- `upgrade`
+- `verify_loan_collateral`
+- `verify_loan_disbursement`
+- `verify_loan_repayment`
+
+Discovered symbols are not proof of complete or deployed workflows; verify handlers, policies, migrations, tests and staging evidence.
