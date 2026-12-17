@@ -358,7 +358,7 @@ function Home() {
               params={{ slug: o.slug }}
               className="group flex flex-col bg-card p-7 transition-colors hover:bg-accent/40"
             >
-              <o.icon className="size-6 text-primary" />
+              <p className="eyebrow text-primary">{o.category}</p>
               <h3 className="mt-5 text-lg font-semibold">{o.name}</h3>
               <p className="mt-2 flex-1 text-sm text-muted-foreground">{o.short}</p>
               <span className="mt-6 inline-flex items-center gap-1 text-sm font-medium">
