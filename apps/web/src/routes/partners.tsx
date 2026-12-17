@@ -20,9 +20,9 @@ const types = [
 
 function Partners() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  if (pathname !== "/partners") return <Outlet />;
   const configured = isApiConfigured();
   const opportunities = useQuery({ queryKey: ["public-partner-opportunities"], queryFn: ({ signal }) => api.listPublicPortalContent("partners", "opportunity", signal), enabled: configured, staleTime: 60_000, retry: 1 });
+  if (pathname !== "/partners") return <Outlet />;
   return (
     <SiteLayout>
       <PageHero eyebrow="Partners" title="Grow with OneCore." intro="We work with organisations that share our standards for quality and security." />
