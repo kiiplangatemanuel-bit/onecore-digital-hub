@@ -95,10 +95,13 @@ jobs:
         run: bun run lint 2>&1 | tee /tmp/onecore-frontend-lint.log
       - name: Build and generate route tree
         id: build_frontend
-        run: bun run build 2>&1 | tee /tmp/onecore-frontend-build.log
+        run: |
+          rm -f src/routeTree.gen.ts
+          bun run build 2>&1 | tee /tmp/onecore-frontend-build.log
+          test -s src/routeTree.gen.ts
       - name: Type-check frontend source after route generation
         id: typecheck_frontend
-        run: bunx tsc -b 2>&1 | tee /tmp/onecore-frontend-typecheck.log
+        run: bunx tsc -b --force 2>&1 | tee /tmp/onecore-frontend-typecheck.log
       - name: Smoke-test built public and private route responses
         id: frontend_smoke
         run: |
