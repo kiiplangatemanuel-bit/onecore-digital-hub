@@ -173,8 +173,9 @@ export function LoginForm({
     retry: false,
   });
   useEffect(() => {
-    if (!developerOrganizations.data?.length) return;
-    const id = String(developerOrganizations.data[0].id);
+    const firstOrganization = developerOrganizations.data?.[0];
+    if (!firstOrganization) return;
+    const id = String(firstOrganization.id);
     setDeveloperOrg(id);
     setActiveOrganizationId(id);
   }, [developerOrganizations.data]);
