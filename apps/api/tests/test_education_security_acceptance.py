@@ -402,6 +402,29 @@ def test_postgresql_17_five_institution_provisioning_rls_and_security_isolation(
         j_admin_headers = _auth_headers(junior_admin, junior_org_id)
         j_teacher_headers = _auth_headers(junior_teacher, junior_org_id)
         u_admin_headers = _auth_headers(uni_admin, uni_org_id)
+        tenant_admins = [
+            (junior_admin, junior_org_id),
+            (senior_admin, senior_org_id),
+            (college_admin, college_org_id),
+            (tvet_admin, tvet_org_id),
+            (uni_admin, uni_org_id),
+        ]
+        # Every institution can read its own academic calendar; the same token
+        # must be rejected when its active-tenant header is changed to another.
+        for index, (admin, org_id) in enumerate(tenant_admins):
+            own_calendar = client.get(
+                "/api/v1/education/academic-years",
+                headers=_auth_headers(admin, org_id),
+            )
+            assert own_calendar.status_code == 200, f"own calendar failed for {org_id}: {own_calendar.text}"
+            foreign_org_id = five_institution_ids[(index + 1) % len(five_institution_ids)]
+            foreign_calendar = client.get(
+                "/api/v1/education/academic-years",
+                headers=_auth_headers(admin, foreign_org_id),
+            )
+            assert foreign_calendar.status_code == 403, (
+                f"cross-institution calendar access was not denied: {org_id} -> {foreign_org_id}"
+            )
 
         # Security Check 1: Cross-tenant student access -> 403 / 404 (no leak)
         cross_students = client.get(
@@ -575,21 +598,27 @@ def test_postgresql_17_five_institution_provisioning_rls_and_security_isolation(
         with TestingSession() as db:
             assert db.query(SchoolLearner).filter_by(organization_id=junior_org_id).count() == 1
 
-        # Verify PostgreSQL 17 forced RLS under NOBYPASSRLS role onepostgres/onecore_api
+        # Verify PostgreSQL 17 forced RLS under the NOBYPASSRLS runtime role
+        # independently for all five institution tenants.
         with engine.connect() as conn:
-            conn.execute(text("RESET ROLE"))
-            # Read tenant_product_profiles as onecore_api bound ONLY to junior_org_id
-            conn.execute(text("SET LOCAL ROLE onecore_api"))
-            conn.execute(text("SELECT set_config('app.organization_id', :org_id, true)"), {"org_id": str(junior_org_id)})
-            conn.execute(text("SELECT set_config('app.platform_role', 'customer', true)"))
-            visible_orgs = [
-                row[0]
-                for row in conn.execute(
-                    text("SELECT organization_id FROM tenant_product_profiles WHERE organization_id IN (:a, :b)"),
-                    {"a": junior_org_id, "b": uni_org_id},
-                ).fetchall()
-            ]
-            assert visible_orgs == [junior_org_id]
-            conn.rollback()
+            for org_id in five_institution_ids:
+                conn.execute(text("RESET ROLE"))
+                conn.execute(text("SET LOCAL ROLE onecore_api"))
+                conn.execute(
+                    text("SELECT set_config('app.organization_id', :org_id, true)"),
+                    {"org_id": str(org_id)},
+                )
+                conn.execute(text("SELECT set_config('app.platform_role', 'customer', true)"))
+                visible_orgs = [
+                    row[0]
+                    for row in conn.execute(
+                        text("SELECT organization_id FROM tenant_product_profiles WHERE organization_id = ANY(:org_ids)"),
+                        {"org_ids": five_institution_ids},
+                    ).fetchall()
+                ]
+                assert visible_orgs == [org_id], (
+                    f"RLS leaked another institution while bound to {org_id}: {visible_orgs}"
+                )
+                conn.rollback()
     finally:
         app.dependency_overrides.clear()
