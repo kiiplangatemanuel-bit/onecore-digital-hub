@@ -149,6 +149,63 @@ const eventsRoute = createRoute({
   ),
 });
 
+const newsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/news",
+  component: () => (
+    <InfoSectionPage
+      eyebrow="News"
+      title="News & Updates"
+      intro="Product announcements, operational guidance and OneCore platform updates."
+      sectionKey="news"
+      path="/news"
+    />
+  ),
+});
+
+const faqsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/faqs",
+  component: () => (
+    <InfoSectionPage
+      eyebrow="Help centre"
+      title="Frequently Asked Questions"
+      intro="Answers to common questions about OneCore products, implementation and support."
+      sectionKey="faqs"
+      path="/faqs"
+    />
+  ),
+});
+
+const developersRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/developers",
+  component: () => (
+    <InfoSectionPage
+      eyebrow="Developer ecosystem"
+      title="Developer Resources"
+      intro="Integration guidance, APIs and tools for building with OneCore."
+      sectionKey="developers"
+      path="/developers"
+    />
+  ),
+});
+
+const statusRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/status",
+  component: () => (
+    <InfoSectionPage
+      eyebrow="Service health"
+      title="System Status"
+      intro="Current service availability and platform operational notices."
+      sectionKey="status"
+      path="/status"
+    />
+  ),
+});
+
+
 const careersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/careers",
@@ -285,6 +342,10 @@ const routeTree = rootRoute.addChildren([
   partnersRoute,
   communityRoute,
   eventsRoute,
+  newsRoute,
+  faqsRoute,
+  developersRoute,
+  statusRoute,
   careersRoute,
   careersPortalRoute,
   privacyRoute,
