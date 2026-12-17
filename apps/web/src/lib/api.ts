@@ -1067,6 +1067,11 @@ export const api = {
     apiRequest<
       Array<{ user_id: number; name: string; email: string; role: string; is_active: boolean }>
     >("/portals/partners/team"),
+  acceptOrganizationInvitation: (token: string) =>
+    apiRequest<{ organization_id: number; organization_name: string; role: string }>(
+      "/invitations/accept",
+      { method: "POST", body: { token } },
+    ),
   partnerInvitations: () =>
     apiRequest<
       Array<{
