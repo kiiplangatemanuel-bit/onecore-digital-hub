@@ -33,8 +33,6 @@ OneCore is a unified, role-driven, multi-tenant business ecosystem operated thro
 | Platform administrator sign-in | `/admin/login` |
 | Platform administration | `/admin` |
 | Support centre | `/support` and `/support/*` |
-| System status | `/status` and `/status/*` |
-| Developer resources | `/developers` and `/developers/*` |
 | Documentation | `/docs` and `/docs/*` |
 | Partners | `/partners` |
 | Trust and security | `/trust` |
@@ -110,8 +108,7 @@ Provider integrations are enabled only when credentials, environment configurati
 
 ## Repository and deployment
 
-- `src/` is the canonical frontend source. Do not hand-edit the mirrored `apps/web/` frontend.
-- `apps/web/` is generated/synchronized from the root frontend for its single Vercel frontend deployment.
+- `apps/web/` (`apps/web/src/`) is the single canonical frontend source used for local development, CI verification, and Vercel deployment. Root `package.json` delegates workspace scripts to `apps/web`.
 - `apps/api/` is the shared FastAPI backend deployed as one Render service.
 - Keep domain modules within the modular-monolith boundaries; do not split them into independent portals or services without a demonstrated scaling or operational need.
 - All browser API calls use the shared API client and existing backend contracts.

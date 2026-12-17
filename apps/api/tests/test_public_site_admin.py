@@ -448,3 +448,40 @@ def test_http_publishing_lifecycle_and_unauthorized_role(monkeypatch):
             app.dependency_overrides.clear()
             client.close()
     engine.dispose()
+
+
+def test_removed_developers_and_status_cms_sections_are_rejected():
+    engine = _db()
+    with Session(engine) as db:
+        author, _ = _users(db)
+        for removed_section in ("developers", "status"):
+            with pytest.raises(HTTPException) as exc:
+                create_content(
+                    ContentIn(
+                        section=removed_section,
+                        title=f"Legacy {removed_section}",
+                        slug=f"legacy-{removed_section}",
+                        body="Should be rejected",
+                    ),
+                    author,
+                    db,
+                )
+            assert exc.value.status_code == 422
+
+            with pytest.raises(HTTPException) as public_exc:
+                public_content(removed_section, db)
+            assert public_exc.value.status_code == 404
+
+        maintenance_item = create_content(
+            ContentIn(
+                section="maintenance",
+                title="Planned DB upgrade",
+                slug="planned-db-upgrade",
+                body="Operational maintenance window announcement",
+            ),
+            author,
+            db,
+        )
+        assert maintenance_item["section"] == "maintenance"
+    engine.dispose()
+

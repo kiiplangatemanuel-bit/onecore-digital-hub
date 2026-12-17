@@ -20,6 +20,7 @@ import {
 import { SupportInbox } from "@/components/superadmin/SupportInbox";
 import { PublicWebsitePanel } from "@/components/superadmin/PublicWebsitePanel";
 import { HomepageMediaPanel } from "@/components/superadmin/HomepageMediaPanel";
+import { ReviewModerationPanel } from "@/components/superadmin/ReviewModerationPanel";
 
 type PermissionSnapshot = { platform_role: string; permissions: string[]; root: boolean };
 type MfaSnapshot = {
@@ -393,6 +394,9 @@ export function SuperadminWorkspace() {
               canManage={canManagePlatformArea(permissions.permissions, "global_config.manage")}
             />
             <PublicWebsitePanel />
+            <ReviewModerationPanel
+              canManage={canManagePlatformArea(permissions.permissions, "notices.manage")}
+            />
           </div>
         ) : dataLoading ? (
           <div role="status" className="rounded-lg border p-6 text-sm text-muted-foreground">

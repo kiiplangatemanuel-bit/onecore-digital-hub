@@ -1,13 +1,9 @@
 {
   "name": "onecore-digital-hub",
   "private": true,
-  "type": "module",
   "workspaces": [
-    "apps/web"
+    "apps/*"
   ],
-  "overrides": {
-    "rolldown": "1.2.1"
-  },
   "scripts": {
     "dev": "npm run dev --workspace=apps/web",
     "build": "npm run build --workspace=apps/web",

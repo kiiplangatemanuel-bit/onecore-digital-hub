@@ -69,9 +69,7 @@ const sections = [
   "careers",
   "docs",
   "partners",
-  "developers",
   "trust",
-  "status",
   "maintenance",
 ];
 

@@ -38,6 +38,7 @@ from app.core import platform_catalog_models  # noqa: F401 - register products, 
 from app.core import platform_solution_models  # noqa: F401 - register BOS solution and commercial catalogue tables
 from app.core import developer_access_models  # noqa: F401 - register developer access approvals
 from app.core import tax_models  # noqa: F401 - register Stage 19 tax and eTIMS tables
+from app.core import website_review_models  # noqa: F401 - register customer website reviews and reports tables
 from app.core.security import hash_password, set_verified_user_context
 from app.api.routes import router
 from app.api.inventory_completion import router as inventory_completion_router
@@ -82,6 +83,7 @@ from app.api.organization_registration import router as organization_registratio
 from app.api.portal_auth import router as portal_auth_router
 from app.api.portal_workflows import router as portal_workflows_router
 from app.api.public_site_admin import router as public_site_admin_router
+from app.api.website_reviews import router as website_reviews_router
 from app.api.legal_documents import router as legal_documents_router
 from app.api.public_site_admin import publish_due_scheduled_content
 from app.api.auth_mfa import router as auth_mfa_router
@@ -431,6 +433,7 @@ app.include_router(organization_registration_router)
 app.include_router(portal_auth_router)
 app.include_router(portal_workflows_router)
 app.include_router(public_site_admin_router)
+app.include_router(website_reviews_router)
 app.include_router(legal_documents_router)
 app.include_router(auth_mfa_router)
 app.include_router(user_sessions_router)
@@ -670,6 +673,7 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
         "users", "organizations", "notice_dismissals", "email_verifications",
         "portal_authorization_codes", "password_reset_tokens", "user_mfa_factors",
         "mfa_recovery_codes", "mfa_challenges", "identity_email_deliveries",
+        "website_reviews", "website_review_reports",
     )
     required_tables = tuple(sorted(set(required_tables) | metadata_tenant_tables))
     if any(not re.fullmatch(r"[a-z_][a-z0-9_]*", name) for name in required_tables):

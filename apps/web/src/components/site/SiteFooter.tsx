@@ -6,7 +6,6 @@ import { isPlatformHostname } from "@/lib/tenant-branding";
 const platform: NavLink[] = [
   { label: "Solutions", to: "/solutions" },
   { label: "Pricing", to: "/pricing" },
-  { label: "Developers", to: "/developers" },
   { label: "Documentation", to: "/docs" },
   { label: "Search", to: "/search" },
 ];

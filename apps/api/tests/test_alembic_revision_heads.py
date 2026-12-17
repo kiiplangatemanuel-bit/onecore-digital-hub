@@ -10,9 +10,14 @@ def test_alembic_migrations_have_one_merged_head():
     config.set_main_option("script_location", str(api_root / "migrations"))
     script = ScriptDirectory.from_config(config)
 
-    # 0071 merges the pricing-approval and document-lifecycle heads; the
-    # university academic, finance and examination increments continue from the education head.
-    assert script.get_heads() == ["0171_education_student_lifecycle"]
+    # Validate a single connected migration graph with one intended head and no
+    # duplicate or disconnected heads.
+    bases = script.get_bases()
+    assert len(bases) == 1
+    heads = script.get_heads()
+    assert len(heads) == 1
+    assert heads == ["0178_website_reviews"]
+
     corporate = script.get_revision("0071_corporate_management_suite")
     assert set(corporate.down_revision) == {
         "0151_versioned_price_approval",
@@ -31,6 +36,31 @@ def test_alembic_migrations_have_one_merged_head():
     assert curriculum_author.down_revision == "0168_education_finance_management"
     examinations = script.get_revision("0170_education_examinations")
     assert examinations.down_revision == "0169_education_curriculum_unit_author"
+    student_lifecycle = script.get_revision("0171_education_student_lifecycle")
+    assert student_lifecycle.down_revision == "0170_education_examinations"
+
+    graduation_gates = script.get_revision("0172_education_graduation_acceptance_gates")
+    assert graduation_gates.down_revision == "0171_education_student_lifecycle"
+    transcript_integrity = script.get_revision("0172_transcript_integrity")
+    assert transcript_integrity.down_revision == "0171_education_student_lifecycle"
+    merge_0172 = script.get_revision("0172_merge_graduation_transcript_integrity")
+    assert set(merge_0172.down_revision) == {
+        "0172_education_graduation_acceptance_gates",
+        "0172_transcript_integrity",
+    }
+
+    student_curriculum = script.get_revision("0173_student_curriculum")
+    assert student_curriculum.down_revision == "0172_merge_graduation_transcript_integrity"
+    finance_clearance = script.get_revision("0174_education_finance_clearance")
+    assert finance_clearance.down_revision == "0173_student_curriculum"
+    downgrade_guard = script.get_revision("0175_finance_clearance_downgrade_guard")
+    assert downgrade_guard.down_revision == "0174_education_finance_clearance"
+    session_refresh = script.get_revision("0176_session_refresh_rotation")
+    assert session_refresh.down_revision == "0175_finance_clearance_downgrade_guard"
+    session_grants = script.get_revision("0177_onecore_api_core_session_grants")
+    assert session_grants.down_revision == "0176_session_refresh_rotation"
+    website_reviews = script.get_revision("0178_website_reviews")
+    assert website_reviews.down_revision == "0177_onecore_api_core_session_grants"
 
     hr_onboarding = script.get_revision("0160_hr_offer_and_employee_onboarding")
     assert hr_onboarding.down_revision == "0159_bos_category_core_requirements"

@@ -1,15 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
-
-const LEGACY_TOKEN_STORAGE_KEY = "onecore_access_token";
-const ORG_STORAGE_KEY = "onecore_organization_id";
-const REFRESH_SKEW_MS = 30_000;
-
-export class ApiNotConfiguredError extends Error {
-  constructor(message = "The OneCore API is not connected. Configure VITE_ONECORE_API_URL.") {
-    super(message);
-    this.name = "ApiNotConfiguredError";
-  }
-}
+import { useSyncExternalStore } from "react";
 
 export class ApiError extends Error {
   status: number;
@@ -23,671 +12,588 @@ export class ApiError extends Error {
   }
 }
 
+export class ApiNotConfiguredError extends Error {
+  constructor(
+    message = "The OneCore API is not connected. Configure VITE_ONECORE_API_URL to connect to a live backend.",
+  ) {
+    super(message);
+    this.name = "ApiNotConfiguredError";
+  }
+}
+
 export type CurrentUser = {
   id: number;
   email: string;
   full_name: string;
   platform_role: string;
-  is_active?: boolean;
-  phone?: string;
+};
+
+export type OrganizationSummary = {
+  id: number;
+  name: string;
+  slug: string;
+  role: string;
 };
 
 export type PublicProduct = {
   slug: string;
   name: string;
+  description: string;
   category: string;
   version: string;
-  description: string;
   features: string[];
   url: string;
 };
 
-export type OrganizationMembership = {
-  id: number;
-  name: string;
-  slug: string;
-  industry?: string;
-  country?: string;
-  currency?: string;
+export type WorkspaceAccess = {
+  organization_id: number;
+  membership_id: number;
+  role: string;
+  platform_role: string;
+  subscription: {
+    status: string;
+    plan_code: string | null;
+    ends_at: string | null;
+  };
+  modules: string[];
+  module_count: number;
+  branch_scope: "*" | string[];
+  branches: Array<{ id: string; code: string; name: string }>;
+  actions: string[];
+  workflow_actions: string[];
+  policy: string;
 };
 
-export type UserSessionSummary = {
-  id: string;
-  device_name: string;
-  user_agent: string;
-  auth_method: string;
-  mfa_verified: boolean;
-  created_at: string;
-  last_seen_at: string;
-  expires_at: string;
-  revoked_at: string | null;
-  revoked_reason: string;
-  invalidated_by_auth_version: boolean;
-  current: boolean;
-};
-
-export type LoginResponse = {
-  access_token?: string;
-  token_type?: string;
-  csrf_token?: string;
-  mfa_required?: boolean;
-  challenge_token?: string;
-  methods?: string[];
-  mfa_enrollment_required?: boolean;
-};
-
-type AuthSnapshot = {
+export type AuthSessionState = {
   token: string | null;
   ready: boolean;
   isAuthenticated: boolean;
-  mfaSetupRequired: boolean;
 };
 
-let inMemoryAccessToken: string | null = null;
-let inMemoryMfaSetupToken: string | null = null;
-let inMemoryCsrfToken: string | null = null;
-let inMemoryActiveOrganizationId: string | null = null;
-let accessTokenExpiresAtMs: number | null = null;
-let sessionBootstrapped = false;
-let inFlightRestore: Promise<string | null> | null = null;
-let inFlightRefresh: Promise<string | null> | null = null;
+const CSRF_COOKIE_NAME = "onecore_csrf_token";
 
+// Keep the access token and CSRF token exclusively in JavaScript memory; never
+// persist bearer tokens in localStorage or sessionStorage.
+let authState: AuthSessionState = { token: null, ready: true, isAuthenticated: false };
+let csrfToken: string | null = null;
+let activeOrganizationId: string | null = null;
+let restoreInFlight: Promise<string | null> | null = null;
 const listeners = new Set<() => void>();
-let snapshotCache: AuthSnapshot = {
-  token: null,
-  ready: false,
-  isAuthenticated: false,
-  mfaSetupRequired: false,
-};
 
-function clearLegacyTokenStorage(): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.removeItem(LEGACY_TOKEN_STORAGE_KEY);
-    window.sessionStorage.removeItem(LEGACY_TOKEN_STORAGE_KEY);
-  } catch {
-    /* storage unavailable */
-  }
-}
-
-clearLegacyTokenStorage();
-
-function syncSnapshot(): void {
-  const ready = sessionBootstrapped || !isApiConfigured();
-  const next: AuthSnapshot = {
-    token: inMemoryAccessToken,
-    ready,
-    isAuthenticated: Boolean(inMemoryAccessToken),
-    mfaSetupRequired: Boolean(inMemoryMfaSetupToken),
-  };
-  if (
-    snapshotCache.token === next.token &&
-    snapshotCache.ready === next.ready &&
-    snapshotCache.isAuthenticated === next.isAuthenticated &&
-    snapshotCache.mfaSetupRequired === next.mfaSetupRequired
-  ) {
-    return;
-  }
-  snapshotCache = next;
-  for (const listener of listeners) {
-    listener();
-  }
-}
-
-function getAuthSnapshot(): AuthSnapshot {
-  return snapshotCache;
-}
-
-export function subscribeAuthState(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-function parseJwtExpiryMs(token: string | null): number | null {
-  if (!token) return null;
-  const parts = token.split(".");
-  if (parts.length !== 3) return null;
-  try {
-    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
-    const json = atob(padded);
-    const payload = JSON.parse(json) as { exp?: unknown };
-    return typeof payload.exp === "number" ? payload.exp * 1000 : null;
-  } catch {
-    return null;
-  }
-}
-
-function isTokenFresh(): boolean {
-  if (!inMemoryAccessToken) return false;
-  if (accessTokenExpiresAtMs === null) return true;
-  return Date.now() + REFRESH_SKEW_MS < accessTokenExpiresAtMs;
+function notify() {
+  for (const listener of listeners) listener();
 }
 
 export function getApiBaseUrl(): string {
-  const configured = import.meta.env.VITE_ONECORE_API_URL;
-  if (typeof configured !== "string") return "";
-  return configured.trim().replace(/\/+$/, "");
+  const raw = (import.meta.env.VITE_ONECORE_API_URL as string | undefined) ?? "";
+  return raw.trim().replace(/\/+$/, "");
 }
 
 export function isApiConfigured(): boolean {
-  return Boolean(getApiBaseUrl());
-}
-
-export function getAccessToken(): string | null {
-  return inMemoryAccessToken;
-}
-
-export function setAccessToken(
-  token: string | null,
-  options?: { csrfToken?: string | null; expiresAt?: string | null },
-): void {
-  clearLegacyTokenStorage();
-  inMemoryAccessToken = token && token.trim() ? token.trim() : null;
-  if (inMemoryAccessToken) {
-    inMemoryMfaSetupToken = null;
-    sessionBootstrapped = true;
-    const parsedIso = options?.expiresAt ? Date.parse(options.expiresAt) : Number.NaN;
-    accessTokenExpiresAtMs = Number.isFinite(parsedIso)
-      ? parsedIso
-      : parseJwtExpiryMs(inMemoryAccessToken);
-  } else {
-    accessTokenExpiresAtMs = null;
-  }
-  if (options?.csrfToken !== undefined) {
-    inMemoryCsrfToken = options.csrfToken;
-  }
-  syncSnapshot();
-}
-
-export function getMfaSetupToken(): string | null {
-  return inMemoryMfaSetupToken;
-}
-
-export function setMfaSetupToken(token: string | null): void {
-  inMemoryMfaSetupToken = token && token.trim() ? token.trim() : null;
-  if (inMemoryMfaSetupToken) {
-    inMemoryAccessToken = null;
-    accessTokenExpiresAtMs = null;
-  }
-  syncSnapshot();
+  return getApiBaseUrl().length > 0;
 }
 
 export function getActiveOrganizationId(): string | null {
-  if (inMemoryActiveOrganizationId) return inMemoryActiveOrganizationId;
-  if (typeof window === "undefined") return null;
-  try {
-    return window.sessionStorage.getItem(ORG_STORAGE_KEY);
-  } catch {
-    return null;
-  }
+  return activeOrganizationId;
 }
 
-export function setActiveOrganizationId(organizationId: string | null): void {
-  const normalized = organizationId && organizationId.trim() ? organizationId.trim() : null;
-  inMemoryActiveOrganizationId = normalized;
-  if (typeof window === "undefined") return;
-  try {
-    if (normalized) window.sessionStorage.setItem(ORG_STORAGE_KEY, normalized);
-    else window.sessionStorage.removeItem(ORG_STORAGE_KEY);
-    window.localStorage.removeItem(ORG_STORAGE_KEY);
-  } catch {
-    /* storage unavailable */
-  }
+export function setActiveOrganizationId(organizationId: string | null) {
+  activeOrganizationId = organizationId;
 }
 
-export function resetClientSessionStateForTest(): void {
-  inMemoryAccessToken = null;
-  inMemoryMfaSetupToken = null;
-  inMemoryCsrfToken = null;
-  inMemoryActiveOrganizationId = null;
-  accessTokenExpiresAtMs = null;
-  sessionBootstrapped = false;
-  inFlightRestore = null;
-  inFlightRefresh = null;
-  clearLegacyTokenStorage();
-  syncSnapshot();
+export function getAuthToken(): string | null {
+  return authState.token;
+}
+
+export function setAuthToken(token: string | null) {
+  authState = { token, ready: true, isAuthenticated: !!token };
+  if (!token) {
+    csrfToken = null;
+  }
+  notify();
+}
+
+function readCsrfCookie(): string | null {
+  if (typeof document === "undefined" || !document.cookie) return null;
+  for (const pair of document.cookie.split(";")) {
+    const idx = pair.indexOf("=");
+    if (idx <= 0) continue;
+    const name = pair.slice(0, idx).trim();
+    if (name === CSRF_COOKIE_NAME) {
+      return decodeURIComponent(pair.slice(idx + 1).trim());
+    }
+  }
+  return null;
+}
+
+export function getCsrfToken(): string | null {
+  return csrfToken ?? readCsrfCookie();
+}
+
+export function setCsrfToken(token: string | null) {
+  csrfToken = token;
+}
+
+/**
+ * Reset module session state (intended for unit/integration test isolation).
+ */
+export function resetAuthSessionForTest(ready = !isApiConfigured()) {
+  authState = { token: null, ready, isAuthenticated: false };
+  csrfToken = null;
+  activeOrganizationId = null;
+  restoreInFlight = null;
+  notify();
+}
+
+export function useAuthSession(): AuthSessionState {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => authState,
+    () => authState,
+  );
 }
 
 export function describeApiError(error: unknown): string {
-  if (error instanceof ApiNotConfiguredError) {
-    return error.message;
-  }
-  if (error instanceof ApiError) {
-    return error.message;
-  }
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return "The request could not be completed.";
+  if (error instanceof ApiNotConfiguredError) return error.message;
+  if (error instanceof ApiError) return error.message;
+  if (error instanceof Error) return error.message;
+  return "Request failed. Please check your connection and try again.";
 }
 
 type RequestOptions = {
   method?: string;
   body?: unknown;
   headers?: Record<string, string>;
+  skipOrgHeader?: boolean;
 };
 
-async function parseErrorResponse(response: Response): Promise<ApiError> {
-  let message = `Request failed (${response.status})`;
-  let detail: unknown;
-  try {
-    const data = (await response.json()) as { detail?: unknown; message?: string };
-    detail = data;
-    if (typeof data.detail === "string" && data.detail.trim()) {
-      message = data.detail;
-    } else if (typeof data.message === "string" && data.message.trim()) {
-      message = data.message;
-    }
-  } catch {
-    /* response body is not JSON */
-  }
-  return new ApiError(message, response.status, detail);
-}
-
-function buildUrl(path: string): string {
+function buildApiUrl(path: string): string {
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
   const normalized = path.startsWith("/") ? path : `/${path}`;
+  if (normalized.startsWith("/api/v1/")) return `${base}${normalized}`;
   return `${base}/api/v1${normalized}`;
 }
 
-async function ensureCsrfToken(): Promise<{ csrfToken: string | null; hasRefreshCookie: boolean }> {
-  const url = buildUrl("/auth/session/csrf");
-  const response = await fetch(url, {
+async function parseErrorResponse(res: Response): Promise<ApiError> {
+  let detail: unknown = undefined;
+  let message = `Request failed (${res.status})`;
+  try {
+    const data = (await res.json()) as { detail?: unknown; message?: string };
+    detail = data.detail ?? data;
+    if (typeof data.detail === "string") message = data.detail;
+    else if (typeof data.message === "string") message = data.message;
+  } catch {
+    /* non-JSON response */
+  }
+  return new ApiError(message, res.status, detail);
+}
+
+async function fetchCsrfContext(): Promise<{ csrf_token: string; has_refresh_cookie: boolean }> {
+  const res = await fetch(buildApiUrl("/auth/session/csrf"), {
     method: "GET",
-    headers: { Accept: "application/json" },
     credentials: "include",
-    cache: "no-store",
   });
-  if (!response.ok) {
-    throw await parseErrorResponse(response);
+  if (!res.ok) throw await parseErrorResponse(res);
+  const data = (await res.json()) as { csrf_token: string; has_refresh_cookie: boolean };
+  if (data.csrf_token) {
+    csrfToken = data.csrf_token;
   }
-  const data = (await response.json()) as {
-    csrf_token?: string;
-    has_refresh_cookie?: boolean;
-  };
-  inMemoryCsrfToken = typeof data.csrf_token === "string" ? data.csrf_token : null;
-  return {
-    csrfToken: inMemoryCsrfToken,
-    hasRefreshCookie: Boolean(data.has_refresh_cookie),
-  };
+  return data;
 }
 
-export async function refreshAccessToken(options?: {
-  onlyIfRefreshCookiePresent?: boolean;
-}): Promise<string | null> {
-  if (!isApiConfigured()) {
-    sessionBootstrapped = true;
-    syncSnapshot();
-    return null;
-  }
-  if (inFlightRefresh) {
-    return inFlightRefresh;
-  }
-  inFlightRefresh = (async () => {
-    try {
-      let csrf = inMemoryCsrfToken;
-      if (!csrf || options?.onlyIfRefreshCookiePresent) {
-        const csrfState = await ensureCsrfToken();
-        csrf = csrfState.csrfToken;
-        if (options?.onlyIfRefreshCookiePresent && !csrfState.hasRefreshCookie) {
-          setAccessToken(null);
-          return null;
-        }
-      }
-      const response = await fetch(buildUrl("/auth/refresh"), {
-        method: "POST",
-        headers: {
-          Accept: "application/json",
-          ...(csrf ? { "X-OneCore-CSRF": csrf } : {}),
-        },
-        credentials: "include",
-        cache: "no-store",
-      });
-      if (!response.ok) {
-        setAccessToken(null, { csrfToken: null });
-        return null;
-      }
-      const data = (await response.json()) as {
-        access_token?: string;
-        csrf_token?: string;
-        expires_at?: string;
-      };
-      if (!data.access_token) {
-        setAccessToken(null);
-        return null;
-      }
-      setAccessToken(data.access_token, {
-        csrfToken: data.csrf_token ?? csrf,
-        expiresAt: data.expires_at ?? null,
-      });
-      return inMemoryAccessToken;
-    } catch {
-      return null;
-    } finally {
-      sessionBootstrapped = true;
-      inFlightRefresh = null;
-      syncSnapshot();
-    }
-  })();
-  return inFlightRefresh;
-}
-
+/**
+ * Restore an active in-memory access token after page load or browser reload
+ * using the HttpOnly refresh cookie and CSRF double-submit token.
+ */
 export async function restoreSession(): Promise<string | null> {
   if (!isApiConfigured()) {
-    sessionBootstrapped = true;
-    syncSnapshot();
+    authState = { token: null, ready: true, isAuthenticated: false };
+    notify();
     return null;
   }
-  if (isTokenFresh()) {
-    sessionBootstrapped = true;
-    syncSnapshot();
-    return inMemoryAccessToken;
+  if (authState.token && authState.ready) {
+    return authState.token;
   }
-  if (inFlightRestore) {
-    return inFlightRestore;
+  if (restoreInFlight) {
+    return restoreInFlight;
   }
-  inFlightRestore = (async () => {
+
+  authState = { token: authState.token, ready: false, isAuthenticated: !!authState.token };
+  notify();
+
+  restoreInFlight = (async () => {
     try {
-      return await refreshAccessToken({ onlyIfRefreshCookiePresent: true });
+      const csrfState = await fetchCsrfContext();
+      if (!csrfState.has_refresh_cookie) {
+        authState = { token: null, ready: true, isAuthenticated: false };
+        notify();
+        return null;
+      }
+      const tokenToSend = csrfState.csrf_token || getCsrfToken() || "";
+      const refreshRes = await fetch(buildApiUrl("/auth/refresh"), {
+        method: "POST",
+        headers: tokenToSend ? { "X-OneCore-CSRF": tokenToSend } : {},
+        credentials: "include",
+      });
+      if (!refreshRes.ok) {
+        authState = { token: null, ready: true, isAuthenticated: false };
+        csrfToken = null;
+        notify();
+        return null;
+      }
+      const payload = (await refreshRes.json()) as {
+        access_token?: string;
+        csrf_token?: string;
+      };
+      if (payload.csrf_token) {
+        csrfToken = payload.csrf_token;
+      }
+      const nextToken = payload.access_token ?? null;
+      authState = { token: nextToken, ready: true, isAuthenticated: !!nextToken };
+      notify();
+      return nextToken;
+    } catch {
+      authState = { token: null, ready: true, isAuthenticated: false };
+      csrfToken = null;
+      notify();
+      return null;
     } finally {
-      sessionBootstrapped = true;
-      inFlightRestore = null;
-      syncSnapshot();
+      restoreInFlight = null;
     }
   })();
-  return inFlightRestore;
+
+  return restoreInFlight;
 }
 
-export function useAuthSession(): AuthSnapshot {
-  const snapshot = useSyncExternalStore(subscribeAuthState, getAuthSnapshot, getAuthSnapshot);
-  useEffect(() => {
-    if (!sessionBootstrapped && isApiConfigured()) {
-      void restoreSession();
-    } else if (!sessionBootstrapped) {
-      sessionBootstrapped = true;
-      syncSnapshot();
+export async function refreshSession(): Promise<string | null> {
+  if (!isApiConfigured()) return null;
+  let tokenToSend = getCsrfToken();
+  if (!tokenToSend) {
+    const csrfState = await fetchCsrfContext();
+    tokenToSend = csrfState.csrf_token;
+    if (!csrfState.has_refresh_cookie) {
+      setAuthToken(null);
+      return null;
     }
-  }, []);
-  return snapshot;
+  }
+  const res = await fetch(buildApiUrl("/auth/refresh"), {
+    method: "POST",
+    headers: tokenToSend ? { "X-OneCore-CSRF": tokenToSend } : {},
+    credentials: "include",
+  });
+  if (!res.ok) {
+    setAuthToken(null);
+    throw await parseErrorResponse(res);
+  }
+  const payload = (await res.json()) as {
+    access_token: string;
+    csrf_token?: string;
+  };
+  if (payload.csrf_token) {
+    csrfToken = payload.csrf_token;
+  }
+  setAuthToken(payload.access_token);
+  return payload.access_token;
+}
+
+export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const url = buildApiUrl(path);
+  const headers: Record<string, string> = {
+    ...(options.headers ?? {}),
+  };
+  if (authState.token) {
+    headers.Authorization = `Bearer ${authState.token}`;
+  }
+  if (!options.skipOrgHeader && activeOrganizationId) {
+    headers["X-Organization-ID"] = activeOrganizationId;
+  }
+  let body: BodyInit | undefined;
+  if (options.body !== undefined) {
+    if (options.body instanceof FormData || typeof options.body === "string") {
+      body = options.body;
+    } else {
+      headers["Content-Type"] = "application/json";
+      body = JSON.stringify(options.body);
+    }
+  }
+  const res = await fetch(url, {
+    method: options.method ?? "GET",
+    headers,
+    body,
+    credentials: "include",
+  });
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
 }
 
 export async function publicApiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const url = buildUrl(path);
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-    ...(options.headers ?? {}),
-  };
-  let body: BodyInit | undefined;
-  if (options.body !== undefined) {
-    headers["Content-Type"] = "application/json";
-    body = JSON.stringify(options.body);
-  }
-  const response = await fetch(url, {
-    method: options.method ?? "GET",
-    headers,
-    body,
-    credentials: "include",
-    cache: "no-store",
-  });
-  if (!response.ok) {
-    throw await parseErrorResponse(response);
-  }
-  if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
+  return apiRequest<T>(path, { ...options, skipOrgHeader: true });
 }
 
-async function resolveBearerForRequest(
-  explicitHeaders?: Record<string, string>,
-): Promise<string | null> {
-  if (explicitHeaders?.Authorization) {
-    return null;
-  }
-  if (inMemoryAccessToken) {
-    if (!isTokenFresh()) {
-      await refreshAccessToken();
-    }
-    return inMemoryAccessToken;
-  }
-  return null;
+export async function apiUpload<T>(path: string, file: File, fieldName = "file"): Promise<T> {
+  const form = new FormData();
+  form.append(fieldName, file);
+  return apiRequest<T>(path, { method: "POST", body: form });
 }
 
-export async function apiRequest<T>(
-  path: string,
-  options: RequestOptions = {},
-  allowRetry = true,
-): Promise<T> {
-  const url = buildUrl(path);
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-    ...(options.headers ?? {}),
-  };
-  const token = await resolveBearerForRequest(options.headers);
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const organizationId = getActiveOrganizationId();
-  if (organizationId) headers["X-Organization-ID"] = organizationId;
-
-  let body: BodyInit | undefined;
-  if (options.body !== undefined) {
-    headers["Content-Type"] = "application/json";
-    body = JSON.stringify(options.body);
-  }
-  const response = await fetch(url, {
-    method: options.method ?? "GET",
-    headers,
-    body,
-    credentials: "include",
-    cache: "no-store",
-  });
-  if (response.status === 401 && allowRetry && !options.headers?.Authorization) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) {
-      return apiRequest<T>(path, options, false);
-    }
-  }
-  if (!response.ok) {
-    throw await parseErrorResponse(response);
-  }
-  if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
-}
-
-export async function apiUpload<T>(
-  path: string,
-  file: File,
-  fieldName = "file",
-  allowRetry = true,
-): Promise<T> {
-  const url = buildUrl(path);
-  const formData = new FormData();
-  formData.append(fieldName, file);
+export async function apiDownloadAsset(path: string): Promise<Blob> {
+  const url = buildApiUrl(path);
   const headers: Record<string, string> = {};
-  const token = await resolveBearerForRequest();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const organizationId = getActiveOrganizationId();
-  if (organizationId) headers["X-Organization-ID"] = organizationId;
-
-  const response = await fetch(url, {
-    method: "POST",
-    headers,
-    body: formData,
-    credentials: "include",
-  });
-  if (response.status === 401 && allowRetry) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) {
-      return apiUpload<T>(path, file, fieldName, false);
-    }
-  }
-  if (!response.ok) {
-    throw await parseErrorResponse(response);
-  }
-  return (await response.json()) as T;
-}
-
-export async function apiDownloadAsset(path: string, allowRetry = true): Promise<Blob> {
-  const url = buildUrl(path);
-  const headers: Record<string, string> = {};
-  const token = await resolveBearerForRequest();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const organizationId = getActiveOrganizationId();
-  if (organizationId) headers["X-Organization-ID"] = organizationId;
-
-  const response = await fetch(url, {
-    headers,
-    credentials: "include",
-    cache: "no-store",
-  });
-  if (response.status === 401 && allowRetry) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) {
-      return apiDownloadAsset(path, false);
-    }
-  }
-  if (!response.ok) {
-    throw await parseErrorResponse(response);
-  }
-  return await response.blob();
+  if (authState.token) headers.Authorization = `Bearer ${authState.token}`;
+  if (activeOrganizationId) headers["X-Organization-ID"] = activeOrganizationId;
+  const res = await fetch(url, { headers, credentials: "include" });
+  if (!res.ok) throw await parseErrorResponse(res);
+  return res.blob();
 }
 
 export const api = {
-  me: () => apiRequest<CurrentUser>("/auth/me"),
-  organizations: () => apiRequest<OrganizationMembership[]>("/organizations"),
-  workspaceAccess: () =>
-    apiRequest<{ modules: string[]; permissions?: string[] }>("/workspace/access"),
-  login: async (payload: {
-    email: string;
-    password: string;
-    audience?: "customer" | "admin" | "developer";
-  }): Promise<LoginResponse> => {
-    const url = buildUrl("/auth/login");
+  me: () => apiRequest<CurrentUser>("/auth/me", { skipOrgHeader: true }),
+  organizations: () => apiRequest<OrganizationSummary[]>("/organizations", { skipOrgHeader: true }),
+  workspaceAccess: () => apiRequest<WorkspaceAccess>("/workspace/access"),
+  restoreSession,
+  refreshSession,
+  login: async (
+    email: string,
+    password: string,
+    audience: "customer" | "admin" = "customer",
+  ) => {
+    const url = buildApiUrl("/auth/login");
     const form = new URLSearchParams();
-    form.set("username", payload.email.trim());
-    form.set("password", payload.password);
-    if (payload.audience) {
-      form.set("scope", payload.audience);
-    }
-    const response = await fetch(url, {
+    form.set("username", email);
+    form.set("password", password);
+    form.set("scope", audience);
+    const res = await fetch(url, {
       method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: form.toString(),
       credentials: "include",
-      cache: "no-store",
     });
-    if (!response.ok) {
-      throw await parseErrorResponse(response);
+    if (!res.ok) throw await parseErrorResponse(res);
+    const payload = (await res.json()) as {
+      access_token?: string;
+      csrf_token?: string;
+      mfa_required?: boolean;
+      mfa_enrollment_required?: boolean;
+      challenge_token?: string;
+    };
+    if (payload.csrf_token) {
+      csrfToken = payload.csrf_token;
     }
-    const data = (await response.json()) as LoginResponse;
-    if (data.mfa_enrollment_required && data.access_token) {
-      setMfaSetupToken(data.access_token);
-    } else if (data.access_token && !data.mfa_required) {
-      setAccessToken(data.access_token, { csrfToken: data.csrf_token ?? null });
+    if (payload.access_token && !payload.mfa_required && !payload.mfa_enrollment_required) {
+      setAuthToken(payload.access_token);
     }
-    return data;
+    return payload;
   },
-  completeMfaChallenge: async (payload: {
-    challenge_token: string;
-    code: string;
-  }): Promise<LoginResponse> => {
-    const data = await publicApiRequest<LoginResponse>("/auth/mfa/challenge", {
-      method: "POST",
-      body: payload,
-    });
-    if (data.access_token) {
-      setAccessToken(data.access_token, { csrfToken: data.csrf_token ?? null });
-    }
-    return data;
-  },
-  mfaStatus: () => {
-    const setupToken = getMfaSetupToken();
-    return apiRequest<{
-      enabled: boolean;
-      setup_pending: boolean;
-      recovery_codes_remaining: number;
-      session_management_available: boolean;
-    }>("/auth/mfa/status", {
-      headers:
-        setupToken && !inMemoryAccessToken ? { Authorization: `Bearer ${setupToken}` } : undefined,
-    });
-  },
-  enrollMfa: (password: string) => {
-    const setupToken = getMfaSetupToken();
-    return apiRequest<{ status: string; secret: string; otpauth_uri: string; expires_in: number }>(
-      "/auth/mfa/enroll",
+  verifyMfaChallenge: async (challengeToken: string, code: string) => {
+    const payload = await apiRequest<{ access_token: string; csrf_token?: string }>(
+      "/auth/mfa/challenge",
       {
         method: "POST",
-        body: { password },
-        headers:
-          setupToken && !inMemoryAccessToken
-            ? { Authorization: `Bearer ${setupToken}` }
-            : undefined,
+        body: { challenge_token: challengeToken, code },
+        skipOrgHeader: true,
       },
     );
+    if (payload.csrf_token) {
+      csrfToken = payload.csrf_token;
+    }
+    if (payload.access_token) {
+      setAuthToken(payload.access_token);
+    }
+    return payload;
   },
-  confirmMfa: (code: string) => {
-    const setupToken = getMfaSetupToken();
-    return apiRequest<{ status: string; recovery_codes: string[]; message: string }>(
-      "/auth/mfa/confirm",
-      {
-        method: "POST",
-        body: { code },
-        headers:
-          setupToken && !inMemoryAccessToken
-            ? { Authorization: `Bearer ${setupToken}` }
-            : undefined,
-      },
-    );
-  },
-  sessions: () =>
-    apiRequest<{
-      sessions: UserSessionSummary[];
-      current_session_id: string | null;
-      legacy_session: boolean;
-    }>("/auth/sessions"),
-  revokeSession: (sessionId: string) =>
-    apiRequest<{ status: string; current_session: boolean }>(
-      `/auth/sessions/${encodeURIComponent(sessionId)}`,
-      { method: "DELETE" },
-    ),
-  revokeOtherSessions: () =>
-    apiRequest<{ status: string; revoked_count: number; current_session_id: string }>(
-      "/auth/sessions/revoke-others",
-      { method: "POST" },
-    ),
-  logout: async (): Promise<void> => {
-    const bearer = inMemoryAccessToken;
-    let csrf = inMemoryCsrfToken;
-    if (isApiConfigured()) {
-      try {
-        if (!csrf && !bearer) {
-          const csrfState = await ensureCsrfToken();
-          csrf = csrfState.csrfToken;
+  logout: async () => {
+    try {
+      if (isApiConfigured()) {
+        const headers: Record<string, string> = {};
+        const tokenToSend = getCsrfToken();
+        if (tokenToSend) {
+          headers["X-OneCore-CSRF"] = tokenToSend;
         }
-        await fetch(buildUrl("/auth/logout"), {
+        await apiRequest("/auth/logout", {
           method: "POST",
-          headers: {
-            Accept: "application/json",
-            ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
-            ...(csrf ? { "X-OneCore-CSRF": csrf } : {}),
-          },
-          credentials: "include",
-          cache: "no-store",
+          headers,
+          skipOrgHeader: true,
         });
-      } catch {
-        /* Clear client session state even if the network logout fails */
       }
+    } catch {
+      /* always clear local session state */
+    } finally {
+      setAuthToken(null);
+      setActiveOrganizationId(null);
     }
-    inMemoryCsrfToken = null;
-    inMemoryMfaSetupToken = null;
-    setAccessToken(null);
-    setActiveOrganizationId(null);
   },
-  publicProducts: () => publicApiRequest<PublicProduct[]>("/catalog/products"),
-  publicSolutions: () => publicApiRequest<Array<Record<string, unknown>>>("/catalog/solutions"),
 };
+
+export type WebsiteReviewCategoryKey =
+  | "onecore_websites"
+  | "website_design_development"
+  | "erp_implementations"
+  | "school_management"
+  | "university_management"
+  | "corporate_software"
+  | "ict_consultancy_support";
+
+export const WEBSITE_REVIEW_CATEGORIES: Array<{
+  key: WebsiteReviewCategoryKey;
+  label: string;
+}> = [
+  { key: "onecore_websites", label: "OneCore websites" },
+  { key: "website_design_development", label: "Website design and development services" },
+  { key: "erp_implementations", label: "ERP implementations" },
+  { key: "school_management", label: "School management systems" },
+  { key: "university_management", label: "University management systems" },
+  { key: "corporate_software", label: "Corporate software solutions" },
+  { key: "ict_consultancy_support", label: "ICT consultancy and support" },
+];
+
+export type PublicWebsiteReview = {
+  id: number;
+  reviewer_name: string;
+  organization_name: string;
+  service_category: WebsiteReviewCategoryKey;
+  service_label: string;
+  rating: number;
+  feedback: string;
+  reviewed_at: string;
+  verified: boolean;
+  verification_label: string;
+};
+
+export type PublicWebsiteReviewFeed = {
+  items: PublicWebsiteReview[];
+  total: number;
+  has_more: boolean;
+};
+
+export type ReviewApprovalHistoryEntry = {
+  decision: string;
+  actor_role: string;
+  reason?: string;
+  previous_status?: string | null;
+  new_status?: string | null;
+  decided_at: string;
+};
+
+export type WebsiteReviewReportSummary = {
+  id: number;
+  reason: string;
+  details: string;
+  status: string;
+  created_at: string;
+};
+
+export type AdminWebsiteReview = PublicWebsiteReview & {
+  status: "pending_approval" | "approved" | "rejected" | "archived" | "removed" | string;
+  organization_id: number | null;
+  verification_basis?: string;
+  report_count: number;
+  total_report_count?: number;
+  last_report_reason?: string | null;
+  reports?: WebsiteReviewReportSummary[];
+  approval_history: ReviewApprovalHistoryEntry[];
+  created_at?: string;
+  updated_at: string;
+};
+
+export type WebsiteReviewSubmitInput = {
+  organization_id?: number;
+  organization_name: string;
+  reviewer_display_name: string;
+  service_category: WebsiteReviewCategoryKey;
+  rating: number;
+  feedback: string;
+};
+
+export type AdminWebsiteReviewFilters = {
+  status?: string;
+  category?: string;
+  organization_id?: number;
+  limit?: number;
+  offset?: number;
+};
+
+export const reviewsApi = {
+  listPublic: (params: { category?: string; limit?: number; offset?: number } = {}) => {
+    const query = new URLSearchParams();
+    if (params.category && params.category !== "all") query.set("category", params.category);
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    if (params.offset !== undefined) query.set("offset", String(params.offset));
+    const qs = query.toString();
+    return publicApiRequest<PublicWebsiteReviewFeed>(`/public-site/reviews${qs ? `?${qs}` : ""}`);
+  },
+  submit: (payload: WebsiteReviewSubmitInput) =>
+    apiRequest<{ id: number; status: string; verified?: boolean; message?: string }>(
+      "/public-site/reviews",
+      {
+        method: "POST",
+        body: payload,
+      },
+    ),
+  report: (reviewId: number, reason: string, details = "") =>
+    apiRequest<{ reported: boolean; review_id?: number; report_id?: number }>(
+      `/public-site/reviews/${reviewId}/report`,
+      {
+        method: "POST",
+        body: { reason, details },
+      },
+    ),
+  adminList: (params: string | AdminWebsiteReviewFilters = "all") => {
+    const filters: AdminWebsiteReviewFilters =
+      typeof params === "string" ? { status: params } : params;
+    const query = new URLSearchParams();
+    if (filters.status && filters.status !== "all") query.set("status", filters.status);
+    if (filters.category && filters.category !== "all") query.set("category", filters.category);
+    if (filters.organization_id !== undefined) {
+      query.set("organization_id", String(filters.organization_id));
+    }
+    if (filters.limit !== undefined) query.set("limit", String(filters.limit));
+    if (filters.offset !== undefined) query.set("offset", String(filters.offset));
+    const qs = query.toString();
+    return apiRequest<AdminWebsiteReview[]>(`/admin/public-site/reviews${qs ? `?${qs}` : ""}`, {
+      skipOrgHeader: true,
+    });
+  },
+  adminEdit: (
+    reviewId: number,
+    patch: Partial<{
+      reviewer_name: string;
+      organization_name: string;
+      service_category: WebsiteReviewCategoryKey;
+      rating: number;
+      feedback: string;
+      reason: string;
+    }>,
+  ) =>
+    apiRequest<AdminWebsiteReview>(`/admin/public-site/reviews/${reviewId}`, {
+      method: "PATCH",
+      body: patch,
+      skipOrgHeader: true,
+    }),
+  adminModerate: (
+    reviewId: number,
+    action: "approve" | "reject" | "archive" | "remove" | "restore" | "dismiss_reports",
+    reason: string,
+  ) =>
+    apiRequest<AdminWebsiteReview>(`/admin/public-site/reviews/${reviewId}/moderate`, {
+      method: "POST",
+      body: { action, reason },
+      skipOrgHeader: true,
+    }),
+};
+
+// Automatically restore a cookie-backed session on browser boot when the API is configured.
+if (
+  typeof window !== "undefined" &&
+  typeof import.meta.env.VITEST === "undefined" &&
+  isApiConfigured()
+) {
+  authState = { token: null, ready: false, isAuthenticated: false };
+  void restoreSession();
+}

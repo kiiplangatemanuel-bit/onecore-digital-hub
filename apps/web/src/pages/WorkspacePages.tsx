@@ -1,157 +1,70 @@
-import { useEffect, useState } from "react";
-import { Link, useParams } from "@tanstack/react-router";
+import { useEffect } from "react";
+import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { SiteLayout } from "@/components/site/SiteLayout";
-import { EmptyNotice, Section } from "@/components/site/blocks";
-import { SuperadminWorkspace } from "@/components/superadmin/SuperadminWorkspace";
-import { KnowledgeBasePanel } from "@/components/knowledge/KnowledgeBasePanel";
 import { Button } from "@/components/ui/button";
-import {
-  api,
-  describeApiError,
-  ensureSessionRestored,
-  getAccessToken,
-  isApiConfigured,
-  setActiveOrganizationId,
-  subscribeAuthChange,
-} from "@/lib/api";
+import { SiteLayout } from "@/components/site/SiteLayout";
+import { EmptyNotice, PageHero, Section } from "@/components/site/blocks";
+import { SuperadminWorkspace } from "@/components/superadmin/SuperadminWorkspace";
+import { api, describeApiError, isApiConfigured, useAuthSession } from "@/lib/api";
 
-function useNoIndex(title: string) {
-  useEffect(() => {
-    document.title = `${title} — OneCore`;
-    let robots = document.querySelector('meta[name="robots"]');
-    if (!robots) {
-      robots = document.createElement("meta");
-      robots.setAttribute("name", "robots");
-      document.head.appendChild(robots);
-    }
-    robots.setAttribute("content", "noindex, nofollow");
-    return () => {
-      robots?.remove();
-    };
-  }, [title]);
-}
-
-export function WorkspaceHomePage() {
-  useNoIndex("Workspace");
+export function AppDashboardPage() {
+  const { token, ready } = useAuthSession();
   const configured = isApiConfigured();
-  const [token, setToken] = useState<string | null>(() => getAccessToken());
-  const [restoring, setRestoring] = useState(() => configured && !getAccessToken());
-
-  useEffect(() => {
-    let active = true;
-    const sync = () => {
-      if (active) setToken(getAccessToken());
-    };
-    const unsubscribe = subscribeAuthChange(sync);
-    if (configured && !getAccessToken()) {
-      void ensureSessionRestored().finally(() => {
-        if (!active) return;
-        sync();
-        setRestoring(false);
-      });
-    } else {
-      setRestoring(false);
-    }
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, [configured]);
-
-  const orgs = useQuery({
-    queryKey: ["organizations"],
-    queryFn: api.organizations,
-    enabled: configured && !!token,
-    retry: false,
-  });
-
-  useEffect(() => {
-    if (orgs.data?.length) {
-      setActiveOrganizationId(String(orgs.data[0].id));
-    }
-  }, [orgs.data]);
-
   const access = useQuery({
-    queryKey: ["workspace-access"],
+    queryKey: ["workspace-access-page"],
     queryFn: api.workspaceAccess,
-    enabled: configured && !!token && !!orgs.data?.length,
+    enabled: configured && ready && !!token,
     retry: false,
   });
 
-  const dashboard = useQuery({
-    queryKey: ["workspace-dashboard"],
-    queryFn: api.workspaceDashboard,
-    enabled: configured && !!token && !!orgs.data?.length,
-    retry: false,
-  });
+  useEffect(() => {
+    document.title = "Workspace — OneCore";
+  }, []);
 
   return (
     <SiteLayout>
-      <Section eyebrow="Customer Workspace" title="Organization Operations">
+      <PageHero
+        eyebrow="OneCore · Customer Workspace"
+        title="Organization workspace"
+        intro="Access your role- and entitlement-authorized business modules."
+      />
+      <Section>
         {!configured ? (
           <EmptyNotice
             title="Workspace API is not connected"
-            body="Set VITE_ONECORE_API_URL to connect this workspace to the OneCore backend."
+            body="Configure VITE_ONECORE_API_URL to connect your workspace to the live OneCore API."
           />
-        ) : restoring ? (
-          <p className="text-sm text-muted-foreground">Restoring your OneCore session…</p>
+        ) : !ready ? (
+          <p className="text-sm text-muted-foreground">Restoring session…</p>
         ) : !token ? (
           <EmptyNotice
-            title="Sign in required"
-            body="Sign in with your OneCore account to load your authorized organizations and modules."
+            title="Sign in to access your workspace"
+            body="Authenticate with your organization account to load your enabled modules and branches."
             action={
               <Button asChild>
                 <Link to="/login">Customer login</Link>
               </Button>
             }
           />
-        ) : access.isPending || orgs.isPending ? (
-          <p className="text-sm text-muted-foreground">Loading workspace entitlements…</p>
+        ) : access.isPending ? (
+          <p className="text-sm text-muted-foreground">Loading workspace access…</p>
         ) : access.isError ? (
-          <EmptyNotice title="Workspace unavailable" body={describeApiError(access.error)} />
+          <EmptyNotice title="Workspace access failed" body={describeApiError(access.error)} />
         ) : (
-          <div className="space-y-6">
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="rounded-xl border bg-card p-4">
-                <p className="text-xs text-muted-foreground">Role</p>
-                <p className="mt-1 text-lg font-semibold">{access.data?.role}</p>
-              </div>
-              <div className="rounded-xl border bg-card p-4">
-                <p className="text-xs text-muted-foreground">Enabled Modules</p>
-                <p className="mt-1 text-lg font-semibold">{access.data?.module_count ?? 0}</p>
-              </div>
-              <div className="rounded-xl border bg-card p-4">
-                <p className="text-xs text-muted-foreground">Subscription</p>
-                <p className="mt-1 text-lg font-semibold">
-                  {access.data?.subscription.status || "—"}
-                </p>
-              </div>
-              <div className="rounded-xl border bg-card p-4">
-                <p className="text-xs text-muted-foreground">Branches</p>
-                <p className="mt-1 text-lg font-semibold">{access.data?.branches.length ?? 0}</p>
-              </div>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {access.data?.modules.map((mod) => (
-                <Link
-                  key={mod}
-                  to="/app/$module"
-                  params={{ module: mod }}
-                  className="rounded-xl border bg-card p-5 transition-colors hover:bg-muted/40"
-                >
-                  <p className="eyebrow text-primary">Module</p>
-                  <h3 className="mt-1 text-base font-semibold capitalize">
-                    {mod.replaceAll("-", " ")}
-                  </h3>
-                </Link>
-              ))}
-            </div>
-            {dashboard.data && (
-              <pre className="overflow-x-auto rounded-xl border bg-card p-4 text-xs">
-                {JSON.stringify(dashboard.data, null, 2)}
-              </pre>
-            )}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {(access.data?.modules ?? []).map((mod) => (
+              <Link
+                key={mod}
+                to="/app/$module"
+                params={{ module: mod }}
+                className="rounded-xl border bg-card p-5 shadow-elevated transition hover:border-primary/40"
+              >
+                <p className="eyebrow text-primary">Module</p>
+                <h2 className="mt-2 text-lg font-semibold capitalize">
+                  {mod.replaceAll("-", " ")}
+                </h2>
+              </Link>
+            ))}
           </div>
         )}
       </Section>
@@ -159,48 +72,27 @@ export function WorkspaceHomePage() {
   );
 }
 
-export function WorkspaceSupportPage() {
-  useNoIndex("Workspace Support");
-  return (
-    <SiteLayout>
-      <Section eyebrow="Workspace" title="Support & Knowledge Base">
-        <KnowledgeBasePanel audience="organization" />
-      </Section>
-    </SiteLayout>
-  );
-}
+export function AppModulePage({ moduleKey }: { moduleKey: string }) {
+  useEffect(() => {
+    document.title = `${moduleKey} — OneCore Workspace`;
+  }, [moduleKey]);
 
-export function WorkspaceModulePage() {
-  const { module } = useParams({ from: "/app/$module" });
-  useNoIndex(module);
   return (
     <SiteLayout>
-      <Section eyebrow="Workspace Module" title={module.replaceAll("-", " ")}>
+      <PageHero
+        eyebrow="OneCore · Module"
+        title={moduleKey.replaceAll("-", " ")}
+        intro="Role- and branch-scoped operational module."
+      />
+      <Section>
         <EmptyNotice
-          title="Module workspace"
-          body="Module data is loaded from your organization's OneCore API entitlements once connected."
-          action={
-            <Button variant="outline" asChild>
-              <Link to="/app">Back to workspace</Link>
-            </Button>
+          title={
+            isApiConfigured() ? `Ready for ${moduleKey} operations` : "Module API is not connected"
           }
-        />
-      </Section>
-    </SiteLayout>
-  );
-}
-
-export function AccountSecurityPage() {
-  useNoIndex("Account Security");
-  return (
-    <SiteLayout>
-      <Section eyebrow="Identity" title="Account Security & Devices">
-        <EmptyNotice
-          title="Security & MFA management"
-          body="Manage authenticator enrollment, recovery codes and active sessions when connected to the OneCore API."
+          body="This route maps directly to the organization's entitled backend module under /api/v1."
           action={
             <Button variant="outline" asChild>
-              <Link to="/app">Back to workspace</Link>
+              <Link to="/app">Back to dashboard</Link>
             </Button>
           }
         />
@@ -210,50 +102,9 @@ export function AccountSecurityPage() {
 }
 
 export function AdminWorkspacePage() {
-  useNoIndex("Platform Administration");
-  return (
-    <SiteLayout>
-      <div className="container-page py-6">
-        <SuperadminWorkspace />
-      </div>
-    </SiteLayout>
-  );
-}
+  useEffect(() => {
+    document.title = "Platform Administration — OneCore";
+  }, []);
 
-export function WhiteLabelAdminPage() {
-  useNoIndex("White-label Administration");
-  return (
-    <SiteLayout>
-      <Section eyebrow="Platform Administration" title="White-label & Custom Domains">
-        <EmptyNotice
-          title="White-label administration"
-          body="Manage custom domains and customer-branded web configurations via the OneCore platform API."
-          action={
-            <Button variant="outline" asChild>
-              <Link to="/admin">Back to administration</Link>
-            </Button>
-          }
-        />
-      </Section>
-    </SiteLayout>
-  );
-}
-
-export function CareersPortalPage() {
-  useNoIndex("Applicant Portal");
-  return (
-    <SiteLayout>
-      <Section eyebrow="Careers" title="My Applications">
-        <EmptyNotice
-          title="Applicant portal"
-          body="Track your submitted applications and interview schedules when connected to the OneCore API."
-          action={
-            <Button variant="outline" asChild>
-              <Link to="/careers">Open positions</Link>
-            </Button>
-          }
-        />
-      </Section>
-    </SiteLayout>
-  );
+  return <SuperadminWorkspace />;
 }

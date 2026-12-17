@@ -252,7 +252,7 @@ jobs:
         id: smoke_check
         run: python scripts/smoke_check.py --base-url http://127.0.0.1:8000
       - name: Install frontend client dependencies
-        working-directory: apps/web
+        working-directory: ${{ github.workspace }}
         run: bun install --frozen-lockfile
       - name: Verify frontend API client against the live backend
         id: live_api_test

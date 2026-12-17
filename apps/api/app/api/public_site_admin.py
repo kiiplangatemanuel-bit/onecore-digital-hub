@@ -22,7 +22,7 @@ from app.core.security import require_platform_permission
 
 router = APIRouter(tags=["public website governance"])
 SECTIONS = {"pages", "homepage", "products", "solutions", "testimonials", "awards", "news", "faqs", "community", "events", "careers", "docs",
-            "partners", "developers", "trust", "status", "maintenance"}
+            "partners", "trust", "maintenance"}
 
 class ContentIn(BaseModel):
     section: str = Field(min_length=2, max_length=32)

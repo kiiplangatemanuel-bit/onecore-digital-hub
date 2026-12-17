@@ -14,14 +14,19 @@ from app.api.user_sessions import (
 )
 from app.core.database import Base
 from app.core.identity_models import UserSession
-from app.core.models import AuditEvent, User
+from app.core.models import AuditEvent, Membership, Organization, User, UserMFAFactor
 from app.core.security import create_access_token, current_user
 
 
 def _database():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine, tables=[
-        User.__table__, AuditEvent.__table__, UserSession.__table__,
+        User.__table__,
+        Organization.__table__,
+        Membership.__table__,
+        UserMFAFactor.__table__,
+        AuditEvent.__table__,
+        UserSession.__table__,
     ])
     return engine
 

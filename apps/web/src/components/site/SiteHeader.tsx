@@ -792,13 +792,6 @@ export function SiteHeader() {
                         </Link>
                       </Button>
                     </div>
-                    <Link
-                      to="/developers/login"
-                      onClick={() => setOpen(false)}
-                      className="rounded-md px-3 py-2 text-sm text-muted-foreground underline"
-                    >
-                      Developer sign in
-                    </Link>
                   </>
                 )}
               </nav>
