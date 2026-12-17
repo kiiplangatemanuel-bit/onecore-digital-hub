@@ -312,8 +312,8 @@ function OrganizationPermissionControls({members}:{members:Member[]}) {
     try{await apiRequest(`/workspace/permissions/memberships/${row.membership_id}/overrides/${encodeURIComponent(row.permission_key)}`,{method:"DELETE"});toast.success("Permission override removed");await client.invalidateQueries({queryKey:["org-admin-member-overrides",orgId]});}
     catch(error){toast.error(describeApiError(error));}
   }
-  useEffect(()=>{if(roleRow){setRoleEdits({...roleRow.permissions});const first=Object.keys(roleRow.permissions)[0];if(first)setSelectedModule(first.split(".")[0]);}},[roleRow?.role,roleRow?.permissions]);
-  useEffect(()=>{if(!memberId&&memberChoices.length)setMemberId(String(memberChoices[0].id));},[memberId,memberChoices.length]);
+  useEffect(()=>{if(roleRow){setRoleEdits({...roleRow.permissions});const first=Object.keys(roleRow.permissions)[0];const firstModule=first?.split(".")[0];if(firstModule)setSelectedModule(firstModule);}},[roleRow?.role,roleRow?.permissions]);
+  useEffect(()=>{if(!memberId){const firstMember=memberChoices[0];if(firstMember)setMemberId(String(firstMember.id));}},[memberId,memberChoices]);
   const moduleKeys=permissionKeys.filter(key=>key.startsWith(selectedModule+"."));
   return <section className="mt-6 space-y-5 rounded-xl border bg-card p-5">
     <div><h2 className="text-lg font-semibold">Roles and granular permissions</h2><p className="mt-1 text-sm text-muted-foreground">Configure tenant roles and individual member exceptions. The API enforces organization scope and protects administrator accounts.</p></div>
