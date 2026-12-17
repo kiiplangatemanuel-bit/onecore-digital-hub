@@ -596,7 +596,7 @@ export function pageHead(opts: PageHeadInput): {
   meta: Array<Record<string, string>>;
   links: Array<{ rel: string; href: string }>;
 };
-export function pageHead(title: string, description: string, path: string, noindex?: boolean): {
+export function pageHead(title: string, description: string, path?: string, noindex?: boolean): {
   title: string;
   meta: Array<Record<string, string>>;
   links: Array<{ rel: string; href: string }>;
