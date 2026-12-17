@@ -59,7 +59,7 @@ export function TextareaField({
 /** Turns a zod error into { field: firstMessage }. */
 export type FieldErrors = Partial<Record<string, string>>;
 
-export function fieldErrors(issues: { path: (string | number)[]; message: string }[]): FieldErrors {
+export function fieldErrors(issues: { path: PropertyKey[]; message: string }[]): FieldErrors {
   const out: FieldErrors = {};
   for (const i of issues) {
     const k = String(i.path[0]);
