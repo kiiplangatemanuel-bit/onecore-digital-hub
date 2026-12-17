@@ -5,14 +5,14 @@ import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
 import { CtaBand, PageHero, Section } from "@/components/site/blocks";
-import { offerings, pageHead } from "@/lib/site";
+import { publicOfferings, pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/products/")({
   head: () =>
     pageHead({
-      title: "Products and industry solutions",
+      title: "OneCore Education and implementation services",
       description:
-        "Explore OneCore integrated products for universities, healthcare, SACCOs, enterprises, finance, workforce, supply chain, customer operations, cloud, security, mobile and analytics.",
+        "Explore OneCore Education for schools, colleges and universities, supported by finance, workforce, inventory, integration and managed technology services.",
       path: "/products",
     }),
   component: Products,
@@ -22,17 +22,17 @@ const catalogueGroups = [
   {
     title: "Industry solutions",
     intro: "Purpose-built operating workflows for institutions and sector-specific teams.",
-    slugs: ["education-management", "healthcare-management", "financial-institutions", "hospitality-property", "corporate-management"],
+    slugs: ["education-suite"],
   },
   {
-    title: "Business operations",
-    intro: "Connected systems for the processes every growing organisation runs.",
-    slugs: ["finance-accounting", "people-workforce", "inventory-supply-chain", "sales-customer-operations", "fintech"],
+    title: "Shared institutional capabilities",
+    intro: "Connected operational foundations that support the Education implementation.",
+    slugs: ["finance-accounting", "commerce-pos", "hr-payroll"],
   },
   {
-    title: "Technology services",
-    intro: "The infrastructure, engineering and intelligence that support reliable digital operations.",
-    slugs: ["infrastructure", "security", "mobile", "data", "platform-intelligence"],
+    title: "Implementation services",
+    intro: "Consultancy, configuration, data preparation, integration, training and managed support are delivered as part of an agreed client engagement.",
+    slugs: [],
   },
 ];
 
@@ -41,7 +41,7 @@ function Products() {
   const query = search.trim().toLowerCase();
   const matches = useMemo(
     () =>
-      offerings.filter((offering) =>
+      publicOfferings.filter((offering) =>
         [offering.name, offering.short, offering.summary, ...offering.capabilities]
           .join(" ")
           .toLowerCase()
@@ -54,8 +54,8 @@ function Products() {
     <SiteLayout>
       <PageHero
         eyebrow="Products and services"
-        title="One connected portfolio. Solutions for the work you do."
-        intro="Explore industry systems, business applications and technology services. Each solution shares the same secure identity, finance, workflow, document and reporting foundation."
+        title="One flagship education platform. Delivered with expert implementation."
+        intro="OneCore is focused on completing Education as its first industry solution. Shared finance, workforce, inventory and technology capabilities support each institution’s implementation."
       >
         <div className="mt-7 flex max-w-2xl flex-col gap-3 sm:flex-row">
           <label className="flex min-h-12 flex-1 items-center gap-3 rounded-lg border bg-card px-4">
@@ -80,7 +80,7 @@ function Products() {
         </Section>
       ) : (
         catalogueGroups.map((group) => {
-          const items = offerings.filter((offering) => group.slugs.includes(offering.slug));
+          const items = publicOfferings.filter((offering) => group.slugs.includes(offering.slug));
           return (
             <Section key={group.title} eyebrow="OneCore portfolio" title={group.title} intro={group.intro}>
               <OfferingGrid items={items} />
@@ -98,7 +98,7 @@ function Products() {
   );
 }
 
-function OfferingGrid({ items }: { items: typeof offerings }) {
+function OfferingGrid({ items }: { items: typeof publicOfferings }) {
   return (
     <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
       {items.map((offering) => (
