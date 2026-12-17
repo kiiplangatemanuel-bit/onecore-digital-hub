@@ -346,13 +346,26 @@ export const modules: Record<string, ModuleConfig> = {
     resource("exam-timetables","Exam Timetables & Seating","/school/exam-timetables","/school/exam-timetables",{name:"Term 1 examinations",academic_year:"2027",starts_on:"2027-03-01",ends_on:"2027-03-12",sessions:[]},[{label:"Publish examination timetable",path:"/school/exam-timetables/{id}/publish"}]),
     resource("report-cards","Report Cards & Approval","/school/dashboard","/school/report-cards",{learner_id:1,academic_year:"2027",term:"Term 1",subjects:[],teacher_comment:""},[{label:"Submit report card",path:"/school/report-cards/{id}/submit"},{label:"Approve or return report card",path:"/school/report-cards/{id}/decision",body:json({decision:"approved",note:"Reviewed by academic office"})}]),
     resource("fee-charges","Fee Charges","/school/reconciliation","/school/fees/charges",{learner_id:1,charge_code:"TUITION",description:"Term tuition",amount:"10000",currency:"KES",due_date:"2027-01-15"}),
-    resource("fee-payments","Fee Payments & Allocation","/school/reconciliation","/school/fees/payments",{learner_id:1,amount:"10000",currency:"KES",method:"mpesa",reference:"MPESA-REF",received_at:"2027-01-10T10:00:00+03:00"},[{label:"Allocate payment",path:"/school/fees/payments/{id}/allocate",body:json({allocations:[{charge_id:1,amount:"10000"}]})}]),
+    resource("fee-payments","Fee Payments & Allocation","/school/reconciliation","/school/fees/payments",{learner_id:1,amount:"10000",currency:"KES",method:"mpesa",reference:"MPESA-REF",received_at:"2027-01-10T10:00:00+03:00"},[
+      {label:"Initiate M-Pesa STK push",path:"/integrations/mpesa/school/fees/payments/{id}/stk-push",body:json({phone_number:"254700000000"})},
+      {label:"Verify M-Pesa callback and reconciled statement",path:"/school/fees/payments/{id}/verify-mpesa",body:json({cash_account_id:1})},
+      {label:"Allocate payment",path:"/school/fees/payments/{id}/allocate",body:json({allocations:[{charge_id:1,amount:"10000"}]})}
+    ]),
+    resource("fee-refunds","Fee Refunds & Provider Payout","/school/reconciliation","/school/fees/refunds",{payment_id:1,amount:"1000",method:"mpesa",reason:"Approved fee refund",destination_reference:"254700000000",evidence_file_id:1},[
+      {label:"Approve fee refund",path:"/school/fees/refunds/{id}/approve"},
+      {label:"Initiate M-Pesa B2C payout",path:"/integrations/mpesa/school/fees/refunds/{id}/b2c",body:json({phone_number:"254700000000"})},
+      {label:"Post independently confirmed refund",path:"/school/fees/refunds/{id}/post",body:json({effective_date:new Date().toISOString().slice(0,10)})}
+    ]),
     resource("guardians","Guardian Links","/school/guardian/portal","/school/guardians/links",{learner_id:1,guardian_user_id:1,relationship:"parent"}),
     resource("staff","School Staff Profiles","/school/staff/portal","/school/staff/profiles",{user_id:1,staff_number:"TCH-001",role:"teacher",subjects:[],classes:[]}),
     resource("curriculum","Curriculum & Learning Outcomes","/school/curriculum/nodes","/school/curriculum/nodes",{code:"MATH-G1",name:"Number concepts",level:"Grade 1",parent_id:null}),
     resource("competencies","Learner Competencies","/school/dashboard","/school/competencies",{learner_id:1,competency_code:"NUM-01",level:"achieved",assessed_on:"2027-03-10",evidence:"Assessment rubric"}),
     resource("dashboard","School Operations Dashboard","/school/dashboard"),
-    resource("reconciliation","School Fee Reconciliation","/school/reconciliation"),
+    resource("reconciliation","School Fee Reconciliation","/school/reconciliation",undefined,{},[
+      {label:"Reconcile M-Pesa settlement batch",path:"/integrations/mpesa/settlements/{batch_id}/reconcile"},
+      {label:"Match imported school bank statement line",path:"/school/reconciliation/bank/match",body:json({statement_line_id:1,payment_id:1})},
+      {label:"Reconcile accounting bank statement",path:"/accounting/bank-statements/{statement_id}/reconcile"}
+    ]),
     resource("university-departments","University Departments","/education/departments","/education/departments",{code:"COMPUTING",name:"School of Computing",description:"Academic department",branch_id:null,parent_department_id:null}),
     resource("university-programmes","University Programmes","/education/programmes","/education/programmes",{code:"BSC-IT",name:"Bachelor of Science in Information Technology",department_id:1,branch_id:null,award_type:"bachelor",study_mode:"full_time",duration_value:4,duration_unit:"years",total_credits:null,admission_requirements:{minimum_entry:"Configure institutional requirements"}},[
       {label:"Deactivate or reactivate programme (enter programme ID)",method:"PATCH",path:"/education/programmes/{id}",body:json({is_active:false})}
