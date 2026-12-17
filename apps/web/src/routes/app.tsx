@@ -36,8 +36,9 @@ function Workspace() {
     }
   }, [hostContext.data?.organization_id]);
   useEffect(() => {
-    if (!brandedStaffHost && !activeOrg && organizations.data?.length) {
-      const first = String(organizations.data[0].id);
+    const firstOrganization = organizations.data?.[0];
+    if (!brandedStaffHost && !activeOrg && firstOrganization) {
+      const first = String(firstOrganization.id);
       setActiveOrg(first); setActiveOrganizationId(first);
     }
   }, [activeOrg, organizations.data, brandedStaffHost]);
