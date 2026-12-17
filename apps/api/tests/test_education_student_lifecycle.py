@@ -135,12 +135,12 @@ def test_lifecycle_row_lookup_rejects_cross_tenant_and_cross_branch_records():
 
 
 def test_transcript_digest_detects_snapshot_tampering():
-    from app.api.education_student_lifecycle import _transcript_digest
+    from app.api.education_student_lifecycle import _snapshot_digest
     original = {"student_number": "SYN-001", "academic_records": [{"unit_code": "ICT101", "grade": "A"}]}
-    digest = _transcript_digest(original)
+    digest = _snapshot_digest(original)
     tampered = {"student_number": "SYN-001", "academic_records": [{"unit_code": "ICT101", "grade": "F"}]}
     assert _transcript_digest(original) == digest
-    assert _transcript_digest(tampered) != digest
+    assert _snapshot_digest(tampered) != digest
 
 class _FakeQuery:
     def __init__(self, rows):
@@ -254,7 +254,7 @@ def test_student_can_use_read_permission_for_self_service_graduation_submission(
     require_permission(student_membership, "read")
     with pytest.raises(HTTPException):
         require_permission(student_membership, "create")
-    assert 'require_permission(m, "read")' in inspect.getsource(submit_graduation_application)
+    assert 'require_permission(m,"read")' in inspect.getsource(submit_graduation_application).replace(" ", "")
 
 
 def test_transcript_integrity_migration_backfills_hash_and_adds_student_acknowledgement():
@@ -411,6 +411,7 @@ def test_graduation_eligibility_blocks_outstanding_finance_balance(monkeypatch):
             if models == (EducationCurriculumUnit,): return Query([curriculum_unit])
             if models == (EducationPublishedResult, EducationExam, lifecycle.EducationUnit): return Query([(result, exam, unit)])
             if models == (AccountingInvoice,): return Query([invoice])
+            if models == (lifecycle.EducationFinanceClearance,): return Query([])
             if models == (lifecycle.EducationDepartmentalClearance,): return Query([clearance])
             if models == (EducationDepartment,): return Query([SimpleNamespace(id=1)])
             raise AssertionError(f"Unexpected query: {models}")
@@ -418,7 +419,7 @@ def test_graduation_eligibility_blocks_outstanding_finance_balance(monkeypatch):
     monkeypatch.setattr(lifecycle, "_branch", lambda *args: True)
     student = SimpleNamespace(
         id=7, organization_id=1, programme_id=2, curriculum_id=10,
-        branch_id=None, status="active",
+        current_level=1, branch_id=None, status="active",
     )
     membership = SimpleNamespace(organization_id=1)
     eligibility = lifecycle._graduation_eligibility(DB(), membership, student)
@@ -499,7 +500,7 @@ def test_finance_approval_requires_zero_balance_and_explicit_officer_attestation
     assert "finance_attestation" in eligibility
     assert "finance_attestation.verified_by is not None" in eligibility
     assert "finance_attestation.verified_at is not None" in eligibility
-    assert "\"finance_cleared\": outstanding<=Decimal(\"0.00\")" not in eligibility
+    assert '"finance_cleared": outstanding<=Decimal("0.00") and finance_attestation is not None' in eligibility
 
 
 def test_finance_clearance_downgrade_is_guarded_and_0174_is_data_preserving():
