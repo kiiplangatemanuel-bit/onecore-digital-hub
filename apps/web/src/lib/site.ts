@@ -132,11 +132,11 @@ export const offerings: Offering[] = [
   },
   {
     slug: "education-suite",
-    name: "School & University Suite",
+    name: "OneCore Education",
     category: "Education",
-    summary: "Admissions, academics, examinations, student clearance and fee accounting.",
+    summary: "Connected school, college and university administration across admissions, learner records, academics, examinations and student finance.",
     description:
-      "Connected academic and finance operations for schools, colleges and universities including curriculum authoring, examinations, transcripts, placements and fee billing.",
+      "A configurable education management platform for schools, colleges, TVET institutions and universities. Institution-specific workflows are enabled only after configuration and acceptance validation.",
     highlights: [
       "Admissions, learner lifecycle, attendance and parent/student workflows",
       "University examination grading, transcript integrity and finance clearance",
