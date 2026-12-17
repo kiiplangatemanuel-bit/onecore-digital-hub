@@ -239,19 +239,19 @@ function Home() {
         <div className="bg-fade-ink absolute inset-0 hidden lg:block" />
         <div className="grid-lines pointer-events-none absolute inset-0 opacity-30 lg:hidden" />
         <div className="container-page relative py-20 md:py-32">
-          <p className="eyebrow animate-rise text-primary">OneCore Solutions Ltd · Industry technology partner</p>
+          <p className="eyebrow animate-rise text-primary">OneCore Solutions Ltd · Technology solutions, implementation & support</p>
           <h1 className="animate-rise mt-5 max-w-2xl text-4xl font-semibold leading-[1.05] md:text-6xl lg:text-7xl">
-            Business systems that connect every part of your organisation.
+            We design, implement and support the systems your organisation runs on.
           </h1>
           <p className="animate-rise mt-6 max-w-xl text-base text-ink-muted md:text-lg">
-            We bring strategy, software, integrations and operational workflows together—from
-            finance and people to university, healthcare and financial services—on one secure,
-            extensible platform.
+            From institutional management systems to business automation, integrations and managed
+            infrastructure, we take clients from requirements and system design through
+            implementation, training and ongoing support.
           </p>
           <div className="animate-rise mt-9 flex flex-wrap gap-3">
             <Button variant="hero" size="lg" asChild>
               <Link to="/register">
-                Get Started <ArrowRight />
+                Talk to our team <ArrowRight />
               </Link>
             </Button>
             <Button variant="ink" size="lg" asChild>
@@ -287,6 +287,28 @@ function Home() {
               <p className="mt-2 min-h-16 text-sm text-muted-foreground">{sector.detail}</p>
               <span className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-primary">Explore solution <ArrowUpRight className="size-4 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" /></span>
             </Link>
+          ))}
+        </div>
+      </Section>
+
+      <Section
+        eyebrow="Services and delivery"
+        title="The expertise to take your project from idea to everyday operation."
+        intro="OneCore brings consulting, software engineering and practical implementation together. We help clients select the right approach, configure it for their organisation and keep it working after launch."
+      >
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          {[
+            ["IT consultancy & solution design", "Requirements discovery, process mapping, technical architecture and implementation planning."],
+            ["Software design & development", "Web platforms, mobile applications, portals and tailored business systems."],
+            ["Systems implementation", "Installation, configuration, data migration, integrations, testing and go-live coordination."],
+            ["Training & change management", "Role-based training, administrator handover, user guides and adoption support."],
+            ["Hosting & infrastructure", "Managed environments, deployment, monitoring, backups and recovery planning."],
+            ["Support & continuous improvement", "Issue resolution, maintenance, security updates, enhancements and service reviews."],
+          ].map(([title, detail]) => (
+            <article key={title} className="rounded-xl border bg-card p-6 shadow-elevated">
+              <h3 className="text-lg font-semibold">{title}</h3>
+              <p className="mt-3 text-sm leading-6 text-muted-foreground">{detail}</p>
+            </article>
           ))}
         </div>
       </Section>
