@@ -177,3 +177,31 @@ Run references:
 - Every fix must be isolated, reviewed, tested and tied to a commit SHA. Every unexecuted test remains NOT RUN.
 
 **Current decision:** the audit identifies substantial existing K–12 and university foundations, but OneCore is not yet accepted as a fully working unified education product. P0 is blocked by observed test failures. No P1 work may be represented as accepted before the P0 gate is passed.
+
+
+## 10. Latest repository re-audit — 2026-12-17
+
+**Evidence source integration HEAD:** `ee3d74619c22df3fa6fa42d0790b86901f297274` (21 commits ahead of `main`, 0 behind at the time of this check). The live integration branch has merged PR #531 (education gap-register addition) and PR #532 (lifecycle pytest collection repair). The earlier section 7 evidence is retained as a historical baseline; the current results below supersede it where they differ.
+
+### Current P0 evidence
+
+- PostgreSQL 17 disposable database provisioning: **PASS**.
+- Alembic one-head assertion, clean upgrade, and full downgrade/re-upgrade: **PASS** in backend CI run `49973217826`.
+- Full backend suite: **FAIL — 206 failed, 1,874 passed, 17 warnings** in 105.64 seconds (job `154036272412`). This is a full execution result; collection now succeeds. Failures span accounting, identity, HR, integrations, platform, tenant/RLS, school, and education lifecycle. Do not treat the passing subset as suite acceptance.
+- Education lifecycle test file: four failures remain, including a transcript digest helper mismatch, self-service permission assertion mismatch, graduation eligibility fixture/contract mismatch, and finance approval assertion mismatch.
+- Frontend lint: **FAIL — 4,359 problems (4,336 errors, 23 warnings)** in run `49973217766`. TypeScript, build, route smoke, frontend tests, and canonical root frontend checks were skipped.
+- AI knowledge focused tests: **22/22 PASS**; retrieval evaluation: **6/6 PASS**. The workflow's artifact-commit step failed because the generated compressed index is under intentionally ignored `apps/api/app/data/`.
+- Backend backup/restore, API readiness/security smoke, and live frontend-to-API checks: **SKIPPED** after backend pytest failed.
+
+### CI correction awaiting verification
+
+Commit `c0857025dc0b1d612336f6526fa06e05a846182c` on `fix/p0-ci-evidence-reconciliation-2026-12-17` modifies the AI knowledge workflow to force-add only `apps/api/app/data/onecore_knowledge_index.json.gz` while leaving all other ignored data excluded. The change is not accepted until the workflow completes successfully and the artifact is checked in the resulting branch state.
+
+### Education product disposition
+
+The 32-module register above remains a source-based gap register, not a claim that these modules are complete. The new full-suite evidence reinforces the **P0 BLOCKED** status. Junior/Senior school and University work remains gated; no P1/P2 implementation should be started or marked accepted until P0 exit criteria pass on one exact commit and owner review is recorded.
+
+
+## 11. Follow-up verification — 2026-12-17
+
+The generated knowledge-index artifact staging correction has now passed GitHub Actions run `49976285033`: the focused suite passed 22/22, retrieval evaluation passed 6/6, and the workflow successfully committed the 3,454,171-byte compressed index plus 21 generated module dossiers in commit `678419033fa98344bbc4dfcddbead978396bf128`. This supersedes the pending-verification note in section 10 for repository workflow execution only. Deployed API image inclusion and live citation verification remain untested. The full P0 gate remains blocked by backend and frontend failures.
