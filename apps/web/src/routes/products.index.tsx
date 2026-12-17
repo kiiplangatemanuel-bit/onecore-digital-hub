@@ -42,7 +42,7 @@ function Products() {
   const matches = useMemo(
     () =>
       publicOfferings.filter((offering) =>
-        [offering.name, offering.short, offering.summary, ...offering.capabilities]
+        [offering.name, offering.short, offering.summary, ...offering.highlights]
           .join(" ")
           .toLowerCase()
           .includes(query),
@@ -83,7 +83,13 @@ function Products() {
           const items = publicOfferings.filter((offering) => group.slugs.includes(offering.slug));
           return (
             <Section key={group.title} eyebrow="OneCore portfolio" title={group.title} intro={group.intro}>
-              <OfferingGrid items={items} />
+              {items.length ? <OfferingGrid items={items} /> : (
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {["Discovery & business analysis", "System configuration & deployment", "Data migration & integrations", "Testing & commissioning", "User training & handover", "Managed support & maintenance"].map((item) => (
+                    <div key={item} className="rounded-xl border bg-card p-5 text-sm font-medium">{item}</div>
+                  ))}
+                </div>
+              )}
             </Section>
           );
         })
@@ -108,7 +114,7 @@ function OfferingGrid({ items }: { items: typeof publicOfferings }) {
           <p className="mt-2 text-sm text-muted-foreground">{offering.short}</p>
           <p className="mt-4 flex-1 text-sm leading-6">{offering.summary}</p>
           <ul className="mt-5 space-y-2 border-t pt-4">
-            {offering.capabilities.slice(0, 4).map((capability) => (
+            {offering.highlights.slice(0, 4).map((capability) => (
               <li key={capability} className="text-xs text-muted-foreground">• {capability}</li>
             ))}
           </ul>
