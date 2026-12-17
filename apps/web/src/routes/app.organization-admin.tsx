@@ -11,6 +11,7 @@ import { toggleAllMemberBranches, toggleMemberBranchScope } from "@/lib/branch-s
 import { toast } from "sonner";
 import { OrganizationIntegrationsPanel } from "@/components/integrations/IntegrationRegistryPanels";
 import { OrganizationCommunicationPanel } from "@/components/integrations/CommunicationSettingsPanels";
+import { WebsiteBrandingPanel } from "@/components/workspace/WebsiteBrandingPanel";
 
 type Branch = { id: string; code: string; name: string; address?: string; is_active?: boolean };
 type Invitation = { id: number; email: string; role: string; branch_scope: string; expires_at: string; accepted_at?: string | null; revoked_at?: string | null };
@@ -101,7 +102,7 @@ function OrganizationAdmin() {
         {moduleAccess.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(moduleAccess.error)}</p>:moduleAccess.isPending?<p className="mt-3 text-sm text-muted-foreground">Loading module entitlements…</p>:<><div className="mt-4 max-h-72 space-y-2 overflow-y-auto">{moduleAccess.data?.entitled_modules.map(module=><label key={module} className="flex items-center justify-between gap-3 rounded-lg border p-2 text-sm"><span>{module.replaceAll("-"," ").replaceAll("_"," ")}</span><input type="checkbox" checked={enabledModules.includes(module)} onChange={event=>setEnabledModules(current=>event.target.checked?[...new Set([...current,module])]:current.filter(item=>item!==module))}/></label>)}</div><p className="mt-2 text-xs text-muted-foreground">{moduleAccess.data?.not_entitled.length??0} modules are not included in the active subscription and cannot be activated here.</p><Button className="mt-3" disabled={saveModules.isPending} onClick={()=>saveModules.mutate()}>{saveModules.isPending?"Saving…":"Save module access"}</Button></>}
       </section>
     </div>
-    <div className="mb-8 space-y-6"><OrganizationBrandPanel/><OrganizationIntegrationsPanel/><OrganizationCommunicationPanel/></div>
+    <div className="mb-8 space-y-6"><OrganizationBrandPanel/><WebsiteBrandingPanel/><OrganizationIntegrationsPanel/><OrganizationCommunicationPanel/></div>
     <div className="grid gap-4 sm:grid-cols-3 mb-8">
       <div className="rounded-xl border bg-card p-5"><GitBranch className="size-5 text-primary"/><p className="mt-3 text-2xl font-semibold">{branches.data?.length??"—"}</p><p className="text-sm text-muted-foreground">Branches configured</p></div>
       <div className="rounded-xl border bg-card p-5"><Users className="size-5 text-primary"/><p className="mt-3 text-2xl font-semibold">{members.data?.length??"—"}</p><p className="text-sm text-muted-foreground">Organisation members</p></div>
@@ -135,7 +136,7 @@ function OrganizationAdmin() {
     <OrganizationIntegrationAdmin/>
     <OrganizationDepartmentAdmin branches={branches.data??[]} members={members.data??[]}/>
     <OrganizationPermissionControls members={members.data??[]}/>
-    <p className="mt-5 text-xs text-muted-foreground">Invitation delivery uses the encrypted OneCore email outbox and the configured Resend worker. Invitees must sign in with the exact invited email address before accepting.</p>
+    <p className="mt-5 text-xs text-muted-foreground">Invitation delivery uses the encrypted email outbox and configured delivery worker. Invitees must sign in with the exact invited email address before accepting.</p>
   </Section></SiteLayout>;
 }
 
@@ -367,7 +368,7 @@ function OrganizationBrandPanel() {
   const save = useMutation({mutationFn:()=>apiRequest("/workspace/communication/brand",{method:"PUT",body:{display_name:displayName.trim(),logo_url:brand.data?.logo_file_id?("managed-file:"+brand.data.logo_file_id):(brand.data?.logo_url??""),primary_color:primaryColor,support_email:supportEmail.trim(),support_phone:supportPhone.trim(),sender_name:displayName.trim(),sender_email:supportEmail.trim(),website_url:websiteUrl.trim()}}),onSuccess:()=>{toast.success("Company document identity saved");void client.invalidateQueries({queryKey:["organization-brand",orgId]});},onError:e=>toast.error(describeApiError(e))});
   const saveIdentity = useMutation({mutationFn:()=>apiRequest("/workspace/documents/identity",{method:"PUT",body:{legal_name:legalName.trim(),trading_name:tradingName.trim(),registration_number:registrationNumber.trim(),tax_pin:taxPin.trim(),address_line1:addressLine1.trim(),address_line2:addressLine2.trim(),city:city.trim(),postal_code:postalCode.trim(),country:country.trim(),contact_email:supportEmail.trim(),contact_phone:supportPhone.trim(),website_url:websiteUrl.trim(),currency:currency.trim().toUpperCase(),timezone:timezone.trim()}}),onSuccess:()=>{toast.success("Legal company identity saved");void client.invalidateQueries({queryKey:["company-document-identity",orgId]});},onError:e=>toast.error(describeApiError(e))});
   return <section className="rounded-xl border bg-card p-5">
-    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">Company identity and document branding</h2><p className="mt-1 text-sm text-muted-foreground">Upload a private company logo and set the identity used on official PDFs. Every organisation PDF includes the Powered by OneCore Technologies Ltd footer.</p></div><Link to="/app/document-center" className="text-sm font-medium text-primary underline">Open Document Centre</Link></div>
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">Company identity and document branding</h2><p className="mt-1 text-sm text-muted-foreground">Upload a private company logo and set the identity used on official PDFs. Every organisation PDF includes the Powered by OneCore footer.</p></div><Link to="/app/document-center" className="text-sm font-medium text-primary underline">Open Document Centre</Link></div>
     {brand.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(brand.error)}</p>:null}
     <div className="mt-4 grid gap-4 md:grid-cols-[180px_1fr]">
       <div className="rounded-lg border p-3">

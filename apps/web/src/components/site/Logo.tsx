@@ -11,26 +11,10 @@ export function LogoMark({ className }: { className?: string }) {
   );
 }
 
-export function Logo({
-  className,
-  tone = "default",
-}: {
-  className?: string;
-  tone?: "default" | "ink";
-}) {
+export function Logo({ className, tone = "default" }: { className?: string; tone?: "default" | "ink" }) {
   return (
-    <Link
-      to="/"
-      className={cn("inline-flex items-center gap-2.5", className)}
-      aria-label="OneCore home"
-    >
-      <LogoMark
-        className={
-          tone === "ink"
-            ? "text-ink-foreground [&_.stroke-background]:stroke-ink"
-            : "text-foreground"
-        }
-      />
+    <Link to="/" className={cn("inline-flex items-center gap-2.5", className)} aria-label="OneCore home">
+      <LogoMark className={tone === "ink" ? "text-ink-foreground [&_.stroke-background]:stroke-ink" : "text-foreground"} />
       <span className="font-display text-lg font-semibold tracking-tight">
         One<span className="text-primary">Core</span>
       </span>

@@ -205,47 +205,46 @@ export function SuperadminWorkspace() {
 
   useEffect(() => {
     let cancelled = false;
+    if (!getAccessToken()) {
+      window.location.replace("/admin/login");
+      return () => {
+        cancelled = true;
+      };
+    }
+    // Platform requests must never inherit a previously selected tenant/branch.
+    setActiveOrganizationId(null);
     setLoading(true);
-    void ensureSessionRestored().then((restored) => {
-      if (cancelled) return;
-      if (!restored && !getAccessToken()) {
-        window.location.replace("/admin/login");
-        return;
-      }
-      // Platform requests must never inherit a previously selected tenant/branch.
-      setActiveOrganizationId(null);
-      return Promise.all([
-        api.me(),
-        apiRequest<PermissionSnapshot>("/admin/platform/permissions/me"),
-        apiRequest<MfaSnapshot>("/auth/mfa/status"),
-      ])
-        .then(([identity, access, mfaStatus]) => {
-          if (cancelled) return;
-          if (!isPlatformAdministratorRole(identity.platform_role)) {
-            void api.logout();
-            window.location.replace("/");
-            return;
-          }
-          setUser(identity);
-          setPermissions(access);
-          setMfa(mfaStatus);
-          const allowed = visibleSuperadminTabs(access.permissions);
-          if (allowed.length) setActiveTab(allowed[0].id);
-          else setError("This administrator account has no Superadmin workspace permissions.");
-        })
-        .catch((cause: unknown) => {
-          if (cancelled) return;
-          if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
-            void api.logout();
-            window.location.replace("/admin/login");
-            return;
-          }
-          setError(errorMessage(cause));
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false);
-        });
-    });
+    Promise.all([
+      api.me(),
+      apiRequest<PermissionSnapshot>("/admin/platform/permissions/me"),
+      apiRequest<MfaSnapshot>("/auth/mfa/status"),
+    ])
+      .then(([identity, access, mfaStatus]) => {
+        if (cancelled) return;
+        if (!isPlatformAdministratorRole(identity.platform_role)) {
+          api.logout();
+          window.location.replace("/");
+          return;
+        }
+        setUser(identity);
+        setPermissions(access);
+        setMfa(mfaStatus);
+        const allowed = visibleSuperadminTabs(access.permissions);
+        if (allowed.length) setActiveTab(allowed[0].id);
+        else setError("This administrator account has no Superadmin workspace permissions.");
+      })
+      .catch((cause: unknown) => {
+        if (cancelled) return;
+        if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
+          api.logout();
+          window.location.replace("/admin/login");
+          return;
+        }
+        setError(errorMessage(cause));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
     return () => {
       cancelled = true;
     };

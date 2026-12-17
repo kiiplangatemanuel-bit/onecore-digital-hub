@@ -4,47 +4,21 @@ import { ArrowRight, PlugZap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-export function PageHero({
-  eyebrow,
-  title,
-  intro,
-  children,
-}: {
-  eyebrow: string;
-  title: ReactNode;
-  intro?: ReactNode;
-  children?: ReactNode;
-}) {
+export function PageHero({ eyebrow, title, intro, children }: { eyebrow: string; title: ReactNode; intro?: ReactNode; children?: ReactNode }) {
   return (
     <section className="surface-ink relative overflow-hidden border-b border-ink-border">
       <div className="grid-lines pointer-events-none absolute inset-0 opacity-40 [mask-image:linear-gradient(to_bottom,black,transparent)]" />
       <div className="container-page relative py-12 md:py-16 lg:py-20">
         <p className="eyebrow animate-rise text-primary">{eyebrow}</p>
-        <h1 className="animate-rise mt-4 max-w-4xl text-4xl font-semibold leading-[1.08] tracking-tight md:text-5xl lg:text-6xl">
-          {title}
-        </h1>
-        {intro && (
-          <p className="animate-rise mt-5 max-w-2xl text-base text-ink-muted md:text-lg">{intro}</p>
-        )}
+        <h1 className="animate-rise mt-4 max-w-4xl text-4xl font-semibold leading-[1.08] tracking-tight md:text-5xl lg:text-6xl">{title}</h1>
+        {intro && <p className="animate-rise mt-5 max-w-2xl text-base text-ink-muted md:text-lg">{intro}</p>}
         {children && <div className="animate-rise mt-8">{children}</div>}
       </div>
     </section>
   );
 }
 
-export function Section({
-  eyebrow,
-  title,
-  intro,
-  children,
-  className,
-}: {
-  eyebrow?: string;
-  title?: ReactNode;
-  intro?: ReactNode;
-  children: ReactNode;
-  className?: string;
-}) {
+export function Section({ eyebrow, title, intro, children, className }: { eyebrow?: string; title?: ReactNode; intro?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <section className={cn("container-page py-10 md:py-14 lg:py-16", className)}>
       {(eyebrow || title) && (
@@ -71,9 +45,7 @@ export function CtaBand({ title, body }: { title: string; body: string }) {
           </div>
           <div className="flex flex-wrap gap-3">
             <Button variant="hero" size="lg" asChild>
-              <Link to="/register">
-                Get Started <ArrowRight />
-              </Link>
+              <Link to="/register">Get Started <ArrowRight /></Link>
             </Button>
             <Button variant="ink" size="lg" asChild>
               <Link to="/support">Talk to us</Link>
@@ -86,15 +58,7 @@ export function CtaBand({ title, body }: { title: string; body: string }) {
 }
 
 /** Honest placeholder for content that depends on data not yet published. */
-export function EmptyNotice({
-  title,
-  body,
-  action,
-}: {
-  title: string;
-  body: ReactNode;
-  action?: ReactNode;
-}) {
+export function EmptyNotice({ title, body, action }: { title: string; body: ReactNode; action?: ReactNode }) {
   return (
     <div className="rounded-2xl border border-dashed border-border/80 bg-card p-8 text-center shadow-elevated md:p-12">
       <h3 className="text-lg font-semibold">{title}</h3>
@@ -106,16 +70,11 @@ export function EmptyNotice({
 
 export function ApiPendingNotice({ feature }: { feature: string }) {
   return (
-    <div
-      role="status"
-      className="flex gap-3 rounded-lg border border-warning/40 bg-warning/10 p-4 text-sm"
-    >
+    <div role="status" className="flex gap-3 rounded-lg border border-warning/40 bg-warning/10 p-4 text-sm">
       <PlugZap className="mt-0.5 size-4 shrink-0 text-warning" />
       <p>
         <span className="font-medium">{feature} isn't connected yet.</span>{" "}
-        <span className="text-muted-foreground">
-          This form will work once the OneCore service is linked to the website.
-        </span>
+        <span className="text-muted-foreground">This form will work once the website is connected to the service API.</span>
       </p>
     </div>
   );

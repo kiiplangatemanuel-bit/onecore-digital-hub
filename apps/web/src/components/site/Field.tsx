@@ -5,53 +5,22 @@ import { Textarea } from "@/components/ui/textarea";
 
 type Base = { id: string; label: string; error?: string | undefined };
 
-export function Field({
-  id,
-  label,
-  error,
-  ...props
-}: Base & InputHTMLAttributes<HTMLInputElement>) {
+export function Field({ id, label, error, ...props }: Base & InputHTMLAttributes<HTMLInputElement>) {
   return (
     <div className="space-y-1.5">
       <Label htmlFor={id}>{label}</Label>
-      <Input
-        id={id}
-        name={id}
-        aria-invalid={!!error}
-        aria-describedby={error ? `${id}-error` : undefined}
-        className="h-10"
-        {...props}
-      />
-      {error && (
-        <p id={`${id}-error`} className="text-xs text-destructive">
-          {error}
-        </p>
-      )}
+      <Input id={id} name={id} aria-invalid={!!error} aria-describedby={error ? `${id}-error` : undefined} className="h-10" {...props} />
+      {error && <p id={`${id}-error`} className="text-xs text-destructive">{error}</p>}
     </div>
   );
 }
 
-export function TextareaField({
-  id,
-  label,
-  error,
-  ...props
-}: Base & TextareaHTMLAttributes<HTMLTextAreaElement>) {
+export function TextareaField({ id, label, error, ...props }: Base & TextareaHTMLAttributes<HTMLTextAreaElement>) {
   return (
     <div className="space-y-1.5">
       <Label htmlFor={id}>{label}</Label>
-      <Textarea
-        id={id}
-        name={id}
-        aria-invalid={!!error}
-        aria-describedby={error ? `${id}-error` : undefined}
-        {...props}
-      />
-      {error && (
-        <p id={`${id}-error`} className="text-xs text-destructive">
-          {error}
-        </p>
-      )}
+      <Textarea id={id} name={id} aria-invalid={!!error} aria-describedby={error ? `${id}-error` : undefined} {...props} />
+      {error && <p id={`${id}-error`} className="text-xs text-destructive">{error}</p>}
     </div>
   );
 }

@@ -31,7 +31,7 @@ async function biApiRequest<T>(path: string): Promise<T> {
   const base = getApiBaseUrl();
   const token = getAccessToken();
   const organizationId = getActiveOrganizationId();
-  if (!base || !token || !organizationId) throw new Error("OneCore API session is not available.");
+  if (!base || !token || !organizationId) throw new Error("Your API session is not available.");
   const headers: Record<string,string> = { Accept: "application/json", Authorization: "Bearer " + token, "X-Organization-ID": organizationId };
   const response = await fetch(base + "/api/v1" + path, { headers, cache: "no-store" });
   const raw = await response.text();
@@ -45,7 +45,7 @@ async function biApiRequest<T>(path: string): Promise<T> {
 }
 
 export const Route = createFileRoute("/app/reports")({
-  head: () => pageHead({ title: "Reports & Analytics", description: "Permission-aware OneCore executive and operational reporting.", path: "/app/reports", noindex: true }),
+  head: () => pageHead({ title: "Reports & Analytics", description: "Permission-aware executive and operational reporting.", path: "/app/reports", noindex: true }),
   component: BusinessIntelligenceWorkspace,
 });
 
@@ -80,7 +80,7 @@ function BusinessIntelligenceWorkspace() {
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = "onecore-" + reportKey + "-" + startDate + "-" + endDate + "." + format;
+    anchor.download = "report-" + reportKey + "-" + startDate + "-" + endDate + "." + format;
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
@@ -95,7 +95,7 @@ function BusinessIntelligenceWorkspace() {
   const busy = dashboard.isFetching || report.isFetching || reconciliation.isFetching;
 
   return <SiteLayout>
-    <PageHero eyebrow="Organization reporting" title="Reports & Analytics" intro="Explore operational performance and financial activity from OneCore source records. Every report is restricted by your organization, branch scope, module permissions and selected date range.">
+    <PageHero eyebrow="Organization reporting" title="Reports & Analytics" intro="Explore operational performance and financial activity from your organisation's records. Every report is restricted by your organization, branch scope, module permissions and selected date range.">
       <Link to="/app" className="inline-flex items-center gap-2 text-sm font-semibold text-primary-foreground underline"><ArrowLeft className="size-4" /> Back to workspace</Link>
     </PageHero>
     <Section>

@@ -61,28 +61,10 @@ const ChartContainer = React.forwardRef<
 });
 ChartContainer.displayName = "Chart";
 
-const SAFE_CSS_IDENT = /^[a-zA-Z0-9_-]+$/;
-const SAFE_CSS_COLOR =
-  /^(#[0-9a-fA-F]{3,8}|(?:rgb|hsl)a?\(\s*[0-9.%\s,/+-]+\)|var\(--[a-zA-Z0-9_-]+\)|[a-zA-Z]{3,24})$/;
-
-function sanitizeCssIdent(value: string): string {
-  return value.replace(/[^a-zA-Z0-9_-]/g, "");
-}
-
-function sanitizeCssColor(value: string | undefined): string | null {
-  if (!value) return null;
-  const trimmed = value.trim();
-  if (!SAFE_CSS_COLOR.test(trimmed)) return null;
-  return trimmed;
-}
-
 const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
-  const safeChartId = sanitizeCssIdent(id);
-  const colorConfig = Object.entries(config).filter(([key, item]) => {
-    return SAFE_CSS_IDENT.test(key) && (item.theme || item.color);
-  });
+  const colorConfig = Object.entries(config).filter(([, config]) => config.theme || config.color);
 
-  if (!safeChartId || !colorConfig.length) {
+  if (!colorConfig.length) {
     return null;
   }
 
@@ -90,18 +72,18 @@ const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
     <style
       dangerouslySetInnerHTML={{
         __html: Object.entries(THEMES)
-          .map(([theme, prefix]) => {
-            const rules = colorConfig
-              .map(([key, itemConfig]) => {
-                const rawColor =
-                  itemConfig.theme?.[theme as keyof typeof itemConfig.theme] || itemConfig.color;
-                const safeColor = sanitizeCssColor(rawColor);
-                return safeColor ? `  --color-${sanitizeCssIdent(key)}: ${safeColor};` : null;
-              })
-              .filter(Boolean)
-              .join("\n");
-            return rules ? `\n${prefix} [data-chart="${safeChartId}"] {\n${rules}\n}\n` : "";
-          })
+          .map(
+            ([theme, prefix]) => `
+${prefix} [data-chart=${id}] {
+${colorConfig
+  .map(([key, itemConfig]) => {
+    const color = itemConfig.theme?.[theme as keyof typeof itemConfig.theme] || itemConfig.color;
+    return color ? `  --color-${key}: ${color};` : null;
+  })
+  .join("\n")}
+}
+`,
+          )
           .join("\n"),
       }}
     />
