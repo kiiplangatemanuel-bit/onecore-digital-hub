@@ -66,7 +66,7 @@ export function LoginForm({
     }
   }, []);
   const login = useMutation({
-    mutationFn: api.login,
+    mutationFn: (credentials) => api.login(credentials),
     onSuccess: () => {
       setLoginStatus("");
       queryClient.removeQueries({ queryKey: ["login-account-profile"] });
