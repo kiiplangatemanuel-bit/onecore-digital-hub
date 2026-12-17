@@ -313,10 +313,10 @@ jobs:
 
           def normalize_policy_sql(value):
               value = " ".join(value.split())
-              value = re.sub(r"::text\\[\\]", "", value)
-              value = re.sub(r"::text\\b", "", value)
-              value = re.sub(r"\\(('(?:[^']|'')*'::[A-Za-z ]+)\\)", r"\\1", value)
-              value = re.sub(r"\\(\\s*\\(\\s*ARRAY(\\[.*?\\])\\s*\\)\\s*\\)", r"(ARRAY\\1)", value)
+              value = re.sub(r"::text\[\]", "", value)
+              value = re.sub(r"::text\b", "", value)
+              value = re.sub(r"\(('(?:[^']|'')*'::[A-Za-z ]+)\)", r"\1", value)
+              value = re.sub(r"\(\s*\(\s*ARRAY(\[.*?\])\s*\)\s*\)", r"(ARRAY\1)", value)
               return value
 
           def normalize_policy(row):
