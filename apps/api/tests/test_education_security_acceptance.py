@@ -568,15 +568,30 @@ def test_postgresql_17_provisioning_rls_and_security_isolation():
         # Verify PostgreSQL 17 forced RLS under NOBYPASSRLS role onepostgres/onecore_api
         with engine.connect() as conn:
             conn.execute(text("RESET ROLE"))
-            # Read tenant_product_profiles as onecore_api bound ONLY to junior_org_id
+            role_state = conn.execute(
+                text("SELECT rolname, rolsuper, rolbypassrls, rolcanlogin FROM pg_roles WHERE rolname = 'onecore_api'")
+            ).one()
+            assert role_state.rolname == "onecore_api"
+            assert role_state.rolsuper is False
+            assert role_state.rolbypassrls is False
+            assert role_state.rolcanlogin is False
+
+            # Apply the real restricted runtime role and prove RLS hides all other Education tenants.
             conn.execute(text("SET LOCAL ROLE onecore_api"))
+            assert conn.execute(text("SELECT current_user")).scalar_one() == "onecore_api"
             conn.execute(text("SELECT set_config('app.organization_id', :org_id, true)"), {"org_id": str(junior_org_id)})
             conn.execute(text("SELECT set_config('app.platform_role', 'customer', true)"))
             visible_orgs = [
                 row[0]
                 for row in conn.execute(
-                    text("SELECT organization_id FROM tenant_product_profiles WHERE organization_id IN (:a, :b)"),
-                    {"a": junior_org_id, "b": uni_org_id},
+                    text("SELECT organization_id FROM tenant_product_profiles WHERE organization_id IN (:a, :b, :c, :d, :e) ORDER BY organization_id"),
+                    {
+                        "a": junior_org_id,
+                        "b": uni_org_id,
+                        "c": senior_org_id,
+                        "d": college_org_id,
+                        "e": tvet_org_id,
+                    },
                 ).fetchall()
             ]
             assert visible_orgs == [junior_org_id]
