@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
 import { CtaBand, Section } from "@/components/site/blocks";
-import { getOffering, offerings, pageHead } from "@/lib/site";
+import { publicOfferings, pageHead } from "@/lib/site";
 import { applyTenantBrand, isPlatformHostname } from "@/lib/tenant-branding";
 import hero from "@/assets/hero-infrastructure.jpg";
 
