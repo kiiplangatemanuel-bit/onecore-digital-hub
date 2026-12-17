@@ -109,7 +109,7 @@ function OfferingGrid({ items }: { items: typeof publicOfferings }) {
     <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
       {items.map((offering) => (
         <article key={offering.slug} className="flex flex-col rounded-xl border bg-card p-6 shadow-elevated">
-          <offering.icon className="size-7 text-primary" />
+          <p className="eyebrow text-primary">{offering.category}</p>
           <h3 className="mt-4 text-xl font-semibold">{offering.name}</h3>
           <p className="mt-2 text-sm text-muted-foreground">{offering.short}</p>
           <p className="mt-4 flex-1 text-sm leading-6">{offering.summary}</p>
