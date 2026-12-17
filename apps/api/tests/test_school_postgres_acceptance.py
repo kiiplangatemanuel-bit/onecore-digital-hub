@@ -1,7 +1,8 @@
 """School-specific PostgreSQL concurrency acceptance.
 
 Runs only against a dedicated migrated disposable database. No production URL is
-accepted and cleanup is limited to uniquely tagged fixtures created by this test.
+accepted. Fixtures and their immutable audit evidence remain in the disposable CI
+database, which is discarded at the end of the job; this test never deletes audit_events.
 """
 import os
 import re
@@ -115,23 +116,9 @@ def test_concurrent_admissions_cannot_overbook_last_school_place():
                     Record.data["status"].as_string()=="waitlisted").count()
             assert waitlisted==1
     finally:
-        try:
-            db.rollback()
-            if state.get("org_id"):
-                set_verified_organization_context(db,state["org_id"])
-                set_verified_branch_scope(db,"*")
-                set_verified_user_context(db,state["user_id"])
-                db.query(SchoolEnrollmentHistory).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
-                db.query(SchoolLearner).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
-                db.query(Record).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
-                db.query(SchoolClass).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
-                db.query(Membership).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
-                db.query(AuditEvent).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
-                db.query(Organization).filter_by(id=state["org_id"]).delete(synchronize_session=False)
-                db.query(User).filter_by(id=state["user_id"]).delete(synchronize_session=False)
-                db.commit()
-        except Exception:
-            db.rollback()
-            raise
+        # Audit events are append-only and PostgreSQL deliberately rejects DELETE.
+        # The backend workflow provisions a disposable onecore_test database for
+        # this run, so leave this uniquely tagged fixture intact for job teardown.
+        db.rollback()
         db.close()
         engine.dispose()
