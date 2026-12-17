@@ -51,6 +51,13 @@ function Product() {
           </Button>
         </div>
       </PageHero>
+      {slug === "education-suite" && (
+        <Section eyebrow="Release transparency" title="Education is undergoing completion and acceptance validation">
+          <p className="max-w-3xl text-sm leading-6 text-muted-foreground">
+            OneCore Education is the first industry product in the release programme. Institution-specific production readiness is confirmed only after the required academic workflows, finance controls, security and tenant-isolation checks, provisioning, backup and restore, and end-to-end acceptance tests have passed.
+          </p>
+        </Section>
+      )}
       <Section eyebrow="Capabilities" title="What's included">
         <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {o.highlights.map((c) => (
