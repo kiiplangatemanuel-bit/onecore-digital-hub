@@ -12,7 +12,7 @@ import { pageHead } from "@/lib/site";
 export const Route = createFileRoute("/app")({
   head: () => pageHead({ title: "Workspace", description: "Your secure OneCore customer workspace.", path: "/app", noindex: true }),
   component: Workspace,
-  errorComponent: WorkspaceRouteError,
+  errorComponent: (props) => <WorkspaceRouteError error={props.error} reset={props.reset} />,
 });
 
 export type WorkspaceDashboardState = "organization_required" | "loading" | "error" | "ready";
@@ -85,14 +85,14 @@ function Workspace() {
         {dashboardState === "organization_required" ? <EmptyNotice title="Choose an organization" body="Select an organization above to load your role-specific dashboard." /> :
           dashboardState === "loading" ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading your role-specific dashboard…</div> :
           dashboardState === "error" ? <div role="alert" className="rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive">{describeApiError(dashboard.error)}</div> :
-          <section className="space-y-4" aria-label="Role-specific workspace dashboard">
+          dashboard.data ? <section className="space-y-4" aria-label="Role-specific workspace dashboard">
             <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="eyebrow text-primary">Your operations</p><h2 className="mt-2 text-xl font-semibold">Dashboard · {dashboard.data.role.replaceAll("_", " ")}</h2><p className="mt-1 text-sm text-muted-foreground">{dashboard.data.pending_task_count} assigned tasks · {dashboard.data.overdue_task_count} overdue · {dashboard.data.active_branch_id ? "Selected branch scope" : "Assigned organization scope"}</p></div><a href="/app/workflows" className="text-sm font-semibold text-primary underline">Open task queue</a></div>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{dashboard.data.kpis.map(item=><div key={item.key} className="workspace-metric rounded-2xl border border-border/80 bg-card p-5"><p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{item.label}</p><p className="mt-2 text-2xl font-semibold tabular-nums">{item.value.toLocaleString()}</p><p className="mt-1 text-xs text-muted-foreground">{item.module}</p></div>)}</div>
             <div className="grid gap-4 lg:grid-cols-2">
               <div className="rounded-2xl border border-border/80 bg-card p-5 shadow-elevated"><h3 className="flex items-center gap-2 font-semibold"><Clock3 className="size-4 text-primary"/> My tasks & approvals</h3>{dashboard.data.tasks.length ? <ul className="mt-3 space-y-2">{dashboard.data.tasks.slice(0,6).map(task=><li key={task.id} className="flex items-start justify-between gap-3 rounded-lg border p-3"><div className="min-w-0"><p className="text-sm font-medium">{task.title}</p><p className="mt-1 text-xs text-muted-foreground">{task.module_key ?? "Workflow"}{task.due_at ? " · Due "+new Date(task.due_at).toLocaleString() : ""}</p></div>{task.overdue ? <span className="shrink-0 text-xs font-semibold text-destructive">Overdue</span> : null}</li>)}</ul> : <p className="mt-3 text-sm text-muted-foreground">No pending tasks are assigned to your user or role.</p>}</div>
               <div className="rounded-xl border bg-card p-5"><h3 className="flex items-center gap-2 font-semibold"><AlertTriangle className="size-4 text-primary"/> Alerts & notices</h3>{dashboard.data.alerts.length ? <ul className="mt-3 space-y-2">{dashboard.data.alerts.slice(0,6).map(alert=><li key={alert.key} className="rounded-lg border p-3"><div className="flex items-center gap-2"><span className={"size-2 rounded-full "+(alert.severity==="critical"||alert.severity==="warning"?"bg-destructive":"bg-primary")}/><p className="text-sm font-medium">{alert.title}</p></div><p className="mt-1 text-xs text-muted-foreground">{alert.message}</p></li>)}</ul> : <p className="mt-3 flex items-center gap-2 text-sm text-muted-foreground"><CheckCircle2 className="size-4"/> No active alerts.</p>}</div>
             </div>
-          </section>}
+          </section> : <EmptyNotice title="Dashboard unavailable" body="The workspace dashboard returned no data." />}
         <div className="rounded-xl border bg-card p-5">
           <h2 className="font-semibold">Your connected features</h2>
           <p className="mt-1 text-sm text-muted-foreground">
