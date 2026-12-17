@@ -99,9 +99,45 @@ export type PublicPortalRecord = {
   portal?: string;
   record_type?: string;
   status: string;
-  payload: Record<string, unknown>;
+  payload: {
+    title?: string;
+    slug?: string;
+    summary?: string;
+    description?: string;
+    body?: string;
+    location?: string;
+    [key: string]: unknown;
+  };
   created_at?: string;
   updated_at?: string;
+};
+
+export type PublicSupportTicket = {
+  ticket_number: string;
+  subject: string;
+  category: string;
+  status: string;
+  priority: string;
+  contact_name: string;
+  contact_email: string;
+  created_at: string;
+  updated_at: string;
+  messages: Array<{
+    id?: number;
+    author_name?: string;
+    body: string;
+    is_staff?: boolean;
+    created_at?: string;
+  }>;
+};
+
+export type PublicSupportRequestResult = {
+  ticket_number: string;
+  status: string;
+  verification_required?: boolean;
+  verification_delivery_status?: string;
+  verification_expires_at?: string;
+  access_token?: string;
 };
 
 export function resolveActiveOrganizationId(
@@ -854,14 +890,14 @@ export const api = {
   listPublicVacancies: () =>
     publicApiRequest<PublicPortalRecord[]>("/portals/careers/public/vacancy", { credentials: "omit" }),
   getPublicSupportTicket: (ticketNumber: string, token: string) =>
-    publicTicketRequest<Record<string, unknown>>(
+    publicTicketRequest<PublicSupportTicket>(
       `/support/public/tickets/${encodeURIComponent(ticketNumber)}`,
       token,
     ),
   readPublicSupportTicket: (ticketNumber: string, token: string) =>
     api.getPublicSupportTicket(ticketNumber, token),
   replyPublicSupportTicket: (ticketNumber: string, token: string, body: string) =>
-    publicTicketRequest<Record<string, unknown>>(
+    publicTicketRequest<PublicSupportTicket>(
       `/support/public/tickets/${encodeURIComponent(ticketNumber)}/messages`,
       token,
       { method: "POST", body: { body } },
@@ -880,14 +916,7 @@ export const api = {
       : topic.includes("security") ? "security"
       : topic.includes("integration") ? "integration"
       : topic.includes("account") ? "account" : "general";
-    return publicApiRequest<{
-      ticket_number: string;
-      status: string;
-      verification_required?: boolean;
-      verification_delivery_status?: string;
-      verification_expires_at?: string;
-      access_token?: string;
-    }>("/support/public/tickets", {
+    return publicApiRequest<PublicSupportRequestResult>("/support/public/tickets", {
       method: "POST",
       body: {
         subject: body.topic.trim(),
