@@ -1,19 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { apiDownload, apiDownloadCsv, ApiError } from "./api";
+import { apiDownload, apiDownloadCsv, ApiError, setAuthToken, setActiveOrganizationId, setActiveBranchId, resetAuthSessionForTest } from "./api";
 
 describe("authenticated file downloads", () => {
   beforeEach(() => {
     vi.stubEnv("VITE_ONECORE_API_URL", "https://api.onecore.test");
-    window.sessionStorage.clear();
-    window.sessionStorage.setItem("onecore_access_token", "employee-session-token");
-    window.sessionStorage.setItem("onecore_active_organization_id", "51");
-    window.sessionStorage.setItem("onecore_active_branch_id", "branch-7");
+    resetAuthSessionForTest(true);
+    setAuthToken("employee-session-token");
+    setActiveOrganizationId("51");
+    setActiveBranchId("branch-7");
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+    resetAuthSessionForTest(true);
     window.sessionStorage.clear();
   });
 
