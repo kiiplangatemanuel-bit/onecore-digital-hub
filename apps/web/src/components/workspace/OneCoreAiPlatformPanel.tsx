@@ -264,7 +264,7 @@ export function OneCoreAiPlatformPanel() {
           <div className="mt-3 flex flex-wrap gap-2">
             <Button size="sm" variant="outline" disabled={busy} onClick={()=>draftTicketReply.mutate(ticket.ticket_number)}>Draft AI reply</Button>
             {ticket.status!=="resolved"&&ticket.status!=="closed"&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>resolveTicket.mutate(ticket.ticket_number)}>Resolve</Button>}
-            {ticketDrafts[ticket.ticket_number] !== undefined && <Button size="sm" disabled={busy} onClick={()=>publishTicketReply.mutate({ticketNumber:ticket.ticket_number,answerId:ticketDrafts[ticket.ticket_number]})}>Publish reviewed AI reply</Button>}
+            {ticketDrafts[ticket.ticket_number] !== undefined && <Button size="sm" disabled={busy} onClick={()=>publishTicketReply.mutate({ticketNumber:ticket.ticket_number,answerId:ticketDrafts[ticket.ticket_number]!})}>Publish reviewed AI reply</Button>}
           </div>
         </div>)}
         {supportTickets.data?.length===0&&<p className="text-sm text-muted-foreground">No organisation support tickets yet.</p>}

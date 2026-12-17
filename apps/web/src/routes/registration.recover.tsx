@@ -20,8 +20,8 @@ function RecoverRegistration(){
     footer={<>Back to <Link to="/register" className="font-medium text-primary hover:underline">organisation registration</Link></>}>
     {mutation.isSuccess?<div role="status" className="rounded-xl border bg-card p-5"><p className="font-semibold">Recovery request received</p><p className="mt-2 text-sm text-muted-foreground">{mutation.data.message}</p><p className="mt-3 text-sm">Check the registered email inbox, including its spam folder.</p></div>:<form onSubmit={submit} className="space-y-4">
       {mutation.isError&&<p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{describeApiError(mutation.error)}</p>}
-      <Field id="email" label="Registered email" type="email" autoComplete="email" value={email} onChange={(value) => setEmail(value)}/>
-      <Field id="organization_slug" label="Organisation URL name" value={slug} onChange={(value) => setSlug(value)}/>
+      <Field id="email" label="Registered email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)}/>
+      <Field id="organization_slug" label="Organisation URL name" value={slug} onChange={(event) => setSlug(event.target.value)}/>
       <p className="text-xs text-muted-foreground">Enter the email address and organisation URL name used during the original application. For privacy, the response does not disclose whether a registration exists.</p>
       <Button type="submit" className="w-full" disabled={mutation.isPending||!email.trim()||slug.trim().length<2}>{mutation.isPending?"Submitting recovery request…":"Send recovery instructions"}</Button>
     </form>}

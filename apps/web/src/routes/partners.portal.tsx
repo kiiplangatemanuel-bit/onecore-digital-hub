@@ -32,7 +32,7 @@ type PartnerRecord = {
   payload: Record<string, unknown>;
   status: string;
   created_at: string;
-  updated_at: string;
+  updated_at?: string;
 };
 type TeamMember = {
   user_id: number;
@@ -567,7 +567,7 @@ function PartnerPortal() {
                 rows={commissions.data ?? []}
                 columns={["id", "commission_amount_minor", "currency", "status", "created_at"]}
                 empty="No commissions have been generated yet. Commissions are calculated from converted leads using the rate approved by OneCore."
-                currency={workspace.data?.organization?.currency}
+                {...(workspace.data?.organization?.currency ? { currency: workspace.data.organization.currency } : {})}
               />
               <div className="overflow-x-auto rounded-xl border">
                 <table className="w-full text-left text-sm">
@@ -643,7 +643,7 @@ function PartnerPortal() {
                 rows={payouts.data ?? []}
                 columns={["id", "amount_minor", "currency", "status", "created_at"]}
                 empty="No payout requests yet."
-                currency={workspace.data?.organization?.currency}
+                {...(workspace.data?.organization?.currency ? { currency: workspace.data.organization.currency } : {})}
               />
             </section>
 
