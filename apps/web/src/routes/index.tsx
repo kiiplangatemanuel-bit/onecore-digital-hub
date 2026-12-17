@@ -17,7 +17,7 @@ export const Route = createFileRoute("/")({
       title:
         "OneCore Solutions Ltd — Business systems, industry solutions and digital transformation",
       description:
-        "OneCore designs, implements and operates integrated business systems for universities, healthcare providers, SACCOs, enterprises and growing organisations.",
+        "OneCore is a Kenyan enterprise software implementation partner. We design, configure, deploy and support OneCore Education for schools, colleges and universities, alongside shared digital operations services.",
       path: "/",
     }),
   component: Home,
@@ -239,27 +239,27 @@ function Home() {
         <div className="bg-fade-ink absolute inset-0 hidden lg:block" />
         <div className="grid-lines pointer-events-none absolute inset-0 opacity-30 lg:hidden" />
         <div className="container-page relative py-20 md:py-32">
-          <p className="eyebrow animate-rise text-primary">OneCore Solutions Ltd · Industry technology partner</p>
+          <p className="eyebrow animate-rise text-primary">OneCore Solutions Ltd · Enterprise software implementation partner</p>
           <h1 className="animate-rise mt-5 max-w-2xl text-4xl font-semibold leading-[1.05] md:text-6xl lg:text-7xl">
-            Business systems that connect every part of your organisation.
+            We implement the systems that keep institutions running.
           </h1>
           <p className="animate-rise mt-6 max-w-xl text-base text-ink-muted md:text-lg">
-            We bring strategy, software, integrations and operational workflows together—from
-            finance and people to university, healthcare and financial services—on one secure,
-            extensible platform.
+            From discovery and solution design to configuration, migration, training and ongoing
+            support, OneCore helps education institutions move critical operations onto one
+            secure, connected platform.
           </p>
           <div className="animate-rise mt-9 flex flex-wrap gap-3">
             <Button variant="hero" size="lg" asChild>
-              <Link to="/register">
-                Get Started <ArrowRight />
+              <Link to="/support">
+                Request a consultation <ArrowRight />
               </Link>
             </Button>
             <Button variant="ink" size="lg" asChild>
-              <Link to="/products">Explore products</Link>
+              <Link to="/products">Explore OneCore Education</Link>
             </Button>
           </div>
           <ul className="animate-rise mt-14 flex flex-wrap gap-x-6 gap-y-2 text-sm text-ink-muted">
-            {offerings.map((o) => (
+            {publicOfferings.map((o) => (
               <li key={o.slug} className="flex items-center gap-2">
                 <span className="size-1.5 rounded-full bg-primary" />
                 {o.name}
@@ -270,23 +270,46 @@ function Home() {
       </section>
 
       <Section
-        eyebrow="Solutions by industry"
-        title="Technology built around the work your sector does."
-        intro="Start with a sector-specific operating system, then connect finance, people, inventory, reporting and integrations as your organisation grows."
+        eyebrow="Our flagship industry solution"
+        title="OneCore Education — built for schools, colleges and universities."
+        intro="Education is OneCore’s first fully focused industry solution. We are completing its academic, administrative, financial and student-service workflows before expanding into other industry products."
       >
-        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-5 md:grid-cols-3">
           {[
-            { title: "Universities & education", detail: "Admissions, student records, programmes, academic operations, examinations and fee management.", slug: "education-management", icon: "🎓" },
-            { title: "Healthcare", detail: "Patient administration, clinical workflows, pharmacy, laboratory and billing.", slug: "healthcare-management", icon: "🏥" },
-            { title: "SACCOs & microfinance", detail: "Member onboarding, KYC, savings, lending, repayments and statements.", slug: "financial-institutions", icon: "🤝" },
-            { title: "Enterprise", detail: "Finance, HR, procurement, CRM, projects, approvals and executive insight.", slug: "corporate-management", icon: "🏢" },
-          ].map((sector) => (
-            <Link key={sector.slug} to="/products/$slug" params={{ slug: sector.slug }} className="group rounded-xl border bg-card p-6 transition hover:-translate-y-1 hover:border-primary/50 hover:shadow-elevated">
-              <span className="text-3xl" aria-hidden="true">{sector.icon}</span>
-              <h3 className="mt-4 text-lg font-semibold">{sector.title}</h3>
-              <p className="mt-2 min-h-16 text-sm text-muted-foreground">{sector.detail}</p>
-              <span className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-primary">Explore solution <ArrowUpRight className="size-4 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" /></span>
-            </Link>
+            ["School management", "Admissions, learner records, classes, timetables, attendance, assessments and parent communication."],
+            ["College management", "Programmes, departments, course registration, examinations, results and student finance."],
+            ["University management", "Faculties, curricula, semesters, unit registration, lecturer workflows, moderation, clearance and transcripts."],
+          ].map(([title, detail]) => (
+            <article key={title} className="rounded-xl border bg-card p-6 shadow-elevated">
+              <h3 className="text-lg font-semibold">{title}</h3>
+              <p className="mt-3 text-sm leading-6 text-muted-foreground">{detail}</p>
+            </article>
+          ))}
+        </div>
+        <div className="mt-6 flex flex-wrap gap-3">
+          <Button asChild><Link to="/products/$slug" params={{ slug: "education-suite" }}>Explore OneCore Education <ArrowRight /></Link></Button>
+          <Button variant="outline" asChild><Link to="/support">Book an Education demonstration</Link></Button>
+        </div>
+      </Section>
+
+      <Section
+        eyebrow="Implementation services"
+        title="A delivery partner from first workshop to go-live and beyond."
+        intro="We do more than supply software. Our team works with your stakeholders to understand the institution, configure the solution, prepare users and support the system after launch."
+      >
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          {[
+            ["Business analysis & consultancy", "Stakeholder workshops, process mapping, requirements documentation and solution planning."],
+            ["Configuration & customisation", "Institution structures, academic calendars, grading rules, fee models, roles and approval workflows."],
+            ["Data migration & integrations", "Structured data preparation, migration rehearsals, validation and approved third-party integrations."],
+            ["Testing & commissioning", "Role-based acceptance testing, workflow verification, go-live readiness and cutover planning."],
+            ["Training & handover", "Administrator, registry, finance, lecturer and student-support training with operational documentation."],
+            ["Managed support & maintenance", "Issue triage, maintenance releases, monitoring, backups and continuous improvement arrangements."],
+          ].map(([title, detail]) => (
+            <article key={title} className="rounded-xl border bg-card p-6">
+              <h3 className="font-semibold">{title}</h3>
+              <p className="mt-2 text-sm leading-6 text-muted-foreground">{detail}</p>
+            </article>
           ))}
         </div>
       </Section>
@@ -324,12 +347,12 @@ function Home() {
       </section>
 
       <Section
-        eyebrow="One integrated platform"
-        title="Integrated products. Industry-ready solutions. One source of truth."
-        intro="Select the business capabilities you need. OneCore connects shared identity, records, approvals, documents, finance, reporting and integrations while respecting each organisation’s roles, branches and entitlements."
+        eyebrow="Shared platform capabilities"
+        title="The connected capabilities behind dependable institutional operations."
+        intro="OneCore Education is supported by shared finance, workforce, inventory, documents, workflows, reporting and integration foundations. These capabilities are configured around the institution rather than sold as a collection of disconnected tools."
       >
         <div className="grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-3">
-          {offerings.map((o) => (
+          {publicOfferings.map((o) => (
             <Link
               key={o.slug}
               to="/products/$slug"
@@ -417,8 +440,8 @@ function Home() {
       </Section>
 
       <Section
-        eyebrow="One workspace"
-        title="One secure workspace. Configured around your organisation."
+        eyebrow="Client implementation"
+        title="Your institution’s identity. Your own configured workspace."
         intro="Every client operates through its own organisation identity, role-based workspace and approved modules. Verified customer domains can present the client’s own brand while reusing OneCore’s shared security and service foundations."
       >
         <div className="flex flex-wrap gap-3">
@@ -435,8 +458,8 @@ function Home() {
 
       <PublicSiteContentSlot sections={["homepage", "testimonials", "awards"]} />
       <CtaBand
-        title="Let's design the operating system your organisation needs."
-        body="Start with your industry, workflows and goals. We’ll map the requirements, agree the delivery stages and build around measurable outcomes."
+        title="Ready to modernise your institution?"
+        body="Arrange a discovery conversation and demonstration. We’ll understand your academic and administrative workflows, document the scope and agree a practical implementation plan."
       />
     </SiteLayout>
   );
