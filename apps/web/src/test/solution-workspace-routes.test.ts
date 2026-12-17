@@ -10,9 +10,11 @@ describe("integrated solution workspace routes", () => {
       "restaurant", "sacco", "industry", "developer", "documents", "reports",
     ];
     for (const key of capabilities) {
-      expect(modules[key], `Missing workspace module route: ${key}`).toBeDefined();
-      expect(modules[key].resources.length, `No API-backed resources configured for ${key}`).toBeGreaterThan(0);
-      for (const item of modules[key].resources) {
+      const config = modules[key];
+      expect(config, `Missing workspace module route: ${key}`).toBeDefined();
+      if (!config) throw new Error(`Missing workspace module route: ${key}`);
+      expect(config.resources.length, `No API-backed resources configured for ${key}`).toBeGreaterThan(0);
+      for (const item of config.resources) {
         expect(item.endpoint, `Missing API endpoint for ${key}/${item.id}`).toBeTruthy();
       }
     }
