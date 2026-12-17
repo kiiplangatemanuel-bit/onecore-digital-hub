@@ -124,7 +124,7 @@ export function setActiveOrganizationId(value: string | null) {
 }
 export function resolveActiveOrganizationId(
   selectedId: string | null,
-  memberships: Organization[],
+  memberships: Array<{ id: string | number }>,
 ): string | null {
   if (selectedId && memberships.some((item) => String(item.id) === selectedId)) return selectedId;
   const first = memberships[0];
