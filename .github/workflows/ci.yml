@@ -168,6 +168,19 @@ jobs:
         id: security_audit_frontend
         working-directory: ${{ github.workspace }}
         run: bun audit --audit-level=high 2>&1 | tee /tmp/onecore-frontend-audit.log
+      - name: Format canonical frontend source with committed Prettier configuration
+        id: format_frontend
+        working-directory: ${{ github.workspace }}/apps/web
+        run: |
+          set -euo pipefail
+          bunx prettier --write "src/**/*.{ts,tsx,css}" "e2e/**/*.{ts,tsx}" "playwright.config.ts" "!src/routeTree.gen.ts" 2>&1 | tee /tmp/onecore-frontend-format-write.log
+          if ! git diff --quiet -- src e2e playwright.config.ts; then
+            git add src e2e playwright.config.ts
+            git commit -m "style(frontend): format canonical workspace"
+            git fetch origin "${GITHUB_REF_NAME}"
+            git rebase "origin/${GITHUB_REF_NAME}"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
       - name: Lint
         id: lint_frontend
         run: bun run lint 2>&1 | tee /tmp/onecore-frontend-lint.log
@@ -233,6 +246,7 @@ jobs:
         with:
           name: onecore-frontend-ci-diagnostics
           path: /tmp/onecore-frontend-*.log
+            /tmp/onecore-frontend-format-write.log
             /tmp/onecore-playwright-install.log
             /tmp/onecore-browser-smoke.log
             apps/web/test-results/
