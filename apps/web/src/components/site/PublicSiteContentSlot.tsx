@@ -2,6 +2,37 @@ import { useEffect } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { publicApiRequest, getApiBaseUrl, isApiConfigured } from "@/lib/api";
 
+export type PublicContentRouteTarget = { section: string; slug?: string };
+
+const PUBLIC_CONTENT_ROUTE_TARGETS: Record<string, PublicContentRouteTarget> = {
+  "/": { section: "homepage" },
+  "/about": { section: "pages", slug: "about" },
+  "/pricing": { section: "pages", slug: "pricing" },
+  "/products": { section: "pages", slug: "products" },
+  "/solutions": { section: "pages", slug: "solutions" },
+  "/community": { section: "community" },
+  "/events": { section: "events" },
+  "/careers": { section: "careers" },
+  "/docs": { section: "docs" },
+  "/developers": { section: "developers" },
+  "/partners": { section: "partners" },
+  "/trust": { section: "trust" },
+  "/status": { section: "status" },
+  "/support": { section: "pages", slug: "support" },
+  "/search": { section: "pages", slug: "search" },
+};
+
+export function routeTarget(path: string): PublicContentRouteTarget {
+  const normalized = path.split("?")[0]?.replace(/\\/+$/, "") || "/";
+  const direct = PUBLIC_CONTENT_ROUTE_TARGETS[normalized];
+  if (direct) return { ...direct };
+  const productMatch = normalized.match(/^\\/products\\/([^/]+)$/);
+  if (productMatch?.[1]) return { section: "pages", slug: productMatch[1] };
+  const solutionMatch = normalized.match(/^\\/solutions\\/([^/]+)$/);
+  if (solutionMatch?.[1]) return { section: "pages", slug: solutionMatch[1] };
+  return { section: "pages", slug: normalized.replace(/^\\/+|\\/+$/g, "") };
+}
+
 type PublicContent = {
   id: number;
   section: string;
