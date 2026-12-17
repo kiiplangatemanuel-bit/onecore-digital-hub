@@ -204,13 +204,20 @@ jobs:
           finally:
               engine.dispose()
           PY
+      - name: Run the required Education provisioning acceptance test
+        id: education_provisioning_test
+        working-directory: ${{ github.workspace }}
+        run: python -m pytest -v apps/api/tests/test_product_centre_and_provisioning.py 2>&1 | tee /tmp/onecore-education-provisioning-pytest.log
       - name: Run backend API, migration, and tenant-isolation tests
         id: backend_tests
+        if: always() && steps.install_backend.outcome == 'success' && steps.migrate_postgres.outcome == 'success' && steps.migration_roundtrip.outcome == 'success'
         run: python -m pytest -q 2>&1 | tee /tmp/onecore-backend-pytest.log
       - name: Run POS bridge command delivery and recovery tests
+        if: always() && steps.install_backend.outcome == 'success'
         working-directory: ${{ github.workspace }}
         run: python -m pytest -q apps/pos-bridge/tests/test_bridge.py
       - name: Rehearse PostgreSQL backup, checksum verification, and isolated restore
+        if: always() && steps.migrate_postgres.outcome == 'success'
         id: postgres_restore
         run: |
           mkdir -p /tmp/pgtools
@@ -235,9 +242,11 @@ jobs:
             python scripts/postgres_backup.py restore --archive /tmp/onecore-ci-backup.dump \
             --confirm-target onecore_restore_test --allow-restore
       - uses: oven-sh/setup-bun@v2
+        if: always() && steps.install_backend.outcome == 'success' && steps.migrate_postgres.outcome == 'success'
         with:
           bun-version: latest
       - name: Start the migrated FastAPI service
+        if: always() && steps.install_backend.outcome == 'success' && steps.migrate_postgres.outcome == 'success'
         run: |
           nohup python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/onecore-api.log 2>&1 &
           for attempt in $(seq 1 30); do
@@ -249,12 +258,15 @@ jobs:
           cat /tmp/onecore-api.log
           exit 1
       - name: Run API liveness, readiness, security-header and anonymous-access smoke checks
+        if: always() && steps.install_backend.outcome == 'success' && steps.migrate_postgres.outcome == 'success'
         id: smoke_check
         run: python scripts/smoke_check.py --base-url http://127.0.0.1:8000
       - name: Install frontend client dependencies
+        if: always() && steps.install_backend.outcome == 'success' && steps.migrate_postgres.outcome == 'success'
         working-directory: ${{ github.workspace }}
         run: bun install --frozen-lockfile
       - name: Verify frontend API client against the live backend
+        if: always() && steps.install_backend.outcome == 'success' && steps.migrate_postgres.outcome == 'success'
         id: live_api_test
         working-directory: apps/web
         env:
