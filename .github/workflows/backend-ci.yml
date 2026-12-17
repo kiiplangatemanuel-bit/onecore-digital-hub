@@ -241,6 +241,46 @@ jobs:
           ONECORE_RESTORE_DATABASE_URL="postgresql://postgres@localhost:5432/onecore_restore_test" \
             python scripts/postgres_backup.py restore --archive /tmp/onecore-ci-backup.dump \
             --confirm-target onecore_restore_test --allow-restore
+          SOURCE_DB="postgresql://postgres@localhost:5432/onecore_test"
+          RESTORED_DB="postgresql://postgres@localhost:5432/onecore_restore_test"
+          source_head="$(psql "$SOURCE_DB" -Atv ON_ERROR_STOP=1 -c 'SELECT version_num FROM alembic_version')"
+          restored_head="$(psql "$RESTORED_DB" -Atv ON_ERROR_STOP=1 -c 'SELECT version_num FROM alembic_version')"
+          test "$source_head" = "$restored_head"
+          source_tables="$(psql "$SOURCE_DB" -Atv ON_ERROR_STOP=1 -c "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'")"
+          restored_tables="$(psql "$RESTORED_DB" -Atv ON_ERROR_STOP=1 -c "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'")"
+          test "$source_tables" = "$restored_tables"
+          source_orgs="$(psql "$SOURCE_DB" -Atv ON_ERROR_STOP=1 -c 'SELECT count(*) FROM organizations')"
+          restored_orgs="$(psql "$RESTORED_DB" -Atv ON_ERROR_STOP=1 -c 'SELECT count(*) FROM organizations')"
+          source_profiles="$(psql "$SOURCE_DB" -Atv ON_ERROR_STOP=1 -c 'SELECT count(*) FROM tenant_product_profiles')"
+          restored_profiles="$(psql "$RESTORED_DB" -Atv ON_ERROR_STOP=1 -c 'SELECT count(*) FROM tenant_product_profiles')"
+          test "$source_orgs" = "$restored_orgs"
+          test "$source_profiles" = "$restored_profiles"
+          test "$restored_profiles" -ge 2
+          tenant_a="$(psql "$SOURCE_DB" -Atv ON_ERROR_STOP=1 -c 'SELECT min(organization_id) FROM tenant_product_profiles')"
+          test -n "$tenant_a"
+          role_flags="$(psql "$RESTORED_DB" -Atv ON_ERROR_STOP=1 -c "SELECT rolsuper::text || ':' || rolbypassrls::text || ':' || rolcanlogin::text FROM pg_roles WHERE rolname='onecore_api'")"
+          test "$role_flags" = "false:false:false"
+          psql "$RESTORED_DB" -v ON_ERROR_STOP=1 -v tenant_id="$tenant_a" <<'SQL'
+          BEGIN;
+          SET LOCAL ROLE onecore_api;
+          SELECT set_config('app.organization_id', :'tenant_id', true);
+          SELECT set_config('app.platform_role', 'customer', true);
+          DO $
+          BEGIN
+            IF current_user <> 'onecore_api' THEN
+              RAISE EXCEPTION 'Restored database did not apply onecore_api';
+            END IF;
+            IF EXISTS (
+              SELECT 1 FROM tenant_product_profiles
+              WHERE organization_id <> current_setting('app.organization_id')::integer
+            ) THEN
+              RAISE EXCEPTION 'Restored tenant RLS leaked cross-tenant product profiles';
+            END IF;
+          END
+          $;
+          ROLLBACK;
+          SQL
+          echo "Post-restore checks passed: Alembic head=$restored_head; tables=$restored_tables; organizations=$restored_orgs; tenant profiles=$restored_profiles; role=$role_flags; RLS tenant isolation verified."
       - uses: oven-sh/setup-bun@v2
         if: always() && steps.install_backend.outcome == 'success' && steps.migrate_postgres.outcome == 'success'
         with:
