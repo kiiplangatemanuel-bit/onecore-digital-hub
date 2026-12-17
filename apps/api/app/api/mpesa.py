@@ -1639,6 +1639,12 @@ def _b2c_callback(db: Session, token: str, body: dict, timeout=False):
                 intent.result_description = "School refund is not approved, its destination/amount differs, or it is outside the callback tenant/branch"
                 db.commit()
                 return True
+            _lock_mpesa_receipt(db, receipt)
+            if _mpesa_receipt_already_used(db, receipt, exclude_refund_intent_id=intent.id):
+                intent.status = "exception"
+                intent.result_description = "M-Pesa receipt number has already been applied to another collection or refund"
+                db.commit()
+                return True
             refund_data.update({
                 "status": "provider_confirmed_pending_ledger",
                 "provider_receipt": receipt[:40], "provider_intent_id": intent.id,
