@@ -787,8 +787,8 @@ export function SiteHeader() {
                         </Link>
                       </Button>
                       <Button variant="hero" asChild>
-                        <Link to="/register" onClick={() => setOpen(false)}>
-                          Get Started
+                        <Link to="/support" onClick={() => setOpen(false)}>
+                          Request a demo
                         </Link>
                       </Button>
                     </div>
