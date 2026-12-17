@@ -386,7 +386,12 @@ def test_graduation_eligibility_blocks_outstanding_finance_balance(monkeypatch):
     exam = SimpleNamespace(unit_id=5)
     result = SimpleNamespace(grade="A", total_score=85, remarks="Pass")
     invoice = SimpleNamespace(total=Decimal("100.00"), amount_paid=Decimal("90.00"))
-    clearance = SimpleNamespace(branch_id=None, status="approved")
+    clearance = SimpleNamespace(
+        branch_id=None,
+        status="approved",
+        registry_completed_by=1,
+        registry_completed_at="2026-12-17T00:00:00Z",
+    )
 
     class Query:
         def __init__(self, rows):
