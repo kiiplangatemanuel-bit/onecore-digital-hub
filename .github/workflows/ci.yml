@@ -182,6 +182,12 @@ jobs:
           curl --fail --silent --show-error --output /tmp/onecore-admin-login.html http://127.0.0.1:4173/admin/login
           test -s /tmp/onecore-admin-login.html
           echo "Public homepage and private administrator login route returned non-empty HTTP 200 responses."
+      - name: Install Chromium for browser acceptance
+        id: browser_install
+        run: bunx playwright install --with-deps chromium 2>&1 | tee /tmp/onecore-playwright-install.log
+      - name: Run Chromium browser smoke tests
+        id: browser_smoke
+        run: bun run test:e2e 2>&1 | tee /tmp/onecore-browser-smoke.log
       - name: Run frontend tests
         id: frontend_tests
         run: bun run test 2>&1 | tee /tmp/onecore-frontend-tests.log
@@ -199,6 +205,8 @@ jobs:
             echo "| TypeScript type-check | ${{ steps.typecheck_frontend.outcome }} |"
             echo "| Production build and route generation | ${{ steps.build_frontend.outcome }} |"
             echo "| Built route smoke checks | ${{ steps.frontend_smoke.outcome }} |"
+            echo "| Chromium installation | ${{ steps.browser_install.outcome }} |"
+            echo "| Browser smoke tests | ${{ steps.browser_smoke.outcome }} |"
             echo "| Frontend tests | ${{ steps.frontend_tests.outcome }} |"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload frontend diagnostic logs
@@ -207,5 +215,8 @@ jobs:
         with:
           name: onecore-frontend-ci-diagnostics
           path: /tmp/onecore-frontend-*.log
+            /tmp/onecore-playwright-install.log
+            /tmp/onecore-browser-smoke.log
+            apps/web/test-results/
           if-no-files-found: warn
           retention-days: 7
