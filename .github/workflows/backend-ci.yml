@@ -178,7 +178,7 @@ jobs:
                   ))
                   connection.execute(text(
                       "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "
-                      "public.memberships, public.records, public.audit_events, public.developer_webhook_endpoints, public.developer_webhook_deliveries, public.sacco_members, "
+                      "public.memberships, public.records, public.developer_webhook_endpoints, public.developer_webhook_deliveries, public.sacco_members, "
                       "public.sacco_financial_transactions, public.sacco_ledger_entries, "
                       "public.sacco_loan_products, public.sacco_loan_applications, "
                       "public.sacco_loan_guarantors, public.sacco_loan_collateral, "
@@ -193,6 +193,9 @@ jobs:
                       "GRANT SELECT, INSERT ON TABLE public.identity_email_deliveries TO onecore_ci_runtime"
                   ))
                   connection.execute(text(
+                      "GRANT SELECT, INSERT ON TABLE public.audit_events TO onecore_ci_runtime"
+                  ))
+                  connection.execute(text(
                       "GRANT UPDATE (status, last_error, updated_at) "
                       "ON TABLE public.identity_email_deliveries TO onecore_ci_runtime"
                   ))
@@ -204,6 +207,55 @@ jobs:
           finally:
               engine.dispose()
           PY
+      - name: Assert runtime role privileges and tenant RLS coverage
+        run: |
+          python - <<'PY'
+          import os
+          from sqlalchemy import create_engine, text
+
+          engine = create_engine(os.environ["SUPABASE_DB_URL"])
+          try:
+              with engine.connect() as connection:
+                  role = connection.execute(text("""
+                    SELECT rolsuper, rolcreatedb, rolcreaterole, rolbypassrls, rolinherit, rolcanlogin
+                    FROM pg_roles WHERE rolname = 'onecore_ci_runtime'
+                  """)).one()
+                  assert tuple(role) == (False, False, False, False, False, False), tuple(role)
+                  audit = connection.execute(text("""
+                    SELECT
+                      has_table_privilege('onecore_ci_runtime', 'public.audit_events', 'SELECT'),
+                      has_table_privilege('onecore_ci_runtime', 'public.audit_events', 'INSERT'),
+                      has_table_privilege('onecore_ci_runtime', 'public.audit_events', 'UPDATE'),
+                      has_table_privilege('onecore_ci_runtime', 'public.audit_events', 'DELETE'),
+                      has_schema_privilege('onecore_ci_runtime', 'public', 'CREATE')
+                  """)).one()
+                  assert tuple(audit) == (True, True, False, False, False), tuple(audit)
+                  unprotected = connection.execute(text("""
+                    SELECT count(*)
+                    FROM pg_class c
+                    JOIN pg_namespace n ON n.oid = c.relnamespace
+                    JOIN pg_attribute a ON a.attrelid = c.oid
+                    WHERE n.nspname = 'public' AND c.relkind = 'r'
+                      AND a.attname = 'organization_id' AND NOT a.attisdropped
+                      AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)
+                  """)).scalar_one()
+                  assert unprotected == 0, f"{unprotected} organization-scoped tables lack ENABLE/FORCE RLS"
+                  missing_policy = connection.execute(text("""
+                    SELECT count(*)
+                    FROM pg_class c
+                    JOIN pg_namespace n ON n.oid = c.relnamespace
+                    JOIN pg_attribute a ON a.attrelid = c.oid
+                    WHERE n.nspname = 'public' AND c.relkind = 'r'
+                      AND a.attname = 'organization_id' AND NOT a.attisdropped
+                      AND NOT EXISTS (
+                        SELECT 1 FROM pg_policies p
+                        WHERE p.schemaname = n.nspname AND p.tablename = c.relname
+                      )
+                  """)).scalar_one()
+                  assert missing_policy == 0, f"{missing_policy} organization-scoped tables have no RLS policy"
+          finally:
+              engine.dispose()
+          PY
       - name: Run backend API, migration, and tenant-isolation tests
         id: backend_tests
         run: python -m pytest -q 2>&1 | tee /tmp/onecore-backend-pytest.log
@@ -212,6 +264,7 @@ jobs:
         run: python -m pytest -q apps/pos-bridge/tests/test_bridge.py
       - name: Rehearse PostgreSQL backup, checksum verification, and isolated restore
         id: postgres_restore
+        if: always() && !cancelled() && steps.install_backend.conclusion == 'success' && steps.migrate_postgres.conclusion == 'success' && steps.migration_roundtrip.conclusion == 'success'
         run: |
           mkdir -p /tmp/pgtools
           cat > /tmp/pgtools/pg_dump <<'EOF'
@@ -234,6 +287,56 @@ jobs:
           ONECORE_RESTORE_DATABASE_URL="postgresql://postgres@localhost:5432/onecore_restore_test" \
             python scripts/postgres_backup.py restore --archive /tmp/onecore-ci-backup.dump \
             --confirm-target onecore_restore_test --allow-restore
+          python - <<'PY'
+          import subprocess
+
+          source = "postgresql://postgres@localhost:5432/onecore_test"
+          target = "postgresql://postgres@localhost:5432/onecore_restore_test"
+
+          def query(url, sql):
+              result = subprocess.run(
+                  ["psql", url, "-X", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", sql],
+                  check=True, capture_output=True, text=True,
+              )
+              return result.stdout.strip()
+
+          def equal(label, sql):
+              left, right = query(source, sql), query(target, sql)
+              assert left == right, f"{label} differs after independent restore: source={left!r}, target={right!r}"
+
+          equal("Alembic revision", "SELECT string_agg(version_num, ',' ORDER BY version_num) FROM alembic_version")
+          source_tables = query(source, "SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename").splitlines()
+          target_tables = query(target, "SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename").splitlines()
+          assert source_tables == target_tables, "Restored public table inventory differs"
+          for table in source_tables:
+              safe = table.replace('"', '""')
+              equal(f"row count for {table}", f'SELECT count(*) FROM public."{safe}"')
+          equal("RLS table flags", """
+            SELECT string_agg(format('%I:%s:%s', c.relname, c.relrowsecurity, c.relforcerowsecurity), E'\\n' ORDER BY c.relname)
+            FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='public' AND c.relkind='r'
+          """)
+          equal("RLS policy definitions", """
+            SELECT string_agg(format('%I.%I:%I:%s:%s:%s:%s', schemaname, tablename, policyname, cmd, roles, coalesce(qual,''), coalesce(with_check,'')), E'\\n' ORDER BY schemaname, tablename, policyname)
+            FROM pg_policies WHERE schemaname='public'
+          """)
+          equal("constraint definitions", """
+            SELECT string_agg(format('%I.%I:%I:%s', n.nspname, c.relname, con.conname, pg_get_constraintdef(con.oid)), E'\\n' ORDER BY n.nspname, c.relname, con.conname)
+            FROM pg_constraint con JOIN pg_class c ON c.oid=con.conrelid
+            JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public'
+          """)
+          equal("index definitions", """
+            SELECT string_agg(format('%I:%I:%s', schemaname, tablename, indexdef), E'\\n' ORDER BY schemaname, tablename, indexname)
+            FROM pg_indexes WHERE schemaname='public'
+          """)
+          equal("sequence state", """
+            SELECT string_agg(format('%I:%s:%s:%s:%s:%s:%s:%s', sequencename,
+              coalesce(last_value::text,''), start_value, increment_by, max_value,
+              min_value, cache_size, cycle), E'\\n' ORDER BY sequencename)
+            FROM pg_sequences WHERE schemaname='public'
+          """)
+          print(f"Independent restore assertions passed for {len(source_tables)} public tables.")
+          PY
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
