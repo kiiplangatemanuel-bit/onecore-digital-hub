@@ -1,13 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { CtaBand, PageHero, Section } from "@/components/site/blocks";
-import { offerings, pageHead } from "@/lib/site";
+import { publicOfferings, pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/about")({
   head: () =>
     pageHead({
       title: "About OneCore",
-      description: "OneCore Solutions Ltd is a Kenyan technology company delivering infrastructure, security, mobile, data and financial integration services.",
+      description: "OneCore Solutions Ltd is a Kenyan enterprise software implementation company focused on OneCore Education, institutional transformation, integrations and managed technology services.",
       path: "/about",
     }),
   component: About,
@@ -23,10 +23,10 @@ const values = [
 function About() {
   return (
     <SiteLayout>
-      <PageHero eyebrow="About us" title="Technology that businesses can depend on." intro="OneCore Solutions Ltd brings infrastructure, security, mobile development, data and financial integrations together under one roof — so our clients deal with one partner instead of five." />
-      <Section eyebrow="What we do" title={`${offerings.length} disciplines, one company`}>
+      <PageHero eyebrow="About us" title="An implementation partner for institutions that depend on their systems." intro="OneCore Solutions Ltd helps schools, colleges and universities modernise academic and administrative operations through software implementation, systems integration, training and ongoing support. Education is our first industry product and our current delivery priority." />
+      <Section eyebrow="Our delivery capabilities" title="One accountable partner from discovery to ongoing support">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          {offerings.map((o) => (
+          {publicOfferings.map((o) => (
             <div key={o.slug} className="rounded-xl border bg-card p-5">
               <o.icon className="size-5 text-primary" />
               <p className="mt-3 font-semibold">{o.name}</p>
