@@ -3,12 +3,14 @@ import { useSyncExternalStore } from "react";
 export class ApiError extends Error {
   status: number;
   data?: unknown;
+  details?: unknown;
 
   constructor(message: string, status = 500, data?: unknown) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.data = data;
+    this.details = data;
   }
 }
 
@@ -92,7 +94,14 @@ export type OrganizationSummary = {
 
 export type OrganizationMembership = OrganizationSummary;
 
-export type Organization = OrganizationSummary;
+export type Organization = OrganizationSummary & {
+  role?: string;
+  industry?: string;
+  currency?: string;
+  country?: string;
+  timezone?: string;
+  is_active?: boolean;
+};
 
 export type PublicPortalRecord = {
   id: number;
@@ -139,10 +148,40 @@ export type PublicSupportRequestResult = {
   verification_expires_at?: string;
   access_token?: string;
 };
+export type AuthResponse = LoginResponse & { [key: string]: unknown };
+export type PortalRecord = PublicPortalRecord;
+export type WorkspaceDashboard = {
+  organization_id: number;
+  role: string;
+  active_branch_id: string | null;
+  subscription_status: string;
+  modules: string[];
+  kpis: Array<{ key: string; module: string; label: string; value: number }>;
+  pending_task_count: number;
+  overdue_task_count: number;
+  tasks: Array<{ id: number; title: string; module_key: string | null; due_at: string | null; branch_id: string | null; overdue: boolean }>;
+  alerts: Array<{ key: string; severity: string; title: string; message: string; created_at: string | null; task_id?: number }>;
+  generated_at: string;
+};
+export type PlatformStatus = {
+  overall: "operational" | "degraded" | "outage" | "maintenance";
+  updatedAt: string;
+  components: Array<{ name: string; status: PlatformStatus["overall"] }>;
+};
+type Health = { status: string; service?: string };
+export type WorkspaceModuleCatalog = {
+  key: string;
+  name: string;
+  description?: string;
+  category?: string;
+  route?: string;
+  enabled?: boolean;
+  permissions?: string[];
+};
 
 export function resolveActiveOrganizationId(
   selected: string | null,
-  memberships: Organization[],
+  memberships: Array<{ id: number }>,
 ): string | null {
   if (selected && memberships.some((item) => String(item.id) === selected)) return selected;
   return memberships.length ? String(memberships[0].id) : null;
@@ -158,8 +197,26 @@ export function resolveActiveBranchId(
 export type WorkspaceAccess = {
   organization_id?: number;
   role?: string;
+  platform_role?: string;
+  subscription?: { status: string; plan_code: string | null; ends_at: string | null };
   modules: string[];
+  module_count?: number;
+  branch_scope?: string | string[];
+  branches?: Array<{ id: string; code: string; name: string }>;
+  actions?: string[];
   permissions?: string[];
+  branch_id?: string | null;
+  active_branch_id?: string | null;
+  product_profile?: {
+    organization_id?: number;
+    organization_name?: string;
+    product_key?: string;
+    product_name?: string;
+    industry?: string;
+    institution_type?: string;
+    custom_domain?: string | null;
+    branding?: Record<string, unknown>;
+  } | null;
 };
 
 export type WorkspaceAccessSnapshot = WorkspaceAccess;
@@ -399,6 +456,15 @@ export function resetAuthSessionForTest(ready = true) {
 
 export function resetAuthClientState() {
   resetAuthSessionForTest(true);
+}
+
+export function resetClientSessionStateForTest(ready = true) {
+  resetAuthSessionForTest(ready);
+}
+
+export function subscribeAuthChange(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
 
 export function useAuthSession() {
@@ -701,6 +767,34 @@ export function publicApiRequest<T>(path: string, options: RequestOptions = {}):
 export function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   return executeRequest<T>(path, options, true);
 }
+async function publicJsonRequest<T>(path: string, body: unknown): Promise<T> {
+  return publicApiRequest<T>(path, { method: "POST", body, credentials: "omit" });
+}
+
+async function rootRequest<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const base = getApiBaseUrl();
+  if (!base) throw new ApiNotConfiguredError();
+  const response = await fetch(`${base}${path}`, {
+    headers: { Accept: "application/json" },
+    signal,
+    cache: "no-store",
+    credentials: "omit",
+  });
+  if (!response.ok) throw await parseErrorResponse(response);
+  return (await response.json()) as T;
+}
+
+function slugify(value: string): string {
+  const slug = value.toLowerCase().normalize("NFKD").replace(/[\\u0300-\\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 118);
+  return slug.length >= 3 ? slug : `org-${slug || "onecore"}`;
+}
+
+function persistAuth(result: AuthResponse): AuthResponse {
+  if (result.access_token) setAuthToken(result.access_token);
+  return result;
+}
+
 
 async function publicTicketRequest<T>(
   path: string,
@@ -730,11 +824,16 @@ async function publicTicketRequest<T>(
 export async function apiUpload<T>(
   path: string,
   payload: FormData | File,
-  method: "POST" | "PUT" | "PATCH" = "POST",
+  fieldsOrMethod: Record<string, string | number | boolean | null | undefined> | "POST" | "PUT" | "PATCH" = "POST",
+  overrideMethod: "POST" | "PUT" | "PATCH" = "POST",
 ): Promise<T> {
   const formData = payload instanceof FormData ? payload : new FormData();
-  if (!(payload instanceof FormData)) {
-    formData.append("file", payload);
+  if (!(payload instanceof FormData)) formData.append("file", payload);
+  const method = typeof fieldsOrMethod === "string" ? fieldsOrMethod : overrideMethod;
+  if (typeof fieldsOrMethod !== "string") {
+    for (const [key, value] of Object.entries(fieldsOrMethod)) {
+      if (value !== null && value !== undefined) formData.append(key, String(value));
+    }
   }
   return apiRequest<T>(path, { method, body: formData });
 }
@@ -881,6 +980,313 @@ export const api = {
     apiRequest<{ status: string; current_session: boolean }>(`/auth/sessions/${sessionId}`, {
       method: "DELETE",
     }),
+  websiteHostContext: () =>
+    apiRequest<{
+      custom_domain: boolean;
+      organization_id?: number;
+      organization_name?: string;
+      brand?: { name: string; logo_url: string; primary_color: string; accent_color: string };
+    }>("/website/host-context"),
+  workspaceDashboard: () => apiRequest<WorkspaceDashboard>("/workspace/dashboard"),
+  myPortalRecords: (
+    portal: "careers" | "partners",
+    recordType: "applicant_profile" | "application" | "partner_profile",
+  ) => apiRequest<PortalRecord[]>(`/portals/${portal}/records?record_type=${recordType}`),
+  myPartnerApplications: () =>
+    apiRequest<{ application: PortalRecord }>("/portals/partners/workspace").then((result) => [
+      result.application,
+    ]),
+  partnerWorkspace: () =>
+    apiRequest<{
+      application: PortalRecord;
+      organization: { id: number; name: string; currency: string } | null;
+      membership: { role: string; is_active: boolean } | null;
+    }>("/portals/partners/workspace"),
+  partnerRecords: (
+    recordType: "referral" | "lead" | "commission" | "payout",
+    organizationId: number,
+  ) =>
+    apiRequest<PortalRecord[]>(
+      `/portals/partners/records?record_type=${encodeURIComponent(recordType)}&organization_id=${organizationId}`,
+    ),
+  partnerTeam: () =>
+    apiRequest<
+      Array<{ user_id: number; name: string; email: string; role: string; is_active: boolean }>
+    >("/portals/partners/team"),
+  partnerInvitations: () =>
+    apiRequest<
+      Array<{
+        id: number;
+        email: string;
+        role: string;
+        expires_at: string;
+        accepted_at: string | null;
+        revoked_at: string | null;
+      }>
+    >("/portals/partners/team/invitations"),
+  createPartnerRecord: (
+    recordType: "referral" | "lead" | "payout",
+    organizationId: number,
+    payload: Record<string, unknown>,
+  ) =>
+    apiRequest<PortalRecord>(`/portals/partners/records/${recordType}`, {
+      method: "POST",
+      body: { organization_id: organizationId, visibility: "organization", payload },
+    }),
+  createPartnerInvitation: (email: string, role: "partner_manager" | "partner_staff") =>
+    apiRequest<{
+      id: number;
+      email: string;
+      role: string;
+      expires_at: string;
+      invitation_token: string;
+      acceptance_endpoint: string;
+      delivery: string;
+    }>("/portals/partners/team/invitations", { method: "POST", body: { email, role } }),
+  revokePartnerInvitation: (invitationId: number) =>
+    apiRequest<{ status: string; id: number }>(
+      `/portals/partners/team/invitations/${invitationId}`,
+      { method: "DELETE" },
+    ),
+  registerPartner: (body: {
+    name: string;
+    organization: string;
+    email: string;
+    password: string;
+    partnerType: "referral" | "reseller" | "implementation" | "integration" | "technology";
+    website?: string;
+    overview: string;
+  }) =>
+    apiRequest<{ status: string; message: string }>("/auth/register-partner", {
+      method: "POST",
+      body: {
+        full_name: body.name.trim(),
+        organization_name: body.organization.trim(),
+        email: body.email.trim().toLowerCase(),
+        password: body.password,
+        partner_type: body.partnerType,
+        website: body.website?.trim() || null,
+        overview: body.overview.trim(),
+      },
+    }),
+  registerApplicant: (body: { name: string; email: string; password: string }) =>
+    apiRequest<{ status: string; message: string }>("/auth/register-applicant", {
+      method: "POST",
+      body: {
+        full_name: body.name.trim(),
+        email: body.email.trim().toLowerCase(),
+        password: body.password,
+      },
+    }),
+  myCareerApplications: () =>
+    apiRequest<Array<{ id: number; payload: Record<string, unknown>; status: string }>>(
+      "/portals/careers/records?record_type=application",
+    ),
+  applyForCareer: (body: { vacancy_id: number; cover_letter: string }) =>
+    apiRequest<{ id: number; status: string }>("/portals/careers/records/application", {
+      method: "POST",
+      body: { organization_id: null, visibility: "private", payload: body },
+    }),
+  registrationPaymentDetails: (token: string) =>
+    publicApiRequest<{
+      status: string;
+      organization_name: string;
+      phone_masked: string;
+      amount: string;
+      currency: string;
+      billing_interval: string;
+      modules: Array<{
+        module_name: string;
+        product_name: string;
+        amount: string;
+        currency: string;
+      }>;
+      expires_at: string;
+      checkout_request_id: string | null;
+      message: string;
+    }>("/organization-registration/" + encodeURIComponent(token)),
+  initiateRegistrationPayment: (token: string) =>
+    publicApiRequest<{
+      status: string;
+      checkout_request_id?: string;
+      customer_message?: string;
+      message?: string;
+    }>("/organization-registration/" + encodeURIComponent(token) + "/stk-push", {
+      method: "POST",
+      body: {},
+    }),
+  register: (body: {
+    name: string;
+    organization: string;
+    email: string;
+    password: string;
+    phone: string;
+    companyRegistrationNumber: string;
+    planCode: "starter" | "custom" | "enterprise";
+    solutionCategories: string[];
+    billingInterval: "monthly" | "annual";
+    industry: string;
+    country: string;
+    timezone: string;
+  }) =>
+    apiRequest<{
+      status: string;
+      message: string;
+      payment_url: string;
+      organization: { name: string; slug: string };
+      amount: string;
+      currency: string;
+      billing_interval: string;
+    }>("/auth/register-organization", {
+      method: "POST",
+      body: {
+        organization_name: body.organization.trim(),
+        organization_slug: slugify(body.organization),
+        company_registration_number: body.companyRegistrationNumber.trim(),
+        full_name: body.name.trim(),
+        email: body.email.trim().toLowerCase(),
+        password: body.password,
+        phone: body.phone.trim(),
+        industry: body.industry,
+        country: body.country,
+        currency: "KES",
+        timezone: body.timezone,
+        plan_code: body.planCode,
+        solution_categories: body.solutionCategories,
+        billing_interval: body.billingInterval,
+      },
+    }),
+  recoverOrganizationRegistration: (email: string, organizationSlug: string) =>
+    publicApiRequest<{ status: string; message: string }>("/auth/registration/recover", {
+      method: "POST",
+      body: {
+        email: email.trim().toLowerCase(),
+        organization_slug: organizationSlug.trim().toLowerCase(),
+      },
+    }),
+  verifyEmail: (token: string) =>
+    apiRequest<{ status: string; message: string }>("/auth/verify-email", {
+      method: "POST",
+      body: { token },
+    }),
+  completeMfaChallenge: (challengeToken: string, code: string) =>
+    apiRequest<AuthResponse>("/auth/mfa/challenge", {
+      method: "POST",
+      body: { challenge_token: challengeToken, code },
+    }).then(persistAuth),
+  startMfaEnrollment: (password: string) =>
+    apiRequest<{ status: string; secret: string; otpauth_uri: string; expires_in: number }>(
+      "/auth/mfa/enroll",
+      { method: "POST", body: { password } },
+    ),
+  confirmMfaEnrollment: (code: string) =>
+    apiRequest<{ status: string; recovery_codes: string[]; message: string }>("/auth/mfa/confirm", {
+      method: "POST",
+      body: { code },
+    }),
+  requestPasswordReset: (email: string) =>
+    apiRequest<{ status: string; message: string }>("/auth/password-reset/request", {
+      method: "POST",
+      body: { email },
+    }),
+  confirmPasswordReset: (token: string, newPassword: string) =>
+    apiRequest<{ status: string; message: string }>("/auth/password-reset/confirm", {
+      method: "POST",
+      body: { token, new_password: newPassword },
+    }),
+  status: async (signal?: AbortSignal): Promise<PlatformStatus> => {
+    const [health, ready] = await Promise.allSettled([
+      rootRequest<Health>("/health", signal),
+      rootRequest<Health>("/ready", signal),
+    ]);
+    const ok = health.status === "fulfilled" && health.value.status === "ok";
+    const readyOk = ready.status === "fulfilled" && ready.value.status === "ready";
+    return {
+      overall: ok && readyOk ? "operational" : ok ? "degraded" : "outage",
+      updatedAt: new Date().toISOString(),
+      components: [
+        { name: "OneCore API", status: ok ? "operational" : "outage" },
+        { name: "Database and security readiness", status: readyOk ? "operational" : "degraded" },
+      ],
+    };
+  },
+  reopenPublicSupportTicket: (ticket_number: string, token: string, reason: string) =>
+    publicTicketRequest<Record<string, unknown>>(
+      "/support/public/tickets/" + encodeURIComponent(ticket_number) + "/reopen",
+      token,
+      { method: "POST", body: { reason } },
+    ),
+  submitPublicSupportFeedback: (
+    ticket_number: string,
+    token: string,
+    rating: number,
+    comment: string,
+  ) =>
+    publicTicketRequest<Record<string, unknown>>(
+      "/support/public/tickets/" + encodeURIComponent(ticket_number) + "/feedback",
+      token,
+      { method: "POST", body: { rating, comment } },
+    ),
+  createPublicSupportAttachment: (ticket_number: string, token: string, file: File) =>
+    publicTicketRequest<{
+      id: number;
+      upload_url: string;
+      method: string;
+      required_headers: Record<string, string>;
+    }>("/support/public/tickets/" + encodeURIComponent(ticket_number) + "/attachments", token, {
+      method: "POST",
+      body: { file_name: file.name, content_type: file.type, size_bytes: file.size },
+    }),
+  completePublicSupportAttachment: (ticket_number: string, token: string, id: number) =>
+    publicTicketRequest<Record<string, unknown>>(
+      "/support/public/tickets/" +
+        encodeURIComponent(ticket_number) +
+        "/attachments/" +
+        id +
+        "/complete",
+      token,
+      { method: "POST", body: {} },
+    ),
+  getPublicSupportAttachmentDownload: (ticket_number: string, token: string, id: number) =>
+    publicTicketRequest<{ download_url: string; expires_in: number }>(
+      "/support/public/tickets/" +
+        encodeURIComponent(ticket_number) +
+        "/attachments/" +
+        id +
+        "/download",
+      token,
+    ),
+  verifySupportTicket: (ticket_number: string, token: string) =>
+    publicJsonRequest<{ ticket_number: string; status: string; access_token: string }>(
+      "/support/public/tickets/verify",
+      { ticket_number, token },
+    ),
+  resendSupportVerification: (ticket_number: string, email: string) =>
+    publicJsonRequest<{ message: string }>("/support/public/tickets/verification/resend", {
+      ticket_number,
+      email,
+    }),
+  mySupportTickets: () => apiRequest<Array<Record<string, unknown>>>("/support/tickets"),
+  mySupportNotifications: () =>
+    apiRequest<{ unread_count: number; items: Array<Record<string, unknown>> }>(
+      "/support/tickets/notifications",
+    ),
+  markMySupportNotificationRead: (id: number) =>
+    apiRequest<Record<string, unknown>>("/support/tickets/notifications/" + id + "/read", {
+      method: "POST",
+    }),
+  reopenMySupportTicket: (ticket_number: string, reason: string) =>
+    apiRequest<Record<string, unknown>>(
+      "/support/tickets/" + encodeURIComponent(ticket_number) + "/reopen",
+      { method: "POST", body: { reason } },
+    ),
+  submitMySupportFeedback: (ticket_number: string, rating: number, comment: string) =>
+    apiRequest<Record<string, unknown>>(
+      "/support/tickets/" + encodeURIComponent(ticket_number) + "/feedback",
+      { method: "POST", body: { rating, comment } },
+    ),
+  createOrganization: (body: { name: string; slug: string }) =>
+    apiRequest<Organization>("/organizations", { method: "POST", body }),
   listPublicProducts: () => publicApiRequest<PublicProduct[]>("/catalog/products", { credentials: "omit" }),
   listPublicPortalContent: (portal: string, recordType: string, signal?: AbortSignal) =>
     publicApiRequest<PublicPortalRecord[]>(
