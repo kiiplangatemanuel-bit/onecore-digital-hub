@@ -36,6 +36,7 @@ from app.core.models import (
 from app.core.platform_commerce_models import ManagedFile
 from app.core.platform_product_models import TenantProductProfile, TenantProvisioningJob
 from app.core.security import create_access_token, hash_password
+from app.core.product_registry import INSTITUTION_TYPE_BY_KEY
 from app.main import app
 
 
@@ -102,6 +103,27 @@ def test_postgresql_17_provisioning_rls_and_security_isolation():
                 platform_role="customer",
                 is_active=True,
             )
+            senior_admin = User(
+                email=f"sec-sadmin-{suffix}@example.org",
+                full_name="Senior School Admin",
+                password_hash=hash_password("SeniorPass#2026"),
+                platform_role="customer",
+                is_active=True,
+            )
+            college_admin = User(
+                email=f"sec-cadmin-{suffix}@example.org",
+                full_name="College Admin",
+                password_hash=hash_password("CollegePass#2026"),
+                platform_role="customer",
+                is_active=True,
+            )
+            tvet_admin = User(
+                email=f"sec-tadmin-{suffix}@example.org",
+                full_name="TVET Admin",
+                password_hash=hash_password("TVETPass#2026"),
+                platform_role="customer",
+                is_active=True,
+            )
             outsider = User(
                 email=f"sec-outsider-{suffix}@example.org",
                 full_name="Outsider User",
@@ -109,9 +131,9 @@ def test_postgresql_17_provisioning_rls_and_security_isolation():
                 platform_role="customer",
                 is_active=True,
             )
-            db.add_all([superadmin, junior_admin, junior_teacher, uni_admin, outsider])
+            db.add_all([superadmin, junior_admin, junior_teacher, uni_admin, senior_admin, college_admin, tvet_admin, outsider])
             db.commit()
-            for u in (superadmin, junior_admin, junior_teacher, uni_admin, outsider):
+            for u in (superadmin, junior_admin, junior_teacher, uni_admin, senior_admin, college_admin, tvet_admin, outsider):
                 db.refresh(u)
 
         sa_headers = _auth_headers(superadmin, mfa_verified=True)
@@ -214,6 +236,59 @@ def test_postgresql_17_provisioning_rls_and_security_isolation():
         assert u_res.status_code == 201, u_res.text
         uni_org_id = u_res.json()["organization_id"]
 
+        # Provision the remaining Education institution types on the same isolated PostgreSQL 17 test database.
+        extra_institutions = {}
+        for institution_type, admin_user, structure, calendar_type, period_names, grading in (
+            (
+                "senior_school", senior_admin,
+                {"grades": ["Grade 10", "Grade 11", "Grade 12"], "streams": ["North", "South"]},
+                "terms", ["Term 1", "Term 2", "Term 3"], "844",
+            ),
+            (
+                "college", college_admin,
+                {"departments": ["Computing", "Business"], "programmes": ["Diploma in Software Engineering"]},
+                "intakes", ["January Intake", "May Intake", "September Intake"], "percentage",
+            ),
+            (
+                "tvet", tvet_admin,
+                {"departments": ["Electrical Engineering", "ICT & Computing"], "programmes": ["Craft Certificate in Electrical Installation", "Diploma in ICT"]},
+                "intakes", ["January Intake", "May Intake", "September Intake"], "competency",
+            ),
+        ):
+            provisioned = client.post(
+                "/api/v1/admin/platform/product-centre/clients/provision",
+                headers=sa_headers,
+                json={
+                    "idempotency_key": f"sec-{institution_type}-{suffix}",
+                    "product_key": "onecore-education",
+                    "institution_type": institution_type,
+                    "selected_modules": INSTITUTION_TYPE_BY_KEY[institution_type]["default_modules"],
+                    "auto_resolve_dependencies": True,
+                    "package_code": "enterprise",
+                    "name": f"Sec {institution_type} {suffix}",
+                    "slug": f"sec-{institution_type}-{suffix}",
+                    "academic_year_label": "2026/2027" if institution_type == "college" else "2026",
+                    "calendar_cycle_type": calendar_type,
+                    "period_names": period_names,
+                    "grading_system": grading,
+                    "academic_structure_config": structure,
+                    "admin_full_name": admin_user.full_name,
+                    "admin_email": admin_user.email,
+                },
+            )
+            assert provisioned.status_code == 201, provisioned.text
+            extra_institutions[institution_type] = provisioned.json()["organization_id"]
+
+        with TestingSession() as db:
+            senior_org_id = extra_institutions["senior_school"]
+            college_org_id = extra_institutions["college"]
+            tvet_org_id = extra_institutions["tvet"]
+            assert db.query(SchoolClass).filter_by(organization_id=senior_org_id).count() >= 1
+            assert db.query(EducationDepartment).filter_by(organization_id=college_org_id).count() >= 1
+            assert db.query(EducationProgramme).filter_by(organization_id=college_org_id).count() >= 1
+            assert db.query(EducationDepartment).filter_by(organization_id=tvet_org_id).count() >= 1
+            assert db.query(EducationProgramme).filter_by(organization_id=tvet_org_id).count() >= 1
+
         # Seed a teacher membership in Junior School + a learner/student/document/invoice in University
         with TestingSession() as db:
             j_branch = db.query(Branch).filter_by(organization_id=junior_org_id).first()
@@ -300,6 +375,23 @@ def test_postgresql_17_provisioning_rls_and_security_isolation():
         j_admin_headers = _auth_headers(junior_admin, junior_org_id)
         j_teacher_headers = _auth_headers(junior_teacher, junior_org_id)
         u_admin_headers = _auth_headers(uni_admin, uni_org_id)
+        senior_admin_headers = _auth_headers(senior_admin, senior_org_id)
+        college_admin_headers = _auth_headers(college_admin, college_org_id)
+        tvet_admin_headers = _auth_headers(tvet_admin, tvet_org_id)
+
+        for institution_type, headers in (
+            ("senior_school", senior_admin_headers),
+            ("college", college_admin_headers),
+            ("tvet", tvet_admin_headers),
+        ):
+            access = client.get("/api/v1/workspace/access", headers=headers)
+            assert access.status_code == 200, access.text
+            assert access.json()["product_profile"]["institution_type"] == institution_type
+
+        # Institution-specific disabled modules are denied at the API boundary.
+        assert client.get("/api/v1/education/course-registrations", headers=senior_admin_headers).status_code == 403
+        assert client.get("/api/v1/education/course-registrations", headers=tvet_admin_headers).status_code == 403
+        assert client.get("/api/v1/school/classes", headers=college_admin_headers).status_code == 403
 
         # Security Check 1: Cross-tenant student access -> 403 / 404 (no leak)
         cross_students = client.get(
