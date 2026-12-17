@@ -380,6 +380,9 @@ app.state.login_rate_limiter = _build_rate_limiter(
 app.state.public_write_rate_limiter = _build_rate_limiter(
     5, 300, "onecore:public-write"
 )
+app.state.session_refresh_rate_limiter = _build_rate_limiter(
+    60, 60, "onecore:session-refresh"
+)
 
 app.include_router(router)
 app.include_router(inventory_completion_router)
@@ -540,9 +543,10 @@ async def platform_security_middleware(request, call_next):
 
     client_ip = request.client.host if request.client else "unknown"
     login_request = request.url.path in {"/api/v1/auth/login", "/api/v1/auth/supabase-session"} and request.method == "POST"
+    session_refresh_request = request.method == "POST" and request.url.path == "/api/v1/auth/refresh"
     public_write_request = request.method == "POST" and (
         request.url.path in {
-            "/api/v1/auth/register-organization", "/api/v1/auth/register-partner", "/api/v1/auth/register-invited", "/api/v1/auth/register-applicant", "/api/v1/auth/registration/recover", "/api/v1/auth/verify-email", "/api/v1/auth/exchange-portal-code", "/api/v1/auth/password-reset/request", "/api/v1/auth/password-reset/confirm", "/api/v1/auth/mfa/challenge", "/api/v1/auth/refresh", "/api/v1/support/public/tickets"
+            "/api/v1/auth/register-organization", "/api/v1/auth/register-partner", "/api/v1/auth/register-invited", "/api/v1/auth/register-applicant", "/api/v1/auth/registration/recover", "/api/v1/auth/verify-email", "/api/v1/auth/exchange-portal-code", "/api/v1/auth/password-reset/request", "/api/v1/auth/password-reset/confirm", "/api/v1/auth/mfa/challenge", "/api/v1/support/public/tickets"
         }
         or request.url.path.startswith("/api/v1/support/public/")
     )
@@ -550,6 +554,11 @@ async def platform_security_middleware(request, call_next):
     is_health_probe = request.url.path in {"/health", "/ready"}
     if settings.force_https and request.url.scheme != "https" and not is_health_probe:
         response = JSONResponse({"detail": "HTTPS is required", "request_id": request_id}, status_code=400)
+    elif session_refresh_request and not request.app.state.session_refresh_rate_limiter.allow(client_ip):
+        response = JSONResponse(
+            {"detail": "Too many session refresh attempts. Try again shortly.", "request_id": request_id},
+            status_code=429, headers={"Retry-After": "60"},
+        )
     elif public_write_request and not request.app.state.public_write_rate_limiter.allow(client_ip):
         response = JSONResponse(
             {"detail": "Too many public submissions. Try again later.", "request_id": request_id},

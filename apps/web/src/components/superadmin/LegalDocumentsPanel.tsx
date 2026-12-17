@@ -14,7 +14,7 @@ import {
   Download,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { apiRequest, describeApiError, getAccessToken, getApiBaseUrl } from "@/lib/api";
+import { apiDownloadAsset, apiRequest, describeApiError } from "@/lib/api";
 import { toast } from "sonner";
 
 type LegalDocument = {
@@ -164,17 +164,8 @@ export function LegalDocumentsPanel() {
   }
 
   async function downloadPdf(document: LegalDocument) {
-    const base = getApiBaseUrl();
-    if (!base) throw new Error("OneCore API is not configured");
-    const token = getAccessToken();
-    const headers: Record<string, string> = { Accept: "application/pdf" };
-    if (token) headers.Authorization = `Bearer ${token}`;
-    const response = await fetch(`${base}/api/v1/admin/legal-documents/${document.id}/pdf`, {
-      headers,
-      cache: "no-store",
-    });
-    if (!response.ok) throw new Error(`PDF download failed (${response.status})`);
-    const url = URL.createObjectURL(await response.blob());
+    const blob = await apiDownloadAsset(`/admin/legal-documents/${document.id}/pdf`);
+    const url = URL.createObjectURL(blob);
     const anchor = window.document.createElement("a");
     anchor.href = url;
     anchor.download = `onecore-${document.slug}-v${document.version}.pdf`;

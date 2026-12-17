@@ -1,85 +1,47 @@
-export type TenantBrand = {
-  name: string;
-  logo_url: string;
-  favicon_url?: string;
-  primary_color: string;
-  accent_color: string;
-};
-
 export type TenantHostBrandResponse = {
   custom_domain: boolean;
-  brand?: TenantBrand;
-  footer_attribution?: string;
+  organization_id?: number;
+  brand?: {
+    name?: string;
+    logo_url?: string;
+    primary_color?: string;
+    support_email?: string;
+    website_url?: string;
+  };
 };
 
+const PLATFORM_HOST_SUFFIXES = [".onecore.co.ke", ".run.app", ".vercel.app", ".localhost"];
+
 export function isPlatformHostname(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/\.$/, "");
-  return (
-    !host ||
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "onecore.co.ke" ||
-    host.endsWith(".onecore.co.ke") ||
-    host === "onecore-digital-hub.vercel.app" ||
-    host.endsWith(".vercel.app")
-  );
+  const host = hostname.trim().toLowerCase();
+  if (!host) return true;
+  if (host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0") return true;
+  if (host === "onecore.co.ke" || host === "www.onecore.co.ke") return true;
+  return PLATFORM_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
 }
 
-export function isTenantRouteAllowed(pathname: string): boolean {
-  return (
-    pathname === "/" ||
-    pathname === "/login" ||
-    pathname === "/forgot-password" ||
-    pathname === "/reset-password" ||
-    pathname === "/verify-email" ||
-    pathname === "/accept-invitation" ||
-    pathname === "/mfa" ||
-    pathname === "/app" ||
-    pathname.startsWith("/app/") ||
-    pathname === "/account" ||
-    pathname.startsWith("/account/") ||
-    pathname === "/files" ||
-    pathname.startsWith("/files/") ||
-    pathname === "/support" ||
-    pathname.startsWith("/support/")
-  );
+export function safeTenantLogoUrl(url?: string | null): string | null {
+  if (!url || typeof url !== "string") return null;
+  const trimmed = url.trim();
+  if (trimmed.startsWith("https://") || trimmed.startsWith("/api/v1/")) {
+    return trimmed;
+  }
+  return null;
 }
 
-export function safeTenantLogoUrl(value: string | undefined): string {
-  return value && /^https?:\/\//i.test(value) ? value : "";
-}
-
-export function tenantBrandLabel(
-  hostname: string,
-  brand: TenantBrand | undefined,
-): string {
-  return isPlatformHostname(hostname) ? "OneCore" : brand?.name || "Workspace";
-}
-
-export function applyTenantBrand(brand: TenantBrand | undefined): () => void {
-  if (typeof document === "undefined" || !brand) return () => undefined;
-
+export function applyTenantBrand(brand?: TenantHostBrandResponse["brand"]): () => void {
+  if (typeof document === "undefined" || !brand?.primary_color) {
+    return () => {};
+  }
+  const color = brand.primary_color.trim();
+  if (!/^#[0-9a-fA-F]{6}$/.test(color)) {
+    return () => {};
+  }
   const root = document.documentElement;
-  const values: Record<string, string> = {
-    "--primary": brand.primary_color,
-    "--ring": brand.primary_color,
-    "--sidebar-primary": brand.primary_color,
-    "--sidebar-ring": brand.primary_color,
-    "--accent": brand.accent_color,
-  };
-  const previous = Object.keys(values).map((key) => [key, root.style.getPropertyValue(key)] as const);
-  for (const [key, value] of Object.entries(values)) root.style.setProperty(key, value);
-
-  const faviconUrl = safeTenantLogoUrl(brand.favicon_url);
-  const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-  const previousFavicon = favicon?.href;
-  if (favicon && faviconUrl) favicon.href = faviconUrl;
-
+  const previous = root.style.getPropertyValue("--primary");
+  root.style.setProperty("--primary", color);
   return () => {
-    for (const [key, value] of previous) {
-      if (value) root.style.setProperty(key, value);
-      else root.style.removeProperty(key);
-    }
-    if (favicon && previousFavicon !== undefined) favicon.href = previousFavicon;
+    if (previous) root.style.setProperty("--primary", previous);
+    else root.style.removeProperty("--primary");
   };
 }

@@ -1,800 +1,693 @@
-/** OneCore API client for the existing FastAPI service. */
+import { useEffect, useSyncExternalStore } from "react";
+
+const LEGACY_TOKEN_STORAGE_KEY = "onecore_access_token";
+const ORG_STORAGE_KEY = "onecore_organization_id";
+const REFRESH_SKEW_MS = 30_000;
+
 export class ApiNotConfiguredError extends Error {
-  constructor() {
-    super("The OneCore API is not connected yet.");
+  constructor(message = "The OneCore API is not connected. Configure VITE_ONECORE_API_URL.") {
+    super(message);
     this.name = "ApiNotConfiguredError";
   }
 }
+
 export class ApiError extends Error {
-  constructor(
-    message: string,
-    public status: number,
-    public details?: unknown,
-  ) {
+  status: number;
+  detail?: unknown;
+
+  constructor(message: string, status = 500, detail?: unknown) {
     super(message);
     this.name = "ApiError";
+    this.status = status;
+    this.detail = detail;
   }
-}
-export type AuthResponse = {
-  access_token?: string;
-  token_type?: string;
-  mfa_required?: boolean;
-  mfa_enrollment_required?: boolean;
-  [key: string]: unknown;
-};
-export type CurrentUser = { id: number; email: string; full_name: string; platform_role: string };
-export type Organization = { id: number; name: string; slug: string; role: string };
-export type PortalRecord = {
-  id: number;
-  status: string;
-  payload: Record<string, unknown>;
-  created_at?: string;
-  updated_at?: string;
-};
-export type WorkspaceDashboard = {
-  organization_id: number;
-  role: string;
-  active_branch_id: string | null;
-  subscription_status: string;
-  modules: string[];
-  kpis: Array<{ key: string; module: string; label: string; value: number }>;
-  pending_task_count: number;
-  overdue_task_count: number;
-  tasks: Array<{
-    id: number;
-    title: string;
-    module_key: string | null;
-    due_at: string | null;
-    branch_id: string | null;
-    overdue: boolean;
-  }>;
-  alerts: Array<{
-    key: string;
-    severity: string;
-    title: string;
-    message: string;
-    created_at: string | null;
-    task_id?: number;
-  }>;
-  generated_at: string;
-};
-export type WorkspaceAccess = {
-  organization_id: number;
-  role: string;
-  platform_role: string;
-  subscription: { status: string; plan_code: string | null; ends_at: string | null };
-  modules: string[];
-  module_count: number;
-  branch_scope: string | string[];
-  branches: Array<{ id: string; code: string; name: string }>;
-  actions: string[];
-};
-export function getApiBaseUrl(): string | null {
-  const raw = import.meta.env["VITE_ONECORE_API_URL"] as string | undefined;
-  return raw ? raw.replace(/\/+$/, "") : null;
-}
-export function isApiConfigured() {
-  return getApiBaseUrl() !== null;
-}
-export function getAccessToken(): string | null {
-  return typeof window === "undefined"
-    ? null
-    : window.sessionStorage.getItem("onecore_access_token");
-}
-function notifyAuthenticationChanged() {
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event("onecore:auth-changed"));
-  }
-}
-export function getActiveOrganizationId(): string | null {
-  return typeof window === "undefined"
-    ? null
-    : window.sessionStorage.getItem("onecore_active_organization_id");
-}
-export function getActiveBranchId(): string | null {
-  return typeof window === "undefined"
-    ? null
-    : window.sessionStorage.getItem("onecore_active_branch_id");
-}
-export function setActiveBranchId(value: string | null) {
-  if (typeof window === "undefined") return;
-  if (value) window.sessionStorage.setItem("onecore_active_branch_id", value);
-  else window.sessionStorage.removeItem("onecore_active_branch_id");
-}
-export function setActiveOrganizationId(value: string | null) {
-  if (typeof window === "undefined") return;
-  const previous = window.sessionStorage.getItem("onecore_active_organization_id");
-  // A branch identifier is tenant-scoped and must never survive a tenant switch.
-  if (value === null || previous !== value) setActiveBranchId(null);
-  if (value) window.sessionStorage.setItem("onecore_active_organization_id", value);
-  else window.sessionStorage.removeItem("onecore_active_organization_id");
-}
-export function clearAccessToken() {
-  if (typeof window !== "undefined") {
-    window.sessionStorage.removeItem("onecore_access_token");
-    notifyAuthenticationChanged();
-  }
-}
-function persistAuth(result: AuthResponse) {
-  if (result.access_token && typeof window !== "undefined") {
-    window.sessionStorage.setItem("onecore_access_token", result.access_token);
-    notifyAuthenticationChanged();
-  }
-  return result;
-}
-async function parseResponse<T>(res: Response): Promise<T> {
-  const raw = await res.text();
-  let data: unknown = null;
-  if (raw) {
-    try {
-      data = JSON.parse(raw);
-    } catch {
-      data = raw;
-    }
-  }
-  if (!res.ok) {
-    const value =
-      data && typeof data === "object"
-        ? ((data as { detail?: unknown; message?: unknown }).detail ??
-          (data as { message?: unknown }).message)
-        : undefined;
-    const validationMessage = Array.isArray(value)
-      ? value
-          .map((item) => {
-            if (!item || typeof item !== "object") return String(item);
-            const issue = item as { loc?: unknown[]; msg?: unknown; message?: unknown };
-            const field = Array.isArray(issue.loc)
-              ? issue.loc.filter((part) => part !== "body").join(".")
-              : "";
-            return [field, issue.msg ?? issue.message ?? "Invalid value"]
-              .filter(Boolean)
-              .join(": ");
-          })
-          .join("; ")
-      : value &&
-          typeof value === "object" &&
-          typeof (value as { message?: unknown }).message === "string"
-        ? String((value as { message: string }).message)
-        : undefined;
-    const message =
-      typeof value === "string"
-        ? value
-        : validationMessage
-          ? `Validation failed: ${validationMessage}`
-          : `Request failed (${res.status})`;
-    throw new ApiError(message, res.status, data);
-  }
-  return data as T;
-}
-/** Public AI and other guest endpoints must not inherit browser identity or tenant context. */
-export async function publicApiRequest<T>(
-  path: string,
-  init: { method?: string; body?: unknown; signal?: AbortSignal } = {},
-): Promise<T> {
-  const base = getApiBaseUrl();
-  if (!base) throw new ApiNotConfiguredError();
-  const headers: Record<string, string> = { Accept: "application/json" };
-  const request: RequestInit = {
-    method: init.method ?? "GET",
-    headers,
-    signal: init.signal,
-    cache: "no-store",
-    credentials: "omit",
-  };
-  if (init.body !== undefined) {
-    headers["Content-Type"] = "application/json";
-    request.body = JSON.stringify(init.body);
-  }
-  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
-  return parseResponse<T>(await fetch(`${base}${requestPath}`, request));
 }
 
-async function publicTicketRequest<T>(
-  path: string,
-  token: string,
-  init: { method?: string; body?: unknown } = {},
-): Promise<T> {
+export type CurrentUser = {
+  id: number;
+  email: string;
+  full_name: string;
+  platform_role: string;
+  is_active?: boolean;
+  phone?: string;
+};
+
+export type PublicProduct = {
+  slug: string;
+  name: string;
+  category: string;
+  version: string;
+  description: string;
+  features: string[];
+  url: string;
+};
+
+export type OrganizationMembership = {
+  id: number;
+  name: string;
+  slug: string;
+  industry?: string;
+  country?: string;
+  currency?: string;
+};
+
+export type UserSessionSummary = {
+  id: string;
+  device_name: string;
+  user_agent: string;
+  auth_method: string;
+  mfa_verified: boolean;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  revoked_at: string | null;
+  revoked_reason: string;
+  invalidated_by_auth_version: boolean;
+  current: boolean;
+};
+
+export type LoginResponse = {
+  access_token?: string;
+  token_type?: string;
+  csrf_token?: string;
+  mfa_required?: boolean;
+  challenge_token?: string;
+  methods?: string[];
+  mfa_enrollment_required?: boolean;
+};
+
+type AuthSnapshot = {
+  token: string | null;
+  ready: boolean;
+  isAuthenticated: boolean;
+  mfaSetupRequired: boolean;
+};
+
+let inMemoryAccessToken: string | null = null;
+let inMemoryMfaSetupToken: string | null = null;
+let inMemoryCsrfToken: string | null = null;
+let inMemoryActiveOrganizationId: string | null = null;
+let accessTokenExpiresAtMs: number | null = null;
+let sessionBootstrapped = false;
+let inFlightRestore: Promise<string | null> | null = null;
+let inFlightRefresh: Promise<string | null> | null = null;
+
+const listeners = new Set<() => void>();
+let snapshotCache: AuthSnapshot = {
+  token: null,
+  ready: false,
+  isAuthenticated: false,
+  mfaSetupRequired: false,
+};
+
+function clearLegacyTokenStorage(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(LEGACY_TOKEN_STORAGE_KEY);
+    window.sessionStorage.removeItem(LEGACY_TOKEN_STORAGE_KEY);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+clearLegacyTokenStorage();
+
+function syncSnapshot(): void {
+  const ready = sessionBootstrapped || !isApiConfigured();
+  const next: AuthSnapshot = {
+    token: inMemoryAccessToken,
+    ready,
+    isAuthenticated: Boolean(inMemoryAccessToken),
+    mfaSetupRequired: Boolean(inMemoryMfaSetupToken),
+  };
+  if (
+    snapshotCache.token === next.token &&
+    snapshotCache.ready === next.ready &&
+    snapshotCache.isAuthenticated === next.isAuthenticated &&
+    snapshotCache.mfaSetupRequired === next.mfaSetupRequired
+  ) {
+    return;
+  }
+  snapshotCache = next;
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+function getAuthSnapshot(): AuthSnapshot {
+  return snapshotCache;
+}
+
+export function subscribeAuthState(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function parseJwtExpiryMs(token: string | null): number | null {
+  if (!token) return null;
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  try {
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
+    const json = atob(padded);
+    const payload = JSON.parse(json) as { exp?: unknown };
+    return typeof payload.exp === "number" ? payload.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+function isTokenFresh(): boolean {
+  if (!inMemoryAccessToken) return false;
+  if (accessTokenExpiresAtMs === null) return true;
+  return Date.now() + REFRESH_SKEW_MS < accessTokenExpiresAtMs;
+}
+
+export function getApiBaseUrl(): string {
+  const configured = import.meta.env.VITE_ONECORE_API_URL;
+  if (typeof configured !== "string") return "";
+  return configured.trim().replace(/\/+$/, "");
+}
+
+export function isApiConfigured(): boolean {
+  return Boolean(getApiBaseUrl());
+}
+
+export function getAccessToken(): string | null {
+  return inMemoryAccessToken;
+}
+
+export function setAccessToken(
+  token: string | null,
+  options?: { csrfToken?: string | null; expiresAt?: string | null },
+): void {
+  clearLegacyTokenStorage();
+  inMemoryAccessToken = token && token.trim() ? token.trim() : null;
+  if (inMemoryAccessToken) {
+    inMemoryMfaSetupToken = null;
+    sessionBootstrapped = true;
+    const parsedIso = options?.expiresAt ? Date.parse(options.expiresAt) : Number.NaN;
+    accessTokenExpiresAtMs = Number.isFinite(parsedIso)
+      ? parsedIso
+      : parseJwtExpiryMs(inMemoryAccessToken);
+  } else {
+    accessTokenExpiresAtMs = null;
+  }
+  if (options?.csrfToken !== undefined) {
+    inMemoryCsrfToken = options.csrfToken;
+  }
+  syncSnapshot();
+}
+
+export function getMfaSetupToken(): string | null {
+  return inMemoryMfaSetupToken;
+}
+
+export function setMfaSetupToken(token: string | null): void {
+  inMemoryMfaSetupToken = token && token.trim() ? token.trim() : null;
+  if (inMemoryMfaSetupToken) {
+    inMemoryAccessToken = null;
+    accessTokenExpiresAtMs = null;
+  }
+  syncSnapshot();
+}
+
+export function getActiveOrganizationId(): string | null {
+  if (inMemoryActiveOrganizationId) return inMemoryActiveOrganizationId;
+  if (typeof window === "undefined") return null;
+  try {
+    return window.sessionStorage.getItem(ORG_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setActiveOrganizationId(organizationId: string | null): void {
+  const normalized = organizationId && organizationId.trim() ? organizationId.trim() : null;
+  inMemoryActiveOrganizationId = normalized;
+  if (typeof window === "undefined") return;
+  try {
+    if (normalized) window.sessionStorage.setItem(ORG_STORAGE_KEY, normalized);
+    else window.sessionStorage.removeItem(ORG_STORAGE_KEY);
+    window.localStorage.removeItem(ORG_STORAGE_KEY);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+export function resetClientSessionStateForTest(): void {
+  inMemoryAccessToken = null;
+  inMemoryMfaSetupToken = null;
+  inMemoryCsrfToken = null;
+  inMemoryActiveOrganizationId = null;
+  accessTokenExpiresAtMs = null;
+  sessionBootstrapped = false;
+  inFlightRestore = null;
+  inFlightRefresh = null;
+  clearLegacyTokenStorage();
+  syncSnapshot();
+}
+
+export function describeApiError(error: unknown): string {
+  if (error instanceof ApiNotConfiguredError) {
+    return error.message;
+  }
+  if (error instanceof ApiError) {
+    return error.message;
+  }
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return "The request could not be completed.";
+}
+
+type RequestOptions = {
+  method?: string;
+  body?: unknown;
+  headers?: Record<string, string>;
+};
+
+async function parseErrorResponse(response: Response): Promise<ApiError> {
+  let message = `Request failed (${response.status})`;
+  let detail: unknown;
+  try {
+    const data = (await response.json()) as { detail?: unknown; message?: string };
+    detail = data;
+    if (typeof data.detail === "string" && data.detail.trim()) {
+      message = data.detail;
+    } else if (typeof data.message === "string" && data.message.trim()) {
+      message = data.message;
+    }
+  } catch {
+    /* response body is not JSON */
+  }
+  return new ApiError(message, response.status, detail);
+}
+
+function buildUrl(path: string): string {
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
+  const normalized = path.startsWith("/") ? path : `/${path}`;
+  return `${base}/api/v1${normalized}`;
+}
+
+async function ensureCsrfToken(): Promise<{ csrfToken: string | null; hasRefreshCookie: boolean }> {
+  const url = buildUrl("/auth/session/csrf");
+  const response = await fetch(url, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+  const data = (await response.json()) as {
+    csrf_token?: string;
+    has_refresh_cookie?: boolean;
+  };
+  inMemoryCsrfToken = typeof data.csrf_token === "string" ? data.csrf_token : null;
+  return {
+    csrfToken: inMemoryCsrfToken,
+    hasRefreshCookie: Boolean(data.has_refresh_cookie),
+  };
+}
+
+export async function refreshAccessToken(options?: {
+  onlyIfRefreshCookiePresent?: boolean;
+}): Promise<string | null> {
+  if (!isApiConfigured()) {
+    sessionBootstrapped = true;
+    syncSnapshot();
+    return null;
+  }
+  if (inFlightRefresh) {
+    return inFlightRefresh;
+  }
+  inFlightRefresh = (async () => {
+    try {
+      let csrf = inMemoryCsrfToken;
+      if (!csrf || options?.onlyIfRefreshCookiePresent) {
+        const csrfState = await ensureCsrfToken();
+        csrf = csrfState.csrfToken;
+        if (options?.onlyIfRefreshCookiePresent && !csrfState.hasRefreshCookie) {
+          setAccessToken(null);
+          return null;
+        }
+      }
+      const response = await fetch(buildUrl("/auth/refresh"), {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          ...(csrf ? { "X-OneCore-CSRF": csrf } : {}),
+        },
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        setAccessToken(null, { csrfToken: null });
+        return null;
+      }
+      const data = (await response.json()) as {
+        access_token?: string;
+        csrf_token?: string;
+        expires_at?: string;
+      };
+      if (!data.access_token) {
+        setAccessToken(null);
+        return null;
+      }
+      setAccessToken(data.access_token, {
+        csrfToken: data.csrf_token ?? csrf,
+        expiresAt: data.expires_at ?? null,
+      });
+      return inMemoryAccessToken;
+    } catch {
+      return null;
+    } finally {
+      sessionBootstrapped = true;
+      inFlightRefresh = null;
+      syncSnapshot();
+    }
+  })();
+  return inFlightRefresh;
+}
+
+export async function restoreSession(): Promise<string | null> {
+  if (!isApiConfigured()) {
+    sessionBootstrapped = true;
+    syncSnapshot();
+    return null;
+  }
+  if (isTokenFresh()) {
+    sessionBootstrapped = true;
+    syncSnapshot();
+    return inMemoryAccessToken;
+  }
+  if (inFlightRestore) {
+    return inFlightRestore;
+  }
+  inFlightRestore = (async () => {
+    try {
+      return await refreshAccessToken({ onlyIfRefreshCookiePresent: true });
+    } finally {
+      sessionBootstrapped = true;
+      inFlightRestore = null;
+      syncSnapshot();
+    }
+  })();
+  return inFlightRestore;
+}
+
+export function useAuthSession(): AuthSnapshot {
+  const snapshot = useSyncExternalStore(subscribeAuthState, getAuthSnapshot, getAuthSnapshot);
+  useEffect(() => {
+    if (!sessionBootstrapped && isApiConfigured()) {
+      void restoreSession();
+    } else if (!sessionBootstrapped) {
+      sessionBootstrapped = true;
+      syncSnapshot();
+    }
+  }, []);
+  return snapshot;
+}
+
+export async function publicApiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const url = buildUrl(path);
   const headers: Record<string, string> = {
     Accept: "application/json",
-    "X-Support-Access-Token": token,
+    ...(options.headers ?? {}),
   };
-  const request: RequestInit = { method: init.method ?? "GET", headers, cache: "no-store" };
-  if (init.body !== undefined) {
+  let body: BodyInit | undefined;
+  if (options.body !== undefined) {
     headers["Content-Type"] = "application/json";
-    request.body = JSON.stringify(init.body);
+    body = JSON.stringify(options.body);
   }
-  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
-  return parseResponse<T>(await fetch(`${base}${requestPath}`, request));
+  const response = await fetch(url, {
+    method: options.method ?? "GET",
+    headers,
+    body,
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+async function resolveBearerForRequest(
+  explicitHeaders?: Record<string, string>,
+): Promise<string | null> {
+  if (explicitHeaders?.Authorization) {
+    return null;
+  }
+  if (inMemoryAccessToken) {
+    if (!isTokenFresh()) {
+      await refreshAccessToken();
+    }
+    return inMemoryAccessToken;
+  }
+  return null;
 }
 
 export async function apiRequest<T>(
   path: string,
-  init: { method?: string; body?: unknown; signal?: AbortSignal } = {},
+  options: RequestOptions = {},
+  allowRetry = true,
 ): Promise<T> {
-  const base = getApiBaseUrl();
-  if (!base) throw new ApiNotConfiguredError();
-  const headers: Record<string, string> = { Accept: "application/json" };
-  const token = getAccessToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const organizationId = getActiveOrganizationId();
-  if (organizationId) headers["X-Organization-ID"] = organizationId;
-  const branchId = getActiveBranchId();
-  if (branchId) headers["X-Branch-ID"] = branchId;
-  const req: RequestInit = {
-    method: init.method ?? "GET",
-    headers,
-    signal: init.signal,
-    cache: "no-store",
+  const url = buildUrl(path);
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    ...(options.headers ?? {}),
   };
-  if (init.body !== undefined) {
+  const token = await resolveBearerForRequest(options.headers);
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const organizationId = getActiveOrganizationId();
+  if (organizationId) headers["X-Organization-ID"] = organizationId;
+
+  let body: BodyInit | undefined;
+  if (options.body !== undefined) {
     headers["Content-Type"] = "application/json";
-    req.body = JSON.stringify(init.body);
+    body = JSON.stringify(options.body);
   }
-  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
-  return parseResponse<T>(await fetch(`${base}${requestPath}`, req));
-}
-
-/** Public guest submissions must not inherit a signed-in user's bearer or tenant headers. */
-async function publicJsonRequest<T>(path: string, body: unknown): Promise<T> {
-  const base = getApiBaseUrl();
-  if (!base) throw new ApiNotConfiguredError();
-  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
-  return parseResponse<T>(
-    await fetch(`${base}${requestPath}`, {
-      method: "POST",
-      headers: { Accept: "application/json", "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      cache: "no-store",
-    }),
-  );
-}
-
-export async function apiDownload(path: string): Promise<Blob> {
-  const base = getApiBaseUrl();
-  if (!base) throw new ApiNotConfiguredError();
-  const headers: Record<string, string> = { Accept: "application/pdf" };
-  const token = getAccessToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const organizationId = getActiveOrganizationId();
-  if (organizationId) headers["X-Organization-ID"] = organizationId;
-  const branchId = getActiveBranchId();
-  if (branchId) headers["X-Branch-ID"] = branchId;
-  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
-  const response = await fetch(`${base}${requestPath}`, { headers, cache: "no-store" });
+  const response = await fetch(url, {
+    method: options.method ?? "GET",
+    headers,
+    body,
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (response.status === 401 && allowRetry && !options.headers?.Authorization) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed) {
+      return apiRequest<T>(path, options, false);
+    }
+  }
   if (!response.ok) {
-    await parseResponse<never>(response);
-    throw new ApiError("The requested document could not be downloaded.", response.status);
+    throw await parseErrorResponse(response);
   }
-  if (!response.headers.get("content-type")?.toLowerCase().includes("application/pdf")) {
-    throw new ApiError("The server returned an unexpected document type.", 502);
-  }
-  return response.blob();
-}
-
-export async function apiDownloadAsset(path: string): Promise<Blob> {
-  const base = getApiBaseUrl();
-  if (!base) throw new ApiNotConfiguredError();
-  const headers: Record<string, string> = { Accept: "image/*" };
-  const token = getAccessToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const organizationId = getActiveOrganizationId();
-  if (organizationId) headers["X-Organization-ID"] = organizationId;
-  const branchId = getActiveBranchId();
-  if (branchId) headers["X-Branch-ID"] = branchId;
-  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
-  const response = await fetch(`${base}${requestPath}`, { headers, cache: "no-store" });
-  if (!response.ok) {
-    await parseResponse<never>(response);
-    throw new ApiError("The requested image could not be loaded.", response.status);
-  }
-  if (!response.headers.get("content-type")?.toLowerCase().startsWith("image/")) {
-    throw new ApiError("The server returned an unexpected image type.", 502);
-  }
-  return response.blob();
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
 }
 
 export async function apiUpload<T>(
   path: string,
   file: File,
-  fields: Record<string, string> = {},
+  fieldName = "file",
+  allowRetry = true,
 ): Promise<T> {
-  const base = getApiBaseUrl();
-  if (!base) throw new ApiNotConfiguredError();
-  const headers: Record<string, string> = { Accept: "application/json" };
-  const token = getAccessToken();
+  const url = buildUrl(path);
+  const formData = new FormData();
+  formData.append(fieldName, file);
+  const headers: Record<string, string> = {};
+  const token = await resolveBearerForRequest();
   if (token) headers.Authorization = `Bearer ${token}`;
   const organizationId = getActiveOrganizationId();
   if (organizationId) headers["X-Organization-ID"] = organizationId;
-  const branchId = getActiveBranchId();
-  if (branchId) headers["X-Branch-ID"] = branchId;
-  const body = new FormData();
-  body.append("file", file);
-  for (const [key, value] of Object.entries(fields)) body.append(key, value);
-  return parseResponse<T>(
-    await fetch(`${base}/api/v1${path}`, { method: "POST", headers, body, cache: "no-store" }),
-  );
+
+  const response = await fetch(url, {
+    method: "POST",
+    headers,
+    body: formData,
+    credentials: "include",
+  });
+  if (response.status === 401 && allowRetry) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed) {
+      return apiUpload<T>(path, file, fieldName, false);
+    }
+  }
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+  return (await response.json()) as T;
 }
 
-async function rootRequest<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const base = getApiBaseUrl();
-  if (!base) throw new ApiNotConfiguredError();
-  return parseResponse<T>(
-    await fetch(`${base}${path}`, {
-      headers: { Accept: "application/json" },
-      signal,
-      cache: "no-store",
-      credentials: "omit",
-    }),
-  );
+export async function apiDownloadAsset(path: string, allowRetry = true): Promise<Blob> {
+  const url = buildUrl(path);
+  const headers: Record<string, string> = {};
+  const token = await resolveBearerForRequest();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const organizationId = getActiveOrganizationId();
+  if (organizationId) headers["X-Organization-ID"] = organizationId;
+
+  const response = await fetch(url, {
+    headers,
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (response.status === 401 && allowRetry) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed) {
+      return apiDownloadAsset(path, false);
+    }
+  }
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+  return await response.blob();
 }
 
-/** Wait for the existing Render API's database-aware readiness endpoint before sending credentials. */
-async function waitForApiReady(_base: string, onStatus?: (message: string) => void): Promise<void> {
-  // Do not gate credential submission on a separate readiness probe. A sleeping
-  // Render instance can wake on the login POST itself, while the extra GET may
-  // remain pending or fail its database/RLS readiness check and strand the UI.
-  // The authentication endpoint is authoritative and returns the real failure.
-  onStatus?.("Connecting securely to OneCore…");
-}
-export function describeApiError(err: unknown): string {
-  if (err instanceof ApiNotConfiguredError || err instanceof ApiError) return err.message;
-  if (err instanceof TypeError)
-    return "We couldn't reach the OneCore service. Check your connection and try again.";
-  return "Something went wrong. Please try again.";
-}
-export type PlatformStatus = {
-  overall: "operational" | "degraded" | "outage" | "maintenance";
-  updatedAt: string;
-  components: { name: string; status: PlatformStatus["overall"] }[];
-};
-type Health = { status: string; service?: string };
-const slugify = (v: string) => {
-  const slug = v
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, 118);
-  return slug.length >= 3 ? slug : `org-${slug || "onecore"}`;
-};
-const categoryFor = (topic: string) => {
-  const t = topic.toLowerCase();
-  if (t.includes("bill") || t.includes("pricing")) return "billing";
-  if (t.includes("technical")) return "technical";
-  if (t.includes("security")) return "security";
-  if (t.includes("integration")) return "integration";
-  if (t.includes("account")) return "account";
-  return "general";
-};
 export const api = {
-  login: async (body: {
+  me: () => apiRequest<CurrentUser>("/auth/me"),
+  organizations: () => apiRequest<OrganizationMembership[]>("/organizations"),
+  workspaceAccess: () =>
+    apiRequest<{ modules: string[]; permissions?: string[] }>("/workspace/access"),
+  login: async (payload: {
     email: string;
     password: string;
     audience?: "customer" | "admin" | "developer";
-    onStatus?: (message: string) => void;
-  }) => {
-    const base = getApiBaseUrl();
-    if (!base) throw new ApiNotConfiguredError();
-    clearAccessToken();
-    setActiveOrganizationId(null);
-    await waitForApiReady(base, body.onStatus);
-    // FastAPI validates the OAuth2 scope; the audience query remains diagnostic metadata only.
-    const audience = body.audience ?? "customer";
-    const form = new URLSearchParams({
-      username: body.email.trim().toLowerCase(),
-      password: body.password,
-      scope: audience,
-    });
-    const url = new URL(`${base}/api/v1/auth/login`);
-    url.searchParams.set("audience", audience);
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 90_000);
-    try {
-      const res = await fetch(url.toString(), {
-        method: "POST",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
-        body: form.toString(),
-        cache: "no-store",
-        signal: controller.signal,
-      });
-      return persistAuth(await parseResponse<AuthResponse>(res));
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") {
-        throw new ApiError("The OneCore sign-in request timed out. Please try again.", 408);
-      }
-      throw error;
-    } finally {
-      clearTimeout(timeout);
+  }): Promise<LoginResponse> => {
+    const url = buildUrl("/auth/login");
+    const form = new URLSearchParams();
+    form.set("username", payload.email.trim());
+    form.set("password", payload.password);
+    if (payload.audience) {
+      form.set("scope", payload.audience);
     }
-  },
-  me: () => apiRequest<CurrentUser>("/auth/me"),
-  organizations: () => apiRequest<Organization[]>("/organizations"),
-  websiteHostContext: () =>
-    apiRequest<{
-      custom_domain: boolean;
-      organization_id?: number;
-      organization_name?: string;
-      brand?: { name: string; logo_url: string; primary_color: string; accent_color: string };
-    }>("/website/host-context"),
-  workspaceAccess: () => apiRequest<WorkspaceAccess>("/workspace/access"),
-  workspaceDashboard: () => apiRequest<WorkspaceDashboard>("/workspace/dashboard"),
-  myPortalRecords: (
-    portal: "careers" | "partners",
-    recordType: "applicant_profile" | "application" | "partner_profile",
-  ) => apiRequest<PortalRecord[]>(`/portals/${portal}/records?record_type=${recordType}`),
-  myPartnerApplications: () =>
-    apiRequest<{ application: PortalRecord }>("/portals/partners/workspace").then((result) => [
-      result.application,
-    ]),
-  partnerWorkspace: () =>
-    apiRequest<{
-      application: PortalRecord;
-      organization: { id: number; name: string; currency: string } | null;
-      membership: { role: string; is_active: boolean } | null;
-    }>("/portals/partners/workspace"),
-  partnerRecords: (
-    recordType: "referral" | "lead" | "commission" | "payout",
-    organizationId: number,
-  ) =>
-    apiRequest<PortalRecord[]>(
-      `/portals/partners/records?record_type=${encodeURIComponent(recordType)}&organization_id=${organizationId}`,
-    ),
-  partnerTeam: () =>
-    apiRequest<
-      Array<{ user_id: number; name: string; email: string; role: string; is_active: boolean }>
-    >("/portals/partners/team"),
-  partnerInvitations: () =>
-    apiRequest<
-      Array<{
-        id: number;
-        email: string;
-        role: string;
-        expires_at: string;
-        accepted_at: string | null;
-        revoked_at: string | null;
-      }>
-    >("/portals/partners/team/invitations"),
-  createPartnerRecord: (
-    recordType: "referral" | "lead" | "payout",
-    organizationId: number,
-    payload: Record<string, unknown>,
-  ) =>
-    apiRequest<PortalRecord>(`/portals/partners/records/${recordType}`, {
+    const response = await fetch(url, {
       method: "POST",
-      body: { organization_id: organizationId, visibility: "organization", payload },
-    }),
-  createPartnerInvitation: (email: string, role: "partner_manager" | "partner_staff") =>
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: form.toString(),
+      credentials: "include",
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      throw await parseErrorResponse(response);
+    }
+    const data = (await response.json()) as LoginResponse;
+    if (data.mfa_enrollment_required && data.access_token) {
+      setMfaSetupToken(data.access_token);
+    } else if (data.access_token && !data.mfa_required) {
+      setAccessToken(data.access_token, { csrfToken: data.csrf_token ?? null });
+    }
+    return data;
+  },
+  completeMfaChallenge: async (payload: {
+    challenge_token: string;
+    code: string;
+  }): Promise<LoginResponse> => {
+    const data = await publicApiRequest<LoginResponse>("/auth/mfa/challenge", {
+      method: "POST",
+      body: payload,
+    });
+    if (data.access_token) {
+      setAccessToken(data.access_token, { csrfToken: data.csrf_token ?? null });
+    }
+    return data;
+  },
+  mfaStatus: () => {
+    const setupToken = getMfaSetupToken();
+    return apiRequest<{
+      enabled: boolean;
+      setup_pending: boolean;
+      recovery_codes_remaining: number;
+      session_management_available: boolean;
+    }>("/auth/mfa/status", {
+      headers:
+        setupToken && !inMemoryAccessToken ? { Authorization: `Bearer ${setupToken}` } : undefined,
+    });
+  },
+  enrollMfa: (password: string) => {
+    const setupToken = getMfaSetupToken();
+    return apiRequest<{ status: string; secret: string; otpauth_uri: string; expires_in: number }>(
+      "/auth/mfa/enroll",
+      {
+        method: "POST",
+        body: { password },
+        headers:
+          setupToken && !inMemoryAccessToken
+            ? { Authorization: `Bearer ${setupToken}` }
+            : undefined,
+      },
+    );
+  },
+  confirmMfa: (code: string) => {
+    const setupToken = getMfaSetupToken();
+    return apiRequest<{ status: string; recovery_codes: string[]; message: string }>(
+      "/auth/mfa/confirm",
+      {
+        method: "POST",
+        body: { code },
+        headers:
+          setupToken && !inMemoryAccessToken
+            ? { Authorization: `Bearer ${setupToken}` }
+            : undefined,
+      },
+    );
+  },
+  sessions: () =>
     apiRequest<{
-      id: number;
-      email: string;
-      role: string;
-      expires_at: string;
-      invitation_token: string;
-      acceptance_endpoint: string;
-      delivery: string;
-    }>("/portals/partners/team/invitations", { method: "POST", body: { email, role } }),
-  revokePartnerInvitation: (invitationId: number) =>
-    apiRequest<{ status: string; id: number }>(
-      `/portals/partners/team/invitations/${invitationId}`,
+      sessions: UserSessionSummary[];
+      current_session_id: string | null;
+      legacy_session: boolean;
+    }>("/auth/sessions"),
+  revokeSession: (sessionId: string) =>
+    apiRequest<{ status: string; current_session: boolean }>(
+      `/auth/sessions/${encodeURIComponent(sessionId)}`,
       { method: "DELETE" },
     ),
-  registerPartner: (body: {
-    name: string;
-    organization: string;
-    email: string;
-    password: string;
-    partnerType: "referral" | "reseller" | "implementation" | "integration" | "technology";
-    website?: string;
-    overview: string;
-  }) =>
-    apiRequest<{ status: string; message: string }>("/auth/register-partner", {
-      method: "POST",
-      body: {
-        full_name: body.name.trim(),
-        organization_name: body.organization.trim(),
-        email: body.email.trim().toLowerCase(),
-        password: body.password,
-        partner_type: body.partnerType,
-        website: body.website?.trim() || null,
-        overview: body.overview.trim(),
-      },
-    }),
-  registerApplicant: (body: { name: string; email: string; password: string }) =>
-    apiRequest<{ status: string; message: string }>("/auth/register-applicant", {
-      method: "POST",
-      body: {
-        full_name: body.name.trim(),
-        email: body.email.trim().toLowerCase(),
-        password: body.password,
-      },
-    }),
-  listPublicVacancies: () =>
-    rootRequest<Array<{ id: number; payload: Record<string, unknown>; status: string }>>(
-      "/api/v1/portals/careers/public/vacancy",
+  revokeOtherSessions: () =>
+    apiRequest<{ status: string; revoked_count: number; current_session_id: string }>(
+      "/auth/sessions/revoke-others",
+      { method: "POST" },
     ),
-  myCareerApplications: () =>
-    apiRequest<Array<{ id: number; payload: Record<string, unknown>; status: string }>>(
-      "/portals/careers/records?record_type=application",
-    ),
-  applyForCareer: (body: { vacancy_id: number; cover_letter: string }) =>
-    apiRequest<{ id: number; status: string }>("/portals/careers/records/application", {
-      method: "POST",
-      body: { organization_id: null, visibility: "private", payload: body },
-    }),
-  registrationPaymentDetails: (token: string) =>
-    publicApiRequest<{
-      status: string;
-      organization_name: string;
-      phone_masked: string;
-      amount: string;
-      currency: string;
-      billing_interval: string;
-      modules: Array<{
-        module_name: string;
-        product_name: string;
-        amount: string;
-        currency: string;
-      }>;
-      expires_at: string;
-      checkout_request_id: string | null;
-      message: string;
-    }>("/organization-registration/" + encodeURIComponent(token)),
-  initiateRegistrationPayment: (token: string) =>
-    publicApiRequest<{
-      status: string;
-      checkout_request_id?: string;
-      customer_message?: string;
-      message?: string;
-    }>("/organization-registration/" + encodeURIComponent(token) + "/stk-push", {
-      method: "POST",
-      body: {},
-    }),
-  registrationOptions: (solutionCategories: string[] = []) =>
-    publicApiRequest<{
-      products: Array<Record<string, unknown>>;
-      solutions: Array<{
-        key: string;
-        name: string;
-        available: boolean;
-        settings?: { enabled?: boolean; starter_included?: boolean; enterprise_included?: boolean };
-        modules: Array<{
-          module_key: string;
-          name: string;
-          monthly_amount: string;
-          annual_amount: string;
-        }>;
-      }>;
-      plans: Array<{
-        code: string;
-        name: string;
-        description: string;
-        monthly_amount: string;
-        annual_amount: string;
-        solution_categories: string[];
-        category_names: string[];
-        module_keys: string[];
-      }>;
-    }>(
-      "/catalog/registration-options" +
-        (solutionCategories.length
-          ? "?solution_categories=" + encodeURIComponent(solutionCategories.join(","))
-          : ""),
-    ),
-  register: (body: {
-    name: string;
-    organization: string;
-    email: string;
-    password: string;
-    phone: string;
-    companyRegistrationNumber: string;
-    planCode: "starter" | "custom" | "enterprise";
-    solutionCategories: string[];
-    billingInterval: "monthly" | "annual";
-    industry: string;
-    country: string;
-    timezone: string;
-  }) =>
-    apiRequest<{
-      status: string;
-      message: string;
-      payment_url: string;
-      organization: { name: string; slug: string };
-      amount: string;
-      currency: string;
-      billing_interval: string;
-    }>("/auth/register-organization", {
-      method: "POST",
-      body: {
-        organization_name: body.organization.trim(),
-        organization_slug: slugify(body.organization),
-        company_registration_number: body.companyRegistrationNumber.trim(),
-        full_name: body.name.trim(),
-        email: body.email.trim().toLowerCase(),
-        password: body.password,
-        phone: body.phone.trim(),
-        industry: body.industry,
-        country: body.country,
-        currency: "KES",
-        timezone: body.timezone,
-        plan_code: body.planCode,
-        solution_categories: body.solutionCategories,
-        billing_interval: body.billingInterval,
-      },
-    }),
-  recoverOrganizationRegistration: (email: string, organizationSlug: string) =>
-    publicApiRequest<{ status: string; message: string }>("/auth/registration/recover", {
-      method: "POST",
-      body: {
-        email: email.trim().toLowerCase(),
-        organization_slug: organizationSlug.trim().toLowerCase(),
-      },
-    }),
-  verifyEmail: (token: string) =>
-    apiRequest<{ status: string; message: string }>("/auth/verify-email", {
-      method: "POST",
-      body: { token },
-    }),
-  completeMfaChallenge: (challengeToken: string, code: string) =>
-    apiRequest<AuthResponse>("/auth/mfa/challenge", {
-      method: "POST",
-      body: { challenge_token: challengeToken, code },
-    }).then(persistAuth),
-  startMfaEnrollment: (password: string) =>
-    apiRequest<{ status: string; secret: string; otpauth_uri: string; expires_in: number }>(
-      "/auth/mfa/enroll",
-      { method: "POST", body: { password } },
-    ),
-  confirmMfaEnrollment: (code: string) =>
-    apiRequest<{ status: string; recovery_codes: string[]; message: string }>("/auth/mfa/confirm", {
-      method: "POST",
-      body: { code },
-    }),
-  requestPasswordReset: (email: string) =>
-    apiRequest<{ status: string; message: string }>("/auth/password-reset/request", {
-      method: "POST",
-      body: { email },
-    }),
-  confirmPasswordReset: (token: string, newPassword: string) =>
-    apiRequest<{ status: string; message: string }>("/auth/password-reset/confirm", {
-      method: "POST",
-      body: { token, new_password: newPassword },
-    }),
-  status: async (signal?: AbortSignal): Promise<PlatformStatus> => {
-    const [health, ready] = await Promise.allSettled([
-      rootRequest<Health>("/health", signal),
-      rootRequest<Health>("/ready", signal),
-    ]);
-    const ok = health.status === "fulfilled" && health.value.status === "ok";
-    const readyOk = ready.status === "fulfilled" && ready.value.status === "ready";
-    return {
-      overall: ok && readyOk ? "operational" : ok ? "degraded" : "outage",
-      updatedAt: new Date().toISOString(),
-      components: [
-        { name: "OneCore API", status: ok ? "operational" : "outage" },
-        { name: "Database and security readiness", status: readyOk ? "operational" : "degraded" },
-      ],
-    };
-  },
-  reopenPublicSupportTicket: (ticket_number: string, token: string, reason: string) =>
-    publicTicketRequest<Record<string, unknown>>(
-      "/support/public/tickets/" + encodeURIComponent(ticket_number) + "/reopen",
-      token,
-      { method: "POST", body: { reason } },
-    ),
-  submitPublicSupportFeedback: (
-    ticket_number: string,
-    token: string,
-    rating: number,
-    comment: string,
-  ) =>
-    publicTicketRequest<Record<string, unknown>>(
-      "/support/public/tickets/" + encodeURIComponent(ticket_number) + "/feedback",
-      token,
-      { method: "POST", body: { rating, comment } },
-    ),
-  createPublicSupportAttachment: (ticket_number: string, token: string, file: File) =>
-    publicTicketRequest<{
-      id: number;
-      upload_url: string;
-      method: string;
-      required_headers: Record<string, string>;
-    }>("/support/public/tickets/" + encodeURIComponent(ticket_number) + "/attachments", token, {
-      method: "POST",
-      body: { file_name: file.name, content_type: file.type, size_bytes: file.size },
-    }),
-  completePublicSupportAttachment: (ticket_number: string, token: string, id: number) =>
-    publicTicketRequest<Record<string, unknown>>(
-      "/support/public/tickets/" +
-        encodeURIComponent(ticket_number) +
-        "/attachments/" +
-        id +
-        "/complete",
-      token,
-      { method: "POST", body: {} },
-    ),
-  getPublicSupportAttachmentDownload: (ticket_number: string, token: string, id: number) =>
-    publicTicketRequest<{ download_url: string; expires_in: number }>(
-      "/support/public/tickets/" +
-        encodeURIComponent(ticket_number) +
-        "/attachments/" +
-        id +
-        "/download",
-      token,
-    ),
-  readPublicSupportTicket: (ticket_number: string, token: string) =>
-    publicTicketRequest<Record<string, unknown>>(
-      "/support/public/tickets/" + encodeURIComponent(ticket_number),
-      token,
-    ),
-  replyPublicSupportTicket: (ticket_number: string, token: string, body: string) =>
-    publicTicketRequest<Record<string, unknown>>(
-      "/support/public/tickets/" + encodeURIComponent(ticket_number) + "/messages",
-      token,
-      { method: "POST", body: { body } },
-    ),
-  verifySupportTicket: (ticket_number: string, token: string) =>
-    publicJsonRequest<{ ticket_number: string; status: string; access_token: string }>(
-      "/support/public/tickets/verify",
-      { ticket_number, token },
-    ),
-  resendSupportVerification: (ticket_number: string, email: string) =>
-    publicJsonRequest<{ message: string }>("/support/public/tickets/verification/resend", {
-      ticket_number,
-      email,
-    }),
-  createSupportRequest: (body: {
-    name: string;
-    email: string;
-    phone?: string;
-    topic: string;
-    message: string;
-    module_key?: string | null;
-  }) =>
-    publicJsonRequest<{
-      ticket_number: string;
-      status: string;
-      verification_required?: boolean;
-      verification_delivery_status?: "queued" | "blocked_missing_encryption_key";
-      verification_expires_at?: string;
-      access_token?: string;
-    }>("/support/public/tickets", {
-      subject: body.topic.trim(),
-      category: categoryFor(body.topic),
-      message: body.message.trim(),
-      contact_name: body.name.trim(),
-      contact_email: body.email.trim().toLowerCase(),
-      contact_phone: body.phone?.trim() ?? "",
-      module_key: body.module_key ?? null,
-    }),
-  mySupportTickets: () => apiRequest<Array<Record<string, unknown>>>("/support/tickets"),
-  mySupportNotifications: () =>
-    apiRequest<{ unread_count: number; items: Array<Record<string, unknown>> }>(
-      "/support/tickets/notifications",
-    ),
-  markMySupportNotificationRead: (id: number) =>
-    apiRequest<Record<string, unknown>>("/support/tickets/notifications/" + id + "/read", {
-      method: "POST",
-    }),
-  reopenMySupportTicket: (ticket_number: string, reason: string) =>
-    apiRequest<Record<string, unknown>>(
-      "/support/tickets/" + encodeURIComponent(ticket_number) + "/reopen",
-      { method: "POST", body: { reason } },
-    ),
-  submitMySupportFeedback: (ticket_number: string, rating: number, comment: string) =>
-    apiRequest<Record<string, unknown>>(
-      "/support/tickets/" + encodeURIComponent(ticket_number) + "/feedback",
-      { method: "POST", body: { rating, comment } },
-    ),
-  createOrganization: (body: { name: string; slug: string }) =>
-    apiRequest<Organization>("/organizations", { method: "POST", body }),
-  logout: () => {
-    clearAccessToken();
+  logout: async (): Promise<void> => {
+    const bearer = inMemoryAccessToken;
+    let csrf = inMemoryCsrfToken;
+    if (isApiConfigured()) {
+      try {
+        if (!csrf && !bearer) {
+          const csrfState = await ensureCsrfToken();
+          csrf = csrfState.csrfToken;
+        }
+        await fetch(buildUrl("/auth/logout"), {
+          method: "POST",
+          headers: {
+            Accept: "application/json",
+            ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+            ...(csrf ? { "X-OneCore-CSRF": csrf } : {}),
+          },
+          credentials: "include",
+          cache: "no-store",
+        });
+      } catch {
+        /* Clear client session state even if the network logout fails */
+      }
+    }
+    inMemoryCsrfToken = null;
+    inMemoryMfaSetupToken = null;
+    setAccessToken(null);
     setActiveOrganizationId(null);
   },
+  publicProducts: () => publicApiRequest<PublicProduct[]>("/catalog/products"),
+  publicSolutions: () => publicApiRequest<Array<Record<string, unknown>>>("/catalog/solutions"),
 };

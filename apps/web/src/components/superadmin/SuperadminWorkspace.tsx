@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { Activity, AlertTriangle, Building2, RefreshCw, ShieldCheck, Users } from "lucide-react";
 import {
   ApiError,
   ApiNotConfiguredError,
   api,
   apiRequest,
-  getAccessToken,
   setActiveOrganizationId,
+  useAuthSession,
 } from "@/lib/api";
 import type { CurrentUser } from "@/lib/api";
 import { SuperadminWorkspaceShell } from "@/components/superadmin/SuperadminWorkspaceShell";
@@ -190,6 +190,8 @@ function DataView({ value }: { value: unknown }) {
 }
 
 export function SuperadminWorkspace() {
+  const navigate = useNavigate();
+  const { token, ready } = useAuthSession();
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [permissions, setPermissions] = useState<PermissionSnapshot | null>(null);
   const [mfa, setMfa] = useState<MfaSnapshot | null>(null);
@@ -205,8 +207,14 @@ export function SuperadminWorkspace() {
 
   useEffect(() => {
     let cancelled = false;
-    if (!getAccessToken()) {
-      window.location.replace("/admin/login");
+    if (!ready) {
+      setLoading(true);
+      return () => {
+        cancelled = true;
+      };
+    }
+    if (!token) {
+      void navigate({ to: "/admin/login", replace: true });
       return () => {
         cancelled = true;
       };
@@ -219,11 +227,11 @@ export function SuperadminWorkspace() {
       apiRequest<PermissionSnapshot>("/admin/platform/permissions/me"),
       apiRequest<MfaSnapshot>("/auth/mfa/status"),
     ])
-      .then(([identity, access, mfaStatus]) => {
+      .then(async ([identity, access, mfaStatus]) => {
         if (cancelled) return;
         if (!isPlatformAdministratorRole(identity.platform_role)) {
-          api.logout();
-          window.location.replace("/");
+          await api.logout();
+          await navigate({ to: "/", replace: true });
           return;
         }
         setUser(identity);
@@ -233,11 +241,11 @@ export function SuperadminWorkspace() {
         if (allowed.length) setActiveTab(allowed[0].id);
         else setError("This administrator account has no Superadmin workspace permissions.");
       })
-      .catch((cause: unknown) => {
+      .catch(async (cause: unknown) => {
         if (cancelled) return;
         if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
-          api.logout();
-          window.location.replace("/admin/login");
+          await api.logout();
+          await navigate({ to: "/admin/login", replace: true });
           return;
         }
         setError(errorMessage(cause));
@@ -248,7 +256,7 @@ export function SuperadminWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [ready, token, navigate]);
 
   const loadTab = useCallback(async (tab: Tab) => {
     setDataLoading(true);

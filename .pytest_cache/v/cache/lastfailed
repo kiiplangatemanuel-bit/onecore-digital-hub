@@ -210,5 +210,6 @@
   "apps/api/tests/test_workspace_access.py::test_workspace_catalog_groups_configured_capabilities_into_nine_solutions": true,
   "apps/api/tests/test_workspace_module_activation.py::test_api_entitlement_guard_rejects_disabled_modules_even_when_plan_includes_them": true,
   "apps/api/tests/test_workspace_module_activation.py::test_existing_organizations_keep_plan_access_until_admin_saves_activation": true,
-  "apps/api/tests/test_workspace_permissions.py::test_route_permission_mapping_covers_every_tenant_module[POST-create-hr]": true
+  "apps/api/tests/test_workspace_permissions.py::test_route_permission_mapping_covers_every_tenant_module[POST-create-hr]": true,
+  "apps/pos-bridge/test_bridge.py": true
 }
