@@ -59,10 +59,11 @@ export function SiteHeader() {
     catch { /* Keep unread notices visible if the bulk read state was not persisted. */ }
   }
   useEffect(() => {
-    if (!organizations.data?.length) return;
-    const valid = organizations.data.some(item => String(item.id) === organizationId);
+    const firstOrganization = organizations.data?.[0];
+    if (!firstOrganization) return;
+    const valid = organizations.data?.some(item => String(item.id) === organizationId) ?? false;
     if (!organizationId || !valid) {
-      const first = String(organizations.data[0].id);
+      const first = String(firstOrganization.id);
       setOrganizationId(first);
       setActiveOrganizationId(first);
     }
