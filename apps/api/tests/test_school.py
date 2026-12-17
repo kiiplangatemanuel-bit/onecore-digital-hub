@@ -356,7 +356,8 @@ def test_school_refund_b2c_provider_callback_and_ledger_post_routes_are_register
 def test_school_mpesa_callbacks_use_token_bound_branch_scope_before_lookup():
     from pathlib import Path
     source=(Path(__file__).resolve().parents[1]/"app"/"api"/"mpesa.py").read_text(encoding="utf-8")
-    assert source.count("set_verified_branch_scope(db, \"*\")") >= 2
+    assert source.count("set_provider_callback_token_context(db, digest)") >= 2
+    assert source.count("set_verified_branch_scope(db, intent.branch_id)") >= 2
     assert "school_fee_payment_id=payment.id" in source
     assert "school_fee_refund_id=refund.id" in source
     assert "verification_method=\"daraja_stk_callback\"" in source
