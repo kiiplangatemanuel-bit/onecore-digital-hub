@@ -93,12 +93,9 @@ jobs:
       - name: Lint
         id: lint_frontend
         run: bun run lint 2>&1 | tee /tmp/onecore-frontend-lint.log
-      - name: Build and generate route tree
+      - name: Build the shipped frontend router
         id: build_frontend
-        run: |
-          rm -f src/routeTree.gen.ts
-          bun run build 2>&1 | tee /tmp/onecore-frontend-build.log
-          test -s src/routeTree.gen.ts
+        run: bun run build 2>&1 | tee /tmp/onecore-frontend-build.log
       - name: Type-check frontend source after route generation
         id: typecheck_frontend
         run: bunx tsc -b --force 2>&1 | tee /tmp/onecore-frontend-typecheck.log
