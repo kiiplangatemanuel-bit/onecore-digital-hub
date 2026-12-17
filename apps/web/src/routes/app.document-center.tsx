@@ -124,7 +124,7 @@ function DocumentCentre() {
     const printWindow=window.open(url,"_blank");
     if(!printWindow){URL.revokeObjectURL(url);throw new Error("Allow pop-ups to print this document");}
     printWindow.opener=null;
-    window.setTimeout(()=>{try{printWindow.focus();printWindow.print();}catch{}URL.revokeObjectURL(url);},700);
+    window.setTimeout(()=>{try{printWindow.focus();printWindow.print();}catch{toast.error("The browser could not open the print dialog.");}URL.revokeObjectURL(url);},700);
   };
   const downloadBulk=async()=>{
     if(!selectedExportIds.length)return;
