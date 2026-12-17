@@ -5,6 +5,7 @@ from app.main import app
 from app.api.education_student_lifecycle import ServiceRequestIn, ServiceRequestAction, ClearanceDecision, GraduationSubmit, GraduationDecision, FinanceClearanceIn, complete_registry_clearance, approve_graduation_award, issue_graduation_transcript, record_student_finance_clearance, action_student_service_request
 from app.api.education_student_lifecycle import ServiceRequestIn, ServiceRequestAction, ClearanceDecision, GraduationSubmit, GraduationDecision
 from app.core.authorization import request_module_action
+from app.core.education_models import EducationDepartment
 from app.core.education_student_lifecycle_models import (
     EducationGraduationApplication, EducationTranscript, EducationFinanceClearance,
     EducationStudentServiceRequest, EducationDepartmentalClearance,
@@ -407,7 +408,7 @@ def test_graduation_eligibility_blocks_outstanding_finance_balance(monkeypatch):
     monkeypatch.setattr(lifecycle, "_branch", lambda *args: True)
     student = SimpleNamespace(
         id=7, organization_id=1, programme_id=2, curriculum_id=10,
-        branch_id=None, status="active",
+        branch_id=None, current_level=1, status="active",
     )
     membership = SimpleNamespace(organization_id=1)
     eligibility = lifecycle._graduation_eligibility(DB(), membership, student)
@@ -488,7 +489,9 @@ def test_finance_approval_requires_zero_balance_and_explicit_officer_attestation
     assert "finance_attestation" in eligibility
     assert "finance_attestation.verified_by is not None" in eligibility
     assert "finance_attestation.verified_at is not None" in eligibility
-    assert "\"finance_cleared\": outstanding<=Decimal(\"0.00\")" not in eligibility
+    finance_check = next(line for line in eligibility.splitlines() if '"finance_cleared"' in line)
+    assert "and finance_attestation is not None" in finance_check
+    assert "finance_attestation.balance_snapshot" in finance_check
 
 
 def test_finance_clearance_downgrade_is_guarded_and_0174_is_data_preserving():
