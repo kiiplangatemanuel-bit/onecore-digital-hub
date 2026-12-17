@@ -208,6 +208,9 @@ jobs:
         id: education_provisioning_test
         working-directory: ${{ github.workspace }}
         run: python -m pytest -v apps/api/tests/test_product_centre_and_provisioning.py 2>&1 | tee /tmp/onecore-education-provisioning-pytest.log
+      - name: Verify five-institution PostgreSQL 17 security and RLS acceptance
+        id: education_postgres_security
+        run: python -m pytest -v apps/api/tests/test_education_security_acceptance.py 2>&1 | tee /tmp/onecore-education-postgres-security.log
       - name: Run backend API, migration, and tenant-isolation tests
         id: backend_tests
         if: always() && steps.install_backend.outcome == 'success' && steps.migrate_postgres.outcome == 'success' && steps.migration_roundtrip.outcome == 'success'
@@ -323,6 +326,7 @@ jobs:
             echo "| Static security scan (Bandit & pip-audit) | ${{ steps.security_scan.outcome }} |"
             echo "| PostgreSQL clean upgrade | ${{ steps.migrate_postgres.outcome }} |"
             echo "| PostgreSQL downgrade and re-upgrade | ${{ steps.migration_roundtrip.outcome }} |"
+            echo "| Five-institution PostgreSQL security/RLS acceptance | ${{ steps.education_postgres_security.outcome }} |"
             echo "| Backend and tenant-isolation tests | ${{ steps.backend_tests.outcome }} |"
             echo "| PostgreSQL backup and restore rehearsal | ${{ steps.postgres_restore.outcome }} |"
             echo "| API smoke checks | ${{ steps.smoke_check.outcome }} |"
@@ -335,6 +339,7 @@ jobs:
           name: onecore-backend-ci-diagnostics
           path: |
             /tmp/onecore-backend-*.log
+            /tmp/onecore-education-postgres-security.log
             /tmp/onecore-api.log
           if-no-files-found: warn
           retention-days: 7
