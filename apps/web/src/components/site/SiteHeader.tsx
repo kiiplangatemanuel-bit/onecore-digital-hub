@@ -474,7 +474,7 @@ export function SiteHeader() {
                   <Link to="/login">Customer login</Link>
                 </Button>
                 <Button variant="hero" asChild className="hidden sm:inline-flex">
-                  <Link to="/register">Get Started</Link>
+                  <Link to="/support">Request a demo</Link>
                 </Button>
               </>
             ))}
@@ -787,8 +787,8 @@ export function SiteHeader() {
                         </Link>
                       </Button>
                       <Button variant="hero" asChild>
-                        <Link to="/register" onClick={() => setOpen(false)}>
-                          Get Started
+                        <Link to="/support" onClick={() => setOpen(false)}>
+                          Request a demo
                         </Link>
                       </Button>
                     </div>
