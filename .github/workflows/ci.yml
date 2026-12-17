@@ -101,17 +101,34 @@ jobs:
           path: ${{ runner.temp }}/onecore-frontend-tree-reconciliation.txt
           if-no-files-found: warn
           retention-days: 7
+      - name: Archive duplicate root frontend source and obsolete root build configuration
+        id: archive_legacy_frontend
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          mkdir -p archive/legacy-root-frontend
+          if [[ -d src ]]; then
+            git mv src archive/legacy-root-frontend/src
+          fi
+          for file in vite.config.ts vitest.config.ts tsconfig.json eslint.config.js; do
+            if [[ -f "$file" ]]; then
+              git mv "$file" archive/legacy-root-frontend/"$file"
+            fi
+          done
+          test ! -d src
+          test -d apps/web/src
+          test -d archive/legacy-root-frontend/src
       - name: Install frontend dependencies and reconcile committed lockfile
         id: install_frontend
         working-directory: ${{ github.workspace }}
         run: |
           set -euo pipefail
           bun install --no-progress 2>&1 | tee /tmp/onecore-frontend-install.log
-          if ! git diff --quiet -- bun.lock; then
+          if ! git diff --quiet -- bun.lock || ! git diff --cached --quiet; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add bun.lock
-            git commit -m "chore(frontend): synchronize bun lockfile with workspace manifests"
+            git add archive/ bun.lock
+            git commit -m "chore(frontend): archive duplicate root source and sync bun lockfile"
             git fetch origin "${GITHUB_REF_NAME}"
             git rebase "origin/${GITHUB_REF_NAME}"
             git push origin "HEAD:${GITHUB_REF_NAME}"
