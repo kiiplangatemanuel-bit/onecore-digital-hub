@@ -232,9 +232,6 @@ def test_award_and_transcript_cannot_be_processed_before_registry_approval():
         issue_graduation_transcript(13, membership, user, db)
     assert transcript_error.value.status_code == 409
 
-        _row(DB(foreign_branch), object, membership, 2, "Lifecycle record")
-    assert branch_error.value.status_code == 404
-
 def test_transcript_integrity_signature_is_canonical_and_detects_tampering():
     from app.api.education_student_lifecycle import _snapshot_digest
 
