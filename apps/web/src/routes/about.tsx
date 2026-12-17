@@ -28,7 +28,7 @@ function About() {
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           {publicOfferings.map((o) => (
             <div key={o.slug} className="rounded-xl border bg-card p-5">
-              <o.icon className="size-5 text-primary" />
+              <p className="eyebrow text-primary">{o.category}</p>
               <p className="mt-3 font-semibold">{o.name}</p>
             </div>
           ))}
