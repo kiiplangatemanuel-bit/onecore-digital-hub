@@ -18,7 +18,7 @@ describe("guided multi-line workflow forms", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Add Line" }));
     expect(screen.getAllByLabelText("Quantity")).toHaveLength(2);
-    fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[1]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[1]!);
     expect(screen.getAllByLabelText("Quantity")).toHaveLength(1);
   });
 
