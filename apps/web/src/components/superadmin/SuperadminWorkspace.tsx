@@ -395,7 +395,7 @@ export function SuperadminWorkspace() {
             />
             <PublicWebsitePanel />
             <ReviewModerationPanel
-              canManage={canManagePlatformArea(permissions.permissions, "notices.manage")}
+              canManage={canManagePlatformArea(permissions.permissions, "notices.publish")}
             />
           </div>
         ) : dataLoading ? (

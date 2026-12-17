@@ -1,33 +1,42 @@
 import { Outlet, createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
-import { PublicAiLauncher } from "@/components/site/PublicAiLauncher";
-import { HomePage } from "@/pages/HomePage";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Toaster } from "sonner";
 import {
   DocsPage,
-  LegalRoutePage,
+  HomePage,
+  InfoSectionPage,
+  LegalDocumentRoutePage,
   NotFoundPage,
   PricingPage,
   ProductDetailPage,
   ProductsPage,
   SearchPage,
-  SimpleInfoPage,
   SolutionsPage,
   SupportPage,
 } from "@/pages/PublicPages";
+import { ForgotPasswordPage, LoginPage, RegisterPage, ResetPasswordPage } from "@/pages/AuthPages";
 import {
   AccountSecurityPage,
-  ForgotPasswordPage,
-  LoginPage,
-  RegisterPage,
-  ResetPasswordPage,
-} from "@/pages/AuthPages";
-import { AdminWorkspacePage, AppDashboardPage, AppModulePage } from "@/pages/WorkspacePages";
+  AdminWorkspacePage,
+  WhiteLabelAdminPage,
+  WorkspaceDashboardPage,
+  WorkspaceModulePage,
+} from "@/pages/WorkspacePages";
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      refetchOnWindowFocus: false,
+    },
+  },
+});
 
 const rootRoute = createRootRoute({
   component: () => (
-    <>
+    <QueryClientProvider client={queryClient}>
       <Outlet />
-      <PublicAiLauncher />
-    </>
+      <Toaster richColors position="top-right" />
+    </QueryClientProvider>
   ),
   notFoundComponent: NotFoundPage,
 });
@@ -47,10 +56,7 @@ const productsRoute = createRoute({
 const productSlugRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/products/$slug",
-  component: () => {
-    const { slug } = productSlugRoute.useParams();
-    return <ProductDetailPage slug={slug} />;
-  },
+  component: ProductDetailPage,
 });
 
 const solutionsRoute = createRoute({
@@ -65,12 +71,6 @@ const pricingRoute = createRoute({
   component: PricingPage,
 });
 
-const supportRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/support",
-  component: SupportPage,
-});
-
 const docsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/docs",
@@ -83,58 +83,22 @@ const searchRoute = createRoute({
   component: SearchPage,
 });
 
+const supportRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/support",
+  component: SupportPage,
+});
+
 const aboutRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/about",
   component: () => (
-    <SimpleInfoPage
-      eyebrow="OneCore · Company"
-      title="Built for every organization"
-      intro="OneCore Digital Hub connects finance, operations, industry workflows and governance on one accountable platform."
+    <InfoSectionPage
+      eyebrow="Company"
+      title="About OneCore"
+      intro="Unified business, financial and institutional operations engineered for reliability."
+      sectionKey="pages"
       path="/about"
-      sections={["pages"]}
-    />
-  ),
-});
-
-const careersRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/careers",
-  component: () => (
-    <SimpleInfoPage
-      eyebrow="OneCore · Careers"
-      title="Join the OneCore team"
-      intro="Engineering, product, security and customer operations roles building reliable multi-tenant business infrastructure."
-      path="/careers"
-      sections={["careers"]}
-    />
-  ),
-});
-
-const careersPortalRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/careers/portal",
-  component: () => (
-    <SimpleInfoPage
-      eyebrow="OneCore · Candidate Portal"
-      title="My applications"
-      intro="Review your submitted candidate applications and interview schedules."
-      path="/careers/portal"
-      sections={["careers"]}
-    />
-  ),
-});
-
-const partnersRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/partners",
-  component: () => (
-    <SimpleInfoPage
-      eyebrow="OneCore · Partners"
-      title="Implementation & technology partners"
-      intro="Work with OneCore to deploy industry solutions, hardware bridges and regional payment integrations."
-      path="/partners"
-      sections={["partners"]}
     />
   ),
 });
@@ -143,12 +107,26 @@ const trustRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/trust",
   component: () => (
-    <SimpleInfoPage
-      eyebrow="OneCore · Trust & Security"
-      title="Security, privacy and tenant isolation"
-      intro="PostgreSQL row-level security, mandatory MFA for privileged roles, encrypted secrets and immutable audit trails."
+    <InfoSectionPage
+      eyebrow="Security & Compliance"
+      title="Trust & Security Centre"
+      intro="Row-level tenant isolation, mandatory MFA for privileged access and immutable audit logging."
+      sectionKey="trust"
       path="/trust"
-      sections={["trust"]}
+    />
+  ),
+});
+
+const partnersRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/partners",
+  component: () => (
+    <InfoSectionPage
+      eyebrow="Partner Ecosystem"
+      title="OneCore Partner Programme"
+      intro="Collaborate with OneCore as an implementation, technology or referral partner."
+      sectionKey="partners"
+      path="/partners"
     />
   ),
 });
@@ -157,12 +135,12 @@ const communityRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/community",
   component: () => (
-    <SimpleInfoPage
-      eyebrow="OneCore · Community"
-      title="Announcements & user community"
-      intro="Product release notes, practitioner guides and customer highlights."
+    <InfoSectionPage
+      eyebrow="Community"
+      title="OneCore User Community"
+      intro="Connect with finance leaders, operators, developers and system administrators."
+      sectionKey="community"
       path="/community"
-      sections={["community", "news"]}
     />
   ),
 });
@@ -171,12 +149,40 @@ const eventsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/events",
   component: () => (
-    <SimpleInfoPage
-      eyebrow="OneCore · Events"
-      title="Workshops & product briefings"
-      intro="Live implementation sessions, regulatory updates and customer training."
+    <InfoSectionPage
+      eyebrow="Events"
+      title="Webinars, Briefings & Releases"
+      intro="Upcoming product walkthroughs, regulatory compliance sessions and live workshops."
+      sectionKey="events"
       path="/events"
-      sections={["events"]}
+    />
+  ),
+});
+
+const careersRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/careers",
+  component: () => (
+    <InfoSectionPage
+      eyebrow="Careers"
+      title="Build the Future of Connected Operations"
+      intro="Join engineering, product, security and customer delivery teams at OneCore."
+      sectionKey="careers"
+      path="/careers"
+    />
+  ),
+});
+
+const careersPortalRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/careers/portal",
+  component: () => (
+    <InfoSectionPage
+      eyebrow="Applicant Portal"
+      title="My Applications"
+      intro="Track your active applications and interview milestones."
+      sectionKey="careers"
+      path="/careers/portal"
     />
   ),
 });
@@ -184,10 +190,7 @@ const eventsRoute = createRoute({
 const legalSlugRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/legal/$slug",
-  component: () => {
-    const { slug } = legalSlugRoute.useParams();
-    return <LegalRoutePage slug={slug} />;
-  },
+  component: LegalDocumentRoutePage,
 });
 
 const loginRoute = createRoute({
@@ -214,31 +217,28 @@ const resetPasswordRoute = createRoute({
   component: ResetPasswordPage,
 });
 
-const accountSecurityRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/account/security",
-  component: AccountSecurityPage,
-});
-
 const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/app",
-  component: AppDashboardPage,
+  component: WorkspaceDashboardPage,
 });
 
 const appSupportRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/app/support",
-  component: () => <AppModulePage moduleKey="support" />,
+  component: SupportPage,
 });
 
 const appModuleRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/app/$module",
-  component: () => {
-    const { module } = appModuleRoute.useParams();
-    return <AppModulePage moduleKey={module} />;
-  },
+  component: WorkspaceModulePage,
+});
+
+const accountSecurityRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/account/security",
+  component: AccountSecurityPage,
 });
 
 const adminLoginRoute = createRoute({
@@ -262,34 +262,34 @@ const superadminRoute = createRoute({
 const superadminWhiteLabelRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/superadmin-white-label",
-  component: AdminWorkspacePage,
+  component: WhiteLabelAdminPage,
 });
 
-const routeTree = rootRoute.addChildren([
+export const routeTree = rootRoute.addChildren([
   indexRoute,
   productsRoute,
   productSlugRoute,
   solutionsRoute,
   pricingRoute,
-  supportRoute,
   docsRoute,
   searchRoute,
+  supportRoute,
   aboutRoute,
-  careersRoute,
-  careersPortalRoute,
-  partnersRoute,
   trustRoute,
+  partnersRoute,
   communityRoute,
   eventsRoute,
+  careersRoute,
+  careersPortalRoute,
   legalSlugRoute,
   loginRoute,
   registerRoute,
   forgotPasswordRoute,
   resetPasswordRoute,
-  accountSecurityRoute,
   appRoute,
   appSupportRoute,
   appModuleRoute,
+  accountSecurityRoute,
   adminLoginRoute,
   adminRoute,
   superadminRoute,
@@ -299,7 +299,6 @@ const routeTree = rootRoute.addChildren([
 export const router = createRouter({
   routeTree,
   defaultPreload: "intent",
-  defaultNotFoundComponent: NotFoundPage,
 });
 
 declare module "@tanstack/react-router" {

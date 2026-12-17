@@ -1,26 +1,24 @@
-export const COMPANY = "OneCore Digital Hub";
+export const COMPANY = "OneCore";
 export const CANONICAL_ORIGIN = "https://onecore.co.ke";
-
-export type PublicRoutePath =
-  | "/"
-  | "/products"
-  | "/solutions"
-  | "/pricing"
-  | "/docs"
-  | "/search"
-  | "/support"
-  | "/about"
-  | "/careers"
-  | "/partners"
-  | "/trust"
-  | "/community"
-  | "/events"
-  | "/login"
-  | "/register";
 
 export type NavLink = {
   label: string;
-  to: PublicRoutePath;
+  to:
+    | "/"
+    | "/products"
+    | "/solutions"
+    | "/pricing"
+    | "/docs"
+    | "/search"
+    | "/support"
+    | "/about"
+    | "/trust"
+    | "/partners"
+    | "/community"
+    | "/events"
+    | "/careers"
+    | "/login"
+    | "/register";
   description?: string;
 };
 
@@ -28,6 +26,7 @@ export const primaryNav: NavLink[] = [
   { label: "Products", to: "/products" },
   { label: "Solutions", to: "/solutions" },
   { label: "Pricing", to: "/pricing" },
+  { label: "Docs", to: "/docs" },
   { label: "Support", to: "/support" },
 ];
 
@@ -35,32 +34,32 @@ export const companyNav: NavLink[] = [
   {
     label: "About OneCore",
     to: "/about",
-    description: "Unified business, industry, finance and governance infrastructure.",
+    description: "Company principles, engineering governance and platform mission.",
   },
   {
     label: "Trust & Security",
     to: "/trust",
-    description: "Multi-tenant isolation, MFA, encryption and audit controls.",
+    description: "Tenant isolation, MFA, audit immutability and compliance posture.",
   },
   {
     label: "Partners",
     to: "/partners",
-    description: "Implementation, hardware and technology partner programme.",
+    description: "Implementation, integration, referral and technology partners.",
   },
   {
     label: "Community",
     to: "/community",
-    description: "Release notes, practitioner discussions and product updates.",
+    description: "User community, release notes and product discussions.",
   },
   {
     label: "Events",
     to: "/events",
-    description: "Workshops, product briefings and customer training sessions.",
+    description: "Workshops, executive briefings and technical webinars.",
   },
   {
     label: "Careers",
     to: "/careers",
-    description: "Open engineering, product and customer operations roles.",
+    description: "Open engineering, operations and delivery roles.",
   },
 ];
 
@@ -70,7 +69,8 @@ export type Offering = {
   category: string;
   summary: string;
   description: string;
-  capabilities: string[];
+  highlights: string[];
+  modules: string[];
 };
 
 export const offerings: Offering[] = [
@@ -78,85 +78,85 @@ export const offerings: Offering[] = [
     slug: "finance-accounting",
     name: "Finance & Accounting",
     category: "Core ERP",
-    summary: "General ledger, journals, statements, bank reconciliation and KRA eTIMS tax.",
+    summary: "General ledger, statements, tax, reconciliations and multi-branch controls.",
     description:
-      "Multi-branch chart of accounts, maker-checker journal approvals, trial balance, automated bank statement reconciliation and statutory tax workflows.",
-    capabilities: [
-      "Chart of accounts & multi-branch ledgers",
-      "Maker-checker journal approvals & reversals",
-      "KRA eTIMS OSCU invoice signing & tax reports",
-      "Bank & M-Pesa settlement reconciliation",
+      "Complete double-entry general ledger, chart of accounts, budgets, fixed assets, bank reconciliation, KRA eTIMS tax compliance and automated posting from operations.",
+    highlights: [
+      "Double-entry general ledger with maker-checker approvals",
+      "Bank statement matching, M-Pesa settlement reconciliation and FX revaluation",
+      "Automated posting from POS, payroll, procurement, healthcare and SACCO modules",
     ],
+    modules: ["finance", "billing", "reports"],
   },
   {
     slug: "commerce-pos",
-    name: "POS & Inventory",
-    category: "Retail & Supply",
-    summary: "Point of sale, shifts, procurement, stock batches and supplier payables.",
+    name: "Commerce, POS & Inventory",
+    category: "Retail & Supply Chain",
+    summary: "Multi-warehouse stock, procurement workflows, tills, shifts and fiscal receipts.",
     description:
-      "Branch-scoped tills, offline-resilient POS checkout, goods receiving notes, landed cost allocation and real-time stock movements posted straight to accounting.",
-    capabilities: [
-      "Shift & cash drawer controls",
-      "Procurement requisitions, POs & GRN inspection",
-      "Batch expiry & landed cost accounting",
-      "M-Pesa STK & card terminal integration",
+      "Unified point of sale, offline-ready shift cash controls, supplier requisitions, purchase orders, goods receiving, landed costs and batch inventory traceability.",
+    highlights: [
+      "Multi-warehouse stock transfers, reservations and expiry alerts",
+      "Shift-based POS tills with card terminal and M-Pesa payment intents",
+      "Three-way procurement matching from requisition to supplier payable",
     ],
+    modules: ["pos", "inventory", "procurement", "crm"],
   },
   {
     slug: "hr-payroll",
     name: "HR & Payroll",
-    category: "Workforce",
-    summary: "Employee lifecycle, attendance, leave ledger, statutory payroll and payslips.",
+    category: "People & Workforce",
+    summary: "Workforce lifecycle, attendance, statutory payroll and bank payment batches.",
     description:
-      "Recruitment interviews, onboarding tasks, attendance tracking, statutory payroll computation, maker-checker pay runs and encrypted payslip delivery.",
-    capabilities: [
-      "Recruitment, interviews & onboarding",
-      "Attendance & leave entitlement ledger",
-      "Kenya statutory deductions & remittances",
-      "Maker-checker payroll batches & GL posting",
+      "End-to-end employee records, recruitment, onboarding, attendance, leave entitlement ledgers, statutory deductions, payslips and approved payroll disbursement.",
+    highlights: [
+      "2026 Kenya statutory payroll rules and automated remittance schedules",
+      "Maker-checker payroll review and encrypted payslip email delivery",
+      "Direct general ledger posting for salaries, taxes and deductions",
     ],
+    modules: ["hr", "workflows", "documents"],
   },
   {
     slug: "sacco-finance",
     name: "SACCO & Microfinance",
-    category: "Financial Services",
-    summary: "Member KYC, savings ledgers, loan origination, schedules and repayments.",
+    category: "Financial Institutions",
+    summary: "Member KYC, savings ledgers, loan origination, disbursements and collections.",
     description:
-      "Encrypted member KYC records, share capital and deposit ledgers, loan underwriting, disbursements, repayment schedules and M-Pesa collections.",
-    capabilities: [
-      "Member KYC & encrypted identity vault",
-      "Savings, deposits & dividend accounting",
-      "Loan origination, guarantors & approvals",
-      "Automated repayment posting to GL",
+      "Purpose-built cooperative and microfinance core covering encrypted KYC, share capital, deposits, loan underwriting, repayment schedules and M-Pesa collections.",
+    highlights: [
+      "Member KYC verification and branch-isolated savings ledgers",
+      "Configurable loan products, guarantor checks and approval workflows",
+      "Automated loan disbursement and repayment posting to the general ledger",
     ],
+    modules: ["sacco", "finance", "documents"],
   },
   {
     slug: "education-suite",
-    name: "Education & Campus",
-    category: "Institutions",
-    summary: "Admissions, academics, examinations, transcripts and student fee billing.",
+    name: "School & University Suite",
+    category: "Education",
+    summary: "Admissions, academics, examinations, student clearance and fee accounting.",
     description:
-      "Unified school and university operations covering admissions, curriculum units, exam moderation, verified transcripts and fee clearance workflows.",
-    capabilities: [
-      "Admissions & student lifecycle records",
-      "Curriculum, attendance & exam grading",
-      "Fee structures, invoices & M-Pesa collections",
-      "Finance clearance & transcript integrity",
+      "Connected academic and finance operations for schools, colleges and universities including curriculum authoring, examinations, transcripts, placements and fee billing.",
+    highlights: [
+      "Admissions, learner lifecycle, attendance and parent/student workflows",
+      "University examination grading, transcript integrity and finance clearance",
+      "Fee structures with M-Pesa collection intents and automated receipts",
     ],
+    modules: ["school", "education", "finance"],
   },
   {
     slug: "healthcare-ops",
     name: "Hospital, Pharmacy & Lab",
     category: "Healthcare",
-    summary: "Patient encounters, clinical privacy, dispensing and laboratory custody.",
+    summary: "Encounters, clinical workflows, pharmacy dispensing, lab custody and billing.",
     description:
-      "HIPAA-grade clinical privacy controls, patient admissions, pharmacy batch dispensing with expiry tracking, lab test custody and SHA/patient billing.",
-    capabilities: [
-      "Patient registration & encounter records",
-      "Field-level clinical PHI encryption",
-      "Pharmacy dispensing & batch traceability",
-      "Laboratory orders, samples & validation",
+      "Privacy-hardened hospital, pharmacy and laboratory operations with encrypted clinical records, specimen chain of custody, batch dispensing and patient billing.",
+    highlights: [
+      "Patient encounters, admissions and encrypted PHI access controls",
+      "Pharmacy batch dispensing with stock decrement and expiry tracking",
+      "Laboratory test orders, sample custody and validated diagnostic results",
     ],
+    modules: ["hospital", "pharmacy", "laboratory"],
   },
 ];
 
@@ -164,12 +164,45 @@ export function getOffering(slug: string): Offering | undefined {
   return offerings.find((item) => item.slug === slug);
 }
 
-export function pageHead(title: string, description: string, path = "/") {
+export const publicSearchEntries = [
+  ...primaryNav.map((item) => ({
+    title: item.label,
+    description: "OneCore platform section",
+    to: item.to,
+  })),
+  ...companyNav.map((item) => ({
+    title: item.label,
+    description: item.description ?? "OneCore company information",
+    to: item.to,
+  })),
+  ...offerings.map((item) => ({
+    title: item.name,
+    description: item.summary,
+    to: `/products/${item.slug}`,
+  })),
+];
+
+export function pageHead(title: string, description?: string, path = "/") {
   const fullTitle = title.includes("OneCore") ? title : `${title} — OneCore`;
   const canonicalUrl = `${CANONICAL_ORIGIN}${path.startsWith("/") ? path : `/${path}`}`;
-  return {
-    title: fullTitle,
-    description,
-    canonicalUrl,
-  };
+  if (typeof document !== "undefined") {
+    document.title = fullTitle;
+    if (description) {
+      let meta = document.querySelector('meta[name="description"]') as HTMLMetaElement | null;
+      if (!meta) {
+        meta = document.createElement("meta");
+        meta.name = "description";
+        document.head.appendChild(meta);
+      }
+      meta.content = description;
+    }
+    let canonical = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+    if (!canonical) {
+      canonical = document.createElement("link");
+      canonical.rel = "canonical";
+      document.head.appendChild(canonical);
+    }
+    canonical.href = canonicalUrl;
+  }
+  return { title: fullTitle, description, canonicalUrl };
 }

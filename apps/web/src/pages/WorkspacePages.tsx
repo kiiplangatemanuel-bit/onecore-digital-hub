@@ -1,45 +1,43 @@
-import { useEffect } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useParams } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
+import { Building2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
-import { EmptyNotice, PageHero, Section } from "@/components/site/blocks";
+import { ApiPendingNotice, EmptyNotice, Section } from "@/components/site/blocks";
 import { SuperadminWorkspace } from "@/components/superadmin/SuperadminWorkspace";
-import { api, describeApiError, isApiConfigured, useAuthSession } from "@/lib/api";
+import { api, apiRequest, describeApiError, isApiConfigured, useAuthSession } from "@/lib/api";
+import { pageHead } from "@/lib/site";
 
-export function AppDashboardPage() {
-  const { token, ready } = useAuthSession();
+export function WorkspaceDashboardPage() {
+  pageHead("Workspace — OneCore", "Authenticated OneCore customer workspace.", "/app");
+  const { token, isAuthenticated } = useAuthSession();
   const configured = isApiConfigured();
+  const me = useQuery({
+    queryKey: ["workspace-me", token],
+    queryFn: api.me,
+    enabled: configured && isAuthenticated,
+    retry: false,
+  });
   const access = useQuery({
-    queryKey: ["workspace-access-page"],
+    queryKey: ["workspace-access-overview"],
     queryFn: api.workspaceAccess,
-    enabled: configured && ready && !!token,
+    enabled: configured && isAuthenticated,
     retry: false,
   });
 
-  useEffect(() => {
-    document.title = "Workspace — OneCore";
-  }, []);
-
   return (
     <SiteLayout>
-      <PageHero
-        eyebrow="OneCore · Customer Workspace"
-        title="Organization workspace"
-        intro="Access your role- and entitlement-authorized business modules."
-      />
-      <Section>
+      <Section
+        eyebrow="Customer Workspace"
+        title={me.data ? `Welcome, ${me.data.full_name}` : "OneCore Workspace"}
+        intro="Your modules and branch permissions are loaded dynamically from your active organization subscription and role."
+      >
         {!configured ? (
+          <ApiPendingNotice feature="Customer workspace" />
+        ) : !isAuthenticated ? (
           <EmptyNotice
-            title="Workspace API is not connected"
-            body="Configure VITE_ONECORE_API_URL to connect your workspace to the live OneCore API."
-          />
-        ) : !ready ? (
-          <p className="text-sm text-muted-foreground">Restoring session…</p>
-        ) : !token ? (
-          <EmptyNotice
-            title="Sign in to access your workspace"
-            body="Authenticate with your organization account to load your enabled modules and branches."
+            title="Sign in required"
+            body="Sign in with your OneCore account to access your organization's modules."
             action={
               <Button asChild>
                 <Link to="/login">Customer login</Link>
@@ -47,22 +45,25 @@ export function AppDashboardPage() {
             }
           />
         ) : access.isPending ? (
-          <p className="text-sm text-muted-foreground">Loading workspace access…</p>
+          <p role="status" className="text-sm text-muted-foreground">
+            Loading organization entitlements…
+          </p>
         ) : access.isError ? (
-          <EmptyNotice title="Workspace access failed" body={describeApiError(access.error)} />
+          <EmptyNotice title="Workspace unavailable" body={describeApiError(access.error)} />
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {(access.data?.modules ?? []).map((mod) => (
               <Link
                 key={mod}
-                to="/app/$module"
-                params={{ module: mod }}
-                className="rounded-xl border bg-card p-5 shadow-elevated transition hover:border-primary/40"
+                to={mod === "support" ? "/app/support" : "/app/$module"}
+                params={mod === "support" ? undefined : { module: mod }}
+                className="rounded-xl border bg-card p-5 transition-colors hover:bg-muted/40"
               >
-                <p className="eyebrow text-primary">Module</p>
-                <h2 className="mt-2 text-lg font-semibold capitalize">
-                  {mod.replaceAll("-", " ")}
-                </h2>
+                <div className="flex items-center gap-2 font-semibold capitalize">
+                  <Building2 className="size-4 text-primary" />
+                  <span>{mod.replaceAll("-", " ")}</span>
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground">Open {mod} module</p>
               </Link>
             ))}
           </div>
@@ -72,39 +73,137 @@ export function AppDashboardPage() {
   );
 }
 
-export function AppModulePage({ moduleKey }: { moduleKey: string }) {
-  useEffect(() => {
-    document.title = `${moduleKey} — OneCore Workspace`;
-  }, [moduleKey]);
+export function WorkspaceModulePage() {
+  const { module } = useParams({ strict: false }) as { module: string };
+  pageHead(`${module ?? "Module"} — OneCore`, "Organization workspace module.", `/app/${module}`);
+  const { isAuthenticated } = useAuthSession();
+  const configured = isApiConfigured();
 
   return (
     <SiteLayout>
-      <PageHero
-        eyebrow="OneCore · Module"
-        title={moduleKey.replaceAll("-", " ")}
-        intro="Role- and branch-scoped operational module."
-      />
-      <Section>
-        <EmptyNotice
-          title={
-            isApiConfigured() ? `Ready for ${moduleKey} operations` : "Module API is not connected"
-          }
-          body="This route maps directly to the organization's entitled backend module under /api/v1."
-          action={
-            <Button variant="outline" asChild>
-              <Link to="/app">Back to dashboard</Link>
-            </Button>
-          }
-        />
+      <Section
+        eyebrow="Workspace Module"
+        title={module ? module.replaceAll("-", " ") : "Module"}
+        intro="Operations in this domain inherit your active organization and branch context."
+      >
+        {!configured ? (
+          <ApiPendingNotice feature={`Module (${module})`} />
+        ) : !isAuthenticated ? (
+          <EmptyNotice
+            title="Sign in required"
+            body="Sign in to interact with this organization module."
+            action={
+              <Button asChild>
+                <Link to="/login">Customer login</Link>
+              </Button>
+            }
+          />
+        ) : (
+          <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">
+            Connected to module <span className="font-semibold text-foreground">{module}</span>.
+          </div>
+        )}
+      </Section>
+    </SiteLayout>
+  );
+}
+
+export function AccountSecurityPage() {
+  pageHead("Account Security — OneCore", "Manage MFA and active sessions.", "/account/security");
+  const { isAuthenticated } = useAuthSession();
+  const configured = isApiConfigured();
+  const sessions = useQuery({
+    queryKey: ["account-sessions"],
+    queryFn: () =>
+      apiRequest<{ sessions: Array<{ id: string; device_name?: string; auth_method?: string }> }>(
+        "/auth/sessions",
+      ),
+    enabled: configured && isAuthenticated,
+    retry: false,
+  });
+
+  return (
+    <SiteLayout>
+      <Section
+        eyebrow="Identity & Security"
+        title="Account Security & Active Sessions"
+        intro="Review active browser sessions and multi-factor authentication status."
+      >
+        {!configured ? (
+          <ApiPendingNotice feature="Account security & devices" />
+        ) : !isAuthenticated ? (
+          <EmptyNotice
+            title="Sign in required"
+            body="Sign in to manage your account security and devices."
+            action={
+              <Button asChild>
+                <Link to="/login">Sign in</Link>
+              </Button>
+            }
+          />
+        ) : (
+          <div className="space-y-3 rounded-xl border bg-card p-6">
+            <div className="flex items-center gap-2 font-semibold">
+              <ShieldCheck className="size-5 text-primary" />
+              <span>Active sessions ({sessions.data?.sessions?.length ?? 0})</span>
+            </div>
+            {sessions.isError && (
+              <p className="text-sm text-destructive">{describeApiError(sessions.error)}</p>
+            )}
+          </div>
+        )}
       </Section>
     </SiteLayout>
   );
 }
 
 export function AdminWorkspacePage() {
-  useEffect(() => {
-    document.title = "Platform Administration — OneCore";
-  }, []);
-
+  pageHead("Platform Administration — OneCore", "OneCore governance workspace.", "/admin");
   return <SuperadminWorkspace />;
+}
+
+export function WhiteLabelAdminPage() {
+  pageHead(
+    "White-Label Controls — OneCore",
+    "Root superadmin white-label controls.",
+    "/superadmin-white-label",
+  );
+  const configured = isApiConfigured();
+  const { isAuthenticated } = useAuthSession();
+  const orgs = useQuery({
+    queryKey: ["white-label-orgs"],
+    queryFn: () =>
+      apiRequest<{
+        organizations: Array<{ organization_id: number; organization_name: string; slug: string }>;
+      }>("/admin/white-label/organizations"),
+    enabled: configured && isAuthenticated,
+    retry: false,
+  });
+
+  return (
+    <SiteLayout>
+      <Section
+        eyebrow="Root Superadmin"
+        title="White-Label & Custom Domain Controls"
+        intro="Govern tenant branding and custom-domain entitlements without creating separate portals."
+      >
+        {!configured ? (
+          <ApiPendingNotice feature="White-label administration" />
+        ) : orgs.isPending ? (
+          <p className="text-sm text-muted-foreground">Loading white-label entitlements…</p>
+        ) : orgs.isError ? (
+          <EmptyNotice title="Access unavailable" body={describeApiError(orgs.error)} />
+        ) : (
+          <div className="space-y-3">
+            {(orgs.data?.organizations ?? []).map((item) => (
+              <div key={item.organization_id} className="rounded-xl border bg-card p-4">
+                <p className="font-semibold">{item.organization_name}</p>
+                <p className="text-xs text-muted-foreground">{item.slug}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </Section>
+    </SiteLayout>
+  );
 }

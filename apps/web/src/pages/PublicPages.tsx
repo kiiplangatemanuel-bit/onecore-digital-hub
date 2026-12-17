@@ -1,79 +1,89 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { Link } from "@tanstack/react-router";
+import { useMemo, useState } from "react";
+import { Link, useParams } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, Check, Search } from "lucide-react";
+import { ArrowRight, Check, Search, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Field, TextareaField } from "@/components/site/Field";
-import { PublicCatalogueState } from "@/components/site/PublicCatalogueState";
-import { PublicLegalDocumentPage } from "@/components/site/PublicLegalDocumentPage";
-import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
 import { SiteLayout } from "@/components/site/SiteLayout";
-import {
-  ApiPendingNotice,
-  CtaBand,
-  EmptyNotice,
-  PageHero,
-  Section,
-} from "@/components/site/blocks";
-import { describeApiError, isApiConfigured, publicApiRequest, type PublicProduct } from "@/lib/api";
-import { getOffering, offerings, pageHead, primaryNav, companyNav } from "@/lib/site";
+import { ApiPendingNotice, CtaBand, PageHero, Section } from "@/components/site/blocks";
+import { PublicCatalogueState } from "@/components/site/PublicCatalogueState";
+import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
+import { TestimonialsSection } from "@/components/site/TestimonialsSection";
+import { WebsiteReviewsSection } from "@/components/site/WebsiteReviewsSection";
+import { PublicAiLauncher } from "@/components/site/PublicAiLauncher";
+import { PublicLegalDocumentPage } from "@/components/site/PublicLegalDocumentPage";
+import { api, isApiConfigured } from "@/lib/api";
+import { getOffering, offerings, pageHead, publicSearchEntries } from "@/lib/site";
+import heroInfrastructure from "@/assets/hero-infrastructure.jpg";
 
-function usePageTitle(title: string, description: string, path: string) {
-  useEffect(() => {
-    document.title = pageHead(title, description, path).title;
-  }, [title, description, path]);
-}
-
-export function ProductsPage() {
-  usePageTitle(
-    "Products",
-    "Explore OneCore platform products across finance, retail, HR, SACCO, education and healthcare.",
-    "/products",
+export function HomePage() {
+  pageHead(
+    "OneCore — One Platform. Every Organization. Anywhere.",
+    "Connected business, industry, finance, operations and governance software on one unified platform.",
+    "/",
   );
-  const configured = isApiConfigured();
-  const query = useQuery({
-    queryKey: ["public-products"],
-    queryFn: () => publicApiRequest<PublicProduct[]>("/catalog/products"),
-    enabled: configured,
-    retry: false,
-  });
-
   return (
     <SiteLayout>
-      <PageHero
-        eyebrow="OneCore · Products"
-        title="Connected software across every department"
-        intro="All modules run on one shared identity, tenant isolation and accounting foundation."
-      />
-      <Section eyebrow="Published catalogue" title="Live product catalogue">
-        <PublicCatalogueState
-          configured={configured}
-          loading={configured && query.isPending}
-          error={query.error}
-          products={query.data}
-          onRetry={() => void query.refetch()}
-        />
-      </Section>
-      <Section eyebrow="Platform domains" title="Core product areas" className="border-t">
-        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+      <section className="surface-ink relative overflow-hidden border-b border-ink-border">
+        <div className="grid-lines pointer-events-none absolute inset-0 opacity-35" />
+        <div className="container-page relative grid items-center gap-10 py-14 md:py-20 lg:grid-cols-12 lg:py-24">
+          <div className="lg:col-span-7">
+            <p className="eyebrow text-primary">OneCore Digital Hub</p>
+            <h1 className="mt-4 text-4xl font-semibold leading-[1.06] tracking-tight sm:text-5xl lg:text-6xl">
+              One Platform. Every Organization. Anywhere.
+            </h1>
+            <p className="mt-5 max-w-2xl text-base leading-relaxed text-ink-muted md:text-lg">
+              Connected finance, commerce, HR &amp; payroll, SACCO, education, healthcare,
+              governance and APIs — operated from one unified, multi-tenant architecture.
+            </p>
+            <div className="mt-8 flex flex-wrap gap-3">
+              <Button variant="hero" size="lg" asChild>
+                <Link to="/register">
+                  Get Started <ArrowRight />
+                </Link>
+              </Button>
+              <Button variant="ink" size="lg" asChild>
+                <Link to="/products">Explore Products</Link>
+              </Button>
+              <Button variant="ink" size="lg" asChild>
+                <Link to="/login">Customer login</Link>
+              </Button>
+            </div>
+          </div>
+          <div className="lg:col-span-5">
+            <div className="overflow-hidden rounded-2xl border border-ink-border bg-ink-raised shadow-2xl">
+              <img
+                src={heroInfrastructure}
+                alt="OneCore unified enterprise infrastructure"
+                width={1600}
+                height={1104}
+                className="aspect-[4/3] w-full object-cover"
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <Section
+        eyebrow="Unified ecosystem"
+        title="Modular domains that share one ledger and identity"
+        intro="Organizations enable only the modules matching their subscription and roles — with every operation flowing into accounting, audit and analytics."
+      >
+        <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
           {offerings.map((item) => (
-            <article key={item.slug} className="rounded-xl border bg-card p-6 shadow-elevated">
-              <p className="eyebrow text-primary">{item.category}</p>
-              <h3 className="mt-2 text-lg font-semibold">{item.name}</h3>
-              <p className="mt-2 text-sm text-muted-foreground">{item.description}</p>
-              <ul className="mt-4 space-y-1.5 border-t pt-4">
-                {item.capabilities.map((cap) => (
-                  <li key={cap} className="flex items-start gap-2 text-sm">
-                    <Check className="mt-0.5 size-4 shrink-0 text-primary" />
-                    {cap}
-                  </li>
-                ))}
-              </ul>
-              <div className="mt-5">
+            <article
+              key={item.slug}
+              className="flex flex-col justify-between rounded-xl border bg-card p-6 shadow-elevated"
+            >
+              <div>
+                <p className="eyebrow text-primary">{item.category}</p>
+                <h3 className="mt-2 text-xl font-semibold">{item.name}</h3>
+                <p className="mt-3 text-sm leading-6 text-muted-foreground">{item.summary}</p>
+              </div>
+              <div className="mt-6">
                 <Button variant="outline" size="sm" asChild>
                   <Link to="/products/$slug" params={{ slug: item.slug }}>
-                    Details <ArrowRight />
+                    Learn more <ArrowRight />
                   </Link>
                 </Button>
               </div>
@@ -81,92 +91,25 @@ export function ProductsPage() {
           ))}
         </div>
       </Section>
+
+      <PublicSiteContentSlot sections={["homepage", "awards"]} />
+      <TestimonialsSection />
+      <WebsiteReviewsSection />
       <CtaBand
-        title="Need a tailored module bundle?"
-        body="Select only the solution categories your teams require and scale cleanly."
+        title="Operate every branch and workflow from one core"
+        body="Provision your organization, enforce branch-level permissions and connect M-Pesa, banks and statutory filings."
       />
+      <PublicAiLauncher />
     </SiteLayout>
   );
 }
 
-export function ProductDetailPage({ slug }: { slug: string }) {
-  const offering = getOffering(slug);
-  usePageTitle(
-    offering?.name ?? "Product",
-    offering?.summary ?? "OneCore product capability overview.",
-    `/products/${slug}`,
-  );
-
-  if (!offering) {
-    return (
-      <SiteLayout>
-        <Section>
-          <EmptyNotice
-            title="Product not found"
-            body="The requested product slug is not part of the current public directory."
-            action={
-              <Button asChild>
-                <Link to="/products">Browse products</Link>
-              </Button>
-            }
-          />
-        </Section>
-      </SiteLayout>
-    );
-  }
-
-  return (
-    <SiteLayout>
-      <PageHero eyebrow={offering.category} title={offering.name} intro={offering.summary} />
-      <Section title="Capabilities & workflows">
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-          <div className="rounded-xl border bg-card p-6 shadow-elevated">
-            <p className="text-sm leading-7 text-muted-foreground">{offering.description}</p>
-            <ul className="mt-6 space-y-3 border-t pt-6">
-              {offering.capabilities.map((cap) => (
-                <li key={cap} className="flex items-start gap-2.5 text-sm">
-                  <Check className="mt-0.5 size-4 shrink-0 text-primary" />
-                  <span>{cap}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-          <aside className="space-y-4 rounded-xl border bg-card p-6 shadow-elevated">
-            <h3 className="font-semibold">Get started with {offering.name}</h3>
-            <p className="text-sm text-muted-foreground">
-              Available inside your unified OneCore workspace with role-based permissions and audit
-              trails.
-            </p>
-            <div className="flex flex-col gap-2">
-              <Button asChild>
-                <Link to="/register">Create organization</Link>
-              </Button>
-              <Button variant="outline" asChild>
-                <Link to="/pricing">View pricing</Link>
-              </Button>
-            </div>
-          </aside>
-        </div>
-      </Section>
-    </SiteLayout>
-  );
-}
-
-type SolutionRow = {
-  key: string;
-  name: string;
-  description: string;
-  workflow?: string;
-  availability?: string;
-  publication_readiness?: string;
-};
-
-export function SolutionsPage() {
-  usePageTitle("Solutions", "Industry and functional solution bundles on OneCore.", "/solutions");
+export function ProductsPage() {
+  pageHead("Products & Modules — OneCore", "Published OneCore product catalogue.", "/products");
   const configured = isApiConfigured();
   const query = useQuery({
-    queryKey: ["public-solutions"],
-    queryFn: () => publicApiRequest<SolutionRow[]>("/catalog/solutions"),
+    queryKey: ["public-catalog-products"],
+    queryFn: api.catalogProducts,
     enabled: configured,
     retry: false,
   });
@@ -174,303 +117,206 @@ export function SolutionsPage() {
   return (
     <SiteLayout>
       <PageHero
-        eyebrow="OneCore · Solutions"
-        title="Industry solutions powered by shared engines"
-        intro="Each solution combines domain workflows with shared accounting, inventory, HR, documents and approvals."
+        eyebrow="OneCore Catalogue"
+        title="Products & Functional Domains"
+        intro="Every product runs on one shared identity, role permission matrix and general ledger."
       />
-      <Section eyebrow="Solution catalogue" title="Available solution categories">
-        {!configured ? (
-          <EmptyNotice
-            title="Solution catalogue is not connected"
-            body="Configure VITE_ONECORE_API_URL to load live commercial solution categories from the OneCore API."
-          />
-        ) : query.isPending ? (
-          <p className="text-sm text-muted-foreground">Loading solutions…</p>
-        ) : query.isError ? (
-          <EmptyNotice
-            title="Could not load solutions"
-            body={describeApiError(query.error)}
-            action={
-              <Button variant="outline" onClick={() => void query.refetch()}>
-                Retry
+      <Section eyebrow="Published listings" title="Live Product Catalogue">
+        <PublicCatalogueState
+          configured={configured}
+          loading={query.isPending}
+          error={query.error}
+          products={query.data}
+          onRetry={() => void query.refetch()}
+        />
+      </Section>
+      <Section eyebrow="Domain Suites" title="Core OneCore Suites" className="border-t">
+        <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+          {offerings.map((item) => (
+            <article key={item.slug} className="rounded-xl border bg-card p-6 shadow-elevated">
+              <p className="eyebrow text-primary">{item.category}</p>
+              <h3 className="mt-2 text-lg font-semibold">{item.name}</h3>
+              <p className="mt-2 text-sm text-muted-foreground">{item.description}</p>
+              <Button variant="link" className="mt-4 px-0" asChild>
+                <Link to="/products/$slug" params={{ slug: item.slug }}>
+                  View suite details <ArrowRight />
+                </Link>
               </Button>
-            }
-          />
-        ) : !query.data?.length ? (
-          <EmptyNotice
-            title="No solution categories published yet"
-            body="The API returned no active solution categories."
-          />
-        ) : (
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {query.data.map((sol) => (
-              <article key={sol.key} className="rounded-xl border bg-card p-6 shadow-elevated">
-                <p className="eyebrow text-primary">{sol.key}</p>
-                <h3 className="mt-2 text-lg font-semibold">{sol.name}</h3>
-                <p className="mt-2 text-sm text-muted-foreground">{sol.description}</p>
-                {sol.workflow && (
-                  <p className="mt-3 text-xs text-muted-foreground">Workflow: {sol.workflow}</p>
-                )}
-              </article>
-            ))}
+            </article>
+          ))}
+        </div>
+      </Section>
+      <PublicAiLauncher />
+    </SiteLayout>
+  );
+}
+
+export function ProductDetailPage() {
+  const { slug } = useParams({ strict: false }) as { slug: string };
+  const offering = getOffering(slug ?? "");
+  pageHead(
+    offering ? `${offering.name} — OneCore` : "Product Details — OneCore",
+    offering?.summary,
+    `/products/${slug}`,
+  );
+
+  return (
+    <SiteLayout>
+      <PageHero
+        eyebrow={offering?.category ?? "OneCore Product"}
+        title={offering?.name ?? "Product Suite"}
+        intro={
+          offering?.description ??
+          "Explore how this OneCore capability integrates with your organization's workspace."
+        }
+      >
+        <div className="flex flex-wrap gap-3">
+          <Button variant="hero" asChild>
+            <Link to="/register">
+              Start with this suite <ArrowRight />
+            </Link>
+          </Button>
+          <Button variant="ink" asChild>
+            <Link to="/products">All products</Link>
+          </Button>
+        </div>
+      </PageHero>
+      <Section eyebrow="Capabilities" title="Operational Highlights">
+        {offering ? (
+          <div className="grid gap-6 md:grid-cols-2">
+            <div className="rounded-xl border bg-card p-6 shadow-elevated">
+              <h2 className="text-lg font-semibold">Included Workflows</h2>
+              <ul className="mt-4 space-y-3">
+                {offering.highlights.map((item) => (
+                  <li key={item} className="flex items-start gap-2.5 text-sm">
+                    <Check className="mt-0.5 size-4 shrink-0 text-primary" />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="rounded-xl border bg-card p-6 shadow-elevated">
+              <h2 className="text-lg font-semibold">Connected Workspace Modules</h2>
+              <p className="mt-2 text-sm text-muted-foreground">
+                Enabled automatically in your organization workspace based on role and entitlement:
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {offering.modules.map((mod) => (
+                  <span
+                    key={mod}
+                    className="rounded-md border bg-muted px-3 py-1 text-xs font-medium uppercase tracking-wide"
+                  >
+                    {mod}
+                  </span>
+                ))}
+              </div>
+            </div>
           </div>
+        ) : (
+          <ApiPendingNotice feature="Dynamic product specifications" />
         )}
       </Section>
+    </SiteLayout>
+  );
+}
+
+export function SolutionsPage() {
+  pageHead("Solutions — OneCore", "Industry and cross-department solutions.", "/solutions");
+  return (
+    <SiteLayout>
+      <PageHero
+        eyebrow="Industry & Enterprise Solutions"
+        title="Built for Regulated & Multi-Branch Organizations"
+        intro="Schools, universities, SACCOs, hospitals, retail groups and corporate teams operate on one shared platform."
+      />
+      <Section>
+        <div className="grid gap-5 md:grid-cols-2">
+          {offerings.map((item) => (
+            <article key={item.slug} className="rounded-xl border bg-card p-6 shadow-elevated">
+              <p className="eyebrow text-primary">{item.category}</p>
+              <h2 className="mt-2 text-xl font-semibold">{item.name}</h2>
+              <p className="mt-2 text-sm text-muted-foreground">{item.description}</p>
+              <Button variant="outline" size="sm" className="mt-4" asChild>
+                <Link to="/products/$slug" params={{ slug: item.slug }}>
+                  Explore {item.name} <ArrowRight />
+                </Link>
+              </Button>
+            </article>
+          ))}
+        </div>
+      </Section>
       <PublicSiteContentSlot sections={["solutions"]} />
+      <CtaBand
+        title="Ready to unify your operations?"
+        body="Create an organization account or contact our implementation team."
+      />
     </SiteLayout>
   );
 }
 
 export function PricingPage() {
-  usePageTitle("Pricing", "Transparent commercial plans and solution pricing.", "/pricing");
+  pageHead("Pricing — OneCore", "Transparent organization licensing and modules.", "/pricing");
   const configured = isApiConfigured();
-  const query = useQuery({
-    queryKey: ["public-registration-options"],
-    queryFn: () =>
-      publicApiRequest<{
-        plans?: Array<{
-          code?: string;
-          name?: string;
-          monthly_amount?: string;
-          annual_amount?: string;
-          currency?: string;
-        }>;
-      }>("/catalog/registration-options"),
-    enabled: configured,
-    retry: false,
-  });
-
   return (
     <SiteLayout>
       <PageHero
-        eyebrow="OneCore · Pricing"
-        title="Transparent plans aligned to your active modules"
-        intro="Subscription pricing and category rates are published directly from the OneCore commercial catalogue."
+        eyebrow="Licensing & Subscriptions"
+        title="Pay Only for the Capabilities Your Organization Uses"
+        intro="Commercial packages and module entitlements are governed centrally through OneCore."
       />
-      <Section eyebrow="Commercial catalogue" title="Plans & packages">
+      <Section>
         {!configured ? (
-          <EmptyNotice
-            title="Pricing catalogue is not connected"
-            body="Configure VITE_ONECORE_API_URL to fetch live KES plan pricing and module eligibility from the OneCore API."
-            action={
-              <Button asChild>
-                <Link to="/support">Contact sales</Link>
-              </Button>
-            }
-          />
-        ) : query.isPending ? (
-          <p className="text-sm text-muted-foreground">Loading published pricing…</p>
-        ) : query.isError ? (
-          <EmptyNotice title="Pricing unavailable" body={describeApiError(query.error)} />
-        ) : !query.data?.plans?.length ? (
-          <EmptyNotice
-            title="No public plans published"
-            body="Commercial packages have not been published on this API environment yet."
-          />
+          <ApiPendingNotice feature="Live commercial pricing plans" />
         ) : (
-          <div className="grid gap-5 md:grid-cols-3">
-            {query.data.plans.map((plan, index) => (
-              <article
-                key={plan.code ?? index}
-                className="rounded-xl border bg-card p-6 shadow-elevated"
-              >
-                <p className="eyebrow text-primary">{plan.code ?? "Plan"}</p>
-                <h3 className="mt-2 text-xl font-semibold">{plan.name ?? "Subscription Plan"}</h3>
-                <p className="mt-4 text-2xl font-bold tabular-nums">
-                  {plan.currency ?? "KES"} {plan.monthly_amount ?? "—"}
-                  <span className="text-sm font-normal text-muted-foreground"> / month</span>
-                </p>
-                <div className="mt-6">
-                  <Button asChild className="w-full">
-                    <Link to="/register">Get Started</Link>
-                  </Button>
-                </div>
-              </article>
-            ))}
-          </div>
+          <PublicSiteContentSlot sections={["products", "pages"]} />
         )}
       </Section>
-    </SiteLayout>
-  );
-}
-
-export function SupportPage() {
-  usePageTitle("Support", "Contact OneCore support or submit an inquiry.", "/support");
-  const configured = isApiConfigured();
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [subject, setSubject] = useState("");
-  const [message, setMessage] = useState("");
-  const [status, setStatus] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    setError(null);
-    setStatus(null);
-    setBusy(true);
-    try {
-      await publicApiRequest("/support/public/tickets", {
-        method: "POST",
-        body: { name, email, subject, message },
-      });
-      setStatus("Support ticket submitted. Our team will respond via email.");
-      setSubject("");
-      setMessage("");
-    } catch (err) {
-      setError(describeApiError(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <SiteLayout>
-      <PageHero
-        eyebrow="OneCore · Support Centre"
-        title="How can we help?"
-        intro="Reach our engineering and customer operations team or browse documentation."
+      <CtaBand
+        title="Need a tailored enterprise or multi-campus quote?"
+        body="Reach out to OneCore Support or register your organization to configure modules."
       />
-      <Section title="Submit a support request">
-        <div className="mx-auto max-w-2xl space-y-6">
-          {!configured && <ApiPendingNotice feature="Public support submission" />}
-          <form
-            onSubmit={(e) => void handleSubmit(e)}
-            className="space-y-4 rounded-xl border bg-card p-6 shadow-elevated"
-          >
-            <Field
-              id="support-name"
-              label="Full name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-            />
-            <Field
-              id="support-email"
-              label="Work email"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
-            <Field
-              id="support-subject"
-              label="Subject"
-              value={subject}
-              onChange={(e) => setSubject(e.target.value)}
-              required
-            />
-            <TextareaField
-              id="support-message"
-              label="Details"
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              required
-            />
-            {error && (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            )}
-            {status && (
-              <p role="status" className="text-sm text-emerald-600">
-                {status}
-              </p>
-            )}
-            <Button type="submit" disabled={!configured || busy}>
-              {busy ? "Sending…" : "Submit ticket"}
-            </Button>
-          </form>
-        </div>
-      </Section>
-    </SiteLayout>
-  );
-}
-
-export function NotFoundPage() {
-  usePageTitle(
-    "Page not found",
-    "The requested page could not be found on OneCore Digital Hub.",
-    "/",
-  );
-  return (
-    <SiteLayout>
-      <PageHero
-        eyebrow="404 · Not Found"
-        title="Page not found"
-        intro="The address you requested does not match an active public page on OneCore Digital Hub."
-      >
-        <div className="flex flex-wrap gap-3">
-          <Button variant="hero" asChild>
-            <Link to="/">Return home</Link>
-          </Button>
-          <Button variant="ink" asChild>
-            <Link to="/products">Explore products</Link>
-          </Button>
-          <Button variant="ink" asChild>
-            <Link to="/support">Contact support</Link>
-          </Button>
-        </div>
-      </PageHero>
     </SiteLayout>
   );
 }
 
 export function DocsPage() {
-  usePageTitle("Documentation", "OneCore platform guides and API documentation.", "/docs");
+  pageHead("Documentation — OneCore", "Platform architecture, APIs and module guides.", "/docs");
   return (
     <SiteLayout>
       <PageHero
-        eyebrow="OneCore · Documentation"
-        title="Platform & integration documentation"
-        intro="Guides covering authentication, multi-branch access, accounting, M-Pesa, KRA eTIMS and webhooks."
+        eyebrow="Documentation Centre"
+        title="Architecture, Operations & Developer Guides"
+        intro="Learn how OneCore unifies identity, tenant isolation, workflows, payments and developer webhooks."
       />
-      <PublicSiteContentSlot sections={["docs", "faqs"]} />
-      <Section title="Core guides">
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {[
-            "Identity, MFA & Organization Access",
-            "Accounting, Journals & Reconciliation",
-            "POS, Procurement & Inventory",
-            "HR, Attendance & Statutory Payroll",
-            "SACCO Membership, Savings & Loans",
-            "Webhooks, Scoped Keys & eTIMS",
-          ].map((topic) => (
-            <article key={topic} className="rounded-xl border bg-card p-5 shadow-elevated">
-              <h3 className="font-semibold">{topic}</h3>
-              <p className="mt-2 text-sm text-muted-foreground">
-                Published documentation entries sync automatically when connected to the OneCore
-                CMS.
-              </p>
-            </article>
-          ))}
-        </div>
+      <Section>
+        {!isApiConfigured() ? (
+          <ApiPendingNotice feature="Live knowledge base & API documentation" />
+        ) : (
+          <PublicSiteContentSlot sections={["docs"]} />
+        )}
       </Section>
     </SiteLayout>
   );
 }
 
 export function SearchPage() {
-  usePageTitle("Search", "Search public OneCore pages, products and documentation.", "/search");
+  pageHead("Search — OneCore", "Search OneCore public pages and suites.", "/search");
   const [query, setQuery] = useState("");
-  const q = query.trim().toLowerCase();
-  const matches = [
-    ...primaryNav.map((item) => ({ label: item.label, to: item.to, kind: "Platform" })),
-    ...companyNav.map((item) => ({ label: item.label, to: item.to, kind: "Company" })),
-    ...offerings.map((item) => ({
-      label: `${item.name} — ${item.summary}`,
-      to: `/products/${item.slug}`,
-      kind: item.category,
-    })),
-  ].filter((entry) => !q || entry.label.toLowerCase().includes(q));
+  const results = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return publicSearchEntries;
+    return publicSearchEntries.filter(
+      (entry) =>
+        entry.title.toLowerCase().includes(q) || entry.description.toLowerCase().includes(q),
+    );
+  }, [query]);
 
   return (
     <SiteLayout>
       <PageHero
-        eyebrow="OneCore · Search"
-        title="Search public resources"
-        intro="Find public product pages, solutions, documentation and company information."
+        eyebrow="Public Search"
+        title="Find OneCore Products, Docs & Resources"
+        intro="Search public product suites, documentation and company resources."
       />
       <Section>
         <div className="mx-auto max-w-2xl space-y-6">
@@ -479,56 +325,137 @@ export function SearchPage() {
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search products, solutions, support, security…"
-              className="pl-9"
-              aria-label="Search public pages"
+              placeholder="Search products, solutions, security, support…"
+              className="pl-10"
+              aria-label="Search public OneCore pages"
             />
           </div>
-          <ul className="divide-y rounded-xl border bg-card">
-            {matches.map((item) => (
-              <li key={item.to + item.label} className="p-4">
-                <Link to={item.to as "/"} className="flex items-center justify-between gap-4">
-                  <span className="text-sm font-medium">{item.label}</span>
-                  <span className="shrink-0 rounded-full border px-2.5 py-0.5 text-xs text-muted-foreground">
-                    {item.kind}
-                  </span>
-                </Link>
-              </li>
+          <div className="space-y-3">
+            {results.map((entry) => (
+              <Link
+                key={entry.to}
+                to={entry.to as "/"}
+                className="block rounded-xl border bg-card p-4 transition-colors hover:bg-muted/50"
+              >
+                <p className="font-semibold">{entry.title}</p>
+                <p className="mt-1 text-sm text-muted-foreground">{entry.description}</p>
+              </Link>
             ))}
-          </ul>
+          </div>
         </div>
       </Section>
     </SiteLayout>
   );
 }
 
-export function SimpleInfoPage({
-  eyebrow,
-  title,
-  intro,
-  path,
-  sections,
-}: {
-  eyebrow: string;
-  title: string;
-  intro: string;
-  path: string;
-  sections: string[];
-}) {
-  usePageTitle(title, intro, path);
+export function SupportPage() {
+  pageHead("Support Centre — OneCore", "Get help from OneCore Support.", "/support");
   return (
     <SiteLayout>
-      <PageHero eyebrow={eyebrow} title={title} intro={intro} />
-      <PublicSiteContentSlot sections={sections} />
-      <CtaBand
-        title="Want to learn more?"
-        body="Explore OneCore products or get in touch with our team."
+      <PageHero
+        eyebrow="Customer Support"
+        title="OneCore Support Centre"
+        intro="Track incidents, raise support requests or sign in to view your organization's SLA tickets."
       />
+      <Section>
+        <div className="space-y-6">
+          {!isApiConfigured() && <ApiPendingNotice feature="Support ticket submission" />}
+          <div className="grid gap-5 md:grid-cols-2">
+            <div className="rounded-xl border bg-card p-6">
+              <h2 className="text-lg font-semibold">Existing Customers</h2>
+              <p className="mt-2 text-sm text-muted-foreground">
+                Sign in to your OneCore workspace to submit organization-scoped tickets and attach
+                scanned files.
+              </p>
+              <Button className="mt-4" asChild>
+                <Link to="/login">Customer login</Link>
+              </Button>
+            </div>
+            <div className="rounded-xl border bg-card p-6">
+              <h2 className="text-lg font-semibold">Implementation &amp; Onboarding</h2>
+              <p className="mt-2 text-sm text-muted-foreground">
+                Setting up a new school, hospital, SACCO or multi-branch business? Register your
+                organization to begin guided onboarding.
+              </p>
+              <Button variant="outline" className="mt-4" asChild>
+                <Link to="/register">Register organization</Link>
+              </Button>
+            </div>
+          </div>
+        </div>
+      </Section>
     </SiteLayout>
   );
 }
 
-export function LegalRoutePage({ slug }: { slug: string }) {
-  usePageTitle("Legal & Compliance", "Official OneCore platform policy.", `/legal/${slug}`);
-  return <PublicLegalDocumentPage slug={slug} />;
+export function InfoSectionPage({
+  eyebrow,
+  title,
+  intro,
+  sectionKey,
+  path,
+}: {
+  eyebrow: string;
+  title: string;
+  intro: string;
+  sectionKey: string;
+  path: string;
+}) {
+  pageHead(`${title} — OneCore`, intro, path);
+  return (
+    <SiteLayout>
+      <PageHero eyebrow={eyebrow} title={title} intro={intro} />
+      <Section>
+        {!isApiConfigured() ? (
+          <ApiPendingNotice feature={title} />
+        ) : (
+          <PublicSiteContentSlot sections={[sectionKey]} />
+        )}
+        <div className="mt-8 rounded-xl border bg-card p-6">
+          <div className="flex items-center gap-2 font-semibold">
+            <ShieldCheck className="size-5 text-primary" />
+            <span>Canonical OneCore Platform Governance</span>
+          </div>
+          <p className="mt-2 text-sm text-muted-foreground">
+            All modules, tenant domains and customer organizations operate under OneCore&apos;s
+            single shared identity, row-level tenant isolation and immutable audit architecture.
+          </p>
+        </div>
+      </Section>
+    </SiteLayout>
+  );
+}
+
+export function LegalDocumentRoutePage() {
+  const { slug } = useParams({ strict: false }) as { slug: string };
+  return <PublicLegalDocumentPage slug={slug ?? "terms"} />;
+}
+
+export function NotFoundPage() {
+  pageHead(
+    "Page Not Found (404) — OneCore",
+    "The requested page is unavailable or has been removed.",
+    typeof window !== "undefined" ? window.location.pathname : "/404",
+  );
+  return (
+    <SiteLayout>
+      <Section
+        eyebrow="404 — Not Found"
+        title="This page is unavailable"
+        intro="The route you requested does not exist or has been removed from OneCore's public website."
+      >
+        <div className="flex flex-wrap gap-3">
+          <Button asChild>
+            <Link to="/">Return to OneCore home</Link>
+          </Button>
+          <Button variant="outline" asChild>
+            <Link to="/products">Explore products</Link>
+          </Button>
+          <Button variant="ghost" asChild>
+            <Link to="/search">Search public resources</Link>
+          </Button>
+        </div>
+      </Section>
+    </SiteLayout>
+  );
 }

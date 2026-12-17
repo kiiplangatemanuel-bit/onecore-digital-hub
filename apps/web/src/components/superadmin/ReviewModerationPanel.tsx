@@ -16,11 +16,15 @@ import {
 } from "@/lib/api";
 import { toast } from "sonner";
 
+const PAGE_SIZE = 50;
+
 export function ReviewModerationPanel({ canManage }: { canManage: boolean }) {
   const configured = isApiConfigured();
   const qc = useQueryClient();
   const [statusFilter, setStatusFilter] = useState("pending_approval");
   const [categoryFilter, setCategoryFilter] = useState("all");
+  const [orgFilter, setOrgFilter] = useState("");
+  const [offset, setOffset] = useState(0);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [editing, setEditing] = useState<AdminWebsiteReview | null>(null);
   const [editReason, setEditReason] = useState("");
@@ -28,12 +32,17 @@ export function ReviewModerationPanel({ canManage }: { canManage: boolean }) {
   const [confirmRemoveId, setConfirmRemoveId] = useState<number | null>(null);
   const [actionReason, setActionReason] = useState<Record<number, string>>({});
 
+  const parsedOrgId = /^\d+$/.test(orgFilter.trim()) ? Number(orgFilter.trim()) : undefined;
+
   const query = useQuery({
-    queryKey: ["superadmin-website-reviews", statusFilter, categoryFilter],
+    queryKey: ["superadmin-website-reviews", statusFilter, categoryFilter, parsedOrgId, offset],
     queryFn: () =>
       reviewsApi.adminList({
         status: statusFilter,
         category: categoryFilter,
+        organization_id: parsedOrgId,
+        limit: PAGE_SIZE,
+        offset,
       }),
     enabled: configured,
     retry: false,
@@ -101,10 +110,24 @@ export function ReviewModerationPanel({ canManage }: { canManage: boolean }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Input
+            aria-label="Filter reviews by organization ID"
+            placeholder="Org ID"
+            inputMode="numeric"
+            value={orgFilter}
+            onChange={(e) => {
+              setOrgFilter(e.target.value);
+              setOffset(0);
+            }}
+            className="h-9 w-24 text-sm"
+          />
           <select
             aria-label="Filter reviews by product or service category"
             value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
+            onChange={(e) => {
+              setCategoryFilter(e.target.value);
+              setOffset(0);
+            }}
             className="h-9 rounded-md border border-input bg-background px-3 text-sm"
           >
             <option value="all">All categories</option>
@@ -118,7 +141,10 @@ export function ReviewModerationPanel({ canManage }: { canManage: boolean }) {
           <select
             aria-label="Filter reviews by moderation status"
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setOffset(0);
+            }}
             className="h-9 rounded-md border border-input bg-background px-3 text-sm"
           >
             <option value="pending_approval">Pending approval</option>
@@ -293,9 +319,19 @@ export function ReviewModerationPanel({ canManage }: { canManage: boolean }) {
               <p className="text-sm leading-6 text-foreground">{review.feedback}</p>
 
               {review.last_report_reason && (
-                <p className="text-xs text-amber-700 dark:text-amber-400">
-                  Latest open report: {review.last_report_reason}
-                </p>
+                <div className="space-y-1 rounded-md border border-amber-500/30 bg-amber-500/5 p-2.5 text-xs text-amber-800 dark:text-amber-300">
+                  <p className="font-medium">Latest open report: {review.last_report_reason}</p>
+                  {review.reports && review.reports.length > 1 && (
+                    <ul className="list-disc space-y-0.5 pl-4">
+                      {review.reports.slice(1).map((rep) => (
+                        <li key={rep.id}>
+                          {rep.reason.replaceAll("_", " ")}
+                          {rep.details ? `: ${rep.details}` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               )}
 
               {canManage && review.status !== "removed" && (
@@ -435,6 +471,31 @@ export function ReviewModerationPanel({ canManage }: { canManage: boolean }) {
               )}
             </article>
           ))}
+          {(offset > 0 || query.data.length === PAGE_SIZE) && (
+            <div className="flex items-center justify-between border-t pt-3">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={offset === 0}
+                onClick={() => setOffset((prev) => Math.max(0, prev - PAGE_SIZE))}
+              >
+                Previous
+              </Button>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                Offset {offset} · Showing {query.data.length}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={query.data.length < PAGE_SIZE}
+                onClick={() => setOffset((prev) => prev + PAGE_SIZE)}
+              >
+                Next
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </section>

@@ -295,6 +295,11 @@ export function WebsiteReviewsSection() {
                           </option>
                         ))}
                       </select>
+                    ) : orgsQuery.isSuccess ? (
+                      <p role="status" className="text-xs text-muted-foreground">
+                        An active organization membership is required before submitting a service
+                        review.
+                      </p>
                     ) : (
                       <Input
                         id="review-organization"
@@ -503,6 +508,7 @@ export function WebsiteReviewsSection() {
                           </option>
                           <option value="abusive_content">Abusive or inappropriate language</option>
                           <option value="spam_duplicate">Spam or duplicate submission</option>
+                          <option value="other">Other concern</option>
                         </select>
                         <Input
                           value={reportDetails}

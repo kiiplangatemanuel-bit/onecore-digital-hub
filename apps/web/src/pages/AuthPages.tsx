@@ -1,63 +1,79 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
 import { AuthShell } from "@/components/site/AuthShell";
 import { Field } from "@/components/site/Field";
-import { SiteLayout } from "@/components/site/SiteLayout";
-import { ApiPendingNotice, EmptyNotice, PageHero, Section } from "@/components/site/blocks";
-import {
-  api,
-  apiRequest,
-  describeApiError,
-  isApiConfigured,
-  publicApiRequest,
-  setAuthToken,
-  useAuthSession,
-} from "@/lib/api";
+import { ApiPendingNotice } from "@/components/site/blocks";
+import { api, describeApiError, isApiConfigured, publicApiRequest } from "@/lib/api";
+import { pageHead } from "@/lib/site";
 
-export function LoginPage({
-  audience = "customer",
-}: {
-  audience?: "customer" | "admin";
-}) {
+function slugifyOrg(name: string): string {
+  return name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 120);
+}
+
+type RegistrationOptionsResponse = {
+  plans?: Array<{
+    code: string;
+    name: string;
+    monthly_amount?: string;
+    annual_amount?: string;
+    currency?: string;
+    module_keys?: string[];
+    solution_categories?: string[];
+  }>;
+  solutions?: Array<{
+    key: string;
+    name: string;
+    available?: boolean;
+  }>;
+};
+
+export function LoginPage({ audience = "customer" }: { audience?: "customer" | "admin" }) {
+  const isAdmin = audience === "admin";
+  pageHead(
+    isAdmin ? "Administrator Sign In — OneCore" : "Customer Login — OneCore",
+    "Secure OneCore sign in.",
+    isAdmin ? "/admin/login" : "/login",
+  );
   const navigate = useNavigate();
   const configured = isApiConfigured();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [mfaCode, setMfaCode] = useState("");
   const [challengeToken, setChallengeToken] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
-  const isAdmin = audience === "admin";
-  const title = isAdmin ? "Administrator sign in" : "Customer sign in";
-  const subtitle = isAdmin
-    ? "Restricted OneCore platform administration access with mandatory MFA."
-    : "Sign in to your organization workspace.";
-
-  useEffect(() => {
-    document.title = `${title} — OneCore`;
-  }, [title]);
-
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
     setError(null);
+    setNotice(null);
     setBusy(true);
     try {
       if (challengeToken) {
-        await api.verifyMfaChallenge(challengeToken, mfaCode);
+        await api.mfaChallenge(challengeToken, mfaCode);
         await navigate({ to: isAdmin ? "/admin" : "/app" });
         return;
       }
-      const res = await api.login(email, password, audience);
+      const res = await api.login(email, password, isAdmin ? "admin" : "customer");
       if (res.mfa_required && res.challenge_token) {
         setChallengeToken(res.challenge_token);
+        setMfaCode("");
+        setNotice("Enter the 6-digit authenticator code or a recovery code to finish signing in.");
         return;
       }
-      if (res.mfa_enrollment_required && res.access_token) {
-        setAuthToken(res.access_token);
-        await navigate({ to: "/account/security" });
+      if (res.mfa_enrollment_required) {
+        setNotice(
+          "Multi-factor authentication enrollment is required before accessing this workspace.",
+        );
         return;
       }
       await navigate({ to: isAdmin ? "/admin" : "/app" });
@@ -70,96 +86,152 @@ export function LoginPage({
 
   return (
     <AuthShell
-      title={title}
-      subtitle={subtitle}
+      title={isAdmin ? "Administrator Sign In" : "Sign in to OneCore"}
+      subtitle={
+        isAdmin
+          ? "Restricted platform governance sign-in with mandatory MFA."
+          : "Access your organization workspace, branches and enabled modules."
+      }
       footer={
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Link to="/forgot-password" className="underline hover:text-foreground">
-            Forgot password?
-          </Link>
-          {!isAdmin && (
-            <Link to="/register" className="font-medium text-primary underline">
-              Create organization
+        isAdmin ? (
+          <span>Protected by platform RBAC and mandatory multi-factor authentication.</span>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              New organization?{" "}
+              <Link to="/register" className="font-semibold text-primary hover:underline">
+                Create an account
+              </Link>
+            </span>
+            <Link to="/forgot-password" className="text-primary hover:underline">
+              Forgot password?
             </Link>
-          )}
-        </div>
+          </div>
+        )
       }
     >
-      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-        {!configured && <ApiPendingNotice feature={title} />}
-        {!challengeToken ? (
-          <>
-            <Field
-              id="login-email"
-              label="Email address"
-              type="email"
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
-            <Field
-              id="login-password"
-              label="Password"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
-          </>
-        ) : (
-          <Field
-            id="login-mfa"
-            label="Authenticator or recovery code"
-            value={mfaCode}
-            onChange={(e) => setMfaCode(e.target.value)}
-            required
-          />
-        )}
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        <Button type="submit" className="w-full" disabled={!configured || busy}>
-          {busy ? "Signing in…" : challengeToken ? "Verify MFA code" : "Sign in"}
-        </Button>
-      </form>
+      <div className="space-y-4">
+        {!configured && <ApiPendingNotice feature="Authentication" />}
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          {!challengeToken ? (
+            <>
+              <Field
+                id="email"
+                label="Work email"
+                type="email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
+              <Field
+                id="password"
+                label="Password"
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+              />
+            </>
+          ) : (
+            <div className="space-y-3">
+              <Field
+                id="mfa-code"
+                label="Authenticator or recovery code"
+                autoComplete="one-time-code"
+                placeholder="123456 or ABCD-EFGH-..."
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value)}
+                required
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setChallengeToken(null);
+                  setMfaCode("");
+                  setNotice(null);
+                  setError(null);
+                }}
+                className="text-xs text-muted-foreground underline hover:text-foreground"
+              >
+                Use a different account
+              </button>
+            </div>
+          )}
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+          {notice && (
+            <p role="status" className="text-sm text-primary">
+              {notice}
+            </p>
+          )}
+          <Button type="submit" className="w-full" disabled={!configured || busy}>
+            {busy ? "Verifying…" : challengeToken ? "Verify & sign in" : "Sign in"}
+          </Button>
+        </form>
+      </div>
     </AuthShell>
   );
 }
 
 export function RegisterPage() {
+  pageHead("Create Organization — OneCore", "Register a new OneCore organization.", "/register");
   const configured = isApiConfigured();
-  const [organizationName, setOrganizationName] = useState("");
   const [fullName, setFullName] = useState("");
+  const [orgName, setOrgName] = useState("");
+  const [orgSlug, setOrgSlug] = useState("");
+  const [slugEdited, setSlugEdited] = useState(false);
+  const [regNumber, setRegNumber] = useState("");
+  const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [status, setStatus] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [planCode, setPlanCode] = useState("starter");
+  const [billingInterval, setBillingInterval] = useState<"monthly" | "annual">("monthly");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
 
-  useEffect(() => {
-    document.title = "Register Organization — OneCore";
-  }, []);
+  const optionsQuery = useQuery({
+    queryKey: ["public-registration-options"],
+    queryFn: () => publicApiRequest<RegistrationOptionsResponse>("/catalog/registration-options"),
+    enabled: configured,
+    retry: false,
+  });
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
+  const plans = optionsQuery.data?.plans ?? [];
+  const selectedPlan = plans.find((plan) => plan.code === planCode) ?? plans[0];
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
     setError(null);
-    setStatus(null);
+    setSuccess(null);
     setBusy(true);
     try {
-      await publicApiRequest("/auth/register-organization", {
+      const resolvedSlug = (orgSlug || slugifyOrg(orgName)).trim().toLowerCase();
+      const response = await publicApiRequest<{ message?: string }>("/auth/register-organization", {
         method: "POST",
         body: {
-          organization_name: organizationName,
-          full_name: fullName,
-          email,
+          full_name: fullName.trim(),
+          organization_name: orgName.trim(),
+          organization_slug: resolvedSlug,
+          company_registration_number: regNumber.trim(),
+          phone: phone.trim(),
+          email: email.trim().toLowerCase(),
           password,
+          billing_interval: billingInterval,
+          plan_code: selectedPlan?.code ?? planCode,
+          solution_categories: selectedPlan?.solution_categories ?? [],
+          module_keys: selectedPlan?.module_keys ?? [],
         },
       });
-      setStatus("Registration submitted. Check your email to verify your organization account.");
+      setSuccess(
+        response?.message ||
+          "Registration submitted. Check your inbox to verify your email address and complete activation.",
+      );
     } catch (err) {
       setError(describeApiError(err));
     } finally {
@@ -169,81 +241,162 @@ export function RegisterPage() {
 
   return (
     <AuthShell
-      title="Create your workspace"
-      subtitle="Register an organization on OneCore and invite your team."
+      title="Register your organization"
+      subtitle="Start with one unified workspace for finance, operations, HR and governance."
       footer={
         <span>
           Already have an account?{" "}
-          <Link to="/login" className="font-medium text-primary underline">
+          <Link to="/login" className="font-semibold text-primary hover:underline">
             Sign in
           </Link>
         </span>
       }
     >
-      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <div className="space-y-4">
         {!configured && <ApiPendingNotice feature="Organization registration" />}
-        <Field
-          id="reg-org"
-          label="Organization name"
-          value={organizationName}
-          onChange={(e) => setOrganizationName(e.target.value)}
-          required
-        />
-        <Field
-          id="reg-name"
-          label="Your full name"
-          value={fullName}
-          onChange={(e) => setFullName(e.target.value)}
-          required
-        />
-        <Field
-          id="reg-email"
-          label="Work email"
-          type="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          required
-        />
-        <Field
-          id="reg-password"
-          label="Password"
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          required
-        />
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        {status && (
-          <p role="status" className="text-sm text-emerald-600">
-            {status}
-          </p>
-        )}
-        <Button type="submit" className="w-full" disabled={!configured || busy}>
-          {busy ? "Creating workspace…" : "Create workspace"}
-        </Button>
-      </form>
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          <Field
+            id="full-name"
+            label="Your full name"
+            value={fullName}
+            onChange={(e) => setFullName(e.target.value)}
+            required
+          />
+          <Field
+            id="org-name"
+            label="Organization name"
+            value={orgName}
+            onChange={(e) => {
+              const next = e.target.value;
+              setOrgName(next);
+              if (!slugEdited) setOrgSlug(slugifyOrg(next));
+            }}
+            required
+          />
+          <Field
+            id="org-slug"
+            label="Organization URL identifier"
+            placeholder="e.g. greenhill-academy"
+            value={orgSlug}
+            onChange={(e) => {
+              setSlugEdited(true);
+              setOrgSlug(e.target.value.toLowerCase());
+            }}
+            pattern="^[a-z0-9][a-z0-9-]{1,118}[a-z0-9]$"
+            required
+          />
+          <Field
+            id="company-reg-number"
+            label="Company / institution registration number"
+            value={regNumber}
+            onChange={(e) => setRegNumber(e.target.value)}
+            required
+          />
+          <Field
+            id="reg-phone"
+            label="M-Pesa / work phone number"
+            type="tel"
+            placeholder="+254712345678"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            required
+          />
+          <Field
+            id="reg-email"
+            label="Work email"
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+          />
+          <Field
+            id="reg-password"
+            label="Password (minimum 12 characters)"
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            minLength={12}
+          />
+          {plans.length > 0 && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="reg-plan">Commercial package</Label>
+                <select
+                  id="reg-plan"
+                  value={selectedPlan?.code ?? planCode}
+                  onChange={(e) => setPlanCode(e.target.value)}
+                  className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                >
+                  {plans.map((plan) => (
+                    <option key={plan.code} value={plan.code}>
+                      {plan.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="reg-interval">Billing interval</Label>
+                <select
+                  id="reg-interval"
+                  value={billingInterval}
+                  onChange={(e) => setBillingInterval(e.target.value as "monthly" | "annual")}
+                  className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                >
+                  <option value="monthly">Monthly</option>
+                  <option value="annual">Annual</option>
+                </select>
+              </div>
+            </div>
+          )}
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+          {success && (
+            <p role="status" className="text-sm text-emerald-700 dark:text-emerald-400">
+              {success}
+            </p>
+          )}
+          <Button type="submit" className="w-full" disabled={!configured || busy}>
+            {busy ? "Creating account…" : "Create organization"}
+          </Button>
+        </form>
+      </div>
     </AuthShell>
   );
 }
 
 export function ForgotPasswordPage() {
+  pageHead(
+    "Reset Password — OneCore",
+    "Request a OneCore password reset link.",
+    "/forgot-password",
+  );
   const configured = isApiConfigured();
   const [email, setEmail] = useState("");
-  const [status, setStatus] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    setError(null);
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
     setBusy(true);
+    setMessage(null);
+    setError(null);
     try {
-      await publicApiRequest("/auth/forgot-password", { method: "POST", body: { email } });
-      setStatus("If an account exists for that email, reset instructions have been sent.");
+      const response = await publicApiRequest<{ message?: string }>(
+        "/auth/password-reset/request",
+        {
+          method: "POST",
+          body: { email: email.trim().toLowerCase() },
+        },
+      );
+      setMessage(
+        response?.message ||
+          "If an active OneCore account matches that email, a password reset link will be sent.",
+      );
     } catch (err) {
       setError(describeApiError(err));
     } finally {
@@ -253,151 +406,127 @@ export function ForgotPasswordPage() {
 
   return (
     <AuthShell
-      title="Forgot password"
-      subtitle="Request a password reset link for your OneCore account."
+      title="Forgot your password?"
+      subtitle="Enter your work email and we will send password recovery instructions."
       footer={
-        <Link to="/login" className="underline hover:text-foreground">
-          Back to sign in
+        <Link to="/login" className="font-semibold text-primary hover:underline">
+          ← Back to sign in
         </Link>
       }
     >
-      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <div className="space-y-4">
         {!configured && <ApiPendingNotice feature="Password recovery" />}
-        <Field
-          id="forgot-email"
-          label="Email address"
-          type="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          required
-        />
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        {status && (
-          <p role="status" className="text-sm text-emerald-600">
-            {status}
-          </p>
-        )}
-        <Button type="submit" className="w-full" disabled={!configured || busy}>
-          {busy ? "Sending…" : "Send reset instructions"}
-        </Button>
-      </form>
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          <Field
+            id="reset-email"
+            label="Work email"
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+          />
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+          {message && (
+            <p role="status" className="text-sm text-primary">
+              {message}
+            </p>
+          )}
+          <Button type="submit" className="w-full" disabled={!configured || busy}>
+            {busy ? "Sending…" : "Send reset instructions"}
+          </Button>
+        </form>
+      </div>
     </AuthShell>
   );
 }
 
 export function ResetPasswordPage() {
+  pageHead(
+    "Set New Password — OneCore",
+    "Complete OneCore password reset with your recovery token.",
+    "/reset-password",
+  );
   const configured = isApiConfigured();
-  const [token, setToken] = useState("");
-  const [password, setPassword] = useState("");
-  const [status, setStatus] = useState<string | null>(null);
+  const initialToken =
+    typeof window !== "undefined"
+      ? (new URLSearchParams(window.location.search).get("token") ?? "")
+      : "";
+  const [token, setToken] = useState(initialToken);
+  const [newPassword, setNewPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setMessage(null);
     setError(null);
     try {
-      await publicApiRequest("/auth/reset-password", {
-        method: "POST",
-        body: { token, new_password: password },
-      });
-      setStatus("Password updated. You can now sign in.");
+      const response = await publicApiRequest<{ message?: string }>(
+        "/auth/password-reset/confirm",
+        {
+          method: "POST",
+          body: { token: token.trim(), new_password: newPassword },
+        },
+      );
+      setMessage(response?.message || "Password updated. Sign in again with your new password.");
     } catch (err) {
       setError(describeApiError(err));
+    } finally {
+      setBusy(false);
     }
   }
 
   return (
     <AuthShell
-      title="Reset password"
-      subtitle="Choose a new password using your reset token."
+      title="Set a new password"
+      subtitle="Enter your recovery token and choose a new password of at least 12 characters."
       footer={
-        <Link to="/login" className="underline hover:text-foreground">
-          Return to sign in
+        <Link to="/login" className="font-semibold text-primary hover:underline">
+          ← Back to sign in
         </Link>
       }
     >
-      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-        {!configured && <ApiPendingNotice feature="Password reset" />}
-        <Field
-          id="reset-token"
-          label="Reset token"
-          value={token}
-          onChange={(e) => setToken(e.target.value)}
-          required
-        />
-        <Field
-          id="reset-password"
-          label="New password"
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          required
-        />
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        {status && (
-          <p role="status" className="text-sm text-emerald-600">
-            {status}
-          </p>
-        )}
-        <Button type="submit" className="w-full" disabled={!configured}>
-          Update password
-        </Button>
-      </form>
-    </AuthShell>
-  );
-}
-
-export function AccountSecurityPage() {
-  const { token } = useAuthSession();
-  const mfa = useQuery({
-    queryKey: ["mfa-status"],
-    queryFn: () =>
-      apiRequest<{ enabled: boolean; recovery_codes_remaining: number }>("/auth/mfa/status"),
-    enabled: !!token && isApiConfigured(),
-    retry: false,
-  });
-
-  return (
-    <SiteLayout>
-      <PageHero
-        eyebrow="Account Security"
-        title="MFA & active sessions"
-        intro="Manage multi-factor authentication and review active signed-in devices."
-      />
-      <Section>
-        {!isApiConfigured() || !token ? (
-          <EmptyNotice
-            title="Sign in required"
-            body="Sign in with a connected OneCore API to manage MFA and active sessions."
-            action={
-              <Button asChild>
-                <Link to="/login">Sign in</Link>
-              </Button>
-            }
+      <div className="space-y-4">
+        {!configured && <ApiPendingNotice feature="Password reset confirmation" />}
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          <Field
+            id="reset-token"
+            label="Recovery token"
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+            required
+            minLength={32}
           />
-        ) : mfa.isPending ? (
-          <p className="text-sm text-muted-foreground">Loading security settings…</p>
-        ) : mfa.isError ? (
-          <EmptyNotice title="Security status unavailable" body={describeApiError(mfa.error)} />
-        ) : (
-          <div className="rounded-xl border bg-card p-6 shadow-elevated">
-            <p className="text-sm font-medium">
-              MFA status: {mfa.data?.enabled ? "Enabled" : "Not enrolled"}
+          <Field
+            id="new-password"
+            label="New password (minimum 12 characters)"
+            type="password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            required
+            minLength={12}
+          />
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Recovery codes remaining: {mfa.data?.recovery_codes_remaining ?? 0}
+          )}
+          {message && (
+            <p role="status" className="text-sm text-emerald-700 dark:text-emerald-400">
+              {message}
             </p>
-          </div>
-        )}
-      </Section>
-    </SiteLayout>
+          )}
+          <Button type="submit" className="w-full" disabled={!configured || busy}>
+            {busy ? "Updating…" : "Update password"}
+          </Button>
+        </form>
+      </div>
+    </AuthShell>
   );
 }
