@@ -1604,6 +1604,21 @@ def _b2c_callback(db: Session, token: str, body: dict, timeout=False):
         params = ((result.get("ResultParameters") or {}).get("ResultParameter") or [])
         metadata = {str(item.get("Key")): item.get("Value") for item in params if isinstance(item, dict)}
         receipt = str(metadata.get("TransactionReceipt") or "")
+        callback_amount = metadata.get("TransactionAmount")
+        try:
+            paid_amount = Decimal(str(callback_amount)).quantize(CENT)
+            if not paid_amount.is_finite() or paid_amount <= 0:
+                raise ValueError("non-positive amount")
+        except Exception:
+            intent.status = "exception"
+            intent.result_description = "Successful B2C callback is missing a valid transaction amount"
+            db.commit()
+            return True
+        if paid_amount != Decimal(str(intent.amount)).quantize(CENT):
+            intent.status = "exception"
+            intent.result_description = "B2C callback amount does not match the requested refund"
+            db.commit()
+            return True
         if intent.school_fee_refund_id is not None:
             refund_record = db.query(Record).filter_by(
                 id=intent.school_fee_refund_id, organization_id=intent.organization_id,
@@ -1642,21 +1657,6 @@ def _b2c_callback(db: Session, token: str, body: dict, timeout=False):
         refund = db.query(POSRefund).filter_by(
             id=intent.refund_id, organization_id=intent.organization_id
         ).with_for_update().first()
-        callback_amount = metadata.get("TransactionAmount")
-        try:
-            paid_amount = Decimal(str(callback_amount)).quantize(CENT)
-            if not paid_amount.is_finite() or paid_amount <= 0:
-                raise ValueError("non-positive amount")
-        except Exception:
-            intent.status = "exception"
-            intent.result_description = "Successful B2C callback is missing a valid transaction amount"
-            db.commit()
-            return True
-        if paid_amount != Decimal(str(intent.amount)).quantize(CENT):
-            intent.status = "exception"
-            intent.result_description = "B2C callback amount does not match the requested refund"
-            db.commit()
-            return True
         if not refund or not receipt:
             intent.status = "exception"
             intent.result_description = "Successful B2C callback is missing its refund record or transaction receipt"
