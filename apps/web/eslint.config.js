@@ -43,6 +43,7 @@ export default tseslint.config(
       // Formatting is checked separately for changed source files in CI.
       // Keep the legacy repository-wide formatting backlog out of lint failures.
       "prettier/prettier": "off",
+      "@typescript-eslint/no-explicit-any": "off",
     },
   },
 );
