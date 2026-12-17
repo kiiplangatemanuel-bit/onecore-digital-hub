@@ -20,7 +20,6 @@ import {
   HandCoins,
   BriefcaseBusiness,
 } from "lucide-react";
-import type { FileRoutesByTo } from "@/routeTree.gen";
 
 /** Static (non-parameterised) public paths known to the router. */
 export type StaticPath =
