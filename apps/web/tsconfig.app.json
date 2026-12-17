@@ -22,5 +22,5 @@
     }
   },
   "include": ["src"],
-  "exclude": ["src/routes/**", "src/test/**", "src/routeTree.gen.ts"]
+  "exclude": ["src/routes/**", "src/test/**", "src/**/*.test.ts", "src/**/*.test.tsx", "src/**/__tests__/**", "src/routeTree.gen.ts"]
 }
