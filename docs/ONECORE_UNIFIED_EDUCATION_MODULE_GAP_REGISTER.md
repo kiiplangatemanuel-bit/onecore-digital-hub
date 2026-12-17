@@ -200,3 +200,8 @@ Commit `c0857025dc0b1d612336f6526fa06e05a846182c` on `fix/p0-ci-evidence-reconci
 ### Education product disposition
 
 The 32-module register above remains a source-based gap register, not a claim that these modules are complete. The new full-suite evidence reinforces the **P0 BLOCKED** status. Junior/Senior school and University work remains gated; no P1/P2 implementation should be started or marked accepted until P0 exit criteria pass on one exact commit and owner review is recorded.
+
+
+## 11. Follow-up verification — 2026-12-17
+
+The generated knowledge-index artifact staging correction has now passed GitHub Actions run `49976285033`: the focused suite passed 22/22, retrieval evaluation passed 6/6, and the workflow successfully committed the 3,454,171-byte compressed index plus 21 generated module dossiers in commit `678419033fa98344bbc4dfcddbead978396bf128`. This supersedes the pending-verification note in section 10 for repository workflow execution only. Deployed API image inclusion and live citation verification remain untested. The full P0 gate remains blocked by backend and frontend failures.
