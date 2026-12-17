@@ -210,6 +210,7 @@ jobs:
         run: python -m pytest -v apps/api/tests/test_product_centre_and_provisioning.py 2>&1 | tee /tmp/onecore-education-provisioning-pytest.log
       - name: Verify five-institution PostgreSQL 17 security and RLS acceptance
         id: education_postgres_security
+        working-directory: ${{ github.workspace }}
         run: python -m pytest -v apps/api/tests/test_education_security_acceptance.py 2>&1 | tee /tmp/onecore-education-postgres-security.log
       - name: Run backend API, migration, and tenant-isolation tests
         id: backend_tests
