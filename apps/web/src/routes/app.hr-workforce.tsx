@@ -1114,7 +1114,7 @@ function HRWorkforcePage() {
             intro="Employee records and applicant offers are resolved from the signed-in account email."
           >
             {" "}
-            {myOffers.data?.length > 0 && (
+            {(myOffers.data ?? []).length > 0 && (
               <div className="mb-4 space-y-3 rounded-lg border p-3">
                 <h3 className="font-semibold">Employment offers awaiting your response</h3>
                 {(myOffers.data ?? []).map((offer: any) => (
