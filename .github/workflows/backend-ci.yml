@@ -292,10 +292,47 @@ jobs:
             FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname='public' AND c.relkind='r'
           """)
-          equal("RLS policy definitions", """
-            SELECT string_agg(format('%I.%I:%I:%s:%s:%s:%s', schemaname, tablename, policyname, cmd, roles, coalesce(qual,''), coalesce(with_check,'')), E'\\n' ORDER BY schemaname, tablename, policyname)
-            FROM pg_policies WHERE schemaname='public'
-          """)
+          def policy_snapshot(url):
+              sql = """
+                SELECT coalesce(
+                  json_agg(json_build_array(
+                    schemaname, tablename, policyname, permissive, roles, cmd,
+                    coalesce(qual, ''), coalesce(with_check, '')
+                  ) ORDER BY schemaname, tablename, policyname),
+                  '[]'::json
+                )::text
+                FROM pg_policies WHERE schemaname='public'
+              """
+              return json.loads(query(url, sql))
+
+          import json
+          source_policies = policy_snapshot(source)
+          restored_policies = policy_snapshot(target)
+
+          def normalize_policy(row):
+              return [
+                  " ".join(value.split()) if isinstance(value, str)
+                  else sorted(value) if isinstance(value, list)
+                  else value
+                  for value in row
+              ]
+
+          source_policies = [normalize_policy(row) for row in source_policies]
+          restored_policies = [normalize_policy(row) for row in restored_policies]
+          if source_policies != restored_policies:
+              source_map = {tuple(row[:3]): row for row in source_policies}
+              target_map = {tuple(row[:3]): row for row in restored_policies}
+              differing = sorted(
+                  key for key in set(source_map) | set(target_map)
+                  if source_map.get(key) != target_map.get(key)
+              )
+              first = differing[0] if differing else "policy inventory"
+              raise AssertionError(
+                  f"RLS policy mismatch at {first}: "
+                  f"source={source_map.get(first)!r}; restored={target_map.get(first)!r}; "
+                  f"source_count={len(source_policies)}; restored_count={len(restored_policies)}"
+              )
+          print(f"Verified {len(source_policies)} normalized RLS policy definitions after restore.")
           equal("constraint inventory", "SELECT count(*) FROM pg_constraint con JOIN pg_class c ON c.oid=con.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public'")
           equal("index inventory", "SELECT count(*) FROM pg_indexes WHERE schemaname='public'")
           equal("sequence state", """
