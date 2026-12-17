@@ -484,8 +484,8 @@ def test_school_finance_frontend_exposes_statement_and_provider_reconciliation_s
     from pathlib import Path
     source=(Path(__file__).resolve().parents[3]/"apps"/"web"/"src"/"routes"/"app.$module.tsx").read_text(encoding="utf-8")
     assert '"/integrations/mpesa/school/fees/payments/{id}/stk-push"' in source
-    assert '"/integrations/mpesa/settlements/{id}/reconcile"' in source
+    assert '"/integrations/mpesa/settlements/{batch_id}/reconcile"' in source
     assert '"/school/reconciliation/bank/match"' in source
-    assert '"/accounting/bank-statements/{id}/reconcile"' in source
+    assert '"/accounting/bank-statements/{statement_id}/reconcile"' in source
     assert '"/school/fees/refunds/{id}/post"' in source
-    assert '"/school/notifications/{id}/deliveries"' in source
+    assert '"/school/notifications/{notification_id}/deliveries"' in source
