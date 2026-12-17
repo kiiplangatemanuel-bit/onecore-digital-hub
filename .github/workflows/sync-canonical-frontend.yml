@@ -37,16 +37,9 @@ jobs:
         run: |
           set -euo pipefail
           test -d apps/web/src
-          if [[ -d src ]]; then
-            while IFS= read -r -d '' source; do
-              relative="${source#src/}"
-              if [[ ! -f "apps/web/src/$relative" ]]; then
-                echo "ERROR: Root source has no canonical counterpart: $relative"
-                exit 1
-              fi
-            done < <(find src -type f -print0)
-            echo "Root source files are fully represented in apps/web/src; content reconciliation report is produced by frontend CI."
-          fi
+          test ! -d src
+          test -d archive/legacy-root-frontend/src
+          echo "The duplicate root source is preserved under archive/legacy-root-frontend; apps/web/src is the only active frontend source tree."
           test -f apps/web/src/lib/api.ts
           test -f apps/web/src/lib/site.ts
           test -f apps/web/package.json
