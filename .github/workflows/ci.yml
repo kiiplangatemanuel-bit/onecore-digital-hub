@@ -186,7 +186,7 @@ jobs:
         working-directory: ${{ github.workspace }}/apps/web
         run: |
           set -euo pipefail
-          mapfile -d '' format_files < <(find src e2e -type f \\( -name '*.ts' -o -name '*.tsx' -o -name '*.css' \\) ! -name 'routeTree.gen.ts' -print0)
+          mapfile -d '' format_files < <(find src e2e -type f \( -name '*.ts' -o -name '*.tsx' -o -name '*.css' \) ! -name 'routeTree.gen.ts' -print0)
           format_files+=(playwright.config.ts)
           bunx prettier --write "${format_files[@]}" 2>&1 | tee /tmp/onecore-frontend-format-write.log
           if ! git diff --quiet -- src e2e playwright.config.ts; then
