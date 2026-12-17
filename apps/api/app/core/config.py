@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     debug: bool = False
     secret_key: str = Field(default="unsafe-development-key-change-me")
     access_token_expire_minutes: int = Field(default=30, ge=5, le=60)
+    refresh_token_expire_days: int = Field(default=7, ge=1, le=30)
     trusted_hosts: str = "*"
     force_https: bool = False
     login_rate_limit_attempts: int = Field(default=5, ge=1, le=30)
@@ -28,10 +29,11 @@ class Settings(BaseSettings):
     database_pool_recycle_seconds: int = Field(default=1800, ge=60, le=86400)
     cors_origins: str = "http://localhost:3000,http://localhost:8000"
     portal_redirect_origins: str = ""
-    # The designated Root Superadmin identity is repaired at startup; no password is changed.
-    root_superadmin_email: str = "emanuelkirui1@gmail.com"
+    # Optional designated Root Superadmin email repaired at startup; must be configured explicitly via environment.
+    root_superadmin_email: str = ""
     bootstrap_admin_email: str = ""
     bootstrap_admin_password: str = ""
+    require_tracked_sessions: bool = False
 
     integration_credentials_encryption_key: str = ""  # 32-byte hex AES-256 key for tenant provider secrets.
     platform_integration_credentials_encryption_key: str = ""  # Dedicated Fernet key for platform-owned shared provider credentials.
@@ -112,7 +114,6 @@ class Settings(BaseSettings):
     crm_delivery_callback_secret: str = ""
     healthcare_phi_encryption_key: str = ""
     mfa_encryption_key: str = ""
-    integration_credentials_encryption_key: str = ""
     integration_worker_token: str = ""
     integration_worker_api_base_url: str = ""
 
@@ -180,6 +181,10 @@ class Settings(BaseSettings):
             or self.database_connection_url
             or self.supabase_db_url.strip()
         )
+
+    @property
+    def is_production_like(self) -> bool:
+        return self.app_env.strip().lower() in {"production", "prod", "staging"}
 
     @model_validator(mode="after")
     def validate_production_security(self):

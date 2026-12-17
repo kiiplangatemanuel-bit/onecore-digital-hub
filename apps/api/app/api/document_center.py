@@ -912,7 +912,13 @@ def download_signed_document(document_id: int, membership=Depends(active_members
         from app.api.platform_commerce import _s3
         from app.core.config import settings
         url = _s3().generate_presigned_url(
-            "get_object", Params={"Bucket": settings.s3_bucket, "Key": version.object_key},
+            "get_object",
+            Params={
+                "Bucket": settings.s3_bucket,
+                "Key": version.object_key,
+                "ResponseContentDisposition": 'attachment; filename="signed-document.pdf"',
+                "ResponseContentType": "application/pdf",
+            },
             ExpiresIn=300,
         )
     except Exception:

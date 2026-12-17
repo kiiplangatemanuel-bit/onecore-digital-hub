@@ -15,12 +15,16 @@ from app.core import runtime_role as _runtime_role  # noqa: F401
 
 
 def normalized_database_url(value: str):
-    """Return a psycopg 3 URL and require TLS for Supabase connections."""
+    """Return a psycopg 3 URL and require TLS for managed PostgreSQL connections."""
     url = make_url(value)
     if url.get_backend_name() == "postgresql" and url.drivername in {"postgres", "postgresql"}:
         url = url.set(drivername="postgresql+psycopg")
     host = (url.host or "").lower()
-    if host.endswith(".supabase.co") or host.endswith(".pooler.supabase.com"):
+    if (
+        host.endswith(".supabase.co")
+        or host.endswith(".pooler.supabase.com")
+        or host.endswith(".render.com")
+    ):
         query = dict(url.query)
         if query.get("sslmode", "").lower() not in {"require", "verify-ca", "verify-full"}:
             query["sslmode"] = "require"

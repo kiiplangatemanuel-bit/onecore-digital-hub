@@ -63,7 +63,13 @@ def create_access_token(
 ) -> str:
     lifetime_minutes = min(settings.access_token_expire_minutes, 10) if mfa_setup_only else settings.access_token_expire_minutes
     exp = expires_at or (datetime.now(timezone.utc) + timedelta(minutes=lifetime_minutes))
-    claims = {"sub": str(user_id), "exp": exp, "ver": int(auth_version)}
+    claims = {
+        "sub": str(user_id),
+        "exp": exp,
+        "ver": int(auth_version),
+        "iss": "onecore-api",
+        "typ": "mfa_setup" if mfa_setup_only else "access",
+    }
     if mfa_verified:
         claims["mfa_verified"] = True
     if mfa_setup_only:
@@ -207,13 +213,17 @@ def _resolve_current_user(token: str, db: Session, *, allow_mfa_setup_only: bool
         headers={"WWW-Authenticate": "Bearer"},
     )
     try:
-        payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
+        payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"], issuer="onecore-api")
         user_id = int(payload.get("sub", "0"))
         token_version = int(payload.get("ver", 0))
     except (jwt.InvalidTokenError, ValueError):
         raise error
 
     setup_only = payload.get("mfa_setup_only") is True
+    token_type = payload.get("typ")
+    expected_type = "mfa_setup" if setup_only else "access"
+    if token_type != expected_type:
+        raise error
     if setup_only and not allow_mfa_setup_only:
         raise error
 
@@ -231,6 +241,8 @@ def _resolve_current_user(token: str, db: Session, *, allow_mfa_setup_only: bool
     )
 
     session_id = payload.get("sid")
+    if not setup_only and session_id is None and (settings.is_production_like or settings.require_tracked_sessions):
+        raise error
     db.info["onecore_session_id"] = None
     db.info["onecore_mfa_setup_only"] = setup_only
     db.info["onecore_mfa_verified"] = payload.get("mfa_verified") is True

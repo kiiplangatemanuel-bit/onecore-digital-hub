@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager, suppress
 import asyncio
 import logging
 import os
+import re
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -24,7 +25,7 @@ class HealthProbeTrustedHostMiddleware(TrustedHostMiddleware):
             await self.app(scope, receive, send)
             return
         await super().__call__(scope, receive, send)
-from sqlalchemy import text, func
+from sqlalchemy import bindparam, text, func
 from app.core.platform_security import LoginRateLimiter, RedisLoginRateLimiter
 from fastapi.responses import HTMLResponse
 from app.core.config import settings
@@ -84,7 +85,7 @@ from app.api.public_site_admin import router as public_site_admin_router
 from app.api.legal_documents import router as legal_documents_router
 from app.api.public_site_admin import publish_due_scheduled_content
 from app.api.auth_mfa import router as auth_mfa_router
-from app.api.user_sessions import router as user_sessions_router
+from app.api.user_sessions import router as user_sessions_router, session_auth_router
 from app.api.supabase_auth import router as supabase_auth_router
 from app.api.developer_api_keys import router as developer_api_keys_router
 from app.api.developer_access import router as developer_access_router
@@ -356,12 +357,10 @@ trusted_hosts = [x.strip() for x in settings.trusted_hosts.split(",") if x.strip
 if trusted_hosts and "*" not in trusted_hosts:
     app.add_middleware(HealthProbeTrustedHostMiddleware, allowed_hosts=trusted_hosts)
 app.add_middleware(CORSMiddleware,
-                   allow_origins=list(dict.fromkeys([x.strip() for x in settings.cors_origins.split(",") if x.strip()] + ["https://onecore-digital-hub.vercel.app"])),
-                   # Verified customer domains serve public white-label websites; no cookies are enabled.
-                   allow_origin_regex=r"https?://([a-z0-9-]+\.)+[a-z]{2,63}",
-                   allow_credentials=False,
+                   allow_origins=[o for o in dict.fromkeys([x.strip() for x in settings.cors_origins.split(",") if x.strip()] + ["https://onecore-digital-hub.vercel.app"]) if o != "*"],
+                   allow_credentials=True,
                    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-                   allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key", "X-Organization-ID", "X-Branch-ID", "X-POS-Device-Token", "X-Support-Access-Token", "X-OneCore-API-Key", "X-OneCore-Visitor"])
+                   allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key", "X-Organization-ID", "X-Branch-ID", "X-POS-Device-Token", "X-Support-Access-Token", "X-OneCore-API-Key", "X-OneCore-Visitor", "X-OneCore-CSRF"])
 def _build_rate_limiter(max_attempts: int, window_seconds: int, key_prefix: str):
     if settings.redis_url.strip():
         return RedisLoginRateLimiter(
@@ -432,6 +431,7 @@ app.include_router(public_site_admin_router)
 app.include_router(legal_documents_router)
 app.include_router(auth_mfa_router)
 app.include_router(user_sessions_router)
+app.include_router(session_auth_router)
 app.include_router(supabase_auth_router)
 app.include_router(developer_api_keys_router)
 app.include_router(developer_access_router)
@@ -540,9 +540,12 @@ async def platform_security_middleware(request, call_next):
 
     client_ip = request.client.host if request.client else "unknown"
     login_request = request.url.path in {"/api/v1/auth/login", "/api/v1/auth/supabase-session"} and request.method == "POST"
-    public_write_request = request.method == "POST" and request.url.path in {
-        "/api/v1/auth/register-organization", "/api/v1/auth/register-invited", "/api/v1/auth/register-applicant", "/api/v1/auth/verify-email", "/api/v1/auth/exchange-portal-code", "/api/v1/auth/password-reset/request", "/api/v1/auth/password-reset/confirm", "/api/v1/auth/mfa/challenge", "/api/v1/support/public/tickets"
-    }
+    public_write_request = request.method == "POST" and (
+        request.url.path in {
+            "/api/v1/auth/register-organization", "/api/v1/auth/register-partner", "/api/v1/auth/register-invited", "/api/v1/auth/register-applicant", "/api/v1/auth/registration/recover", "/api/v1/auth/verify-email", "/api/v1/auth/exchange-portal-code", "/api/v1/auth/password-reset/request", "/api/v1/auth/password-reset/confirm", "/api/v1/auth/mfa/challenge", "/api/v1/auth/refresh", "/api/v1/support/public/tickets"
+        }
+        or request.url.path.startswith("/api/v1/support/public/")
+    )
     response = None
     is_health_probe = request.url.path in {"/health", "/ready"}
     if settings.force_https and request.url.scheme != "https" and not is_health_probe:
@@ -660,17 +663,19 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
         "mfa_recovery_codes", "mfa_challenges", "identity_email_deliveries",
     )
     required_tables = tuple(sorted(set(required_tables) | metadata_tenant_tables))
-    table_names = ", ".join("'" + name + "'" for name in required_tables)
+    if any(not re.fullmatch(r"[a-z_][a-z0-9_]*", name) for name in required_tables):
+        raise RuntimeError("Invalid table identifier in RLS readiness check")
     if stage_callback:
         stage_callback("rls_catalog_check")
-    rows = connection.execute(text(f"""
+    catalog_query = text("""
         SELECT c.relname, c.relrowsecurity AS rls_enabled,
                c.relforcerowsecurity AS rls_forced,
                EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid) AS has_policy
         FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = 'public' AND c.relname IN ({table_names})
-    """)).mappings().all()
+        WHERE n.nspname = 'public' AND c.relname = ANY(:table_names)
+    """).bindparams(bindparam("table_names", value=list(required_tables)))
+    rows = connection.execute(catalog_query).mappings().all()
     verified = {row["relname"]: row for row in rows}
     missing = [name for name in required_tables if name not in verified]
     unsafe = [
@@ -734,7 +739,7 @@ def readiness():
     from fastapi import HTTPException
     from app.core.database import engine
     stage = "database_connect"
-    production = settings.app_env.strip().lower() in {"production", "prod"}
+    production = settings.app_env.strip().lower() in {"production", "prod", "staging"}
     try:
         with engine.connect() as connection:
             stage = "database_ping"

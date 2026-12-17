@@ -1,16 +1,26 @@
-"""Authenticated account session inventory and per-device revocation."""
+"""Authenticated account session inventory, cookie refresh rotation, and logout."""
 from datetime import datetime, timezone
+import jwt
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.identity_models import UserSession
 from app.core.models import AuditEvent, User
-from app.core.security import current_user
+from app.core.security import current_user, set_verified_user_context
+from app.services.user_sessions import (
+    REFRESH_COOKIE_NAME,
+    ensure_csrf_cookie,
+    logout_session_by_request,
+    rotate_refresh_session,
+    validate_csrf_and_origin,
+)
 
 
 router = APIRouter(prefix="/api/v1/auth/sessions", tags=["authentication"])
+session_auth_router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
 
 
 def _now() -> datetime:
@@ -36,6 +46,71 @@ def _session_view(row: UserSession, current_session_id: str | None, auth_version
         "invalidated_by_auth_version": row.auth_version != auth_version,
         "current": row.id == current_session_id,
     }
+
+
+@session_auth_router.get("/session/csrf")
+def get_session_csrf(request: Request, response: Response):
+    validate_csrf_and_origin(request, require_double_submit=False)
+    csrf_token = ensure_csrf_cookie(response, request)
+    return {
+        "csrf_token": csrf_token,
+        "has_refresh_cookie": bool(request.cookies.get(REFRESH_COOKIE_NAME)),
+    }
+
+
+@session_auth_router.post("/refresh")
+def refresh_access_token(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    validate_csrf_and_origin(request, require_double_submit=True)
+    raw_refresh = request.cookies.get(REFRESH_COOKIE_NAME)
+    return rotate_refresh_session(db, raw_refresh, request, response)
+
+
+@session_auth_router.post("/logout")
+def logout_current_session(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    bearer_user_id: int | None = None
+    bearer_session_id: str | None = None
+    auth_header = request.headers.get("authorization", "").strip()
+    if auth_header.lower().startswith("bearer "):
+        raw_jwt = auth_header.split(" ", 1)[1].strip()
+        try:
+            payload = jwt.decode(
+                raw_jwt,
+                settings.secret_key,
+                algorithms=["HS256"],
+                issuer="onecore-api",
+                options={"verify_exp": False},
+            )
+            uid = int(payload.get("sub", "0"))
+            sid = payload.get("sid")
+            if uid > 0 and isinstance(sid, str) and len(sid) == 36:
+                set_verified_user_context(db, uid)
+                user = db.get(User, uid)
+                if user and int(user.auth_version or 0) == int(payload.get("ver", -1)):
+                    bearer_user_id = uid
+                    bearer_session_id = sid
+        except (jwt.InvalidTokenError, ValueError):
+            pass
+
+    if bearer_session_id is None:
+        # Cookie-only logout must satisfy Origin + double-submit CSRF validation.
+        validate_csrf_and_origin(request, require_double_submit=True)
+
+    return logout_session_by_request(
+        db,
+        bearer_user_id=bearer_user_id,
+        bearer_session_id=bearer_session_id,
+        raw_refresh_token=request.cookies.get(REFRESH_COOKIE_NAME),
+        request=request,
+        response=response,
+    )
 
 
 @router.get("")
@@ -69,6 +144,8 @@ def revoke_other_sessions(user: User = Depends(current_user), db: Session = Depe
     for row in rows:
         row.revoked_at = now
         row.revoked_reason = "user_revoked_other_sessions"
+        row.refresh_token_hash = None
+        row.previous_refresh_token_hash = None
     db.add(AuditEvent(
         actor_user_id=user.id,
         organization_id=None,
@@ -94,6 +171,8 @@ def revoke_user_session(
     if row.revoked_at is None:
         row.revoked_at = _now()
         row.revoked_reason = "user_revoked_session"
+        row.refresh_token_hash = None
+        row.previous_refresh_token_hash = None
         db.add(AuditEvent(
             actor_user_id=user.id,
             organization_id=None,

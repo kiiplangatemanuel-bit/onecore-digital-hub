@@ -1114,7 +1114,9 @@ def _stk_callback(db: Session, token: str, body: dict):
                    "healthcare_invoice", intent.healthcare_invoice_id,
                    f"result_code:{intent.result_code};{intent.result_description}")
         else:
-            payment = db.query(POSPayment).filter_by(id=intent.payment_id).first()
+            payment = db.query(POSPayment).filter_by(
+                id=intent.payment_id, organization_id=intent.organization_id
+            ).first()
             if payment:
                 payment.status = "unsettled"
             _audit(db, intent.organization_id, None, "mpesa.stk.failed",
@@ -1317,6 +1319,8 @@ def _b2c_callback(db: Session, token: str, body: dict, timeout=False):
         callback_amount = metadata.get("TransactionAmount")
         try:
             paid_amount = Decimal(str(callback_amount)).quantize(CENT)
+            if not paid_amount.is_finite() or paid_amount <= 0:
+                raise ValueError("non-positive amount")
         except Exception:
             intent.status = "exception"
             intent.result_description = "Successful B2C callback is missing a valid transaction amount"

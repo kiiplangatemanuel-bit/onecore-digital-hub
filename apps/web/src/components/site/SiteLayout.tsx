@@ -1,12 +1,14 @@
-import { type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { SiteHeader } from "./SiteHeader";
 import { SiteFooter } from "./SiteFooter";
-import { getAccessToken } from "@/lib/api";
+import { getAccessToken, subscribeAuthChange } from "@/lib/api";
 
 export function SiteLayout({ children }: { children: ReactNode }) {
-  // A stored session token switches the shared site shell into workspace mode
-  // immediately, avoiding a public-footer flash while /auth/me is being checked.
-  const authenticated = !!getAccessToken();
+  const [authenticated, setAuthenticated] = useState(() => !!getAccessToken());
+  useEffect(() => {
+    setAuthenticated(!!getAccessToken());
+    return subscribeAuthChange(() => setAuthenticated(!!getAccessToken()));
+  }, []);
   return (
     <div className="flex min-h-screen flex-col">
       <a

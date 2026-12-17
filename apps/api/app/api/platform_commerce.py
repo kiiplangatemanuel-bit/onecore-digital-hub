@@ -348,6 +348,34 @@ def _s3():
                         config=Config(signature_version="s3v4"))
 
 
+BLOCKED_ACTIVE_CONTENT_TYPES = frozenset({
+    "text/html",
+    "application/xhtml+xml",
+    "image/svg+xml",
+    "application/javascript",
+    "text/javascript",
+    "application/x-javascript",
+    "text/ecmascript",
+    "application/ecmascript",
+})
+BLOCKED_ACTIVE_EXTENSIONS = frozenset({".html", ".htm", ".xhtml", ".svg", ".svgz", ".js", ".mjs"})
+
+
+def _validated_upload_content_type(filename: str, raw_content_type: str | None) -> str:
+    lower_name = (filename or "").strip().lower()
+    if any(lower_name.endswith(ext) for ext in BLOCKED_ACTIVE_EXTENSIONS):
+        raise HTTPException(415, "Active web scripts and markup files cannot be uploaded")
+    base_type = (raw_content_type or "application/octet-stream").split(";", 1)[0].strip().lower()
+    if base_type in BLOCKED_ACTIVE_CONTENT_TYPES:
+        raise HTTPException(415, "Active web scripts and markup files cannot be uploaded")
+    return (base_type or "application/octet-stream")[:160]
+
+
+def _safe_disposition_name(filename: str) -> str:
+    cleaned = "".join(ch if (ch.isalnum() or ch in "._ -") else "_" for ch in (filename or "download")).strip()
+    return cleaned[:150] or "download"
+
+
 def _scan(data: bytes):
     if not settings.support_attachment_scanning_enabled or not settings.clamav_host:
         raise HTTPException(503, "File upload is disabled until the malware scanner is configured")
@@ -563,7 +591,7 @@ async def upload_file(file: UploadFile = File(...), parent_id: int | None = Quer
     _scan(data)
     key = f"organizations/{membership.organization_id}/files/{uuid.uuid4().hex}"
     digest = hashlib.sha256(data).hexdigest()
-    content_type = (file.content_type or "application/octet-stream")[:160]
+    content_type = _validated_upload_content_type(name, file.content_type)
     client = _s3()
     try:
         client.put_object(Bucket=settings.s3_bucket, Key=key, Body=data, ContentType=content_type,
@@ -716,7 +744,7 @@ async def upload_file_version(file_id: int, file: UploadFile = File(...),
     client = _s3()
     key = f"organizations/{membership.organization_id}/files/{uuid.uuid4().hex}"
     digest = hashlib.sha256(data).hexdigest()
-    content_type = (file.content_type or "application/octet-stream")[:160]
+    content_type = _validated_upload_content_type(name, file.content_type)
     try:
         client.put_object(Bucket=settings.s3_bucket, Key=key, Body=data, ContentType=content_type,
                           Metadata={"sha256": digest, "organization_id": str(membership.organization_id)})
@@ -829,8 +857,16 @@ def download_file_version(file_id: int, version_id: int, membership=Depends(acti
     if not version:
         raise HTTPException(404, "File version not found or not cleared for download")
     try:
-        url = _s3().generate_presigned_url("get_object", Params={"Bucket": settings.s3_bucket,
-            "Key": version.object_key}, ExpiresIn=300)
+        url = _s3().generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": settings.s3_bucket,
+                "Key": version.object_key,
+                "ResponseContentDisposition": f'attachment; filename="{_safe_disposition_name(file_row.name)}"',
+                "ResponseContentType": "application/octet-stream",
+            },
+            ExpiresIn=300,
+        )
     except Exception:
         raise HTTPException(502, "Private object storage could not issue a version download link")
     return {"url": url, "expires_in": 300, "version_number": version.version_number}
@@ -844,8 +880,16 @@ def download_file(file_id: int, membership=Depends(active_membership), db: Sessi
         raise HTTPException(404, "File not found or not cleared for download")
     _require_file_access(membership, row)
     try:
-        url = _s3().generate_presigned_url("get_object", Params={"Bucket": settings.s3_bucket, "Key": row.object_key,
-            "ResponseContentDisposition": f'attachment; filename="{row.name.replace(chr(34), "")}"'}, ExpiresIn=300)
+        url = _s3().generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": settings.s3_bucket,
+                "Key": row.object_key,
+                "ResponseContentDisposition": f'attachment; filename="{_safe_disposition_name(row.name)}"',
+                "ResponseContentType": "application/octet-stream",
+            },
+            ExpiresIn=300,
+        )
     except Exception:
         raise HTTPException(502, "Private object storage could not issue a download link")
     return {"url": url, "expires_in": 300, "name": row.name}
@@ -884,7 +928,16 @@ def download_shared_file(token: str, db: Session = Depends(get_db)):
     if not row:
         raise HTTPException(404, "Shared file is unavailable")
     try:
-        url = _s3().generate_presigned_url("get_object", Params={"Bucket": settings.s3_bucket, "Key": row.object_key}, ExpiresIn=300)
+        url = _s3().generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": settings.s3_bucket,
+                "Key": row.object_key,
+                "ResponseContentDisposition": f'attachment; filename="{_safe_disposition_name(row.name)}"',
+                "ResponseContentType": "application/octet-stream",
+            },
+            ExpiresIn=300,
+        )
     except Exception:
         raise HTTPException(502, "Private object storage could not issue a download link")
     share.downloads += 1

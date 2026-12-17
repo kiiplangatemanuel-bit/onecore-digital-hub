@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -15,7 +15,7 @@ from app.core.database import get_db
 from app.core.models import AuditEvent, PortalAuthorizationCode, User
 from app.core.identity_models import PortalAuthorizationAssurance
 from app.core.security import current_user, create_access_token, platform_role_requires_mfa, set_verified_user_context
-from app.services.user_sessions import create_user_session
+from app.services.user_sessions import create_user_session, issue_cookies_for_created_session
 
 router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
 
@@ -98,6 +98,7 @@ def exchange_portal_code(
     payload: PortalCodeExchange,
     db: Session = Depends(get_db),
     request: Request = None,
+    response: Response = None,
 ):
     redirect_uri = _trusted_redirect(payload.redirect_uri)
     challenge = base64.urlsafe_b64encode(
@@ -140,10 +141,14 @@ def exchange_portal_code(
         db, user, request, auth_method="portal", mfa_verified=mfa_verified
     )
     db.commit()
-    return {
+    csrf_token = issue_cookies_for_created_session(db, response, request)
+    result = {
         "access_token": create_access_token(
             user.id, user.auth_version, mfa_verified=mfa_verified,
             session_id=session.id, expires_at=session.expires_at,
         ),
         "token_type": "bearer",
     }
+    if csrf_token:
+        result["csrf_token"] = csrf_token
+    return result

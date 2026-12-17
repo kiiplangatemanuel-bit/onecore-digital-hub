@@ -1,29 +1,28 @@
 export const COMPANY = "OneCore Technologies Ltd";
 export const CANONICAL_ORIGIN = "https://onecore.co.ke";
 
-export type PublicRoute =
+export type NavPath =
   | "/"
   | "/products"
   | "/solutions"
   | "/pricing"
-  | "/search"
-  | "/support"
-  | "/status"
   | "/developers"
   | "/docs"
+  | "/support"
+  | "/about"
   | "/partners"
   | "/trust"
   | "/community"
   | "/events"
   | "/careers"
-  | "/about"
+  | "/status"
+  | "/search"
   | "/login"
-  | "/register"
-  | "/forgot-password";
+  | "/register";
 
 export type NavLink = {
   label: string;
-  to: PublicRoute;
+  to: NavPath;
   description?: string;
 };
 
@@ -32,14 +31,20 @@ export const primaryNav: NavLink[] = [
   { label: "Solutions", to: "/solutions" },
   { label: "Pricing", to: "/pricing" },
   { label: "Developers", to: "/developers" },
+  { label: "Docs", to: "/docs" },
   { label: "Support", to: "/support" },
 ];
 
-export const companyNav: NavLink[] = [
+export const companyNav: (NavLink & { description: string })[] = [
   {
-    label: "About OneCore",
+    label: "About",
     to: "/about",
-    description: "Company identity, mission and architectural principles.",
+    description: "Our unified platform architecture and mission.",
+  },
+  {
+    label: "Partners",
+    to: "/partners",
+    description: "Implementation, channel and technology partner programme.",
   },
   {
     label: "Trust & Security",
@@ -49,27 +54,22 @@ export const companyNav: NavLink[] = [
   {
     label: "System Status",
     to: "/status",
-    description: "Service health, uptime and maintenance notices.",
-  },
-  {
-    label: "Partners",
-    to: "/partners",
-    description: "Implementation, hardware and technology partners.",
+    description: "Live service availability and maintenance notices.",
   },
   {
     label: "Community",
     to: "/community",
-    description: "User community, releases and ecosystem stories.",
+    description: "Practitioner forums, guides and customer stories.",
   },
   {
     label: "Events",
     to: "/events",
-    description: "Product briefings, workshops and customer forums.",
+    description: "Workshops, product briefings and release webinars.",
   },
   {
     label: "Careers",
     to: "/careers",
-    description: "Join the engineering and operations team.",
+    description: "Open engineering, product and operations roles.",
   },
 ];
 
@@ -86,99 +86,80 @@ export const offerings: Offering[] = [
   {
     slug: "finance-accounting",
     name: "Finance & Accounting",
-    category: "Core Business OS",
-    summary: "Chart of accounts, journals, statements, bank reconciliation, FX and KRA eTIMS.",
+    category: "Core Operations",
+    summary:
+      "General ledger, invoicing, bank reconciliation, statutory tax and financial statements.",
     description:
-      "Complete double-entry general ledger connected directly to POS, procurement, payroll, billing and M-Pesa settlements.",
+      "Double-entry general ledger, multi-currency journals, maker-checker invoice approvals, automated bank statement matching, fixed assets, budgets and KRA eTIMS tax compliance.",
     features: [
-      "Automated subledger-to-GL posting",
-      "Bank statement import & reconciliation",
-      "KRA eTIMS tax & statutory compliance",
-      "Multi-currency FX & fiscal period locks",
+      "Chart of accounts & automated sub-ledger posting",
+      "Bank statement reconciliation & FX revaluation",
+      "KRA eTIMS statutory compliance & audit trail",
     ],
   },
   {
-    slug: "sales-customer-operations",
-    name: "CRM, POS & Commerce",
-    category: "Revenue Operations",
-    summary: "Customer lifecycle, quotes, sales orders, retail POS, loyalty and online billing.",
+    slug: "crm-sales",
+    name: "CRM & Revenue",
+    category: "Growth",
+    summary: "Contacts, pipeline stages, quotes, sales orders, campaigns and forecasting.",
     description:
-      "Unify field sales, quotations, omnichannel checkout, shift cash controls and customer communications.",
+      "Unify customer lifecycle management with quotes, sales orders, consent-aware campaign delivery, attribution and direct conversion into accounting invoices.",
     features: [
-      "Quotes, orders & automated invoicing",
-      "Offline-capable POS & peripheral bridge",
-      "M-Pesa STK push & till reconciliation",
-      "Consented customer campaigns",
-    ],
-  },
-  {
-    slug: "inventory-procurement",
-    name: "Inventory & Procurement",
-    category: "Supply Chain",
-    summary: "Requisitions, RFQs, purchase orders, goods receiving, warehouses and landed costs.",
-    description:
-      "Track multi-branch stock balances, batch expiry, supplier invoices and automated cost allocations.",
-    features: [
-      "Multi-warehouse stock & batch expiry",
-      "Approval-gated requisitions & POs",
-      "Goods receipt inspection & GRN",
-      "Landed cost & supplier payables bridge",
+      "Lead-to-order pipeline & quote management",
+      "Consent-tracked email & messaging campaigns",
+      "Revenue forecasting & invoice attribution",
     ],
   },
   {
     slug: "hr-payroll",
     name: "HR & Payroll",
     category: "Workforce",
-    summary: "Employee lifecycle, leave, attendance, Kenya statutory payroll and payslip delivery.",
+    summary: "Employee lifecycle, attendance, statutory payroll calculations and payslips.",
     description:
-      "Manage recruitment, onboarding, attendance and maker-checker payroll runs with statutory remittances.",
+      "Manage recruitment, onboarding, leave ledgers, attendance, statutory payroll deductions, maker-checker payroll approvals, payment batches and encrypted payslip delivery.",
     features: [
-      "PAYE, SHIF, NSSF & Housing Levy rules",
-      "Maker-checker payroll approvals",
-      "Encrypted payslip email delivery",
-      "Leave ledger & attendance tracking",
+      "Kenya statutory payroll & remittance schedules",
+      "Leave entitlement ledger & self-service payslips",
+      "Maker-checker payroll runs & GL posting",
     ],
   },
   {
-    slug: "education-management",
-    name: "Education & Campus",
-    category: "Industry OS",
-    summary: "Admissions, academics, examinations, transcripts, student fees and clearance.",
+    slug: "inventory-procurement",
+    name: "Inventory & Procurement",
+    category: "Supply Chain",
+    summary: "Warehouses, stock batches, requisitions, purchase orders and goods receiving.",
     description:
-      "End-to-end campus operations for schools, colleges and universities integrated with finance and M-Pesa.",
+      "Track multi-branch stock levels, batch expiry, landed cost allocations, approval-driven requisitions, RFQs, purchase orders, GRNs and supplier payables.",
     features: [
-      "Student lifecycle & curriculum units",
-      "Examinations & transcript integrity",
-      "Fee structures & M-Pesa fee intents",
-      "Finance clearance & academic progression",
+      "Multi-warehouse & batch expiry traceability",
+      "Requisitions, RFQs & 3-way PO/GRN matching",
+      "Automated inventory cost accounting",
     ],
   },
   {
-    slug: "healthcare-operations",
-    name: "Hospital, Pharmacy & Lab",
-    category: "Industry OS",
-    summary: "Patient encounters, admissions, dispensing, lab custody, PHI privacy and SHA.",
+    slug: "pos-retail",
+    name: "Point of Sale",
+    category: "Commerce",
+    summary: "Shifts, tills, offline-resilient checkout, loyalty, M-Pesa and card terminals.",
     description:
-      "Clinical, pharmacy and laboratory operations built with strict privacy controls and patient billing.",
+      "Run multi-branch retail and hospitality checkout with shift cash controls, M-Pesa STK Push and reconciliation, card terminal bridge integration and instant stock sync.",
     features: [
-      "Encrypted PHI & encounter audit trails",
-      "Pharmacy batch dispensing & expiry",
-      "Lab orders & specimen chain of custody",
-      "SHA & patient invoice settlement",
+      "Shift cash reconciliation & return controls",
+      "M-Pesa STK Push & settlement matching",
+      "Hardware peripheral bridge & offline resilience",
     ],
   },
   {
-    slug: "sacco-microfinance",
-    name: "SACCO & Microfinance",
-    category: "Financial Services",
-    summary: "Member KYC, savings ledgers, loan origination, guarantor workflows and repayments.",
+    slug: "industry-suites",
+    name: "Industry Suites",
+    category: "Vertical Operations",
+    summary: "Schools, hospitals, pharmacy, lab, SACCOs, property, hotels and restaurants.",
     description:
-      "Governed member savings and credit operations with M-Pesa collections and general ledger posting.",
+      "Purpose-built operational modules sharing the same identity, permissions, documents and accounting core across education, healthcare, microfinance, hospitality and real estate.",
     features: [
-      "Encrypted KYC & member registries",
-      "Loan origination, collateral & guarantors",
-      "Installment schedules & repayments",
-      "Automated SACCO-to-GL reconciliation",
+      "Education academics, exams, fees & transcripts",
+      "Hospital clinical workflows, pharmacy & lab custody",
+      "SACCO KYC, savings ledger & loan lifecycle",
     ],
   },
 ];
@@ -187,11 +168,19 @@ export function getOffering(slug: string): Offering | undefined {
   return offerings.find((item) => item.slug === slug);
 }
 
-export function pageHead(options: { title: string; description: string; path: string }) {
-  const canonicalUrl = `${CANONICAL_ORIGIN}${options.path.startsWith("/") ? options.path : `/${options.path}`}`;
+export function pageHead({
+  title,
+  description,
+  path = "/",
+}: {
+  title: string;
+  description: string;
+  path?: string;
+}) {
+  const canonicalPath = path.startsWith("/") ? path : `/${path}`;
   return {
-    title: `${options.title} — OneCore`,
-    description: options.description,
-    canonicalUrl,
+    title: title.includes("OneCore") ? title : `${title} — OneCore`,
+    description,
+    canonicalUrl: `${CANONICAL_ORIGIN}${canonicalPath}`,
   };
 }

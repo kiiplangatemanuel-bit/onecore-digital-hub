@@ -32,10 +32,21 @@ class UserSession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_reason: Mapped[str] = mapped_column(String(120), nullable=False, default="", server_default="")
+    refresh_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    previous_refresh_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    refresh_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    refresh_rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("ix_user_sessions_user_created", "user_id", "created_at"),
         Index("ix_user_sessions_user_active", "user_id", "revoked_at", "expires_at"),
+        Index(
+            "uq_user_sessions_refresh_token_hash",
+            "refresh_token_hash",
+            unique=True,
+            postgresql_where=text("refresh_token_hash IS NOT NULL"),
+            sqlite_where=text("refresh_token_hash IS NOT NULL"),
+        ),
     )
 
 

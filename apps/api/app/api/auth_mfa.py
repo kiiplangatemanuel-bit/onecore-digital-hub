@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
 
 from cryptography.fernet import Fernet, InvalidToken
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -18,7 +18,7 @@ from app.core.database import get_db
 from app.core.models import AuditEvent, MFAChallenge, MFARecoveryCode, PortalAuthorizationCode, User, UserMFAFactor
 from app.core.identity_models import UserSession
 from app.core.security import create_access_token, current_user, current_user_for_mfa_setup, set_verified_user_context, verify_password
-from app.services.user_sessions import create_user_session
+from app.services.user_sessions import create_user_session, issue_cookies_for_created_session
 
 router = APIRouter(prefix="/api/v1/auth/mfa", tags=["authentication"])
 CHALLENGE_SECONDS = 300
@@ -129,7 +129,12 @@ def _revoke_portal_handoffs(db: Session, user_id: int, now: datetime) -> None:
         UserSession.user_id == user_id,
         UserSession.revoked_at.is_(None),
     ).update(
-        {UserSession.revoked_at: now, UserSession.revoked_reason: "mfa_security_change"},
+        {
+            UserSession.revoked_at: now,
+            UserSession.revoked_reason: "mfa_security_change",
+            UserSession.refresh_token_hash: None,
+            UserSession.previous_refresh_token_hash: None,
+        },
         synchronize_session=False,
     )
 
@@ -265,6 +270,7 @@ def complete_mfa_challenge(
     payload: MFAChallengeIn,
     db: Session = Depends(get_db),
     request: Request = None,
+    response: Response = None,
 ):
     now = _now()
     row = db.query(MFAChallenge).filter_by(token_hash=_digest(payload.challenge_token)).with_for_update().first()
@@ -299,13 +305,17 @@ def complete_mfa_challenge(
         )
         _audit(db, user, "account.mfa.challenge_succeeded", f"method={auth_method}")
         db.commit()
-        return {
+        csrf_token = issue_cookies_for_created_session(db, response, request)
+        result = {
             "access_token": create_access_token(
                 user.id, user.auth_version, mfa_verified=True,
                 session_id=session.id, expires_at=session.expires_at,
             ),
             "token_type": "bearer",
         }
+        if csrf_token:
+            result["csrf_token"] = csrf_token
+        return result
     row.attempts = int(row.attempts or 0) + 1
     locked = row.attempts >= MAX_CHALLENGE_ATTEMPTS
     if locked:

@@ -1,4 +1,6 @@
 import logging
+import os
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,6 +11,13 @@ from app.core.security import set_verified_organization_context, set_verified_br
 
 logging.basicConfig(level=logging.INFO)
 logger=logging.getLogger("onecore.crm_scheduler")
+
+
+def _heartbeat_path() -> Path:
+    configured = os.getenv("ONECORE_CRM_HEARTBEAT_PATH", "").strip()
+    if configured:
+        return Path(configured)
+    return Path(tempfile.gettempdir()) / "crm-scheduler-heartbeat"
 
 
 def main():
@@ -71,7 +80,7 @@ def main():
             logger.exception("CRM scheduler iteration failed before tenant processing")
         finally:
             db.close()
-        Path("/tmp/crm-scheduler-heartbeat").write_text(
+        _heartbeat_path().write_text(
             str(time.time()), encoding="ascii"
         )
         time.sleep(5)

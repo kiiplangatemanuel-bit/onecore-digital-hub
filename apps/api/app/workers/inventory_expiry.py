@@ -6,9 +6,9 @@ then calls the authenticated API. It never connects directly to the database.
 import json
 import os
 import sys
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.parse import urlencode, urlsplit
+
+import httpx
 
 
 def _required(name: str) -> str:
@@ -19,16 +19,17 @@ def _required(name: str) -> str:
 
 
 def _request(url: str, data: bytes, headers: dict[str, str]) -> dict:
-    request = Request(url, data=data, headers=headers, method="POST")
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise RuntimeError("Inventory expiry API requests must target an explicit HTTPS URL")
     try:
-        with urlopen(request, timeout=45) as response:
-            payload = response.read(1_000_000)
-            return json.loads(payload.decode("utf-8")) if payload else {}
-    except HTTPError as exc:
-        detail = exc.read(4000).decode("utf-8", errors="replace")
-        raise RuntimeError(f"Inventory expiry API returned HTTP {exc.code}: {detail}") from exc
-    except URLError as exc:
-        raise RuntimeError(f"Inventory expiry API connection failed: {exc.reason}") from exc
+        response = httpx.post(url, content=data, headers=headers, timeout=45.0)
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"Inventory expiry API connection failed: {exc}") from exc
+    if response.status_code >= 400:
+        detail = response.text[:4000]
+        raise RuntimeError(f"Inventory expiry API returned HTTP {response.status_code}: {detail}")
+    return response.json() if response.content else {}
 
 
 def main() -> int:

@@ -100,6 +100,12 @@ jobs:
       - name: Install backend dependencies
         id: install_backend
         run: python -m pip install --upgrade pip 2>&1 | tee /tmp/onecore-backend-install.log && pip install -r requirements.txt 2>&1 | tee -a /tmp/onecore-backend-install.log
+      - name: Run Python static security analysis and dependency vulnerability audit
+        id: security_scan
+        run: |
+          python -m pip install --quiet bandit pip-audit
+          bandit -r app -ll -q 2>&1 | tee /tmp/onecore-backend-bandit.log
+          pip-audit -r requirements.txt 2>&1 | tee /tmp/onecore-backend-pip-audit.log
       - name: Run the production least-privilege role provisioning script
         run: |
           python - <<'PY'
@@ -262,6 +268,7 @@ jobs:
             echo "| Stage | Outcome |"
             echo "|---|---|"
             echo "| Dependency installation | ${{ steps.install_backend.outcome }} |"
+            echo "| Static security scan (Bandit & pip-audit) | ${{ steps.security_scan.outcome }} |"
             echo "| PostgreSQL clean upgrade | ${{ steps.migrate_postgres.outcome }} |"
             echo "| PostgreSQL downgrade and re-upgrade | ${{ steps.migration_roundtrip.outcome }} |"
             echo "| Backend and tenant-isolation tests | ${{ steps.backend_tests.outcome }} |"

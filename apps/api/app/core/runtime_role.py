@@ -19,7 +19,7 @@ def apply_runtime_database_role(connection, stage_callback=None, role_override: 
     if connection.dialect.name != "postgresql":
         return None
     environment = settings.app_env.strip().lower()
-    if environment not in {"production", "prod"}:
+    if environment not in {"production", "prod", "staging"}:
         return None
     role = (role_override or os.getenv("ONECORE_DATABASE_RUNTIME_ROLE", "")).strip()
     if not role or not _ROLE_PATTERN.fullmatch(role):

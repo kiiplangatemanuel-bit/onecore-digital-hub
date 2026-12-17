@@ -924,9 +924,11 @@ def reply_my_ticket(
 @router.post("/public/tickets/{ticket_number}/attachments", status_code=201)
 def create_public_ticket_attachment(
     ticket_number: str, payload: SupportAttachmentIntent,
+    request: Request,
     x_support_access_token: str = Header(default="", alias="X-Support-Access-Token"),
     db: Session = Depends(get_db),
 ):
+    enforce_public_write_limit(request, "support-ticket-attachment")
     ticket = _guest_ticket(db, ticket_number, x_support_access_token)
     return _create_attachment_upload(ticket, payload, None, db)
 
@@ -934,9 +936,11 @@ def create_public_ticket_attachment(
 @router.post("/public/tickets/{ticket_number}/attachments/{attachment_id}/complete")
 def complete_public_ticket_attachment(
     ticket_number: str, attachment_id: int,
+    request: Request,
     x_support_access_token: str = Header(default="", alias="X-Support-Access-Token"),
     db: Session = Depends(get_db),
 ):
+    enforce_public_write_limit(request, "support-ticket-attachment-complete")
     ticket = _guest_ticket(db, ticket_number, x_support_access_token)
     return _complete_attachment(ticket, attachment_id, None, db)
 

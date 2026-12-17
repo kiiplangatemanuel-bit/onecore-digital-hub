@@ -273,6 +273,8 @@ def _settle_registration_callback(db: Session, token: str, body: dict) -> bool:
     metadata = {str(item.get("Name")): item.get("Value") for item in items if isinstance(item, dict)}
     try:
         paid_amount = Decimal(str(metadata.get("Amount"))).quantize(CENT)
+        if not paid_amount.is_finite() or paid_amount <= 0:
+            raise ValueError("invalid callback amount")
         paid_phone = normalize_phone(str(metadata.get("PhoneNumber") or ""))
         receipt = str(metadata.get("MpesaReceiptNumber") or "").strip()
         if paid_amount != Decimal(str(order.amount)).quantize(CENT) or paid_phone != order.phone_number:

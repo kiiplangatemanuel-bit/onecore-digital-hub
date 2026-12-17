@@ -9,7 +9,7 @@ import uuid
 
 import httpx
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
@@ -19,7 +19,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import AuditEvent, User, UserMFAFactor
 from app.core.security import create_access_token, hash_password, platform_role_requires_mfa
-from app.services.user_sessions import create_user_session
+from app.services.user_sessions import create_user_session, issue_cookies_for_created_session
 
 router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
 
@@ -73,6 +73,7 @@ def exchange_supabase_session(
     payload: SupabaseSessionExchange,
     db: Session = Depends(get_db),
     request: Request = None,
+    response: Response = None,
 ):
     identity = _verified_supabase_user(payload.access_token)
     supabase_id = identity["id"]
@@ -160,7 +161,8 @@ def exchange_supabase_session(
         db.rollback()
         raise HTTPException(409, "This Supabase identity or email is already linked to another OneCore account") from exc
 
-    return {
+    csrf_token = issue_cookies_for_created_session(db, response, request) if session else None
+    result = {
         "access_token": create_access_token(
             user.id, user.auth_version,
             mfa_verified=mfa_verified,
@@ -175,3 +177,6 @@ def exchange_supabase_session(
             "platform_role": user.platform_role,
         },
     }
+    if csrf_token:
+        result["csrf_token"] = csrf_token
+    return result

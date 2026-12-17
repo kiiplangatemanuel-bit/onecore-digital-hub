@@ -385,8 +385,12 @@ def download_global_organization_attachment(article_id: int, attachment_id: int,
     if not row or not row.object_key:
         raise HTTPException(404, "Organization knowledge attachment not found")
     try:
+        safe_name = "".join(ch if (ch.isalnum() or ch in "._ -") else "_" for ch in (row.filename or "attachment")).strip()[:150] or "attachment"
         url = _s3().generate_presigned_url("get_object", Params={
-            "Bucket": settings.s3_bucket, "Key": row.object_key,
+            "Bucket": settings.s3_bucket,
+            "Key": row.object_key,
+            "ResponseContentDisposition": f'attachment; filename="{safe_name}"',
+            "ResponseContentType": "application/octet-stream",
         }, ExpiresIn=300)
     except Exception as exc:
         raise HTTPException(502, "Private object storage could not issue a download link") from exc
@@ -523,8 +527,12 @@ def download_platform_attachment(article_id: int, attachment_id: int,
     if not row or not row.object_key or row.scan_status != "clean":
         raise HTTPException(404, "Platform knowledge attachment not found")
     try:
+        safe_name = "".join(ch if (ch.isalnum() or ch in "._ -") else "_" for ch in (row.filename or "attachment")).strip()[:150] or "attachment"
         url = _s3().generate_presigned_url("get_object", Params={
-            "Bucket": settings.s3_bucket, "Key": row.object_key,
+            "Bucket": settings.s3_bucket,
+            "Key": row.object_key,
+            "ResponseContentDisposition": f'attachment; filename="{safe_name}"',
+            "ResponseContentType": "application/octet-stream",
         }, ExpiresIn=300)
     except Exception as exc:
         raise HTTPException(502, "Private object storage could not issue a download link") from exc

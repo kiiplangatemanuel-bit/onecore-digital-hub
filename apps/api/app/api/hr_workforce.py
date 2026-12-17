@@ -2449,9 +2449,16 @@ def get_onboarding_document_review_download(employee_id: int, document_id: int,
     if not managed:
         raise HTTPException(404, "Private document not found")
     try:
+        safe_name = "".join(ch if (ch.isalnum() or ch in "._ -") else "_" for ch in (managed.name or "document")).strip()[:150] or "document"
         url = _private_storage_client().generate_presigned_url(
-            "get_object", Params={"Bucket": settings.s3_bucket, "Key": managed.object_key},
-            ExpiresIn=120
+            "get_object",
+            Params={
+                "Bucket": settings.s3_bucket,
+                "Key": managed.object_key,
+                "ResponseContentDisposition": f'attachment; filename="{safe_name}"',
+                "ResponseContentType": "application/octet-stream",
+            },
+            ExpiresIn=120,
         )
     except Exception as exc:
         raise HTTPException(502, "Private document download could not be prepared") from exc

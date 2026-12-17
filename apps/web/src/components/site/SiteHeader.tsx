@@ -22,9 +22,11 @@ import {
   ApiError,
   api,
   apiRequest,
+  ensureSessionRestored,
   getAccessToken,
   getActiveOrganizationId,
   setActiveOrganizationId,
+  subscribeAuthChange,
 } from "@/lib/api";
 import { companyNav, primaryNav } from "@/lib/site";
 import { Logo } from "./Logo";
@@ -90,10 +92,23 @@ export function SiteHeader() {
   const [organizationId, setOrganizationId] = useState<string | null>(null);
 
   useEffect(() => {
-    const currentToken = getAccessToken();
-    setToken(currentToken);
-    setOrganizationId(getActiveOrganizationId());
-    setReady(true);
+    let active = true;
+    const syncAuth = () => {
+      if (!active) return;
+      setToken(getAccessToken());
+      setOrganizationId(getActiveOrganizationId());
+    };
+    syncAuth();
+    const unsubscribe = subscribeAuthChange(syncAuth);
+    void ensureSessionRestored().finally(() => {
+      if (!active) return;
+      syncAuth();
+      setReady(true);
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   const user = useQuery({
@@ -238,8 +253,8 @@ export function SiteHeader() {
     [access.data?.modules],
   );
 
-  function signOut() {
-    api.logout();
+  async function signOut() {
+    await api.logout();
     setToken(null);
     setOrganizationId(null);
     setOpen(false);

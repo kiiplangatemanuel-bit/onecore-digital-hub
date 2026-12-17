@@ -80,6 +80,9 @@ jobs:
           else
             echo "No changed deployment frontend source files require formatting checks." | tee /tmp/onecore-frontend-format.log
           fi
+      - name: Dependency security audit
+        id: security_audit_frontend
+        run: bun audit --audit-level=high 2>&1 | tee /tmp/onecore-frontend-audit.log
       - name: Lint
         id: lint_frontend
         run: bun run lint 2>&1 | tee /tmp/onecore-frontend-lint.log
@@ -157,6 +160,7 @@ jobs:
             echo "| Stage | Outcome |"
             echo "|---|---|"
             echo "| Dependency installation | ${{ steps.install_frontend.outcome }} |"
+            echo "| Dependency security audit | ${{ steps.security_audit_frontend.outcome }} |"
             echo "| Prettier check (non-blocking baseline warning) | ${{ steps.format_frontend.outcome }} |"
             echo "| Lint | ${{ steps.lint_frontend.outcome }} |"
             echo "| TypeScript type-check | ${{ steps.typecheck_frontend.outcome }} |"
