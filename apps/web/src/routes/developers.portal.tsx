@@ -99,9 +99,10 @@ function DeveloperPortal() {
     setReady(true);
   }, []);
   useEffect(() => {
-    if (!organizations.data?.length) return;
-    if (!orgId || !organizations.data.some((org) => String(org.id) === orgId)) {
-      const first = String(organizations.data[0].id);
+    const firstOrganization = organizations.data?.[0];
+    if (!firstOrganization) return;
+    if (!orgId || !organizations.data?.some((org) => String(org.id) === orgId)) {
+      const first = String(firstOrganization.id);
       setActiveOrg(first);
       setActiveOrganizationId(first);
     }
@@ -502,9 +503,9 @@ function DeveloperPortal() {
                               </Button>
                             </div>
                           </div>
-                          {usage[key.id]?.length > 0 && (
+                          {(usage[key.id] ?? []).length > 0 && (
                             <div className="mt-3 space-y-1 border-t pt-3 text-xs">
-                              {usage[key.id].map((item, index) => (
+                              {(usage[key.id] ?? []).map((item, index) => (
                                 <p key={index}>
                                   {item.method} {item.endpoint} · HTTP {item.status_code} ·{" "}
                                   {new Date(item.occurred_at).toLocaleString()}
