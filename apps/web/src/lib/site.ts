@@ -162,9 +162,15 @@ export const offerings: Offering[] = [
 
 // Public launch portfolio: Education is the only industry-specific product promoted
 // until it completes its release acceptance. Shared operational capabilities remain discoverable.
-export const publicOfferings = offerings.filter((item) =>
-  ["education-suite", "finance-accounting", "commerce-pos", "hr-payroll"].includes(item.slug),
-);
+export const publicOfferings = offerings
+  .filter((item) =>
+    ["education-suite", "finance-accounting", "commerce-pos", "hr-payroll"].includes(item.slug),
+  )
+  .sort(
+    (a, b) =>
+      ["education-suite", "finance-accounting", "commerce-pos", "hr-payroll"].indexOf(a.slug) -
+      ["education-suite", "finance-accounting", "commerce-pos", "hr-payroll"].indexOf(b.slug),
+  );
 
 export function getOffering(slug: string): Offering | undefined {
   return offerings.find((item) => item.slug === slug);
