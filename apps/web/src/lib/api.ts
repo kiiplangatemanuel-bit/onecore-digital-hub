@@ -433,6 +433,7 @@ export function getActiveOrganizationId(): string | null {
 }
 
 export function setActiveOrganizationId(organizationId: string | null) {
+  if (activeOrganizationId !== organizationId) activeBranchId = null;
   activeOrganizationId = organizationId;
 }
 
@@ -896,12 +897,42 @@ export async function apiDownloadAsset(path: string): Promise<Blob> {
   return response.blob();
 }
 
+async function waitForApiReadiness(onStatus?: (message: string) => void): Promise<void> {
+  const base = getApiBaseUrl();
+  if (!base) throw new ApiNotConfiguredError();
+  onStatus?.("Waking up OneCore API…");
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    try {
+      const response = await fetch(`${base}/ready`, {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+      });
+      if (response.ok) {
+        const readiness = await response.json() as { status?: string };
+        if (readiness.status === "ready") {
+          onStatus?.("OneCore API is ready.");
+          return;
+        }
+      }
+    } catch {
+      // Retry readiness only; credentials are never sent until the API is ready.
+    }
+    if (attempt < 5) await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+  throw new ApiError("OneCore API is still waking up. Please try again shortly.", 503);
+}
+
 export const api = {
   me: () => apiRequest<CurrentUser>("/auth/me"),
   organizations: () => apiRequest<OrganizationMembership[]>("/organizations"),
   workspaceAccess: () => apiRequest<WorkspaceAccessSnapshot>("/workspace/access"),
   login: async (
-    emailOrPayload: string | { email: string; password: string; audience?: LoginAudience },
+    emailOrPayload: string | {
+      email: string;
+      password: string;
+      audience?: LoginAudience;
+      onStatus?: (message: string) => void;
+    },
     passwordArg?: string,
     scopeOrOptions: LoginAudience | { audience?: LoginAudience } = "customer",
   ): Promise<LoginResponse> => {
@@ -914,6 +945,13 @@ export const api = {
       typeof requestedScope === "string"
         ? requestedScope
         : (requestedScope?.audience ?? "customer");
+    const onStatus = typeof emailOrPayload === "string" ? undefined : emailOrPayload.onStatus;
+    setAuthToken(null);
+    setActiveOrganizationId(null);
+    setActiveBranchId(null);
+    csrfToken = null;
+    mfaSetupToken = null;
+    await waitForApiReadiness(onStatus);
     const form = new URLSearchParams();
     form.set("username", email.trim().toLowerCase());
     form.set("password", password);
