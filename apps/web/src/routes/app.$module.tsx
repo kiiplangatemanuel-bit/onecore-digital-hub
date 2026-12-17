@@ -357,11 +357,14 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Post independently confirmed refund",path:"/school/fees/refunds/{id}/post",body:json({effective_date:new Date().toISOString().slice(0,10)})}
     ]),
     resource("guardians","Guardian Links","/school/guardian/portal","/school/guardians/links",{learner_id:1,guardian_user_id:1,relationship:"parent"}),
+    resource("notifications","School Notifications & Delivery","/school/notifications","/school/notifications",{title:"Term update",message:"School update",recipient_scope:"guardians",channel:"in_app"},[
+      {label:"View notification delivery history",method:"GET",path:"/school/notifications/{notification_id}/deliveries"}
+    ]),
     resource("staff","School Staff Profiles","/school/staff/portal","/school/staff/profiles",{user_id:1,staff_number:"TCH-001",role:"teacher",subjects:[],classes:[]}),
     resource("curriculum","Curriculum & Learning Outcomes","/school/curriculum/nodes","/school/curriculum/nodes",{code:"MATH-G1",name:"Number concepts",level:"Grade 1",parent_id:null}),
     resource("competencies","Learner Competencies","/school/dashboard","/school/competencies",{learner_id:1,competency_code:"NUM-01",level:"achieved",assessed_on:"2027-03-10",evidence:"Assessment rubric"}),
     resource("dashboard","School Operations Dashboard","/school/dashboard"),
-    resource("reconciliation","School Fee Reconciliation","/school/reconciliation",undefined,{},[
+    resource("reconciliation","School Fee Reconciliation","/school/reconciliation",undefined,undefined,[
       {label:"Reconcile M-Pesa settlement batch",path:"/integrations/mpesa/settlements/{batch_id}/reconcile"},
       {label:"Match imported school bank statement line",path:"/school/reconciliation/bank/match",body:json({statement_line_id:1,payment_id:1})},
       {label:"Reconcile accounting bank statement",path:"/accounting/bank-statements/{statement_id}/reconcile"}
