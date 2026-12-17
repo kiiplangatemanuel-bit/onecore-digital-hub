@@ -1541,6 +1541,12 @@ def initiate_school_fee_b2c_refund(
         )
         db.add(intent)
     db.flush()
+    data.update({
+        "provider_intent_id": intent.id,
+        "provider_status": "initiating",
+        "provider_phone_last_four": phone[-4:],
+    })
+    refund.data = data
     db.commit()
     try:
         response = _post("mpesa/b2c/v1/paymentrequest", {
@@ -1556,6 +1562,8 @@ def initiate_school_fee_b2c_refund(
     except HTTPException as exc:
         intent.status = "unknown" if exc.status_code == 503 else "failed"
         intent.result_description = str(exc.detail)[:500]
+        data.update(provider_status=intent.status, provider_error=intent.result_description)
+        refund.data = data
         db.commit()
         raise
     if response.get("ResponseCode") != "0":
@@ -1564,6 +1572,8 @@ def initiate_school_fee_b2c_refund(
             response.get("ResponseDescription") or response.get("errorMessage")
             or "Daraja rejected school refund B2C request"
         )[:500]
+        data.update(provider_status="failed", provider_error=intent.result_description)
+        refund.data = data
         db.commit()
         raise HTTPException(502, intent.result_description)
     conversation = str(response.get("ConversationID") or "")
@@ -1571,6 +1581,8 @@ def initiate_school_fee_b2c_refund(
     if not conversation or not originator:
         intent.status = "unknown"
         intent.result_description = "Daraja accepted school refund payout without correlation IDs; reconcile before retrying"
+        data.update(provider_status="unknown", provider_error=intent.result_description)
+        refund.data = data
         db.commit()
         raise HTTPException(502, intent.result_description)
     intent.conversation_id = conversation[:100]
@@ -1580,6 +1592,8 @@ def initiate_school_fee_b2c_refund(
     data.update({
         "provider_intent_id": intent.id, "provider_status": intent.status,
         "provider_phone_last_four": phone[-4:],
+        "provider_conversation_id": intent.conversation_id,
+        "provider_originator_conversation_id": intent.originator_conversation_id,
     })
     refund.data = data
     _audit(db, membership.organization_id, user.id, "school.fee.mpesa.b2c.initiated",
@@ -1640,24 +1654,36 @@ def _b2c_callback(db: Session, token: str, body: dict, timeout=False):
                 module_key="school_advanced", record_type="fee_refund",
             ).with_for_update().first()
             refund_data = dict(refund_record.data or {}) if refund_record else {}
+            latest_refund_intent = db.query(MpesaRefundIntent).filter_by(
+                organization_id=intent.organization_id,
+                school_fee_refund_id=refund_record.id if refund_record else -1,
+            ).order_by(MpesaRefundIntent.id.desc()).first()
             try:
                 expected_phone = normalize_phone(str(refund_data.get("destination_reference", "")))
             except ValueError:
                 expected_phone = ""
-            if (not refund_record or refund_data.get("status") != "approved_pending_provider"
+            if (not refund_record or latest_refund_intent is None or latest_refund_intent.id != intent.id
+                    or refund_data.get("provider_intent_id") != intent.id
+                    or refund_data.get("provider_phone_last_four") != intent.phone_number[-4:]
+                    or refund_data.get("status") != "approved_pending_provider"
                     or refund_data.get("method") != "mpesa"
                     or expected_phone != intent.phone_number
                     or Decimal(str(refund_data.get("amount", "0"))).quantize(CENT)
                     != Decimal(str(intent.amount)).quantize(CENT)
                     or refund_record.branch_id != intent.branch_id or not receipt):
                 intent.status = "exception"
-                intent.result_description = "School refund is not approved, its destination/amount differs, or it is outside the callback tenant/branch"
+                intent.result_description = "School refund is not approved, is not bound to the latest provider intent, or differs in destination/amount/tenant/branch"
+                if refund_record:
+                    refund_data.update(provider_status="exception", provider_error=intent.result_description[:500])
+                    refund_record.data = refund_data
                 db.commit()
                 return True
             _lock_mpesa_receipt(db, receipt)
             if _mpesa_receipt_already_used(db, receipt, exclude_refund_intent_id=intent.id):
                 intent.status = "exception"
                 intent.result_description = "M-Pesa receipt number has already been applied to another collection or refund"
+                refund_data.update(provider_status="exception", provider_error=intent.result_description[:500])
+                refund_record.data = refund_data
                 db.commit()
                 return True
             refund_data.update({
