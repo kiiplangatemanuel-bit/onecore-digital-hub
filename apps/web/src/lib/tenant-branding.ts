@@ -1,21 +1,18 @@
-export type TenantHostBrand = {
+export type TenantBrand = {
   name?: string;
-  tagline?: string;
-  logo_url?: string | null;
-  favicon_url?: string | null;
+  logo_url?: string;
+  favicon_url?: string;
   primary_color?: string;
   accent_color?: string;
-  font_family?: string;
 };
 
 export type TenantHostBrandResponse = {
-  custom_domain?: boolean;
-  organization_id?: number;
-  organization_slug?: string;
-  brand?: TenantHostBrand;
+  custom_domain: boolean;
+  brand?: TenantBrand;
+  footer_attribution?: string;
 };
 
-const PLATFORM_HOSTS = new Set([
+const PLATFORM_HOSTNAMES = new Set([
   "localhost",
   "127.0.0.1",
   "0.0.0.0",
@@ -24,15 +21,13 @@ const PLATFORM_HOSTS = new Set([
 ]);
 
 export function isPlatformHostname(hostname: string): boolean {
-  const normalized = hostname.trim().toLowerCase();
+  const normalized = hostname.trim().toLowerCase().replace(/\.$/, "");
   if (!normalized) return true;
-  if (PLATFORM_HOSTS.has(normalized)) return true;
-  if (normalized.endsWith(".onecore.co.ke")) return true;
-  // Treat preview/container hostnames (Run, Vercel, local) as platform hostnames unless custom domain
+  if (PLATFORM_HOSTNAMES.has(normalized)) return true;
   if (
-    normalized.endsWith(".run.app") ||
+    normalized.endsWith(".onecore.co.ke") ||
     normalized.endsWith(".vercel.app") ||
-    normalized.endsWith(".localhost")
+    normalized.endsWith(".run.app")
   ) {
     return true;
   }
@@ -55,15 +50,23 @@ export function safeTenantLogoUrl(url?: string | null): string | null {
   return null;
 }
 
-export function applyTenantBrand(brand?: TenantHostBrand): () => void {
-  if (typeof document === "undefined" || !brand) return () => {};
+export function applyTenantBrand(brand?: TenantBrand): () => void {
+  if (typeof document === "undefined" || !brand) {
+    return () => {};
+  }
   const root = document.documentElement;
-  const previousPrimary = root.style.getPropertyValue("--primary");
+  const prevPrimary = root.style.getPropertyValue("--primary");
+  const prevRing = root.style.getPropertyValue("--ring");
+
   if (brand.primary_color && /^#[0-9a-fA-F]{6}$/.test(brand.primary_color)) {
     root.style.setProperty("--primary", brand.primary_color);
+    root.style.setProperty("--ring", brand.primary_color);
   }
+
   return () => {
-    if (previousPrimary) root.style.setProperty("--primary", previousPrimary);
+    if (prevPrimary) root.style.setProperty("--primary", prevPrimary);
     else root.style.removeProperty("--primary");
+    if (prevRing) root.style.setProperty("--ring", prevRing);
+    else root.style.removeProperty("--ring");
   };
 }

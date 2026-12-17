@@ -18,6 +18,8 @@ from app.core.database import get_db
 from app.core.models import User, Membership, Organization, Branch, Record
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
 from app.core.platform_catalog_models import PlatformModule, PlatformProduct, TenantEntitlement
+from app.core.platform_product_models import TenantProductProfile
+from app.core.product_registry import education_submodule_for_request
 from app.core.security import current_user, set_verified_organization_context, set_verified_branch_scope
 from app.core.host_routing import organization_for_host
 from app.services.registration_plans import bos_category_for_key
@@ -167,6 +169,35 @@ def _has_active_module_entitlement(db: Session, organization_id: int, module: st
         return True
     return False
 
+NON_EDUCATION_INDUSTRY_MODULES = frozenset({
+    "hospital", "pharmacy", "laboratory", "sacco", "property", "hotel", "restaurant", "industry",
+})
+
+
+def _enforce_tenant_product_submodule_access(
+    db: Session, organization_id: int, module: str | None, path: str
+) -> None:
+    """Enforce product boundaries and granular edu.* activation for provisioned tenants."""
+    profile = db.query(TenantProductProfile).filter_by(organization_id=organization_id).first()
+    if profile is None:
+        return
+    if profile.status != "active":
+        raise HTTPException(403, "This institution's product subscription is currently suspended")
+    if profile.product_key == "onecore-education" and module in NON_EDUCATION_INDUSTRY_MODULES:
+        raise HTTPException(
+            403,
+            "This industry module is unavailable and not part of your OneCore Education subscription",
+        )
+    submodule = education_submodule_for_request(path)
+    if submodule:
+        enabled = set(profile.enabled_education_modules or [])
+        if submodule not in enabled:
+            raise HTTPException(
+                403,
+                f"Module '{submodule}' is disabled for this institution",
+            )
+
+
 def active_membership(
     request: Request,
     x_organization_id: Annotated[int | None, Header(alias="X-Organization-ID")] = None,
@@ -232,6 +263,7 @@ def active_membership(
             raise HTTPException(403, "Your organization permissions do not grant access to this module")
         if not _has_active_module_entitlement(db, organization_id, module):
             raise HTTPException(403, "This module is not included in the organization's active subscription")
+        _enforce_tenant_product_submodule_access(db, organization_id, module, request.url.path)
         effective_actions = {
             action for action in ("read", "create", "update", "delete", "manage")
             if has_effective_permission(db, membership, module, action)

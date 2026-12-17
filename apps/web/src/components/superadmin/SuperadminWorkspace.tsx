@@ -21,6 +21,7 @@ import { SupportInbox } from "@/components/superadmin/SupportInbox";
 import { PublicWebsitePanel } from "@/components/superadmin/PublicWebsitePanel";
 import { HomepageMediaPanel } from "@/components/superadmin/HomepageMediaPanel";
 import { ReviewModerationPanel } from "@/components/superadmin/ReviewModerationPanel";
+import { ProductClientCentrePanel } from "@/components/superadmin/ProductClientCentrePanel";
 
 type PermissionSnapshot = { platform_role: string; permissions: string[]; root: boolean };
 type MfaSnapshot = {
@@ -50,6 +51,12 @@ export const SUPERADMIN_TABS: Tab[] = [
     label: "Dashboard",
     permission: "dashboard.read",
     endpoint: "/admin/platform/overview",
+  },
+  {
+    id: "productCentre",
+    label: "Product & Client Centre",
+    permission: "organizations.read",
+    endpoint: "/admin/platform/product-centre/catalog",
   },
   {
     id: "organizations",
@@ -369,7 +376,11 @@ export function SuperadminWorkspace() {
             {dataError}
           </div>
         )}
-        {activeTab === "organizations" ? (
+        {activeTab === "productCentre" ? (
+          <ProductClientCentrePanel
+            canManage={canManagePlatformArea(permissions.permissions, "organizations.manage")}
+          />
+        ) : activeTab === "organizations" ? (
           <OrganizationsPanel
             canManage={canManagePlatformArea(permissions.permissions, "organizations.manage")}
             isRoot={permissions.root}

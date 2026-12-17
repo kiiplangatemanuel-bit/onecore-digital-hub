@@ -35,6 +35,7 @@ const groups = [
   {
     title: "Platform Administration",
     items: [
+      { label: "Product & Client Centre", tab: "productCentre", icon: Package },
       { label: "Organizations", tab: "organizations", icon: Building2 },
       { label: "Module Catalogue", tab: "modules", icon: Boxes },
       { label: "Module Entitlements", tab: "entitlements", icon: Package },

@@ -1,13 +1,10 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Outlet, createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
 import { Toaster } from "sonner";
-import { ForgotPasswordPage, LoginPage, RegisterPage, ResetPasswordPage } from "@/pages/AuthPages";
-import { HomePage } from "@/pages/HomePage";
 import {
   DocsPage,
+  HomePage,
   InfoSectionPage,
-  LegalDocumentRoutePage,
-  NotFoundPage,
+  LegalRoutePage,
   PricingPage,
   ProductDetailPage,
   ProductsPage,
@@ -15,31 +12,23 @@ import {
   SolutionsPage,
   SupportPage,
 } from "@/pages/PublicPages";
+import { ForgotPasswordPage, LoginPage, RegisterPage, ResetPasswordPage } from "@/pages/AuthPages";
 import {
   AccountSecurityPage,
-  AdminPage,
+  AdminWorkspacePage,
   WhiteLabelAdminPage,
-  WorkspaceDashboardPage,
+  WorkspaceHomePage,
   WorkspaceModulePage,
+  WorkspaceSupportPage,
 } from "@/pages/WorkspacePages";
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      refetchOnWindowFocus: false,
-      retry: 1,
-    },
-  },
-});
 
 const rootRoute = createRootRoute({
   component: () => (
-    <QueryClientProvider client={queryClient}>
+    <>
       <Outlet />
       <Toaster richColors position="top-right" />
-    </QueryClientProvider>
+    </>
   ),
-  notFoundComponent: NotFoundPage,
 });
 
 const indexRoute = createRoute({
@@ -97,7 +86,7 @@ const aboutRoute = createRoute({
     <InfoSectionPage
       eyebrow="Company"
       title="About OneCore"
-      intro="Unified business, financial and institutional operations engineered for reliability."
+      intro="Unified business, industry, finance and governance software operated on one canonical platform."
       sectionKey="pages"
       path="/about"
     />
@@ -109,9 +98,9 @@ const trustRoute = createRoute({
   path: "/trust",
   component: () => (
     <InfoSectionPage
-      eyebrow="Security & Compliance"
+      eyebrow="Security & Trust"
       title="Trust & Security Centre"
-      intro="Row-level tenant isolation, mandatory MFA for privileged access and immutable audit logging."
+      intro="How OneCore isolates tenant data, enforces MFA and maintains immutable audit trails."
       sectionKey="trust"
       path="/trust"
     />
@@ -124,8 +113,8 @@ const partnersRoute = createRoute({
   component: () => (
     <InfoSectionPage
       eyebrow="Partner Ecosystem"
-      title="OneCore Partner Programme"
-      intro="Collaborate with OneCore as an implementation, technology or referral partner."
+      title="Partners & Integrators"
+      intro="Implementation partners, hardware bridges and developer ecosystem programmes."
       sectionKey="partners"
       path="/partners"
     />
@@ -139,7 +128,7 @@ const communityRoute = createRoute({
     <InfoSectionPage
       eyebrow="Community"
       title="OneCore User Community"
-      intro="Connect with finance leaders, operators, developers and system administrators."
+      intro="Operational playbooks, announcements and shared best practices across organizations."
       sectionKey="community"
       path="/community"
     />
@@ -152,8 +141,8 @@ const eventsRoute = createRoute({
   component: () => (
     <InfoSectionPage
       eyebrow="Events"
-      title="Webinars, Briefings & Releases"
-      intro="Upcoming product walkthroughs, regulatory compliance sessions and live workshops."
+      title="Events & Briefings"
+      intro="Product walkthroughs, statutory update clinics and customer roundtables."
       sectionKey="events"
       path="/events"
     />
@@ -166,8 +155,8 @@ const careersRoute = createRoute({
   component: () => (
     <InfoSectionPage
       eyebrow="Careers"
-      title="Build the Future of Connected Operations"
-      intro="Join engineering, product, security and customer delivery teams at OneCore."
+      title="Careers at OneCore"
+      intro="Build reliable software infrastructure for organizations across every sector."
       sectionKey="careers"
       path="/careers"
     />
@@ -179,43 +168,37 @@ const careersPortalRoute = createRoute({
   path: "/careers/portal",
   component: () => (
     <InfoSectionPage
-      eyebrow="Applicant Portal"
+      eyebrow="Applicant portal"
       title="My Applications"
-      intro="Track your active applications and interview milestones."
+      intro="Track active role applications submitted through the OneCore recruitment workflow."
       sectionKey="careers"
       path="/careers/portal"
     />
   ),
 });
 
-const legalSlugRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/legal/$slug",
-  component: () => <LegalDocumentRoutePage />,
-});
-
 const privacyRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/privacy",
-  component: () => <LegalDocumentRoutePage slug="privacy" />,
+  component: () => <LegalRoutePage defaultSlug="privacy" />,
 });
 
 const termsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/terms",
-  component: () => <LegalDocumentRoutePage slug="terms" />,
+  component: () => <LegalRoutePage defaultSlug="terms" />,
 });
 
-const cookiesRoute = createRoute({
+const legalSlugRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/cookies",
-  component: () => <LegalDocumentRoutePage slug="cookies" />,
+  path: "/legal/$slug",
+  component: () => <LegalRoutePage />,
 });
 
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/login",
-  component: () => <LoginPage />,
+  component: () => <LoginPage audience="customer" />,
 });
 
 const registerRoute = createRoute({
@@ -236,21 +219,31 @@ const resetPasswordRoute = createRoute({
   component: ResetPasswordPage,
 });
 
+const adminLoginRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/admin/login",
+  component: () => <LoginPage audience="admin" />,
+});
+
 const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/app",
-  component: WorkspaceDashboardPage,
+  component: WorkspaceHomePage,
 });
 
 const appSupportRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/app/support",
-  component: WorkspaceModulePage,
+  component: WorkspaceSupportPage,
 });
 
 const appModuleRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/app/$module",
+  validateSearch: (search: Record<string, unknown>): { section?: string } => ({
+    section:
+      typeof search.section === "string" && search.section.trim() ? search.section : undefined,
+  }),
   component: WorkspaceModulePage,
 });
 
@@ -260,22 +253,16 @@ const accountSecurityRoute = createRoute({
   component: AccountSecurityPage,
 });
 
-const adminLoginRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/admin/login",
-  component: () => <LoginPage isAdmin />,
-});
-
 const adminRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/admin",
-  component: AdminPage,
+  component: AdminWorkspacePage,
 });
 
 const superadminRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/superadmin",
-  component: AdminPage,
+  component: AdminWorkspacePage,
 });
 
 const superadminWhiteLabelRoute = createRoute({
@@ -284,7 +271,7 @@ const superadminWhiteLabelRoute = createRoute({
   component: WhiteLabelAdminPage,
 });
 
-export const routeTree = rootRoute.addChildren([
+const routeTree = rootRoute.addChildren([
   indexRoute,
   productsRoute,
   productSlugRoute,
@@ -300,28 +287,24 @@ export const routeTree = rootRoute.addChildren([
   eventsRoute,
   careersRoute,
   careersPortalRoute,
-  legalSlugRoute,
   privacyRoute,
   termsRoute,
-  cookiesRoute,
+  legalSlugRoute,
   loginRoute,
   registerRoute,
   forgotPasswordRoute,
   resetPasswordRoute,
+  adminLoginRoute,
   appRoute,
   appSupportRoute,
   appModuleRoute,
   accountSecurityRoute,
-  adminLoginRoute,
   adminRoute,
   superadminRoute,
   superadminWhiteLabelRoute,
 ]);
 
-export const router = createRouter({
-  routeTree,
-  defaultPreload: "intent",
-});
+export const router = createRouter({ routeTree });
 
 declare module "@tanstack/react-router" {
   interface Register {

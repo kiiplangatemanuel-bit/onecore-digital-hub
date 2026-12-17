@@ -16,8 +16,10 @@ from app.core.database import get_db
 from app.core.models import AuditEvent, Branch, Organization, Record, User
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
 from app.core.platform_catalog_models import PlatformModule
+from app.core.platform_product_models import TenantProductProfile
 from app.core.platform_solution_models import PlatformSolutionCategory, PlatformSolutionCapability
 from app.core.module_registry import grouped_module_catalog, missing_module_dependencies
+from app.core.product_registry import build_client_product_profile_payload
 from app.core.authorization import module_for_request_path
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -537,6 +539,42 @@ def workspace_access(
         branch_query = branch_query.filter(Branch.id.in_(branch_ids)) if branch_ids else branch_query.filter(False)
     branches = branch_query.order_by(Branch.name).all()
 
+    product_profile_row = db.query(TenantProductProfile).filter_by(
+        organization_id=membership.organization_id
+    ).first()
+    product_profile_payload = None
+    if product_profile_row is not None:
+        nav_payload = build_client_product_profile_payload(
+            product_key=product_profile_row.product_key,
+            institution_type=product_profile_row.institution_type,
+            custom_institution_type_name=product_profile_row.custom_institution_type_name,
+            enabled_edu_modules=list(product_profile_row.enabled_education_modules or []),
+            user_role=role,
+            effective_runtime_modules=set(allowed),
+        )
+        product_profile_payload = {
+            **nav_payload,
+            "custom_institution_type_name": product_profile_row.custom_institution_type_name,
+            "legal_name": product_profile_row.legal_name,
+            "display_name": product_profile_row.display_name,
+            "registration_number": product_profile_row.registration_number,
+            "county_region": product_profile_row.county_region,
+            "contact_email": product_profile_row.contact_email,
+            "contact_phone": product_profile_row.contact_phone,
+            "website_url": product_profile_row.website_url,
+            "logo_url": product_profile_row.logo_url,
+            "primary_color": product_profile_row.primary_color,
+            "secondary_color": product_profile_row.secondary_color,
+            "default_language": product_profile_row.default_language,
+            "academic_year_label": product_profile_row.academic_year_label,
+            "grading_system": product_profile_row.grading_system,
+            "academic_structure_config": product_profile_row.academic_structure_config or {},
+            "package_code": product_profile_row.package_code,
+            "package_limits": product_profile_row.package_limits or {},
+            "status": product_profile_row.status,
+            "provisioned_at": product_profile_row.provisioned_at.isoformat() if product_profile_row.provisioned_at else None,
+        }
+
     return {
         "organization_id": membership.organization_id,
         "membership_id": membership.id,
@@ -553,5 +591,6 @@ def workspace_access(
         "branches": [{"id": item.id, "code": item.code, "name": item.name} for item in branches],
         "actions": sorted(ROLE_PERMISSIONS.get(role, set())),
         "workflow_actions": sorted(action for action in ("read", "create", "update", "manage") if "workflows" in allowed and has_effective_permission(db, membership, "workflows", action)),
+        "product_profile": product_profile_payload,
         "policy": "subscription_entitlements_intersected_with_org_module_activation_role_and_member_permissions",
     }

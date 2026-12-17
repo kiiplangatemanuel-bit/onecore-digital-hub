@@ -3,14 +3,14 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --background: #ffffff;
+  --background: #f8fafc;
   --foreground: #0f172a;
   --card: #ffffff;
   --card-foreground: #0f172a;
   --popover: #ffffff;
   --popover-foreground: #0f172a;
-  --primary: #173b67;
-  --primary-foreground: #f8fafc;
+  --primary: #d92332;
+  --primary-foreground: #ffffff;
   --secondary: #f1f5f9;
   --secondary-foreground: #0f172a;
   --muted: #f1f5f9;
@@ -23,47 +23,39 @@
   --warning-foreground: #ffffff;
   --border: #e2e8f0;
   --input: #cbd5e1;
-  --ring: #173b67;
-  --radius: 0.75rem;
-  --chart-1: #173b67;
-  --chart-2: #0ea5e9;
-  --chart-3: #10b981;
-  --chart-4: #f59e0b;
-  --chart-5: #8b5cf6;
-  --ink: #091322;
-  --ink-raised: #112036;
+  --ring: #d92332;
+  --radius: 0.625rem;
+
+  /* Ink dark surface tokens — stay dark in both themes */
+  --ink: #0b0d10;
+  --ink-raised: #14181f;
   --ink-foreground: #f8fafc;
   --ink-muted: #94a3b8;
-  --ink-border: rgba(148, 163, 184, 0.22);
+  --ink-border: #1e293b;
 }
 
 .dark {
-  --background: #070d18;
-  --foreground: #f8fafc;
-  --card: #0d1626;
-  --card-foreground: #f8fafc;
-  --popover: #0d1626;
-  --popover-foreground: #f8fafc;
-  --primary: #3b82f6;
-  --primary-foreground: #070d18;
-  --secondary: #152238;
-  --secondary-foreground: #f8fafc;
-  --muted: #152238;
+  --background: #090b0f;
+  --foreground: #f1f5f9;
+  --card: #11151c;
+  --card-foreground: #f1f5f9;
+  --popover: #11151c;
+  --popover-foreground: #f1f5f9;
+  --primary: #e12d3d;
+  --primary-foreground: #ffffff;
+  --secondary: #1e293b;
+  --secondary-foreground: #f1f5f9;
+  --muted: #171d26;
   --muted-foreground: #94a3b8;
-  --accent: #152238;
-  --accent-foreground: #f8fafc;
+  --accent: #1e293b;
+  --accent-foreground: #f1f5f9;
   --destructive: #ef4444;
   --destructive-foreground: #ffffff;
   --warning: #f59e0b;
-  --warning-foreground: #070d18;
+  --warning-foreground: #090b0f;
   --border: #1e293b;
   --input: #334155;
-  --ring: #60a5fa;
-  --ink: #050a14;
-  --ink-raised: #0d1729;
-  --ink-foreground: #f8fafc;
-  --ink-muted: #94a3b8;
-  --ink-border: rgba(148, 163, 184, 0.2);
+  --ring: #e12d3d;
 }
 
 @theme inline {
@@ -88,27 +80,32 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+
   --color-ink: var(--ink);
   --color-ink-raised: var(--ink-raised);
   --color-ink-foreground: var(--ink-foreground);
   --color-ink-muted: var(--ink-muted);
   --color-ink-border: var(--ink-border);
-  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-display: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --shadow-elevated: 0 12px 32px -18px rgba(15, 23, 42, 0.22);
-  --shadow-glow: 0 10px 26px -10px rgba(23, 59, 103, 0.48);
+
+  --font-display: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --shadow-elevated: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -12px rgba(15, 23, 42, 0.12);
+  --shadow-glow: 0 8px 24px -6px rgba(217, 35, 50, 0.35);
 }
 
 @layer base {
   * {
-    border-color: var(--border);
+    @apply border-border;
   }
+
   body {
-    background-color: var(--background);
-    color: var(--foreground);
-    font-family: var(--font-sans);
-    -webkit-font-smoothing: antialiased;
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
+}
+
+.surface-ink {
+  background-color: var(--ink);
+  color: var(--ink-foreground);
 }
 
 .container-page {
@@ -118,21 +115,16 @@
   padding-inline: 1.25rem;
 }
 
-@media (min-width: 640px) {
+@media (min-width: 768px) {
   .container-page {
     padding-inline: 2rem;
   }
 }
 
-.surface-ink {
-  background-color: var(--ink);
-  color: var(--ink-foreground);
-}
-
 .eyebrow {
   font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.14em;
+  font-weight: 700;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
 }
 
@@ -140,7 +132,7 @@
   background-image:
     linear-gradient(to right, rgba(148, 163, 184, 0.12) 1px, transparent 1px),
     linear-gradient(to bottom, rgba(148, 163, 184, 0.12) 1px, transparent 1px);
-  background-size: 40px 40px;
+  background-size: 36px 36px;
 }
 
 @keyframes rise {
@@ -155,5 +147,5 @@
 }
 
 .animate-rise {
-  animation: rise 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: rise 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
