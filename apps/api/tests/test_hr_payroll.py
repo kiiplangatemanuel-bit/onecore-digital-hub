@@ -1006,3 +1006,45 @@ def test_payroll_readiness_blocks_pending_bank_and_unapproved_documents():
             assert rejected_doc.value.status_code == 409
     finally:
         engine.dispose()
+
+
+def test_post_payroll_runs_route_binds_authenticated_create_payroll_run():
+    from fastapi.routing import APIRoute
+    from fastapi.testclient import TestClient
+    from app.api.hr_payroll import create_payroll_run
+    from app.core.security import current_user
+    from app.core.tenancy import active_membership
+
+    def _iter_api_routes(routes):
+        for item in routes:
+            if isinstance(item, APIRoute):
+                yield item
+            elif hasattr(item, "routes"):
+                yield from _iter_api_routes(item.routes)
+            elif hasattr(item, "original_router") and hasattr(item.original_router, "routes"):
+                yield from _iter_api_routes(item.original_router.routes)
+
+    matching = [
+        route for route in _iter_api_routes(app.routes)
+        if route.path == "/api/v1/payroll/runs"
+        and "POST" in route.methods
+    ]
+    assert len(matching) == 1
+    route = matching[0]
+    assert route.endpoint is create_payroll_run
+    dep_calls = {dep.call for dep in route.dependant.dependencies}
+    assert active_membership in dep_calls
+    assert current_user in dep_calls
+
+    client = TestClient(app)
+    response = client.post(
+        "/api/v1/payroll/runs",
+        json={
+            "period_start": "2026-02-01",
+            "period_end": "2026-02-28",
+            "all_eligible": True,
+            "idempotency_key": "unauthenticated-payroll-run-check",
+        },
+    )
+    assert response.status_code == 401
+

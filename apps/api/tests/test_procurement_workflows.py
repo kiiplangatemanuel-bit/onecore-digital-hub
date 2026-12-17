@@ -923,3 +923,115 @@ def test_landed_cost_migration_backfills_existing_grn_batch_links_and_enables_rl
     assert "'GRN-' || CAST(gr.id AS VARCHAR) || '-LINE-' || CAST(grl.id AS VARCHAR)" in code
     assert '_tenant_rls("procurement_landed_costs")' in code
     assert '_tenant_rls("procurement_landed_cost_allocations")' in code
+
+
+def test_procurement_mpesa_b2c_settlement_uses_tenant_provider_runtime(monkeypatch):
+    from datetime import date, datetime
+    from types import SimpleNamespace
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    import app.api.mpesa as mpesa
+    import app.api.procurement_workflows as workflows
+    from app.core.database import Base
+    from app.core.models import (
+        AccountingAccount, AccountingInvoice, AuditEvent, Organization, ProcurementSupplier,
+    )
+    from app.services.organization_provider_runtime import OrganizationProviderRuntime
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        Organization.__table__, ProcurementSupplier.__table__,
+        AccountingAccount.__table__, AccountingInvoice.__table__,
+        AuditEvent.__table__,
+        ProcurementSettlement.__table__, ProcurementSettlementAllocation.__table__,
+    ])
+    db = sessionmaker(bind=engine)()
+    try:
+        db.add(Organization(id=1, name="Tenant One", slug="tenant-one", currency="KES", is_active=True))
+        db.add(ProcurementSupplier(id=10, organization_id=1, name="Supplier 10", is_active=True, created_by=1))
+        db.add(AccountingAccount(id=11, organization_id=1, code="2100", name="AP", account_type="liability", is_active=True, created_by=1))
+        db.add(AccountingAccount(id=12, organization_id=1, code="1010", name="M-Pesa Cash", account_type="asset", is_active=True, created_by=1))
+        db.add(AccountingInvoice(
+            id=21, organization_id=1, invoice_type="payable", supplier_id=10,
+            invoice_number="AP-21", issue_date=datetime(2026, 11, 1), due_date=datetime(2026, 11, 30),
+            currency="KES", control_account_id=11,
+            subtotal=Decimal("500.00"), tax_total=Decimal("0.00"),
+            total=Decimal("500.00"), amount_paid=Decimal("0.00"),
+            status="posted", created_by=1,
+        ))
+        db.commit()
+
+        tenant_runtime = OrganizationProviderRuntime(
+            organization_id=1,
+            provider_key="mpesa_daraja",
+            status="ready",
+            config={
+                "base_url": "https://sandbox.safaricom.co.ke",
+                "callback_url": "https://tenant.example.test/callbacks",
+                "b2c_result_url": "https://tenant.example.test/b2c/result",
+                "b2c_timeout_url": "https://tenant.example.test/b2c/timeout",
+                "transaction_type": "CustomerPayBillOnline",
+            },
+            credentials={
+                "consumer_key": "tenant-ck",
+                "consumer_secret": "tenant-cs",
+                "shortcode": "600999",
+                "passkey": "tenant-passkey",
+                "initiator_name": "tenant-initiator",
+                "security_credential": "tenant-sec-cred",
+            },
+            missing_credentials=(),
+        )
+        monkeypatch.setattr(workflows, "require_permission", lambda *args: None)
+        monkeypatch.setattr(workflows.settings, "integration_mpesa_enabled", True)
+        # Ensure platform settings do NOT bleed into tenant B2C settlement.
+        monkeypatch.setattr(workflows.settings, "mpesa_shortcode", "PLATFORM-000")
+        monkeypatch.setattr(workflows.settings, "mpesa_initiator_name", "platform-initiator")
+        monkeypatch.setattr(mpesa, "require_organization_provider", lambda _db, org_id, key: (
+            tenant_runtime if (org_id == 1 and key == "mpesa_daraja") else None
+        ))
+
+        captured = {}
+
+        def fake_post(path, body, runtime):
+            captured["path"] = path
+            captured["body"] = body
+            captured["runtime"] = runtime
+            return {
+                "ResponseCode": "0",
+                "ConversationID": "AG_PROC_B2C_1",
+                "OriginatorConversationID": "OR_PROC_B2C_1",
+            }
+
+        monkeypatch.setattr(mpesa, "_post", fake_post)
+
+        payload = workflows.SettlementCreateIn(
+            supplier_id=10,
+            payment_account_id=12,
+            payment_date=date(2026, 11, 8),
+            provider="mpesa",
+            provider_phone_number="0712345678",
+            reference="SUP-B2C-001",
+            idempotency_key="proc-b2c-tenant-1",
+            allocations=[{"invoice_id": 21, "amount": "500.00"}],
+        )
+        result = workflows.create_supplier_settlement(
+            payload,
+            membership=SimpleNamespace(organization_id=1, role="org_admin", branch_scope="*", _active_branch_id=None),
+            user=SimpleNamespace(id=5),
+            db=db,
+        )
+        assert result["status"] == "pending_provider"
+        assert captured["path"] == "mpesa/b2c/v1/paymentrequest"
+        assert captured["runtime"] is tenant_runtime
+        assert captured["body"]["PartyA"] == "600999"
+        assert captured["body"]["InitiatorName"] == "tenant-initiator"
+        assert captured["body"]["SecurityCredential"] == "tenant-sec-cred"
+        assert captured["body"]["PartyB"] == "254712345678"
+        assert captured["body"]["Amount"] == 500
+        assert captured["body"]["ResultURL"].startswith("https://tenant.example.test/b2c/result/")
+        assert captured["body"]["QueueTimeOutURL"].startswith("https://tenant.example.test/b2c/timeout/")
+    finally:
+        db.close()
+        engine.dispose()
+

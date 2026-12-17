@@ -291,17 +291,22 @@ def create_supplier_settlement(payload: SettlementCreateIn, membership=Depends(a
         raise HTTPException(422, "Settlement currency must equal the organization's accounting base currency")
     callback_token = ""
     provider_phone = ""
+    runtime = None
+    b2c_result_url = ""
+    b2c_timeout_url = ""
     if payload.provider == "mpesa":
         if currency != "KES" or total != total.quantize(Decimal("1")):
             raise HTTPException(422, "M-Pesa B2C supplier payouts require whole KES amounts")
         if not payload.provider_phone_number:
             raise HTTPException(422, "A supplier M-Pesa phone number is required for B2C settlement")
-        from app.api.mpesa import _enabled, normalize_phone
-        _enabled()
-        if not all((settings.mpesa_initiator_name, settings.mpesa_security_credential,
-                    settings.mpesa_b2c_result_url, settings.mpesa_b2c_timeout_url)):
+        from app.api.mpesa import _enabled
+        runtime = _enabled(db, membership.organization_id)
+        b2c_result_url = str(runtime.config.get("b2c_result_url") or "").strip()
+        b2c_timeout_url = str(runtime.config.get("b2c_timeout_url") or "").strip()
+        if not all((runtime.credentials.get("initiator_name"), runtime.credentials.get("security_credential"),
+                    b2c_result_url, b2c_timeout_url)):
             raise HTTPException(503, "M-Pesa B2C initiator, encrypted credential and callback URLs are required")
-        if not settings.mpesa_b2c_result_url.startswith("https://") or not settings.mpesa_b2c_timeout_url.startswith("https://"):
+        if not b2c_result_url.startswith("https://") or not b2c_timeout_url.startswith("https://"):
             raise HTTPException(503, "M-Pesa B2C result and timeout URLs must use public HTTPS")
         provider_phone = requested_phone
         callback_token = secrets.token_urlsafe(32)
@@ -335,15 +340,15 @@ def create_supplier_settlement(payload: SettlementCreateIn, membership=Depends(a
         from app.api.mpesa import _post
         try:
             response = _post("mpesa/b2c/v1/paymentrequest", {
-                "InitiatorName": settings.mpesa_initiator_name,
-                "SecurityCredential": settings.mpesa_security_credential,
+                "InitiatorName": runtime.credentials.get("initiator_name"),
+                "SecurityCredential": runtime.credentials.get("security_credential"),
                 "CommandID": "BusinessPayment", "Amount": int(total),
-                "PartyA": settings.mpesa_shortcode, "PartyB": provider_phone,
+                "PartyA": runtime.credentials["shortcode"], "PartyB": provider_phone,
                 "Remarks": f"OneCore supplier settlement {row.id}"[:100],
-                "QueueTimeOutURL": urljoin(settings.mpesa_b2c_timeout_url.rstrip("/") + "/", callback_token),
-                "ResultURL": urljoin(settings.mpesa_b2c_result_url.rstrip("/") + "/", callback_token),
+                "QueueTimeOutURL": urljoin(b2c_timeout_url.rstrip("/") + "/", callback_token),
+                "ResultURL": urljoin(b2c_result_url.rstrip("/") + "/", callback_token),
                 "Occasion": f"SUP-{row.id}"[:20],
-            })
+            }, runtime)
             if response.get("ResponseCode") == "0":
                 response_conversation = str(response.get("ConversationID") or "")[:100]
                 response_originator = str(response.get("OriginatorConversationID") or "")[:100]

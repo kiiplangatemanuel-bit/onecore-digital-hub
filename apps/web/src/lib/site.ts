@@ -1,607 +1,197 @@
-/**
- * Central route + content registry for the public OneCore website.
- * Every public link (header, footer, search) is derived from here so routes stay in one place.
- * Private areas (customer workspace, administration) are intentionally NOT listed here.
- */
-import type { LucideIcon } from "lucide-react";
-import {
-  Server,
-  ShieldCheck,
-  Smartphone,
-  BarChart3,
-  Landmark,
-  Users,
-  Boxes,
-  ShoppingCart,
-  GraduationCap,
-  HeartPulse,
-  Building2,
-  BrainCircuit,
-  HandCoins,
-  BriefcaseBusiness,
-} from "lucide-react";
-import type { FileRoutesByTo } from "@/routeTree.gen";
-
-/** Static (non-parameterised) public paths known to the router. */
-export type StaticPath = Exclude<keyof FileRoutesByTo, `${string}$${string}`>;
-
-export const SITE_URL = "https://onecore.co.ke";
 export const COMPANY = "OneCore Technologies Ltd";
+export const CANONICAL_ORIGIN = "https://onecore.co.ke";
 
-export type NavLink = { label: string; to: StaticPath; description?: string };
+export type PublicRoute =
+  | "/"
+  | "/products"
+  | "/solutions"
+  | "/pricing"
+  | "/search"
+  | "/support"
+  | "/status"
+  | "/developers"
+  | "/docs"
+  | "/partners"
+  | "/trust"
+  | "/community"
+  | "/events"
+  | "/careers"
+  | "/about"
+  | "/login"
+  | "/register"
+  | "/forgot-password";
+
+export type NavLink = {
+  label: string;
+  to: PublicRoute;
+  description?: string;
+};
 
 export const primaryNav: NavLink[] = [
-  { label: "Home", to: "/" },
   { label: "Products", to: "/products" },
   { label: "Solutions", to: "/solutions" },
-  { label: "News", to: "/news" },
-  { label: "FAQs", to: "/faqs" },
   { label: "Pricing", to: "/pricing" },
   { label: "Developers", to: "/developers" },
-  { label: "Documentation", to: "/docs" },
   { label: "Support", to: "/support" },
 ];
 
 export const companyNav: NavLink[] = [
-  { label: "About OneCore", to: "/about", description: "Who we are and how we work" },
-  { label: "Partners", to: "/partners", description: "Work with us on delivery and integrations" },
-  { label: "Careers", to: "/careers", description: "Join the team" },
-  { label: "Community", to: "/community", description: "Builders, clients and contributors" },
-  { label: "Events", to: "/events", description: "Briefings, workshops and launches" },
   {
-    label: "Trust and Security",
-    to: "/trust",
-    description: "How we protect your systems and data",
+    label: "About OneCore",
+    to: "/about",
+    description: "Company identity, mission and architectural principles.",
   },
-  { label: "System Status", to: "/status", description: "Live platform availability" },
+  {
+    label: "Trust & Security",
+    to: "/trust",
+    description: "Tenant isolation, MFA, encryption and audit controls.",
+  },
+  {
+    label: "System Status",
+    to: "/status",
+    description: "Service health, uptime and maintenance notices.",
+  },
+  {
+    label: "Partners",
+    to: "/partners",
+    description: "Implementation, hardware and technology partners.",
+  },
+  {
+    label: "Community",
+    to: "/community",
+    description: "User community, releases and ecosystem stories.",
+  },
+  {
+    label: "Events",
+    to: "/events",
+    description: "Product briefings, workshops and customer forums.",
+  },
+  {
+    label: "Careers",
+    to: "/careers",
+    description: "Join the engineering and operations team.",
+  },
 ];
 
 export type Offering = {
   slug: string;
   name: string;
-  short: string;
+  category: string;
   summary: string;
-  icon: LucideIcon;
-  capabilities: string[];
-  outcomes: string[];
+  description: string;
+  features: string[];
 };
 
 export const offerings: Offering[] = [
   {
-    slug: "infrastructure",
-    name: "Cloud & Infrastructure",
-    short: "Deployment, hosting and infrastructure management",
-    summary:
-      "We deploy, host and run your applications on infrastructure that is monitored, backed up and managed by engineers who know your stack.",
-    icon: Server,
-    capabilities: [
-      "Application deployment pipelines",
-      "Managed hosting environments",
-      "Infrastructure provisioning and configuration",
-      "Monitoring, backups and recovery planning",
-      "Capacity planning and cost management",
-    ],
-    outcomes: ["Predictable releases", "Fewer outages", "One accountable operations partner"],
-  },
-  {
-    slug: "security",
-    name: "Security",
-    short: "Assessments, access controls and infrastructure protection",
-    summary:
-      "We find weaknesses before attackers do, tighten who can access what, and harden the infrastructure your business depends on.",
-    icon: ShieldCheck,
-    capabilities: [
-      "Security assessments",
-      "Access control design and review",
-      "Infrastructure hardening and protection",
-      "Identity and privileged access practices",
-      "Remediation guidance and follow-up",
-    ],
-    outcomes: ["Clear view of risk", "Least-privilege access", "Hardened systems"],
-  },
-  {
-    slug: "mobile",
-    name: "Mobile Applications",
-    short: "Android, iOS and cross-platform apps",
-    summary:
-      "We design and build mobile applications for Android, iOS and cross-platform, connected to the payments and data your customers expect.",
-    icon: Smartphone,
-    capabilities: [
-      "Android applications",
-      "iOS applications",
-      "Cross-platform applications",
-      "Backend and API integration",
-      "Release management and app store publishing",
-    ],
-    outcomes: [
-      "One team from design to release",
-      "Apps that work on real networks",
-      "Maintainable code",
-    ],
-  },
-  {
-    slug: "data",
-    name: "Data & Analytics",
-    short: "Databases, reporting and business intelligence",
-    summary:
-      "We design databases that hold up under load and turn your operational data into reports and dashboards your leadership can act on.",
-    icon: BarChart3,
-    capabilities: [
-      "Database design and administration",
-      "Reporting pipelines",
-      "Business intelligence dashboards",
-      "Data migration and consolidation",
-      "Data quality and governance",
-    ],
-    outcomes: ["Trusted numbers", "Faster decisions", "Less manual reporting"],
-  },
-  {
-    slug: "fintech",
-    name: "Financial Technology & Integrations",
-    short: "Payments, statutory and accounting integrations",
-    summary:
-      "We connect businesses and institutions to the payment rails, tax and statutory systems they must work with — and reconcile the money automatically.",
-    icon: Landmark,
-    capabilities: [
-      "M-Pesa integration and payment reconciliation",
-      "Payment collection and settlement",
-      "Accounting automation",
-      "Multi-currency financial management",
-      "Bank integrations",
-      "KRA eTIMS integration",
-      "SHA integration",
-      "Payroll statutory deductions and remittances",
-      "Financial reporting and reconciliation",
-    ],
-    outcomes: ["Automatic reconciliation", "Compliant statutory filings", "Real-time view of cash"],
-  },
-  {
     slug: "finance-accounting",
     name: "Finance & Accounting",
-    short: "General ledger, billing, receivables, payables and financial control",
-    summary:
-      "Manage the full finance lifecycle with controlled journals, chart of accounts, invoicing, receivables, payables, budgeting, bank reconciliation, tax workflows and financial statements.",
-    icon: Landmark,
-    capabilities: [
-      "Chart of accounts and fiscal periods",
-      "General ledger journals and posting controls",
-      "Accounts payable and supplier settlement",
-      "Accounts receivable, invoicing and collections",
-      "Budgets, cash flow and financial statements",
-      "Bank reconciliation, tax and audit reporting",
-    ],
-    outcomes: [
-      "One authoritative financial ledger",
-      "Stronger financial controls",
-      "Reconciled operational transactions",
-    ],
-  },
-  {
-    slug: "people-workforce",
-    name: "People & Workforce",
-    short: "HR, recruitment, employee self-service and payroll in one workflow",
-    summary:
-      "Manage the employee lifecycle from recruitment and onboarding through attendance, leave, performance, payroll approvals and payslips using shared employee records and finance posting.",
-    icon: Users,
-    capabilities: [
-      "Recruitment and applicant tracking",
-      "Employee records and secure onboarding",
-      "Contracts, statutory documents and acknowledgements",
-      "Attendance, shifts, leave and overtime",
-      "Payroll preparation, approvals and payslips",
-      "Employee and manager self-service",
-    ],
-    outcomes: [
-      "One trusted employee record",
-      "Controlled payroll approvals",
-      "Connected workforce and finance operations",
-    ],
-  },
-  {
-    slug: "inventory-supply-chain",
-    name: "Inventory & Supply Chain",
-    short: "Procurement, suppliers, warehouses, stock and fulfilment",
-    summary:
-      "Connect purchasing, supplier management, goods receiving, warehouse stock, transfers, fulfilment and inventory valuation to sales and finance.",
-    icon: Boxes,
-    capabilities: [
-      "Supplier and procurement management",
-      "Purchase requisitions and approval workflows",
-      "Purchase orders and goods receiving",
-      "Multi-warehouse stock and transfers",
-      "Lot, batch, serial and expiry tracking",
-      "Reorder controls and stock valuation",
-    ],
-    outcomes: [
-      "Traceable stock movement",
-      "Fewer purchasing delays",
-      "Reconciled inventory and finance",
+    category: "Core Business OS",
+    summary: "Chart of accounts, journals, statements, bank reconciliation, FX and KRA eTIMS.",
+    description:
+      "Complete double-entry general ledger connected directly to POS, procurement, payroll, billing and M-Pesa settlements.",
+    features: [
+      "Automated subledger-to-GL posting",
+      "Bank statement import & reconciliation",
+      "KRA eTIMS tax & statutory compliance",
+      "Multi-currency FX & fiscal period locks",
     ],
   },
   {
     slug: "sales-customer-operations",
-    name: "Sales & Customer Operations",
-    short: "CRM, lead pipeline, quotations, orders and customer service",
-    summary:
-      "Manage prospects, accounts, opportunities, quotations, contracts, orders, service delivery and customer support from a shared customer record.",
-    icon: ShoppingCart,
-    capabilities: [
-      "Lead capture, assignment and qualification",
-      "Sales pipeline and opportunity forecasting",
-      "Customer accounts and contact history",
-      "Quotations, proposals and contract lifecycle",
-      "Orders, renewals and recurring services",
-      "Customer support and service requests",
+    name: "CRM, POS & Commerce",
+    category: "Revenue Operations",
+    summary: "Customer lifecycle, quotes, sales orders, retail POS, loyalty and online billing.",
+    description:
+      "Unify field sales, quotations, omnichannel checkout, shift cash controls and customer communications.",
+    features: [
+      "Quotes, orders & automated invoicing",
+      "Offline-capable POS & peripheral bridge",
+      "M-Pesa STK push & till reconciliation",
+      "Consented customer campaigns",
     ],
-    outcomes: [
-      "A complete customer view",
-      "Visible sales performance",
-      "Connected sales-to-cash workflows",
+  },
+  {
+    slug: "inventory-procurement",
+    name: "Inventory & Procurement",
+    category: "Supply Chain",
+    summary: "Requisitions, RFQs, purchase orders, goods receiving, warehouses and landed costs.",
+    description:
+      "Track multi-branch stock balances, batch expiry, supplier invoices and automated cost allocations.",
+    features: [
+      "Multi-warehouse stock & batch expiry",
+      "Approval-gated requisitions & POs",
+      "Goods receipt inspection & GRN",
+      "Landed cost & supplier payables bridge",
+    ],
+  },
+  {
+    slug: "hr-payroll",
+    name: "HR & Payroll",
+    category: "Workforce",
+    summary: "Employee lifecycle, leave, attendance, Kenya statutory payroll and payslip delivery.",
+    description:
+      "Manage recruitment, onboarding, attendance and maker-checker payroll runs with statutory remittances.",
+    features: [
+      "PAYE, SHIF, NSSF & Housing Levy rules",
+      "Maker-checker payroll approvals",
+      "Encrypted payslip email delivery",
+      "Leave ledger & attendance tracking",
     ],
   },
   {
     slug: "education-management",
-    name: "Education Management",
-    short: "Academic administration, student services and fee operations",
-    summary:
-      "Support both school operations and higher education: university admissions, student information, faculties, departments, programmes, academic years, semesters, unit registration, lecturer assignments, examinations, fee accounts and student self-service—alongside K–12 classes, guardians and assessments.",
-    icon: GraduationCap,
-    capabilities: [
-      "School admissions, learner records and guardian services",
-      "University applicant review, student numbers and student information records",
-      "Faculties, departments, programmes, curricula, units and credit structures",
-      "Academic years, semesters, registration windows and course enrolment",
-      "Lecturer assignments, class lists, attendance, assessments and moderation",
-      "Examination registration, eligibility, grading, publication and transcripts",
-      "Programme and semester fee structures, student billing and reconciled receipts",
-      "Student requests, departmental clearance and graduation workflows",
-    ],
-    outcomes: [
-      "One academic record across the student lifecycle",
-      "Connected academic, finance and student-service workflows",
-      "Clearer registrar, lecturer and student operations",
+    name: "Education & Campus",
+    category: "Industry OS",
+    summary: "Admissions, academics, examinations, transcripts, student fees and clearance.",
+    description:
+      "End-to-end campus operations for schools, colleges and universities integrated with finance and M-Pesa.",
+    features: [
+      "Student lifecycle & curriculum units",
+      "Examinations & transcript integrity",
+      "Fee structures & M-Pesa fee intents",
+      "Finance clearance & academic progression",
     ],
   },
   {
-    slug: "healthcare-management",
-    name: "Healthcare Management",
-    short: "Patient administration, clinical workflows and healthcare operations",
-    summary:
-      "Coordinate patient registration, appointments, triage, clinician-led encounters, admissions, wards and beds, clinical orders, pharmacy, laboratory, discharge, billing and privacy-aware reporting. Clinical data remains subject to patient-level access grants, consent and audit controls.",
-    icon: HeartPulse,
-    capabilities: [
-      "Patient registration, appointments, triage and queues",
-      "Consent-aware clinical encounters and encrypted notes",
-      "Admissions, ward/bed operations and discharge workflows",
-      "Clinical orders, care-team coordination and referrals",
-      "Pharmacy prescriptions, dispensing, batch and expiry controls",
-      "Laboratory orders, specimen custody and validated results",
-      "Patient billing, reconciliation and access audit",
-    ],
-    outcomes: [
-      "Coordinated care from registration to discharge",
-      "Traceable clinical and diagnostic operations",
-      "Patient-level privacy, consent and access governance",
+    slug: "healthcare-operations",
+    name: "Hospital, Pharmacy & Lab",
+    category: "Industry OS",
+    summary: "Patient encounters, admissions, dispensing, lab custody, PHI privacy and SHA.",
+    description:
+      "Clinical, pharmacy and laboratory operations built with strict privacy controls and patient billing.",
+    features: [
+      "Encrypted PHI & encounter audit trails",
+      "Pharmacy batch dispensing & expiry",
+      "Lab orders & specimen chain of custody",
+      "SHA & patient invoice settlement",
     ],
   },
   {
-    slug: "hospitality-property",
-    name: "Hospitality & Property",
-    short: "Property, accommodation, reservations and guest operations",
-    summary:
-      "Manage properties, units, tenants, leases, rent, maintenance, hotel rooms, reservations, housekeeping, restaurant orders and guest settlement.",
-    icon: Building2,
-    capabilities: [
-      "Property, unit and tenant registers",
-      "Leases, rent billing and collections",
-      "Maintenance requests and inspections",
-      "Room inventory and reservations",
-      "Guest check-in, housekeeping and folios",
-      "Restaurant, POS and settlement integration",
-    ],
-    outcomes: [
-      "Unified property and guest records",
-      "Faster service operations",
-      "Connected billing and settlement",
-    ],
-  },
-  {
-    slug: "financial-institutions",
-    name: "Financial Institutions",
-    short: "SACCO, microfinance, lending, savings and member services",
-    summary:
-      "Support SACCO and microfinance operations across member onboarding, KYC, savings and share accounts, deposits, withdrawals, loan products and applications, guarantors, collateral, credit decisions, disbursement, repayment schedules, collections, member statements and portfolio oversight. Regulated calculations and live settlement require verified policy configuration and provider acceptance.",
-    icon: HandCoins,
-    capabilities: [
-      "Member onboarding, identity checks and protected KYC review",
-      "Savings, share capital, deposits and controlled withdrawals",
-      "Loan products, applications, guarantors and collateral",
-      "Credit assessment, independent approval and disbursement evidence",
-      "Repayment schedules, receipts, allocations and arrears visibility",
-      "Member statements, portfolio reporting and audit trails",
-      "Planned extensions: dividends, group governance, restructuring and write-offs",
-    ],
-    outcomes: [
-      "Traceable member and KYC lifecycle",
-      "Controlled, auditable credit decisions",
-      "Connected savings, lending and finance operations",
-    ],
-  },
-  {
-    slug: "platform-intelligence",
-    name: "Platform & Intelligence",
-    short: "Shared identity, automation, analytics, documents and integrations",
-    summary:
-      "Provide the shared capabilities that connect every OneCore solution category without creating separate apps, databases or identity systems.",
-    icon: BrainCircuit,
-    capabilities: [
-      "Unified identity, roles and permissions",
-      "Workflow approvals and notifications",
-      "Documents, records and audit trails",
-      "Business intelligence and governed reporting",
-      "API integrations and developer services",
-      "AI assistance with permission and approval controls",
-    ],
-    outcomes: ["One source of truth", "Consistent governance", "Connected business workflows"],
-  },
-  {
-    slug: "corporate-management",
-    name: "Corporate Management",
-    short: "Enterprise CRM, contracts, projects and service delivery",
-    summary:
-      "Coordinate organisation-wide sales, customer relationships, contracts, project delivery, service operations, partner engagement and executive oversight.",
-    icon: BriefcaseBusiness,
-    capabilities: [
-      "Global sales CRM and lead pipeline",
-      "Customer relationship and contract management",
-      "Project portfolio and delivery tracking",
-      "Service delivery plans and work orders",
-      "Partner and vendor relationship management",
-      "Executive dashboards and operational reporting",
-    ],
-    outcomes: [
-      "End-to-end customer lifecycle visibility",
-      "Accountable service delivery",
-      "Executive operational control",
+    slug: "sacco-microfinance",
+    name: "SACCO & Microfinance",
+    category: "Financial Services",
+    summary: "Member KYC, savings ledgers, loan origination, guarantor workflows and repayments.",
+    description:
+      "Governed member savings and credit operations with M-Pesa collections and general ledger posting.",
+    features: [
+      "Encrypted KYC & member registries",
+      "Loan origination, collateral & guarantors",
+      "Installment schedules & repayments",
+      "Automated SACCO-to-GL reconciliation",
     ],
   },
 ];
 
-export function getOffering(slug: string) {
-  return offerings.find((o) => o.slug === slug);
+export function getOffering(slug: string): Offering | undefined {
+  return offerings.find((item) => item.slug === slug);
 }
 
-export type Solution = { title: string; audience: string; body: string; uses: string[] };
-
-export const solutions: Solution[] = [
-  {
-    title: "Collect and reconcile payments",
-    audience: "Retail, SACCOs, schools, service businesses",
-    body: "Accept M-Pesa and bank payments, match every transaction to an invoice or account, and settle on schedule.",
-    uses: ["fintech", "data"],
-  },
-  {
-    title: "Stay compliant with KRA and SHA",
-    audience: "Finance and payroll teams",
-    body: "Issue eTIMS-compliant invoices, compute statutory deductions and remit them on time from one integrated workflow.",
-    uses: ["fintech"],
-  },
-  {
-    title: "Launch a customer mobile app",
-    audience: "Businesses going mobile-first",
-    body: "Ship an Android, iOS or cross-platform app wired to payments, accounts and your back-office systems.",
-    uses: ["mobile", "fintech", "infrastructure"],
-  },
-  {
-    title: "Run reliable production systems",
-    audience: "Product and IT teams",
-    body: "Move deployments, hosting and monitoring to a managed environment with a team accountable for uptime.",
-    uses: ["infrastructure", "security"],
-  },
-  {
-    title: "Reduce security risk",
-    audience: "Regulated and growing organisations",
-    body: "Assess your exposure, tighten access controls and harden infrastructure with a prioritised remediation plan.",
-    uses: ["security"],
-  },
-  {
-    title: "See the business clearly",
-    audience: "Leadership and operations",
-    body: "Consolidate data from finance, sales and operations into dashboards and reports that update themselves.",
-    uses: ["data", "fintech"],
-  },
-  {
-    title: "Run an integrated education institution",
-    audience: "Schools, colleges and universities",
-    body: "Connect admissions, student records, academic administration, attendance, assessments, fees and parent services.",
-    uses: ["education-management", "finance-accounting", "people-workforce"],
-  },
-  {
-    title: "Modernise healthcare delivery",
-    audience: "Hospitals, clinics and laboratories",
-    body: "Coordinate patient administration, clinical workflows, pharmacy, laboratory, billing and privacy-aware reporting.",
-    uses: ["healthcare-management", "inventory-supply-chain", "finance-accounting"],
-  },
-  {
-    title: "Operate a financial cooperative",
-    audience: "SACCOs, microfinance institutions and lenders",
-    body: "Manage member onboarding, KYC, savings, credit, approvals, repayments, statements and accounting in connected workflows.",
-    uses: ["financial-institutions", "finance-accounting", "sales-customer-operations"],
-  },
-  {
-    title: "Manage agriculture and production",
-    audience: "Agribusiness, dairy, manufacturing and distributors",
-    body: "Connect supplier intake, production batches, quality checks, traceability, inventory, dispatch and financial settlement.",
-    uses: ["inventory-supply-chain", "finance-accounting", "sales-customer-operations"],
-  },
-  {
-    title: "Run property and hospitality operations",
-    audience: "Property managers, hotels and restaurants",
-    body: "Bring leases, rent, reservations, rooms, housekeeping, orders, stock and customer settlement into one operational view.",
-    uses: ["hospitality-property", "inventory-supply-chain", "finance-accounting"],
-  },
-  {
-    title: "Manage enterprise customers and delivery",
-    audience: "Corporate groups and service organisations",
-    body: "Connect lead generation, sales pipeline, customer contracts, project delivery, service requests and executive reporting.",
-    uses: ["corporate-management", "sales-customer-operations", "platform-intelligence"],
-  },
-];
-
-/** Public pages indexed by on-site search. Private areas are never included. */
-export type SearchEntry = {
-  title: string;
-  to: StaticPath | `/products/${string}`;
-  slug?: string;
-  description: string;
-  keywords: string;
-};
-
-export const searchIndex: SearchEntry[] = [
-  {
-    title: "Home",
-    to: "/",
-    description: "OneCore Technologies overview",
-    keywords: "onecore home company",
-  },
-  {
-    title: "Products",
-    to: "/products",
-    description: "All OneCore services",
-    keywords: "services products offerings",
-  },
-  {
-    title: "Solutions",
-    to: "/solutions",
-    description: "Business problems we solve",
-    keywords: "use cases industries solutions",
-  },
-  {
-    title: "Pricing",
-    to: "/pricing",
-    description: "How engagements are priced",
-    keywords: "price cost quote plans",
-  },
-  {
-    title: "Developers",
-    to: "/developers",
-    description: "API resources and conventions",
-    keywords: "api developers integration sdk webhooks",
-  },
-  {
-    title: "Documentation",
-    to: "/docs",
-    description: "Guides and references",
-    keywords: "docs guides reference documentation",
-  },
-  {
-    title: "Support",
-    to: "/support",
-    description: "Help centre and support requests",
-    keywords: "help support ticket contact",
-  },
-  {
-    title: "About OneCore",
-    to: "/about",
-    description: "Who we are",
-    keywords: "about company team mission",
-  },
-  {
-    title: "Partners",
-    to: "/partners",
-    description: "Partner with OneCore",
-    keywords: "partners resellers alliances",
-  },
-  {
-    title: "Careers",
-    to: "/careers",
-    description: "Work at OneCore",
-    keywords: "jobs careers hiring vacancies",
-  },
-  {
-    title: "Community",
-    to: "/community",
-    description: "OneCore community",
-    keywords: "community forum builders",
-  },
-  {
-    title: "Events",
-    to: "/events",
-    description: "Briefings and workshops",
-    keywords: "events webinars workshops",
-  },
-  {
-    title: "Trust and Security",
-    to: "/trust",
-    description: "Security and data protection",
-    keywords: "trust security privacy data protection compliance",
-  },
-  {
-    title: "System Status",
-    to: "/status",
-    description: "Platform availability",
-    keywords: "status uptime incidents outage",
-  },
-  {
-    title: "Log in",
-    to: "/login",
-    description: "Sign in to your workspace",
-    keywords: "login sign in account",
-  },
-  {
-    title: "Create an account",
-    to: "/register",
-    description: "Register your organisation",
-    keywords: "register sign up get started",
-  },
-  ...offerings.map((o) => ({
-    title: o.name,
-    to: `/products/${o.slug}` as const,
-    slug: o.slug,
-    description: o.short,
-    keywords: o.capabilities.join(" ").toLowerCase(),
-  })),
-];
-
-const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9\s]/g, "");
-
-export function searchSite(query: string): SearchEntry[] {
-  const terms = normalize(query).split(/\s+/).filter(Boolean);
-  if (terms.length === 0) return [];
-  return searchIndex
-    .map((e) => {
-      const hay = normalize(`${e.title} ${e.description} ${e.keywords}`);
-      const title = normalize(e.title);
-      const score = terms.reduce(
-        (s, t) => s + (hay.includes(t) ? 1 : 0) + (title.includes(t) ? 2 : 0),
-        0,
-      );
-      return { e, score };
-    })
-    .filter((r) => r.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .map((r) => r.e);
-}
-
-/** Per-page head metadata with canonical URL on the single OneCore domain. */
-export function pageHead(opts: {
-  title: string;
-  description: string;
-  path: string;
-  noindex?: boolean;
-}) {
-  const title = opts.path === "/" ? opts.title : `${opts.title} — OneCore Technologies`;
-  const meta: Array<Record<string, string>> = [
-    { title },
-    { name: "description", content: opts.description },
-    { property: "og:title", content: title },
-    { property: "og:description", content: opts.description },
-    { property: "og:type", content: "website" },
-    { property: "og:url", content: `${SITE_URL}${opts.path}` },
-    { name: "twitter:card", content: "summary_large_image" },
-    { name: "twitter:title", content: title },
-    { name: "twitter:description", content: opts.description },
-  ];
-  if (opts.noindex) meta.push({ name: "robots", content: "noindex, nofollow" });
-  return { meta, links: [{ rel: "canonical", href: `${SITE_URL}${opts.path}` }] };
+export function pageHead(options: { title: string; description: string; path: string }) {
+  const canonicalUrl = `${CANONICAL_ORIGIN}${options.path.startsWith("/") ? options.path : `/${options.path}`}`;
+  return {
+    title: `${options.title} — OneCore`,
+    description: options.description,
+    canonicalUrl,
+  };
 }

@@ -40,37 +40,60 @@ def test_mpesa_phone_normalization_rejects_invalid_numbers(phone):
 
 def test_production_daraja_host_is_blocked_until_explicit_go_live(monkeypatch):
     from app.api import mpesa
+    from app.services.organization_provider_runtime import OrganizationProviderRuntime
 
+    runtime = OrganizationProviderRuntime(
+        organization_id=1,
+        provider_key="mpesa_daraja",
+        status="ready",
+        config={
+            "base_url": "https://api.safaricom.co.ke",
+            "callback_url": "https://onecore.co.ke/api/v1/integrations/mpesa/callbacks",
+            "transaction_type": "CustomerPayBillOnline",
+        },
+        credentials={
+            "consumer_key": "test-key",
+            "consumer_secret": "test-secret",
+            "shortcode": "123456",
+            "passkey": "test-passkey",
+        },
+        missing_credentials=(),
+    )
     monkeypatch.setattr(mpesa.settings, "integration_mpesa_enabled", True)
-    monkeypatch.setattr(mpesa.settings, "mpesa_base_url", "https://api.safaricom.co.ke")
-    monkeypatch.setattr(mpesa.settings, "mpesa_consumer_key", "test-key")
-    monkeypatch.setattr(mpesa.settings, "mpesa_consumer_secret", "test-secret")
-    monkeypatch.setattr(mpesa.settings, "mpesa_shortcode", "123456")
-    monkeypatch.setattr(mpesa.settings, "mpesa_passkey", "test-passkey")
-    monkeypatch.setattr(mpesa.settings, "mpesa_callback_url", "https://onecore.co.ke/api/v1/integrations/mpesa/callbacks")
-    monkeypatch.setattr(mpesa.settings, "mpesa_transaction_type", "CustomerPayBillOnline")
-    monkeypatch.setattr(mpesa.settings, "mpesa_allow_live_transactions", False)
+    monkeypatch.setattr(mpesa, "require_organization_provider", lambda db, organization_id, key: runtime)
 
     with pytest.raises(HTTPException) as exc:
-        mpesa._enabled()
+        mpesa._enabled(object(), 1)
     assert exc.value.status_code == 503
-    assert "Live M-Pesa transactions are disabled" in str(exc.value.detail)
+    assert "Live company M-Pesa transactions remain disabled" in str(exc.value.detail)
 
 
 def test_daraja_rejects_non_https_or_unapproved_hosts(monkeypatch):
     from app.api import mpesa
+    from app.services.organization_provider_runtime import OrganizationProviderRuntime
 
+    runtime = OrganizationProviderRuntime(
+        organization_id=1,
+        provider_key="mpesa_daraja",
+        status="ready",
+        config={
+            "base_url": "http://api.safaricom.co.ke",
+            "callback_url": "https://onecore.co.ke/api/v1/integrations/mpesa/callbacks",
+            "transaction_type": "CustomerPayBillOnline",
+        },
+        credentials={
+            "consumer_key": "test-key",
+            "consumer_secret": "test-secret",
+            "shortcode": "123456",
+            "passkey": "test-passkey",
+        },
+        missing_credentials=(),
+    )
     monkeypatch.setattr(mpesa.settings, "integration_mpesa_enabled", True)
-    monkeypatch.setattr(mpesa.settings, "mpesa_base_url", "http://api.safaricom.co.ke")
-    monkeypatch.setattr(mpesa.settings, "mpesa_consumer_key", "test-key")
-    monkeypatch.setattr(mpesa.settings, "mpesa_consumer_secret", "test-secret")
-    monkeypatch.setattr(mpesa.settings, "mpesa_shortcode", "123456")
-    monkeypatch.setattr(mpesa.settings, "mpesa_passkey", "test-passkey")
-    monkeypatch.setattr(mpesa.settings, "mpesa_callback_url", "https://onecore.co.ke/api/v1/integrations/mpesa/callbacks")
-    monkeypatch.setattr(mpesa.settings, "mpesa_transaction_type", "CustomerPayBillOnline")
+    monkeypatch.setattr(mpesa, "require_organization_provider", lambda db, organization_id, key: runtime)
 
     with pytest.raises(HTTPException) as exc:
-        mpesa._enabled()
+        mpesa._enabled(object(), 1)
     assert exc.value.status_code == 503
     assert "official HTTPS sandbox or production host" in str(exc.value.detail)
 
@@ -1323,8 +1346,29 @@ def test_pos_stk_definitive_provider_failure_does_not_touch_sacco_transaction(mo
     )
     db.add_all([sale, payment])
     db.commit()
+    from app.services.organization_provider_runtime import OrganizationProviderRuntime
     monkeypatch.setattr(mpesa, "require_permission", lambda *args: None)
-    monkeypatch.setattr(mpesa, "_enabled", lambda: None)
+    monkeypatch.setattr(
+        mpesa,
+        "_enabled",
+        lambda db, organization_id: OrganizationProviderRuntime(
+            organization_id=organization_id,
+            provider_key="mpesa_daraja",
+            status="ready",
+            config={
+                "base_url": "https://sandbox.safaricom.co.ke",
+                "callback_url": "https://callbacks.example/api/v1/integrations/mpesa/callbacks",
+                "transaction_type": "CustomerPayBillOnline",
+            },
+            credentials={
+                "consumer_key": "k",
+                "consumer_secret": "s",
+                "shortcode": "174379",
+                "passkey": "p",
+            },
+            missing_credentials=(),
+        ),
+    )
     monkeypatch.setattr(mpesa, "can_access_branch", lambda *args: True)
     def reject(*args, **kwargs):
         raise HTTPException(502, "Daraja rejected the request")

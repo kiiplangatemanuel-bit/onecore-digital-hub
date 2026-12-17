@@ -971,7 +971,6 @@ def list_payroll_runs(membership=Depends(active_membership),db:Session=Depends(g
     return result
 
 
-@router.post("/payroll/runs",status_code=201)
 def _assert_employee_payroll_readiness(db, organization_id: int, employee):
     """Gate payroll for employees whose OneCore onboarding workflow is present."""
     from app.core.hr_workforce_models import HRWorkforceRecord, HREmployeeOnboardingDocument, HROnboardingTask
@@ -1015,6 +1014,7 @@ def _assert_employee_payroll_readiness(db, organization_id: int, employee):
         })
 
 
+@router.post("/payroll/runs",status_code=201)
 def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership),
                        user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_payroll_action(membership,"prepare")

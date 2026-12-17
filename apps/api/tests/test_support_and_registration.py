@@ -436,3 +436,113 @@ def test_registration_plans_use_server_module_prices_and_bundle_discounts():
     assert plans["starter"]["monthly_amount"] == "2700"
     assert plans["business"]["monthly_amount"] == "3780"
     assert plans["enterprise"]["monthly_amount"] == "3570"
+
+
+def test_registration_stk_push_validates_platform_mpesa_config(monkeypatch):
+    from fastapi import HTTPException
+    import app.api.organization_registration as org_reg
+
+    monkeypatch.setattr(org_reg.settings, "integration_mpesa_enabled", False)
+    with pytest.raises(HTTPException) as disabled:
+        org_reg._platform_mpesa_enabled()
+    assert disabled.value.status_code == 503
+
+    monkeypatch.setattr(org_reg.settings, "integration_mpesa_enabled", True)
+    monkeypatch.setattr(org_reg.settings, "mpesa_base_url", "https://api.safaricom.co.ke")
+    monkeypatch.setattr(org_reg.settings, "mpesa_callback_url", "https://api.onecore.co.ke/api/v1/integrations/mpesa/callbacks")
+    monkeypatch.setattr(org_reg.settings, "mpesa_consumer_key", "key")
+    monkeypatch.setattr(org_reg.settings, "mpesa_consumer_secret", "secret")
+    monkeypatch.setattr(org_reg.settings, "mpesa_shortcode", "174379")
+    monkeypatch.setattr(org_reg.settings, "mpesa_passkey", "passkey")
+    monkeypatch.setattr(org_reg.settings, "mpesa_transaction_type", "CustomerPayBillOnline")
+    monkeypatch.setattr(org_reg.settings, "mpesa_allow_live_transactions", False)
+    with pytest.raises(HTTPException) as live_blocked:
+        org_reg._platform_mpesa_enabled()
+    assert live_blocked.value.status_code == 503
+
+    monkeypatch.setattr(org_reg.settings, "mpesa_base_url", "https://sandbox.safaricom.co.ke")
+    org_reg._platform_mpesa_enabled()
+    assert (
+        org_reg._platform_callback_url("registration", "tok-123")
+        == "https://api.onecore.co.ke/api/v1/integrations/mpesa/callbacks/registration/tok-123"
+    )
+
+
+def test_registration_stk_push_initiates_daraja_with_platform_credentials(monkeypatch):
+    import app.api.auth_workflows as workflows
+    import app.api.organization_registration as org_reg
+
+    monkeypatch.setattr(workflows.settings, "identity_email_encryption_key", Fernet.generate_key().decode())
+    monkeypatch.setattr(workflows.settings, "integration_email_enabled", True)
+    monkeypatch.setattr(workflows.settings, "email_from", "no-reply@example.test")
+    monkeypatch.setattr(workflows.settings, "resend_api_key", "re_test_registration_key")
+    monkeypatch.setattr(workflows.settings, "public_site_url", "https://onecore.example.test")
+
+    monkeypatch.setattr(org_reg.settings, "integration_mpesa_enabled", True)
+    monkeypatch.setattr(org_reg.settings, "mpesa_base_url", "https://sandbox.safaricom.co.ke")
+    monkeypatch.setattr(org_reg.settings, "mpesa_callback_url", "https://api.onecore.co.ke/api/v1/integrations/mpesa/callbacks")
+    monkeypatch.setattr(org_reg.settings, "mpesa_consumer_key", "platform-key")
+    monkeypatch.setattr(org_reg.settings, "mpesa_consumer_secret", "platform-secret")
+    monkeypatch.setattr(org_reg.settings, "mpesa_shortcode", "174379")
+    monkeypatch.setattr(org_reg.settings, "mpesa_passkey", "platform-passkey")
+    monkeypatch.setattr(org_reg.settings, "mpesa_transaction_type", "CustomerPayBillOnline")
+    monkeypatch.setattr(org_reg.settings, "mpesa_till_number", "")
+    monkeypatch.setattr(org_reg.settings, "mpesa_allow_live_transactions", False)
+
+    captured = {}
+
+    def fake_platform_post(path, body):
+        captured["path"] = path
+        captured["body"] = body
+        return {
+            "ResponseCode": "0",
+            "CheckoutRequestID": "ws_CO_REG_PLATFORM_1",
+            "MerchantRequestID": "merchant_reg_1",
+            "CustomerMessage": "Success. Request accepted for processing",
+        }
+
+    monkeypatch.setattr(org_reg, "_platform_mpesa_post", fake_platform_post)
+
+    from app.core.integration_registry_models import PlatformIntegrationCredential
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, Membership.__table__,
+        EmailVerification.__table__, IdentityEmailDelivery.__table__, AuditEvent.__table__, Record.__table__,
+        PlatformProduct.__table__, PlatformModule.__table__, SubscriptionPlan.__table__,
+        OrganizationSubscription.__table__, SubscriptionPayment.__table__,
+        OrganizationRegistrationOrder.__table__, MpesaPaymentIntent.__table__,
+        PlatformIntegrationCredential.__table__,
+    ])
+    with Session(engine) as db:
+        product = PlatformProduct(product_key="business", name="Business", status="active")
+        db.add(product)
+        db.flush()
+        db.add(PlatformModule(
+            product_id=product.id, module_key="finance", name="Finance",
+            status="active", dependencies=[],
+            metadata_json={"registration_pricing": {"enabled": True, "monthly_amount": "1500", "annual_amount": "15000", "currency": "KES"}},
+        ))
+        db.commit()
+        reg = register_organization(OrganizationRegistrationIn(
+            organization_name="STK Test Org", organization_slug="stk-test-org",
+            company_registration_number="PVT-STK-001",
+            full_name="STK Owner", email="stk-owner@example.com", password="long-secure-password",
+            phone="+254712345678", plan_code="business", billing_interval="monthly",
+        ), db)
+        payment_token = unquote(reg["payment_url"].split("token=", 1)[1])
+
+        res = org_reg.initiate_registration_stk_push(payment_token, org_reg.RegistrationSTKPushIn(), db)
+        assert res["status"] == "pending_provider"
+        assert res["checkout_request_id"] == "ws_CO_REG_PLATFORM_1"
+        assert captured["path"] == "mpesa/stkpush/v1/processrequest"
+        assert captured["body"]["BusinessShortCode"] == "174379"
+        assert captured["body"]["PhoneNumber"] == "254712345678"
+        assert captured["body"]["Amount"] == 1350
+        assert captured["body"]["CallBackURL"].startswith(
+            "https://api.onecore.co.ke/api/v1/integrations/mpesa/callbacks/registration/"
+        )
+        order = db.query(OrganizationRegistrationOrder).one()
+        assert order.payment_status == "pending_provider"
+        assert order.checkout_request_id == "ws_CO_REG_PLATFORM_1"
+    engine.dispose()
+

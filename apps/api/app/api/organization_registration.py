@@ -3,7 +3,9 @@ import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from urllib.parse import urljoin, urlparse
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -16,10 +18,77 @@ from app.core.platform_commerce_models import (
     OrganizationRegistrationOrder, OrganizationSubscription, SubscriptionPayment, SubscriptionPlan,
 )
 from app.core.security import set_verified_user_context
-from app.api.mpesa import _enabled, _post, _callback_url, _timestamp, stk_password, normalize_phone
+from app.api.mpesa import _timestamp, stk_password, normalize_phone
 
 router = APIRouter(prefix="/api/v1/organization-registration", tags=["organization registration payments"])
 CENT = Decimal("0.01")
+
+
+def _platform_mpesa_enabled() -> None:
+    if not settings.integration_mpesa_enabled:
+        raise HTTPException(503, "M-Pesa merchant operations are disabled by the platform safety control")
+    base_url = settings.mpesa_base_url.strip().rstrip("/")
+    callback_url = settings.mpesa_callback_url.strip()
+    consumer_key = settings.mpesa_consumer_key.strip()
+    consumer_secret = settings.mpesa_consumer_secret.strip()
+    shortcode = settings.mpesa_shortcode.strip()
+    passkey = settings.mpesa_passkey.strip()
+    if not all((base_url, callback_url, consumer_key, consumer_secret, shortcode, passkey)):
+        raise HTTPException(503, "Platform M-Pesa registration checkout is awaiting Daraja configuration")
+    provider = urlparse(base_url)
+    if provider.scheme != "https" or provider.hostname not in {"sandbox.safaricom.co.ke", "api.safaricom.co.ke"}:
+        raise HTTPException(503, "Daraja base URL must use the official HTTPS sandbox or production host")
+    if provider.hostname == "api.safaricom.co.ke" and not settings.mpesa_allow_live_transactions:
+        raise HTTPException(503, "Live M-Pesa transactions are disabled pending production go-live approval")
+    if not callback_url.startswith("https://"):
+        raise HTTPException(503, "M-Pesa callback base URL must use public HTTPS")
+    transaction_type = str(settings.mpesa_transaction_type or "CustomerPayBillOnline")
+    if transaction_type not in {"CustomerPayBillOnline", "CustomerBuyGoodsOnline"}:
+        raise HTTPException(503, "M-Pesa transaction type must be CustomerPayBillOnline or CustomerBuyGoodsOnline")
+    if transaction_type == "CustomerBuyGoodsOnline" and not settings.mpesa_till_number.strip():
+        raise HTTPException(503, "Platform till_number is required for CustomerBuyGoodsOnline collections")
+
+
+def _platform_callback_url(path: str, token: str) -> str:
+    base = settings.mpesa_callback_url.strip().rstrip("/") + "/"
+    return urljoin(base, f"{path.strip('/')}/{token}")
+
+
+def _platform_mpesa_post(path: str, payload: dict) -> dict:
+    base_url = settings.mpesa_base_url.strip().rstrip("/") + "/"
+    try:
+        with httpx.Client(follow_redirects=False, trust_env=False) as client:
+            token_response = client.get(
+                urljoin(base_url, "oauth/v1/generate?grant_type=client_credentials"),
+                auth=(settings.mpesa_consumer_key.strip(), settings.mpesa_consumer_secret.strip()),
+                timeout=20,
+            )
+            token_response.raise_for_status()
+            token = token_response.json().get("access_token")
+            if not token:
+                raise HTTPException(502, "Daraja OAuth response did not contain an access token")
+            response = client.post(
+                urljoin(base_url, path.lstrip("/")),
+                json=payload,
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=30,
+            )
+            response.raise_for_status()
+            data = response.json()
+            if not isinstance(data, dict):
+                raise HTTPException(502, "Unexpected Daraja response")
+            return data
+    except httpx.HTTPStatusError as exc:
+        detail = "Daraja rejected the request"
+        try:
+            detail = exc.response.json().get("errorMessage") or exc.response.json().get("ResponseDescription") or detail
+        except Exception:
+            pass
+        status_code = 503 if exc.response.status_code >= 500 else 502
+        message = "Daraja returned a server error; provider outcome may be uncertain" if status_code == 503 else detail[:300]
+        raise HTTPException(status_code, message) from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(503, "Could not reach Safaricom Daraja; retry after checking provider status") from exc
 
 
 class RegistrationSTKPushIn(BaseModel):
@@ -108,7 +177,7 @@ def registration_payment_details(token: str, db: Session = Depends(get_db)):
 
 @router.post("/{token}/stk-push", status_code=202)
 def initiate_registration_stk_push(token: str, payload: RegistrationSTKPushIn, db: Session = Depends(get_db)):
-    _enabled()
+    _platform_mpesa_enabled()
     order = _order_for_token(db, token, lock=True)
     if order.payment_status == "paid":
         return {"status": "paid", "message": "This registration has already been paid."}
@@ -132,16 +201,18 @@ def initiate_registration_stk_push(token: str, payload: RegistrationSTKPushIn, d
     order.payment_status = "initiating"
     order.result_description = ""
     db.commit()
-    shortcode = settings.mpesa_shortcode
+    shortcode = settings.mpesa_shortcode.strip()
+    passkey = settings.mpesa_passkey.strip()
+    till_number = settings.mpesa_till_number.strip()
     timestamp = _timestamp()
     try:
-        response = _post("mpesa/stkpush/v1/processrequest", {
+        response = _platform_mpesa_post("mpesa/stkpush/v1/processrequest", {
             "BusinessShortCode": shortcode,
-            "Password": stk_password(shortcode, settings.mpesa_passkey, timestamp),
+            "Password": stk_password(shortcode, passkey, timestamp),
             "Timestamp": timestamp, "TransactionType": settings.mpesa_transaction_type,
-            "Amount": int(amount), "PartyA": phone, "PartyB": (settings.mpesa_till_number if settings.mpesa_transaction_type == "CustomerBuyGoodsOnline" else shortcode),
+            "Amount": int(amount), "PartyA": phone, "PartyB": (till_number if settings.mpesa_transaction_type == "CustomerBuyGoodsOnline" else shortcode),
             "PhoneNumber": phone,
-            "CallBackURL": _callback_url("registration", callback_token),
+            "CallBackURL": _platform_callback_url("registration", callback_token),
             "AccountReference": f"OC-REG{order.id}"[:12],
             "TransactionDesc": f"OneCore registration {order.id}"[:13],
         })

@@ -37,16 +37,26 @@ export function PublicAiLauncher() {
               Explore OneCore services, platform capabilities and public resources.
             </p>
             <p className="text-xs text-muted-foreground">
-              This public entry point is limited to public information. Sign in to use organisation-specific tools and data.
+              This public entry point is limited to public information. Sign in to use
+              organisation-specific tools and data.
             </p>
             <nav aria-label="Public OneCore resources" className="grid gap-2">
-              <a href="/solutions" className="flex items-center justify-between rounded-lg border px-3 py-2.5 text-sm hover:bg-muted">
+              <a
+                href="/solutions"
+                className="flex items-center justify-between rounded-lg border px-3 py-2.5 text-sm hover:bg-muted"
+              >
                 Explore solutions <ArrowUpRight className="size-4" />
               </a>
-              <a href="/docs" className="flex items-center justify-between rounded-lg border px-3 py-2.5 text-sm hover:bg-muted">
+              <a
+                href="/docs"
+                className="flex items-center justify-between rounded-lg border px-3 py-2.5 text-sm hover:bg-muted"
+              >
                 Read documentation <ArrowUpRight className="size-4" />
               </a>
-              <a href="/support" className="flex items-center justify-between rounded-lg border px-3 py-2.5 text-sm hover:bg-muted">
+              <a
+                href="/support"
+                className="flex items-center justify-between rounded-lg border px-3 py-2.5 text-sm hover:bg-muted"
+              >
                 Contact support <ArrowUpRight className="size-4" />
               </a>
             </nav>
@@ -57,7 +67,7 @@ export function PublicAiLauncher() {
         type="button"
         aria-controls="public-ai-panel"
         aria-expanded={open}
-        onClick={() => setOpen(value => !value)}
+        onClick={() => setOpen((value) => !value)}
         className="pointer-events-auto inline-flex min-h-11 items-center gap-2 rounded-full border border-primary/20 bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-lg transition-transform hover:-translate-y-0.5 hover:shadow-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       >
         {open ? <X className="size-4" /> : <MessageCircle className="size-4" />}

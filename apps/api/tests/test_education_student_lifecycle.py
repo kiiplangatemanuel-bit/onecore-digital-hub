@@ -12,10 +12,6 @@ from app.core.education_student_lifecycle_models import (
     EducationGraduationApplication, EducationTranscript,
 )
 
-    models.append(EducationFinanceClearance)
-    assert len({x.__tablename__ for x in models})==5
-    assert "registry_completed_by" in EducationDepartmentalClearance.__table__.c
-    assert "snapshot_sha256" in EducationTranscript.__table__.c
 def test_student_lifecycle_models_are_tenant_and_branch_scoped():
     models=[EducationStudentServiceRequest,EducationDepartmentalClearance,EducationGraduationApplication,EducationTranscript]
     assert len({x.__tablename__ for x in models})==4
@@ -23,6 +19,10 @@ def test_student_lifecycle_models_are_tenant_and_branch_scoped():
         assert "organization_id" in model.__table__.c
         assert "branch_id" in model.__table__.c
         assert any(fk.target_fullname=="users.id" for col in model.__table__.columns for fk in col.foreign_keys)
+    models.append(EducationFinanceClearance)
+    assert len({x.__tablename__ for x in models})==5
+    assert "registry_completed_by" in EducationDepartmentalClearance.__table__.c
+    assert "snapshot_sha256" in EducationTranscript.__table__.c
 
 def test_service_and_clearance_payload_validation():
     with pytest.raises(ValidationError):
@@ -120,6 +120,8 @@ def test_lifecycle_row_lookup_rejects_cross_tenant_and_cross_branch_records():
 
     foreign_branch = SimpleNamespace(id=2, organization_id=7, branch_id="branch-b")
     with pytest.raises(HTTPException) as branch_error:
+        _row(DB(foreign_branch), object, membership, 2, "Lifecycle record")
+    assert branch_error.value.status_code == 404
 
 def test_transcript_digest_detects_snapshot_tampering():
     from app.api.education_student_lifecycle import _transcript_digest
@@ -218,9 +220,6 @@ def test_award_and_transcript_cannot_be_processed_before_registry_approval():
     with pytest.raises(HTTPException) as transcript_error:
         issue_graduation_transcript(13, membership, user, db)
     assert transcript_error.value.status_code == 409
-
-        _row(DB(foreign_branch), object, membership, 2, "Lifecycle record")
-    assert branch_error.value.status_code == 404
 
 def test_transcript_integrity_signature_is_canonical_and_detects_tampering():
     from app.api.education_student_lifecycle import _snapshot_digest

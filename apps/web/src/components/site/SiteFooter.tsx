@@ -16,7 +16,13 @@ const account: NavLink[] = [
   { label: "Support centre", to: "/support" },
 ];
 
-function Column({ title, links }: { title: string; links: { label: string; to: string; slug?: string }[] }) {
+function Column({
+  title,
+  links,
+}: {
+  title: string;
+  links: { label: string; to: string; slug?: string }[];
+}) {
   return (
     <div>
       <h3 className="eyebrow text-ink-muted">{title}</h3>
@@ -24,11 +30,18 @@ function Column({ title, links }: { title: string; links: { label: string; to: s
         {links.map((l) => (
           <li key={l.to}>
             {l.slug ? (
-              <Link to="/products/$slug" params={{ slug: l.slug }} className="text-sm text-ink-foreground/80 transition-colors hover:text-ink-foreground">
+              <Link
+                to="/products/$slug"
+                params={{ slug: l.slug }}
+                className="text-sm text-ink-foreground/80 transition-colors hover:text-ink-foreground"
+              >
                 {l.label}
               </Link>
             ) : (
-              <Link to={l.to as NavLink["to"]} className="text-sm text-ink-foreground/80 transition-colors hover:text-ink-foreground">
+              <Link
+                to={l.to as NavLink["to"]}
+                className="text-sm text-ink-foreground/80 transition-colors hover:text-ink-foreground"
+              >
                 {l.label}
               </Link>
             )}
@@ -42,13 +55,20 @@ function Column({ title, links }: { title: string; links: { label: string; to: s
 export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
   if (minimal) {
     const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
-    const platformHost = !hostname || hostname === "onecore.co.ke" || hostname === "www.onecore.co.ke" ||
-      hostname === "onecore-digital-hub.vercel.app" || hostname.endsWith(".vercel.app") ||
-      hostname === "localhost" || hostname === "127.0.0.1";
+    const platformHost =
+      !hostname ||
+      hostname === "onecore.co.ke" ||
+      hostname === "www.onecore.co.ke" ||
+      hostname === "onecore-digital-hub.vercel.app" ||
+      hostname.endsWith(".vercel.app") ||
+      hostname === "localhost" ||
+      hostname === "127.0.0.1";
     return (
       <footer className="surface-ink border-t border-ink-border">
         <div className="container-page py-5 text-center text-xs text-ink-muted">
-          {platformHost ? "© 2026 All Rights Reserved OneCore Technologies Ltd" : "Powered by OneCore Technologies Ltd"}
+          {platformHost
+            ? "© 2026 All Rights Reserved OneCore Technologies Ltd"
+            : "Powered by OneCore Technologies Ltd"}
         </div>
       </footer>
     );
@@ -60,17 +80,23 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
         <div className="lg:col-span-2">
           <Logo tone="ink" />
           <p className="mt-4 max-w-xs text-sm text-ink-muted">
-            Infrastructure, security, mobile, data and financial integrations — delivered by one accountable team.
+            Infrastructure, security, mobile, data and financial integrations — delivered by one
+            accountable team.
           </p>
         </div>
-        <Column title="Services" links={offerings.map((o) => ({ label: o.name, to: `/products/${o.slug}`, slug: o.slug }))} />
+        <Column
+          title="Services"
+          links={offerings.map((o) => ({ label: o.name, to: `/products/${o.slug}`, slug: o.slug }))}
+        />
         <Column title="Platform" links={platform} />
         <Column title="Company" links={companyNav.map((c) => ({ label: c.label, to: c.to }))} />
         <Column title="Account" links={account} />
       </div>
       <div className="border-t border-ink-border">
         <div className="container-page flex flex-col gap-2 py-6 text-xs text-ink-muted sm:flex-row sm:justify-between">
-          <p>© {new Date().getFullYear()} {COMPANY}. All rights reserved.</p>
+          <p>
+            © {new Date().getFullYear()} {COMPANY}. All rights reserved.
+          </p>
           <p>onecore.co.ke</p>
         </div>
       </div>

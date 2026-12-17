@@ -291,11 +291,6 @@ def initiate_stk_push(sale_id: int, payment_id: int, payload: STKPushIn,
         if intent.status not in {"success", "failed", "exception"}:
             intent.status = "unknown" if exc.status_code == 503 else "failed"
             intent.result_description = str(exc.detail)[:500]
-        # A definitive provider rejection closes the pending source transaction;
-        # uncertain transport/server outcomes remain pending for reconciliation.
-        if intent.status == "failed":
-            transaction.status = "rejected"
-            transaction.decision_note = "Daraja definitively rejected the savings collection initiation"
         db.commit()
         raise
     if response.get("ResponseCode") != "0" or not response.get("CheckoutRequestID"):

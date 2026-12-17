@@ -88,4 +88,4 @@ def downgrade():
     op.drop_column("education_transcripts", "student_verified_by")
     op.drop_column("education_transcripts", "student_verified_at")
     op.drop_column("education_transcripts", "snapshot_hmac_sha256")
-}
+
