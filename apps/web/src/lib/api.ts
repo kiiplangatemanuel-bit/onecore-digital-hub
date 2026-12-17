@@ -901,14 +901,19 @@ export const api = {
   organizations: () => apiRequest<OrganizationMembership[]>("/organizations"),
   workspaceAccess: () => apiRequest<WorkspaceAccessSnapshot>("/workspace/access"),
   login: async (
-    email: string,
-    password: string,
+    emailOrPayload: string | { email: string; password: string; audience?: LoginAudience },
+    passwordArg?: string,
     scopeOrOptions: LoginAudience | { audience?: LoginAudience } = "customer",
   ): Promise<LoginResponse> => {
+    const email = typeof emailOrPayload === "string" ? emailOrPayload : emailOrPayload.email;
+    const password = typeof emailOrPayload === "string" ? (passwordArg ?? "") : emailOrPayload.password;
+    const requestedScope = typeof emailOrPayload === "string"
+      ? scopeOrOptions
+      : (emailOrPayload.audience ?? "customer");
     const scope =
-      typeof scopeOrOptions === "string"
-        ? scopeOrOptions
-        : (scopeOrOptions?.audience ?? "customer");
+      typeof requestedScope === "string"
+        ? requestedScope
+        : (requestedScope?.audience ?? "customer");
     const form = new URLSearchParams();
     form.set("username", email.trim().toLowerCase());
     form.set("password", password);
