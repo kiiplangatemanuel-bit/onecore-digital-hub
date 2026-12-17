@@ -1,9 +1,10 @@
-import { Outlet, createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Outlet, createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
 import { Toaster } from "sonner";
+import { ForgotPasswordPage, LoginPage, RegisterPage, ResetPasswordPage } from "@/pages/AuthPages";
+import { HomePage } from "@/pages/HomePage";
 import {
   DocsPage,
-  HomePage,
   InfoSectionPage,
   LegalDocumentRoutePage,
   NotFoundPage,
@@ -14,10 +15,9 @@ import {
   SolutionsPage,
   SupportPage,
 } from "@/pages/PublicPages";
-import { ForgotPasswordPage, LoginPage, RegisterPage, ResetPasswordPage } from "@/pages/AuthPages";
 import {
   AccountSecurityPage,
-  AdminWorkspacePage,
+  AdminPage,
   WhiteLabelAdminPage,
   WorkspaceDashboardPage,
   WorkspaceModulePage,
@@ -27,6 +27,7 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       refetchOnWindowFocus: false,
+      retry: 1,
     },
   },
 });
@@ -190,13 +191,31 @@ const careersPortalRoute = createRoute({
 const legalSlugRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/legal/$slug",
-  component: LegalDocumentRoutePage,
+  component: () => <LegalDocumentRoutePage />,
+});
+
+const privacyRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/privacy",
+  component: () => <LegalDocumentRoutePage slug="privacy" />,
+});
+
+const termsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/terms",
+  component: () => <LegalDocumentRoutePage slug="terms" />,
+});
+
+const cookiesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/cookies",
+  component: () => <LegalDocumentRoutePage slug="cookies" />,
 });
 
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/login",
-  component: () => <LoginPage audience="customer" />,
+  component: () => <LoginPage />,
 });
 
 const registerRoute = createRoute({
@@ -226,7 +245,7 @@ const appRoute = createRoute({
 const appSupportRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/app/support",
-  component: SupportPage,
+  component: WorkspaceModulePage,
 });
 
 const appModuleRoute = createRoute({
@@ -244,19 +263,19 @@ const accountSecurityRoute = createRoute({
 const adminLoginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/admin/login",
-  component: () => <LoginPage audience="admin" />,
+  component: () => <LoginPage isAdmin />,
 });
 
 const adminRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/admin",
-  component: AdminWorkspacePage,
+  component: AdminPage,
 });
 
 const superadminRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/superadmin",
-  component: AdminWorkspacePage,
+  component: AdminPage,
 });
 
 const superadminWhiteLabelRoute = createRoute({
@@ -282,6 +301,9 @@ export const routeTree = rootRoute.addChildren([
   careersRoute,
   careersPortalRoute,
   legalSlugRoute,
+  privacyRoute,
+  termsRoute,
+  cookiesRoute,
   loginRoute,
   registerRoute,
   forgotPasswordRoute,

@@ -166,13 +166,11 @@ describe("homepage, route cleanup, testimonials and website reviews", () => {
       expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
     }
 
-    expect(
-      screen.getByText(/Verified website reviews requires a connected OneCore API/i),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Verified website reviews\s+isn't connected yet/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Write a review" }));
     expect(
-      screen.getByText(/Verified service review submission requires a connected OneCore API/i),
+      screen.getByText(/Verified service review submission\s+isn't connected yet/i),
     ).toBeInTheDocument();
 
     cleanup();
@@ -257,9 +255,7 @@ describe("homepage, route cleanup, testimonials and website reviews", () => {
   });
 
   it("connects ReviewModerationPanel to live admin moderation API and surfaces real permission errors", async () => {
-    const { ReviewModerationPanel } = await import(
-      "@/components/superadmin/ReviewModerationPanel"
-    );
+    const { ReviewModerationPanel } = await import("@/components/superadmin/ReviewModerationPanel");
     vi.stubEnv("VITE_ONECORE_API_URL", "https://api.example.test");
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
@@ -343,4 +339,3 @@ describe("homepage, route cleanup, testimonials and website reviews", () => {
     });
   });
 });
-

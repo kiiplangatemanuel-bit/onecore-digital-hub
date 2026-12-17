@@ -5,7 +5,12 @@ export function toggleMemberBranchScope(
   checked: boolean,
 ): string {
   if (currentScope === "*") return "*";
-  const ids = new Set(currentScope.split(",").map((value) => value.trim()).filter(Boolean));
+  const ids = new Set(
+    currentScope
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean),
+  );
   if (checked) ids.add(branchId);
   else ids.delete(branchId);
   // Never submit an empty branch scope from an ordinary checkbox toggle.

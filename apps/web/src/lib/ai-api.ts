@@ -1,9 +1,22 @@
-import { ApiError, ApiNotConfiguredError, getAccessToken, getActiveBranchId, getActiveOrganizationId, getApiBaseUrl } from "@/lib/api";
+import {
+  ApiError,
+  ApiNotConfiguredError,
+  getAccessToken,
+  getActiveBranchId,
+  getActiveOrganizationId,
+  getApiBaseUrl,
+} from "@/lib/api";
 
-export function buildAiTenantHeaders(token: string | null, organizationId: string | null): Record<string, string> {
+export function buildAiTenantHeaders(
+  token: string | null,
+  organizationId: string | null,
+): Record<string, string> {
   if (!token) throw new ApiError("Sign in to OneCore before using OneCore AI.", 401);
   if (!organizationId || !/^[1-9]\d*$/.test(organizationId)) {
-    throw new ApiError("Select Nexus Digital in the workspace organization switcher before using OneCore AI. The selected organization must be an active organization you are authorized to access.", 400);
+    throw new ApiError(
+      "Select Nexus Digital in the workspace organization switcher before using OneCore AI. The selected organization must be an active organization you are authorized to access.",
+      400,
+    );
   }
   const headers: Record<string, string> = {
     Accept: "application/json",
@@ -19,13 +32,23 @@ async function parseAiResponse<T>(response: Response): Promise<T> {
   const raw = await response.text();
   let data: unknown = null;
   if (raw) {
-    try { data = JSON.parse(raw); } catch { data = raw; }
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      data = raw;
+    }
   }
   if (!response.ok) {
-    const value = data && typeof data === "object"
-      ? ((data as { detail?: unknown; message?: unknown }).detail ?? (data as { message?: unknown }).message)
-      : undefined;
-    throw new ApiError(typeof value === "string" ? value : `Request failed (${response.status})`, response.status, data);
+    const value =
+      data && typeof data === "object"
+        ? ((data as { detail?: unknown; message?: unknown }).detail ??
+          (data as { message?: unknown }).message)
+        : undefined;
+    throw new ApiError(
+      typeof value === "string" ? value : `Request failed (${response.status})`,
+      response.status,
+      data,
+    );
   }
   return data as T;
 }
@@ -38,7 +61,12 @@ export async function aiApiRequest<T>(
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
   const headers = buildAiTenantHeaders(getAccessToken(), getActiveOrganizationId());
-  const request: RequestInit = { method: init.method ?? "GET", headers, signal: init.signal, cache: "no-store" };
+  const request: RequestInit = {
+    method: init.method ?? "GET",
+    headers,
+    signal: init.signal,
+    cache: "no-store",
+  };
   if (init.body !== undefined) {
     headers["Content-Type"] = "application/json";
     request.body = JSON.stringify(init.body);
