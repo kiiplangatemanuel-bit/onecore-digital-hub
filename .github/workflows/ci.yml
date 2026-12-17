@@ -186,7 +186,9 @@ jobs:
         working-directory: ${{ github.workspace }}/apps/web
         run: |
           set -euo pipefail
-          bunx prettier --write "src/**/*.{ts,tsx,css}" "e2e/**/*.{ts,tsx}" "playwright.config.ts" "!src/routeTree.gen.ts" 2>&1 | tee /tmp/onecore-frontend-format-write.log
+          mapfile -d '' format_files < <(find src e2e -type f \\( -name '*.ts' -o -name '*.tsx' -o -name '*.css' \\) ! -name 'routeTree.gen.ts' -print0)
+          format_files+=(playwright.config.ts)
+          bunx prettier --write "${format_files[@]}" 2>&1 | tee /tmp/onecore-frontend-format-write.log
           if ! git diff --quiet -- src e2e playwright.config.ts; then
             git add src e2e playwright.config.ts
             git commit -m "style(frontend): format canonical workspace"
