@@ -57,7 +57,6 @@
 - `require_permission(m, "create")`
 - `require_permission(m, "manage")`
 - `require_permission(m, "read")`
-- `require_permission(m, "read")' in inspect.getsource(submit_graduation_application)`
 - `require_permission(m,"create")`
 - `require_permission(m,"create");assessment=_row(db,EducationAssessment,m,assessment_id,"Assessment")`
 - `require_permission(m,"create");exam=_row(db,EducationExam,m,exam_id,"Examination")`
@@ -69,6 +68,7 @@
 - `require_permission(m,"manage");student=_row(db,EducationStudent,m,p.student_id,"Student")`
 - `require_permission(m,"manage");unit=_row(db,EducationUnit,m,unit_id,"Unit");pre=_row(db,EducationUnit,m,p.prerequisite_unit_id,"Prerequisite unit")`
 - `require_permission(m,"read")`
+- `require_permission(m,"read")' in inspect.getsource(submit_graduation_application).replace(" ", "")`
 - `require_permission(m,"read");exam=_row(db,EducationExam,m,exam_id,"Examination")`
 - `require_permission(m,"read");q=db.query(EducationAttendanceSession).filter_by(organization_id=m.organization_id)`
 - `require_permission(m,"read");q=db.query(EducationCourseRegistration).filter_by(organization_id=m.organization_id)`
