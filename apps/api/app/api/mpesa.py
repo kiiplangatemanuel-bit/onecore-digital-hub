@@ -528,26 +528,39 @@ def initiate_school_fee_stk_push(
             "TransactionDesc": f"School fee {payment.id}"[:13],
         }, runtime)
     except HTTPException as exc:
-        intent.status = "unknown" if exc.status_code == 503 else "failed"
-        intent.result_description = str(exc.detail)[:500]
+        db.refresh(intent)
+        if intent.status == "success":
+            db.refresh(payment)
+            return {"intent_id": intent.id, "status": "success", "message": "Daraja callback confirmed the school collection"}
+        if intent.status not in {"failed", "exception"}:
+            intent.status = "unknown" if exc.status_code == 503 else "failed"
+            intent.result_description = str(exc.detail)[:500]
         db.refresh(payment)
         data = dict(payment.data or {})
-        data.update(provider_status=intent.status, provider_error=intent.result_description)
-        payment.data = data
+        if data.get("provider_status") != "confirmed":
+            data.update(provider_status=intent.status, provider_error=intent.result_description)
+            payment.data = data
         db.commit()
         raise
     if response.get("ResponseCode") != "0" or not response.get("CheckoutRequestID"):
-        intent.status = "failed"
-        intent.result_description = str(
-            response.get("ResponseDescription") or response.get("errorMessage")
-            or "Daraja did not accept the school fee STK request"
-        )[:500]
+        db.refresh(intent)
+        if intent.status == "success":
+            db.refresh(payment)
+            return {"intent_id": intent.id, "status": "success", "message": "Daraja callback confirmed the school collection"}
+        if intent.status not in {"failed", "exception"}:
+            intent.status = "failed"
+            intent.result_description = str(
+                response.get("ResponseDescription") or response.get("errorMessage")
+                or "Daraja did not accept the school fee STK request"
+            )[:500]
         db.refresh(payment)
         data = dict(payment.data or {})
-        data.update(provider_status="failed", provider_error=intent.result_description)
-        payment.data = data
+        if data.get("provider_status") != "confirmed":
+            data.update(provider_status=intent.status, provider_error=intent.result_description)
+            payment.data = data
         db.commit()
         raise HTTPException(502, intent.result_description)
+    db.refresh(intent)
     intent.checkout_request_id = str(response["CheckoutRequestID"])[:100]
     intent.merchant_request_id = str(response.get("MerchantRequestID") or "")[:100]
     if intent.status == "initiating":
@@ -1581,37 +1594,67 @@ def initiate_school_fee_b2c_refund(
             "Occasion": f"SCH-{refund.id}"[:20],
         }, runtime)
     except HTTPException as exc:
-        intent.status = "unknown" if exc.status_code == 503 else "failed"
-        intent.result_description = str(exc.detail)[:500]
-        data.update(provider_status=intent.status, provider_error=intent.result_description)
-        refund.data = data
+        db.refresh(intent)
+        if intent.status == "success":
+            db.refresh(refund)
+            return {"intent_id": intent.id, "status": "success", "message": "Daraja callback confirmed the school refund"}
+        if intent.status not in {"failed", "exception"}:
+            intent.status = "unknown" if exc.status_code == 503 else "failed"
+            intent.result_description = str(exc.detail)[:500]
+        db.refresh(refund)
+        data = dict(refund.data or {})
+        if data.get("provider_status") != "success":
+            data.update(provider_status=intent.status, provider_error=intent.result_description)
+            refund.data = data
         db.commit()
         raise
     if response.get("ResponseCode") != "0":
-        intent.status = "failed"
-        intent.result_description = str(
-            response.get("ResponseDescription") or response.get("errorMessage")
-            or "Daraja rejected school refund B2C request"
-        )[:500]
-        data.update(provider_status="failed", provider_error=intent.result_description)
-        refund.data = data
+        db.refresh(intent)
+        if intent.status == "success":
+            db.refresh(refund)
+            return {"intent_id": intent.id, "status": "success", "message": "Daraja callback confirmed the school refund"}
+        if intent.status not in {"failed", "exception"}:
+            intent.status = "failed"
+            intent.result_description = str(
+                response.get("ResponseDescription") or response.get("errorMessage")
+                or "Daraja rejected school refund B2C request"
+            )[:500]
+        db.refresh(refund)
+        data = dict(refund.data or {})
+        if data.get("provider_status") != "success":
+            data.update(provider_status="failed", provider_error=intent.result_description)
+            refund.data = data
         db.commit()
         raise HTTPException(502, intent.result_description)
     conversation = str(response.get("ConversationID") or "")
     originator = str(response.get("OriginatorConversationID") or "")
     if not conversation or not originator:
-        intent.status = "unknown"
-        intent.result_description = "Daraja accepted school refund payout without correlation IDs; reconcile before retrying"
-        data.update(provider_status="unknown", provider_error=intent.result_description)
-        refund.data = data
+        db.refresh(intent)
+        if intent.status == "success":
+            db.refresh(refund)
+            return {"intent_id": intent.id, "status": "success", "message": "Daraja callback confirmed the school refund"}
+        if intent.status not in {"failed", "exception"}:
+            intent.status = "unknown"
+            intent.result_description = "Daraja accepted school refund payout without correlation IDs; reconcile before retrying"
+        db.refresh(refund)
+        data = dict(refund.data or {})
+        if data.get("provider_status") != "success":
+            data.update(provider_status="unknown", provider_error=intent.result_description)
+            refund.data = data
         db.commit()
         raise HTTPException(502, intent.result_description)
+    db.refresh(intent)
     intent.conversation_id = conversation[:100]
     intent.originator_conversation_id = originator[:100]
     if intent.status == "initiating":
         intent.status = "pending"
+    # Preserve a callback that may have completed before the B2C initiation response returned.
+    db.refresh(refund)
+    data = dict(refund.data or {})
+    if data.get("provider_status") != "success":
+        data["provider_status"] = intent.status
     data.update({
-        "provider_intent_id": intent.id, "provider_status": intent.status,
+        "provider_intent_id": intent.id,
         "provider_phone_last_four": phone[-4:],
         "provider_conversation_id": intent.conversation_id,
         "provider_originator_conversation_id": intent.originator_conversation_id,
