@@ -505,6 +505,12 @@ def initiate_school_fee_stk_push(
     )
     db.add(intent)
     db.flush()
+    data.update({
+        "provider_intent_id": intent.id,
+        "provider_status": "initiating",
+        "provider_phone_last_four": phone[-4:],
+    })
+    payment.data = data
     db.commit()
     shortcode = runtime.credentials["shortcode"]
     timestamp = _timestamp()
@@ -524,6 +530,10 @@ def initiate_school_fee_stk_push(
     except HTTPException as exc:
         intent.status = "unknown" if exc.status_code == 503 else "failed"
         intent.result_description = str(exc.detail)[:500]
+        db.refresh(payment)
+        data = dict(payment.data or {})
+        data.update(provider_status=intent.status, provider_error=intent.result_description)
+        payment.data = data
         db.commit()
         raise
     if response.get("ResponseCode") != "0" or not response.get("CheckoutRequestID"):
@@ -532,16 +542,27 @@ def initiate_school_fee_stk_push(
             response.get("ResponseDescription") or response.get("errorMessage")
             or "Daraja did not accept the school fee STK request"
         )[:500]
+        db.refresh(payment)
+        data = dict(payment.data or {})
+        data.update(provider_status="failed", provider_error=intent.result_description)
+        payment.data = data
         db.commit()
         raise HTTPException(502, intent.result_description)
     intent.checkout_request_id = str(response["CheckoutRequestID"])[:100]
     intent.merchant_request_id = str(response.get("MerchantRequestID") or "")[:100]
     if intent.status == "initiating":
         intent.status = "pending"
+    # A callback can arrive before the provider initiation request returns.
+    # Re-read and merge so this response never overwrites receipt evidence.
+    db.refresh(payment)
+    data = dict(payment.data or {})
+    if data.get("provider_status") != "confirmed":
+        data["provider_status"] = intent.status
     data.update({
         "provider_intent_id": intent.id,
-        "provider_status": intent.status,
         "provider_phone_last_four": phone[-4:],
+        "provider_checkout_request_id": intent.checkout_request_id,
+        "provider_merchant_request_id": intent.merchant_request_id,
     })
     payment.data = data
     _audit(db, membership.organization_id, user.id, "school.fee.mpesa.stk.initiated",
