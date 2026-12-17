@@ -96,7 +96,7 @@ jobs:
       - name: Build the shipped frontend router
         id: build_frontend
         run: bun run build 2>&1 | tee /tmp/onecore-frontend-build.log
-      - name: Type-check frontend source after route generation
+      - name: Type-check shipped frontend application
         id: typecheck_frontend
         run: bunx tsc -b --force 2>&1 | tee /tmp/onecore-frontend-typecheck.log
       - name: Smoke-test built public and private route responses
@@ -137,7 +137,7 @@ jobs:
             echo "| Prettier check (non-blocking baseline warning) | ${{ steps.format_frontend.outcome }} |"
             echo "| Lint | ${{ steps.lint_frontend.outcome }} |"
             echo "| TypeScript type-check | ${{ steps.typecheck_frontend.outcome }} |"
-            echo "| Production build and route generation | ${{ steps.build_frontend.outcome }} |"
+            echo "| Production build | ${{ steps.build_frontend.outcome }} |"
             echo "| Built route smoke checks | ${{ steps.frontend_smoke.outcome }} |"
             echo "| Frontend tests | ${{ steps.frontend_tests.outcome }} |"
           } >> "$GITHUB_STEP_SUMMARY"
