@@ -28,9 +28,9 @@ const principles = [
 
 function Developers() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  if (pathname !== "/developers") return <Outlet />;
   const configured = isApiConfigured();
   const resources = useQuery({ queryKey: ["public-developer-resources"], queryFn: async ({ signal }) => { const [guides, examples] = await Promise.all([api.listPublicPortalContent("developers", "api_guide", signal), api.listPublicPortalContent("developers", "example", signal)]); return { guides, examples }; }, enabled: configured, staleTime: 60_000, retry: 1 });
+  if (pathname !== "/developers") return <Outlet />;
   return (
     <SiteLayout>
       <PageHero eyebrow="Developers" title="Build on OneCore." intro="Connect your applications to OneCore payments, statutory integrations and platform services through one versioned API.">
