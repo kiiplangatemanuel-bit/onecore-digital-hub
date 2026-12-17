@@ -1128,9 +1128,24 @@ def _stk_callback(db: Session, token: str, body: dict):
             if (not payment or not learner or not latest_school_intent or latest_school_intent.id != intent.id
                     or data.get("method") != "mpesa" or data.get("status") != "pending_verification"
                     or (payment.branch_id or learner.branch_id) != intent.branch_id
-                    or Decimal(str(data.get("amount", "0"))).quantize(CENT) != paid):
+                    or Decimal(str(data.get("amount", "0"))).quantize(CENT) != paid or not receipt):
                 intent.status = "exception"
                 intent.result_description = "Linked school fee payment is invalid, already processed, or outside the callback tenant/branch"
+                if payment:
+                    data.update(provider_status="exception", provider_error=intent.result_description[:500])
+                    payment.data = data
+                _audit(db, intent.organization_id, intent.requested_by, "school.fee.mpesa.exception",
+                       "fee_payment", intent.school_fee_payment_id, intent.result_description)
+                db.commit()
+                return True
+            _lock_mpesa_receipt(db, receipt)
+            if _mpesa_receipt_already_used(db, receipt, exclude_payment_intent_id=intent.id):
+                intent.status = "exception"
+                intent.result_description = "M-Pesa receipt number has already been applied to another collection or refund"
+                data.update(provider_status="exception", provider_error=intent.result_description[:500])
+                payment.data = data
+                _audit(db, intent.organization_id, intent.requested_by, "school.fee.mpesa.duplicate_receipt",
+                       "fee_payment", payment.id, f"receipt:{receipt}")
                 db.commit()
                 return True
             # A provider callback proves collection, not bank settlement; keep the receipt pending.
