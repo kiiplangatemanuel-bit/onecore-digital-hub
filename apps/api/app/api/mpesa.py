@@ -1138,6 +1138,7 @@ def _stk_callback(db: Session, token: str, body: dict):
                 intent.result_description = "Linked school fee payment is invalid, already processed, or outside the callback tenant/branch"
                 db.commit()
                 return True
+            # A provider callback proves collection, not bank settlement; keep the receipt pending.
             data.update({
                 "provider_intent_id": intent.id, "provider_receipt": receipt[:40],
                 "verification_method": "daraja_stk_callback",
