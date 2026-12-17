@@ -165,7 +165,7 @@ jobs:
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi
       - name: Check changed canonical frontend formatting without modifying the checkout
-        id: format_frontend
+        id: format_check
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -182,7 +182,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: bun audit --audit-level=high 2>&1 | tee /tmp/onecore-frontend-audit.log
       - name: Format canonical frontend source with committed Prettier configuration
-        id: format_frontend
+        id: format_frontend_write
         working-directory: ${{ github.workspace }}/apps/web
         run: |
           set -euo pipefail
@@ -244,7 +244,8 @@ jobs:
             echo "|---|---|"
             echo "| Dependency installation | ${{ steps.install_frontend.outcome }} |"
             echo "| Dependency security audit | ${{ steps.security_audit_frontend.outcome }} |"
-            echo "| Prettier check (non-blocking baseline warning) | ${{ steps.format_frontend.outcome }} |"
+            echo "| Prettier check (non-blocking baseline warning) | ${{ steps.format_check.outcome }} |"
+            echo "| Canonical source formatting | ${{ steps.format_frontend_write.outcome }} |"
             echo "| Lint | ${{ steps.lint_frontend.outcome }} |"
             echo "| TypeScript type-check | ${{ steps.typecheck_frontend.outcome }} |"
             echo "| Production build and route generation | ${{ steps.build_frontend.outcome }} |"
@@ -258,7 +259,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: onecore-frontend-ci-diagnostics
-          path: /tmp/onecore-frontend-*.log
+          path: |
+            /tmp/onecore-frontend-*.log
             /tmp/onecore-frontend-format-write.log
             /tmp/onecore-playwright-install.log
             /tmp/onecore-browser-smoke.log
