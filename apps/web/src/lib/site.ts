@@ -160,6 +160,12 @@ export const offerings: Offering[] = [
   },
 ];
 
+// Public launch portfolio: Education is the only industry-specific product promoted
+// until it completes its release acceptance. Shared operational capabilities remain discoverable.
+export const publicOfferings = offerings.filter((item) =>
+  ["education-suite", "finance-accounting", "commerce-pos", "hr-payroll"].includes(item.slug),
+);
+
 export function getOffering(slug: string): Offering | undefined {
   return offerings.find((item) => item.slug === slug);
 }
@@ -175,7 +181,7 @@ export const publicSearchEntries = [
     description: item.description ?? "OneCore company information",
     to: item.to,
   })),
-  ...offerings.map((item) => ({
+  ...publicOfferings.map((item) => ({
     title: item.name,
     description: item.summary,
     to: `/products/${item.slug}`,
