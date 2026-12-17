@@ -498,3 +498,15 @@ def test_school_mpesa_verification_requires_independent_operator_and_reconciled_
     assert 'intent.requested_by == u.id' in source
     assert 'status="reconciled"' in source
     assert 'daraja_callback_and_reconciled_settlement' in source
+
+
+def test_school_mpesa_callbacks_preserve_collection_verification_and_refund_idempotency():
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "mpesa.py").read_text(encoding="utf-8")
+    assert "if intent.school_fee_payment_id is not None:" in source
+    assert '"verification_method": "daraja_stk_callback"' in source
+    assert '"awaiting_settlement_reconciliation"' in source
+    assert "if intent.school_fee_refund_id is not None:" in source
+    assert "_mpesa_receipt_already_used(db, receipt, exclude_refund_intent_id=intent.id)" in source
+    assert '"provider_confirmed_pending_ledger"' in source
