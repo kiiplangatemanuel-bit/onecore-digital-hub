@@ -288,7 +288,18 @@ jobs:
             python scripts/postgres_backup.py restore --archive /tmp/onecore-ci-backup.dump \
             --confirm-target onecore_restore_test --allow-restore
           python - <<'PY'
+          import re
           import subprocess
+
+          def normalize_policy_expression(value):
+              # PostgreSQL versions can deparse equivalent text-array predicates
+              # with casts on the array or on each literal. Normalize only these
+              # redundant text casts; policy names, roles, commands and predicates
+              # remain compared after canonicalization.
+              value = re.sub(r"(?<=')::character varying", "::text", value)
+              value = re.sub(r"\((('(?:''|[^'])*')::text)\)::text", r"\1", value)
+              value = re.sub(r"\((ARRAY\[.*?\])\)::text\[\]", r"\1", value)
+              return value
 
           source = "postgresql://postgres@localhost:5432/onecore_test"
           target = "postgresql://postgres@localhost:5432/onecore_restore_test"
@@ -302,6 +313,9 @@ jobs:
 
           def equal(label, sql):
               left, right = query(source, sql), query(target, sql)
+              if label == "RLS policy definitions":
+                  left = normalize_policy_expression(left)
+                  right = normalize_policy_expression(right)
               assert left == right, f"{label} differs after independent restore: source={left!r}, target={right!r}"
 
           equal("Alembic revision", "SELECT string_agg(version_num, ',' ORDER BY version_num) FROM alembic_version")
