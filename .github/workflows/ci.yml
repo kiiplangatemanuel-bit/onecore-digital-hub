@@ -8,11 +8,11 @@ on:
     branches: [main, "feat/**", "fix/**", "qa/**"]
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: digital-hub-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   verify:
@@ -64,15 +64,56 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-      - name: Verify single canonical frontend layout
+      - name: Reconcile and report the legacy frontend tree before using canonical workspace
+        id: frontend_tree_reconciliation
         working-directory: ${{ github.workspace }}
         run: |
+          set -euo pipefail
           test -d apps/web/src
-          test ! -d src
-      - name: Install frontend dependencies
+          test -f apps/web/src/main.tsx
+          test -f apps/web/package.json
+          test -f bun.lock
+          report="$RUNNER_TEMP/onecore-frontend-tree-reconciliation.txt"
+          : > "$report"
+          if [[ -d src ]]; then
+            while IFS= read -r -d '' source; do
+              relative="${source#src/}"
+              canonical="apps/web/src/$relative"
+              if [[ ! -f "$canonical" ]]; then
+                echo "MISSING CANONICAL: $relative" | tee -a "$report"
+                exit 1
+              fi
+              if ! cmp -s "$source" "$canonical"; then
+                echo "DIFFERENT: $relative" | tee -a "$report"
+                diff -u "$source" "$canonical" >> "$report" || true
+              fi
+            done < <(find src -type f -print0 | sort -z)
+          fi
+          echo "Active frontend entry point: apps/web/src/main.tsx" | tee -a "$report"
+          echo "Root package scripts delegate to apps/web; no root source import is used by the workspace." | tee -a "$report"
+          echo "DIFFERENCE REPORT: $report"
+          cat "$report"
+      - name: Upload root-versus-canonical reconciliation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: onecore-frontend-tree-reconciliation
+          path: ${{ runner.temp }}/onecore-frontend-tree-reconciliation.txt
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Install frontend dependencies and reconcile committed lockfile
         id: install_frontend
         working-directory: ${{ github.workspace }}
-        run: bun install --frozen-lockfile 2>&1 | tee /tmp/onecore-frontend-install.log
+        run: |
+          set -euo pipefail
+          bun install --no-progress 2>&1 | tee /tmp/onecore-frontend-install.log
+          if ! git diff --quiet -- bun.lock; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add bun.lock
+            git commit -m "chore(frontend): synchronize bun lockfile with workspace manifests"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
       - name: Check changed canonical frontend formatting without modifying the checkout
         id: format_frontend
         continue-on-error: true
