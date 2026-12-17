@@ -16,6 +16,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from app.core.database import Base, engine, get_db
+from app.core.education_academic_models import EducationAcademicYear, EducationSemester
 from app.core.education_models import (
     EducationApplicant,
     EducationApplicantDocument,
@@ -58,7 +59,7 @@ def _auth_headers(
     return headers
 
 
-def test_postgresql_17_provisioning_rls_and_security_isolation():
+def test_postgresql_17_five_institution_provisioning_rls_and_security_isolation():
     suffix = uuid.uuid4().hex[:8]
     TestingSession = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
@@ -102,6 +103,27 @@ def test_postgresql_17_provisioning_rls_and_security_isolation():
                 platform_role="customer",
                 is_active=True,
             )
+            senior_admin = User(
+                email=f"sec-sadmin-{suffix}@example.org",
+                full_name="Senior School Admin",
+                password_hash=hash_password("SeniorPass#2026"),
+                platform_role="customer",
+                is_active=True,
+            )
+            college_admin = User(
+                email=f"sec-cadmin-{suffix}@example.org",
+                full_name="College Admin",
+                password_hash=hash_password("CollegePass#2026"),
+                platform_role="customer",
+                is_active=True,
+            )
+            tvet_admin = User(
+                email=f"sec-tadmin-{suffix}@example.org",
+                full_name="TVET Admin",
+                password_hash=hash_password("TVETPass#2026"),
+                platform_role="customer",
+                is_active=True,
+            )
             outsider = User(
                 email=f"sec-outsider-{suffix}@example.org",
                 full_name="Outsider User",
@@ -109,9 +131,9 @@ def test_postgresql_17_provisioning_rls_and_security_isolation():
                 platform_role="customer",
                 is_active=True,
             )
-            db.add_all([superadmin, junior_admin, junior_teacher, uni_admin, outsider])
+            db.add_all([superadmin, junior_admin, junior_teacher, uni_admin, senior_admin, college_admin, tvet_admin, outsider])
             db.commit()
-            for u in (superadmin, junior_admin, junior_teacher, uni_admin, outsider):
+            for u in (superadmin, junior_admin, junior_teacher, uni_admin, senior_admin, college_admin, tvet_admin, outsider):
                 db.refresh(u)
 
         sa_headers = _auth_headers(superadmin, mfa_verified=True)
@@ -213,6 +235,85 @@ def test_postgresql_17_provisioning_rls_and_security_isolation():
         )
         assert u_res.status_code == 201, u_res.text
         uni_org_id = u_res.json()["organization_id"]
+
+        # 3–5. Provision the remaining institution types using the same
+        # Education product and isolated tenant provisioning workflow.
+        school_modules = [
+            "edu.institution_profile", "edu.academic_structure", "edu.roles_permissions",
+            "edu.system_audit", "edu.admissions", "edu.applicant_verification",
+            "edu.student_enrolment", "edu.student_records", "edu.classes_streams_subjects",
+            "edu.attendance", "edu.examinations", "edu.marks_moderation",
+            "edu.results_publishing", "edu.fee_structures", "edu.student_billing",
+            "edu.fee_payments", "edu.finance_ledger_reconciliation",
+        ]
+        tertiary_modules = [
+            "edu.institution_profile", "edu.academic_structure", "edu.roles_permissions",
+            "edu.system_audit", "edu.admissions", "edu.applicant_verification",
+            "edu.student_enrolment", "edu.student_records",
+            "edu.faculties_departments_programmes", "edu.units_prerequisites_lecturers",
+            "edu.course_registration", "edu.examinations", "edu.marks_moderation",
+            "edu.results_publishing", "edu.transcripts", "edu.fee_structures",
+            "edu.student_billing", "edu.fee_payments", "edu.finance_ledger_reconciliation",
+            "edu.student_portal", "edu.student_service_requests", "edu.registrar_records",
+            "edu.graduation_management", "edu.staff_profiles", "edu.institution_notifications",
+            "edu.education_analytics_reports",
+        ]
+        institution_specs = [
+            ("senior_school", "Senior School", senior_admin, school_modules,
+             "terms", ["Term 1", "Term 2", "Term 3"], "844",
+             {"grades": ["Grade 10", "Grade 11"], "streams": ["North", "South"]}),
+            ("college", "College", college_admin, tertiary_modules,
+             "intakes", ["January Intake", "September Intake"], "percentage",
+             {"departments": ["Information Technology"], "programmes": ["Diploma in ICT"]}),
+            ("tvet", "TVET", tvet_admin, tertiary_modules + ["edu.tvet_competency_assessment"],
+             "intakes", ["January Intake", "May Intake", "September Intake"], "competency",
+             {"departments": ["Electrical Engineering"], "programmes": ["Diploma in Electrical Installation"]}),
+        ]
+        additional_org_ids = {}
+        for institution_type, label, admin, modules, calendar_type, periods, grading, structure in institution_specs:
+            response = client.post(
+                "/api/v1/admin/platform/product-centre/clients/provision",
+                headers=sa_headers,
+                json={
+                    "idempotency_key": f"sec-{institution_type}-{suffix}",
+                    "product_key": "onecore-education",
+                    "institution_type": institution_type,
+                    "selected_modules": modules,
+                    "auto_resolve_dependencies": True,
+                    "package_code": "enterprise",
+                    "name": f"Sec {label} {suffix}",
+                    "slug": f"sec-{institution_type}-{suffix}",
+                    "academic_year_label": "2026/2027",
+                    "calendar_cycle_type": calendar_type,
+                    "period_names": periods,
+                    "grading_system": grading,
+                    "academic_structure_config": structure,
+                    "admin_full_name": admin.full_name,
+                    "admin_email": admin.email,
+                },
+            )
+            assert response.status_code == 201, f"{institution_type}: {response.text}"
+            additional_org_ids[institution_type] = response.json()["organization_id"]
+
+        senior_org_id = additional_org_ids["senior_school"]
+        college_org_id = additional_org_ids["college"]
+        tvet_org_id = additional_org_ids["tvet"]
+        five_institution_ids = [
+            junior_org_id, senior_org_id, college_org_id, tvet_org_id, uni_org_id,
+        ]
+        assert len(set(five_institution_ids)) == 5
+
+        # Each tenant must receive its own academic calendar and its own
+        # school class or tertiary programme structure.
+        with TestingSession() as db:
+            for org_id in five_institution_ids:
+                assert db.query(EducationAcademicYear).filter_by(organization_id=org_id).count() == 1
+                assert db.query(EducationSemester).filter_by(organization_id=org_id).count() >= 2
+            assert db.query(SchoolClass).filter_by(organization_id=junior_org_id).count() >= 1
+            assert db.query(SchoolClass).filter_by(organization_id=senior_org_id).count() >= 1
+            for org_id in (college_org_id, tvet_org_id, uni_org_id):
+                assert db.query(EducationDepartment).filter_by(organization_id=org_id).count() >= 1
+                assert db.query(EducationProgramme).filter_by(organization_id=org_id).count() >= 1
 
         # Seed a teacher membership in Junior School + a learner/student/document/invoice in University
         with TestingSession() as db:
