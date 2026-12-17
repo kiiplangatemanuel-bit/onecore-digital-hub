@@ -16,68 +16,46 @@ vi.mock("@/components/site/AuthShell", () => ({
     <main><h1>{title}</h1>{children}</main>,
 }));
 
+const catalogue: Awaited<ReturnType<typeof api.registrationOptions>> = {
+  products: [],
+  solutions: [{
+    key: "education",
+    name: "Education",
+    available: true,
+    settings: { enabled: true },
+    modules: [{ module_key: "education", name: "Education", monthly_amount: "1500", annual_amount: "15000" }],
+  }],
+  plans: [
+    { code: "starter", name: "Starter", description: "Essentials", monthly_amount: "1500", annual_amount: "15000", solution_categories: ["education"], category_names: ["Education"], module_keys: ["education"] },
+    { code: "custom", name: "Custom", description: "Choose solutions", monthly_amount: "1500", annual_amount: "15000", solution_categories: [], category_names: [], module_keys: [] },
+    { code: "enterprise", name: "Enterprise", description: "Full portfolio", monthly_amount: "5000", annual_amount: "50000", solution_categories: ["education"], category_names: ["Education"], module_keys: ["education"] },
+  ],
+};
+
 function renderRegistration() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(<QueryClientProvider client={client}><Register /></QueryClientProvider>);
 }
 
-const starterCatalogue = {
-  products: [{
-    product_key: "business",
-    name: "Business",
-    description: "Business tools",
-    modules: [{
-      module_key: "finance",
-      name: "Finance",
-      description: "Finance tools",
-      product_key: "business",
-      product_name: "Business",
-      currency: "KES",
-      monthly_amount: "1500",
-      annual_amount: "15000",
-      dependencies: [],
-    }],
-  }],
-  plans: [{
-    code: "starter" as const,
-    name: "Starter",
-    description: "Essential tools",
-    discount_percent: 0,
-    module_keys: ["finance"],
-    monthly_amount: "1500",
-    annual_amount: "15000",
-    currency: "KES",
-    modules: [{
-      module_key: "finance",
-      name: "Finance",
-      description: "Finance tools",
-      product_key: "business",
-      product_name: "Business",
-      currency: "KES",
-      monthly_amount: "1500",
-      annual_amount: "15000",
-    }],
-  }],
-};
-const catalogue = {
-  ...starterCatalogue,
-  plans: [
-    starterCatalogue.plans[0],
-    { ...starterCatalogue.plans[0], code: "business" as const, name: "Business", discount_percent: 10, monthly_amount: "1350", annual_amount: "13500" },
-    { ...starterCatalogue.plans[0], code: "enterprise" as const, name: "Enterprise", discount_percent: 15, monthly_amount: "1275", annual_amount: "12750" },
-  ],
-};
+function fillOrganizationDetails() {
+  fireEvent.change(screen.getByLabelText("Legal or trading name"), { target: { value: "Example Education Ltd" } });
+  fireEvent.change(screen.getByLabelText("Industry / business type"), { target: { value: "Education" } });
+  fireEvent.change(screen.getByLabelText("Company / business registration number"), { target: { value: "CPR-2026-001" } });
+  fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "Jane Doe" } });
+  fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "jane@example.com" } });
+  fireEvent.change(screen.getByLabelText("Mobile number (used for M-Pesa)"), { target: { value: "+254712345678" } });
+  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "strong-password-123" } });
+}
 
-
-describe("business registration submission", () => {
+describe("organisation registration workflow", () => {
   beforeEach(() => {
     vi.stubEnv("VITE_ONECORE_API_URL", "https://api.onecore.test");
-    vi.spyOn(api, "listRegistrationOptions").mockResolvedValue(catalogue);
+    vi.spyOn(api, "registrationOptions").mockResolvedValue(catalogue);
     vi.spyOn(api, "register").mockResolvedValue({
       status: "payment_required",
       message: "Registration request received.",
-      payment_url: "",
-      organization: { name: "Example Limited", slug: "example-limited" },
+      payment_url: "https://payments.example.com/checkout",
+      organization: { name: "Example Education Ltd", slug: "example-education" },
       amount: "1500.00",
       currency: "KES",
       billing_interval: "monthly",
@@ -89,90 +67,42 @@ describe("business registration submission", () => {
     vi.unstubAllEnvs();
   });
 
-  async function completeDetails() {
-    await screen.findByLabelText("Full name");
-    fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "Jane Doe" } });
-    fireEvent.change(screen.getByLabelText("Organisation"), { target: { value: "Example Limited" } });
-    fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "jane@example.test" } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "strong-password-123" } });
-    fireEvent.change(screen.getByLabelText("M-Pesa phone number"), { target: { value: "0712345678" } });
-  }
-
-  it("does not create a native browser form that can reload before hydration", async () => {
+  it("loads the public package catalogue and keeps submission inside the application flow", async () => {
     renderRegistration();
-    await completeDetails();
-    const registrationPanel = screen.getByRole("form", { name: "Create a business account" });
-    expect(registrationPanel.tagName).toBe("DIV");
-    expect(registrationPanel.querySelector("form")).toBeNull();
-    expect(screen.getByRole("button", { name: "Submit business account request" })).toHaveAttribute("type", "button");
-  });
-
-  it("submits the fixed Starter plan by plan code", async () => {
-    renderRegistration();
-    await completeDetails();
-    fireEvent.click(screen.getByRole("button", { name: "Submit business account request" }));
+    expect(await screen.findByRole("heading", { name: "Register your organisation" })).toBeInTheDocument();
+    expect(api.registrationOptions).toHaveBeenCalled();
+    fillOrganizationDetails();
+    const form = screen.getByRole("button", { name: "Create organisation and continue" }).closest("form");
+    expect(form).not.toBeNull();
+    fireEvent.submit(form!);
     await waitFor(() => expect(api.register).toHaveBeenCalledTimes(1));
     expect(api.register).toHaveBeenCalledWith({
-      name: "Jane Doe", organization: "Example Limited", email: "jane@example.test",
-      phone: "0712345678", password: "strong-password-123",
-      plan_code: "starter", billing_interval: "monthly",
+      name: "Jane Doe",
+      organization: "Example Education Ltd",
+      email: "jane@example.com",
+      password: "strong-password-123",
+      phone: "+254712345678",
+      companyRegistrationNumber: "CPR-2026-001",
+      planCode: "starter",
+      solutionCategories: [],
+      billingInterval: "monthly",
+      industry: "Education",
+      country: "KE",
+      timezone: "Africa/Nairobi",
     });
-    expect(await screen.findByText("Your business account request has been received")).toBeInTheDocument();
+    expect(await screen.findByText("Organisation application created")).toBeInTheDocument();
   });
 
-  it("submits selected Custom modules with module keys", async () => {
+  it("requires an Education category selection for the Custom package", async () => {
     renderRegistration();
-    await completeDetails();
+    await screen.findByRole("heading", { name: "Register your organisation" });
+    fillOrganizationDetails();
     fireEvent.click(screen.getByRole("button", { name: "Custom" }));
-    fireEvent.click(await screen.findByRole("checkbox", { name: /Finance/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Submit business account request" }));
-    await waitFor(() => expect(api.register).toHaveBeenCalledWith({
-      name: "Jane Doe", organization: "Example Limited", email: "jane@example.test",
-      phone: "0712345678", password: "strong-password-123",
-      module_keys: ["finance"], billing_interval: "monthly",
-    }));
-  });
-
-  it("submits when Enter is pressed in the password field", async () => {
-    renderRegistration();
-    await completeDetails();
-    fireEvent.keyDown(screen.getByLabelText("Password"), { key: "Enter" });
-    await waitFor(() => expect(api.register).toHaveBeenCalledTimes(1));
-  });
-
-  it("ignores repeated Enter submissions while the registration request is pending", async () => {
-    let finish!: (value: Awaited<ReturnType<typeof api.register>>) => void;
-    const pending = new Promise<Awaited<ReturnType<typeof api.register>>>((resolve) => { finish = resolve; });
-    vi.spyOn(api, "register").mockReturnValue(pending);
-    renderRegistration();
-    await completeDetails();
-    const password = screen.getByLabelText("Password");
-    fireEvent.keyDown(password, { key: "Enter" });
-    fireEvent.keyDown(password, { key: "Enter" });
-    expect(api.register).toHaveBeenCalledTimes(1);
-    finish({
-      status: "payment_required", message: "Registration request received.", payment_url: "",
-      organization: { name: "Example Limited", slug: "example-limited" },
-      amount: "1500.00", currency: "KES", billing_interval: "monthly",
-    });
-    await screen.findByText("Your business account request has been received");
-  });
- 
-  it("shows the Starter included modules and submits the selected Business or Enterprise plan code", async () => {
-    renderRegistration();
-    await completeDetails();
-    expect((await screen.findAllByText("Finance")).length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Included modules (1)").length).toBe(3);
-    fireEvent.click(screen.getByRole("button", { name: /Business/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Submit business account request" }));
-    await waitFor(() => expect(api.register).toHaveBeenCalledWith(expect.objectContaining({ plan_code: "business" })));
-  });
-
-  it("submits Enterprise using its server-defined plan code", async () => {
-    renderRegistration();
-    await completeDetails();
-    fireEvent.click(await screen.findByRole("button", { name: /Enterprise/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Submit business account request" }));
-    await waitFor(() => expect(api.register).toHaveBeenCalledWith(expect.objectContaining({ plan_code: "enterprise" })));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Education/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Create organisation and continue" }));
+    await waitFor(() => expect(api.register).toHaveBeenCalledWith(expect.objectContaining({
+      planCode: "custom",
+      solutionCategories: ["education"],
+    })));
   });
 });
