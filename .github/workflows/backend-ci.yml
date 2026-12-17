@@ -263,9 +263,9 @@ jobs:
           test -n "$tenant_a"
           role_flags="$(psql "$RESTORED_DB" -Atv ON_ERROR_STOP=1 -c "SELECT rolsuper::text || ':' || rolbypassrls::text || ':' || rolcanlogin::text FROM pg_roles WHERE rolname='onecore_api'")"
           test "$role_flags" = "false:false:false"
-          current_user="$(psql "$RESTORED_DB" -Atv ON_ERROR_STOP=1 -c "BEGIN; SET LOCAL ROLE onecore_api; SELECT current_user; ROLLBACK;" | tail -n 1)"
+          current_user="$(psql "$RESTORED_DB" -Atv ON_ERROR_STOP=1 -c "BEGIN; SET LOCAL ROLE onecore_api; SELECT current_user; ROLLBACK;" | grep -E "^onecore_api$" | head -n 1)"
           test "$current_user" = "onecore_api"
-          rls_leaks="$(psql "$RESTORED_DB" -Atv ON_ERROR_STOP=1 -c "BEGIN; SET LOCAL ROLE onecore_api; SELECT set_config('app.organization_id', '$tenant_a', true); SELECT set_config('app.platform_role', 'customer', true); SELECT count(*) FROM tenant_product_profiles WHERE organization_id <> $tenant_a; ROLLBACK;" | tail -n 1)"
+          rls_leaks="$(psql "$RESTORED_DB" -Atv ON_ERROR_STOP=1 -c "BEGIN; SET LOCAL ROLE onecore_api; SELECT set_config('app.organization_id', '$tenant_a', true); SELECT set_config('app.platform_role', 'customer', true); SELECT count(*) FROM tenant_product_profiles WHERE organization_id <> $tenant_a; ROLLBACK;" | grep -E "^[0-9]+$" | tail -n 1)"
           test "$rls_leaks" = "0"
           echo "Post-restore checks passed: Alembic head=$restored_head; tables=$restored_tables; organizations=$restored_orgs; tenant profiles=$restored_profiles; role=$role_flags; RLS tenant isolation verified."
       - uses: oven-sh/setup-bun@v2
