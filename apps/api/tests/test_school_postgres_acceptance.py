@@ -17,7 +17,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.api.school_advanced import enrol_approved_admission_application
 from app.core.models import (
-    AuditEvent, Membership, Organization, Record, SchoolClass,
+    Membership, Organization, Record, SchoolClass,
     SchoolEnrollmentHistory, SchoolLearner, User,
 )
 from app.core.security import (
@@ -126,9 +126,8 @@ def test_concurrent_admissions_cannot_overbook_last_school_place():
                 db.query(Record).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
                 db.query(SchoolClass).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
                 db.query(Membership).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
-                db.query(AuditEvent).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
-                db.query(Organization).filter_by(id=state["org_id"]).delete(synchronize_session=False)
-                db.query(User).filter_by(id=state["user_id"]).delete(synchronize_session=False)
+                # Audit events are append-only. Keep the uniquely tagged organization and user
+                # as immutable audit anchors in this disposable CI database.
                 db.commit()
         except Exception:
             db.rollback()
