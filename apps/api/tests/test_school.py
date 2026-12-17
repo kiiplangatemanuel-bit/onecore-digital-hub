@@ -338,7 +338,7 @@ def test_school_mpesa_stk_route_is_provider_callback_bound():
     from pathlib import Path
     source=(Path(__file__).resolve().parents[1]/"app"/"api"/"mpesa.py").read_text(encoding="utf-8")
     assert '/school/fees/payments/{payment_id}/stk-push' in source
-    assert 'verification_method="daraja_stk_callback"' in source
+    assert '"verification_method": "daraja_stk_callback"' in source
     assert "school_fee_payment_id=payment.id" in source
     assert "intent.school_fee_payment_id is not None" in source
 
@@ -360,7 +360,7 @@ def test_school_mpesa_callbacks_use_token_bound_branch_scope_before_lookup():
     assert source.count("set_verified_branch_scope(db, intent.branch_id)") >= 2
     assert "school_fee_payment_id=payment.id" in source
     assert "school_fee_refund_id=refund.id" in source
-    assert "verification_method=\"daraja_stk_callback\"" in source
+    assert '"verification_method": "daraja_stk_callback"' in source
     assert "provider_confirmed_pending_ledger" in source
     paths=app.openapi()["paths"]
     assert "/api/v1/integrations/mpesa/school/fees/payments/{payment_id}/stk-push" in paths
@@ -442,8 +442,8 @@ def test_school_dashboard_and_learner_statement_report_net_refunds():
 def test_school_mpesa_refund_payout_must_match_approved_destination():
     from pathlib import Path
     source=(Path(__file__).resolve().parents[1]/"app"/"api"/"mpesa.py").read_text(encoding="utf-8")
-    assert 'expected_phone=normalize_phone(str(data.get("destination_reference","")))' in source
-    assert 'if phone!=expected_phone:' in source
+    assert 'expected_phone = normalize_phone(str(data.get("destination_reference", "")))' in source
+    assert 'if phone != expected_phone:' in source
     assert 'M-Pesa payout phone must match the approved refund destination' in source
 
 
