@@ -84,7 +84,7 @@ export const offerings: Offering[] = [
     highlights: [
       "Double-entry general ledger with maker-checker approvals",
       "Bank statement matching, M-Pesa settlement reconciliation and FX revaluation",
-      "Automated posting from POS, payroll, procurement, healthcare and SACCO modules",
+      "Automated posting from approved institutional and business workflows",
     ],
     modules: ["finance", "billing", "reports"],
   },
@@ -132,11 +132,11 @@ export const offerings: Offering[] = [
   },
   {
     slug: "education-suite",
-    name: "School & University Suite",
+    name: "OneCore Education",
     category: "Education",
-    summary: "Admissions, academics, examinations, student clearance and fee accounting.",
+    summary: "Connected school, college and university administration across admissions, learner records, academics, examinations and student finance.",
     description:
-      "Connected academic and finance operations for schools, colleges and universities including curriculum authoring, examinations, transcripts, placements and fee billing.",
+      "A configurable education management platform for schools, colleges, TVET institutions and universities. Institution-specific workflows are enabled only after configuration and acceptance validation.",
     highlights: [
       "Admissions, learner lifecycle, attendance and parent/student workflows",
       "University examination grading, transcript integrity and finance clearance",
@@ -160,8 +160,20 @@ export const offerings: Offering[] = [
   },
 ];
 
+// Public launch portfolio: Education is the only industry-specific product promoted
+// until it completes its release acceptance. Shared operational capabilities remain discoverable.
+export const publicOfferings = offerings
+  .filter((item) =>
+    ["education-suite", "finance-accounting", "commerce-pos", "hr-payroll"].includes(item.slug),
+  )
+  .sort(
+    (a, b) =>
+      ["education-suite", "finance-accounting", "commerce-pos", "hr-payroll"].indexOf(a.slug) -
+      ["education-suite", "finance-accounting", "commerce-pos", "hr-payroll"].indexOf(b.slug),
+  );
+
 export function getOffering(slug: string): Offering | undefined {
-  return offerings.find((item) => item.slug === slug);
+  return publicOfferings.find((item) => item.slug === slug);
 }
 
 export const publicSearchEntries = [
@@ -175,7 +187,7 @@ export const publicSearchEntries = [
     description: item.description ?? "OneCore company information",
     to: item.to,
   })),
-  ...offerings.map((item) => ({
+  ...publicOfferings.map((item) => ({
     title: item.name,
     description: item.summary,
     to: `/products/${item.slug}`,

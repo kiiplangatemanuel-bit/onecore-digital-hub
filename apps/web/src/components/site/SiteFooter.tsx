@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { COMPANY, companyNav, offerings, type NavLink } from "@/lib/site";
+import { COMPANY, companyNav, publicOfferings, type NavLink } from "@/lib/site";
 import { Logo } from "./Logo";
 import { isPlatformHostname } from "@/lib/tenant-branding";
 
@@ -73,13 +73,13 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
         <div className="lg:col-span-2">
           <Logo tone="ink" />
           <p className="mt-4 max-w-xs text-sm text-ink-muted">
-            Infrastructure, security, mobile, data and financial integrations — delivered by one
-            accountable team.
+            Enterprise software implementation for education institutions — from discovery and
+            configuration to training, deployment and ongoing support.
           </p>
         </div>
         <Column
           title="Services"
-          links={offerings.map((o) => ({ label: o.name, to: `/products/${o.slug}`, slug: o.slug }))}
+          links={publicOfferings.map((o) => ({ label: o.name, to: `/products/${o.slug}`, slug: o.slug }))}
         />
         <Column title="Platform" links={platform} />
         <Column title="Company" links={companyNav.map((c) => ({ label: c.label, to: c.to }))} />
