@@ -31,8 +31,8 @@ type PartnerRecord = {
   id: number;
   payload: Record<string, unknown>;
   status: string;
-  created_at: string;
-  updated_at: string;
+  created_at?: string;
+  updated_at?: string;
 };
 type TeamMember = {
   user_id: number;
@@ -257,7 +257,7 @@ function PartnerPortal() {
   const statementRows = useMemo(() => {
     const groups = new Map<string, { count: number; amount: number; currency: string }>();
     for (const item of commissions.data ?? []) {
-      const month = item.created_at.slice(0, 7) || "Unknown";
+      const month = item.created_at?.slice(0, 7) || "Unknown";
       const current = groups.get(month) ?? {
         count: 0,
         amount: 0,
@@ -323,7 +323,7 @@ function PartnerPortal() {
                   {String(item.payload.overview ?? "")}
                 </p>
                 <p className="mt-3 text-xs text-muted-foreground">
-                  Submitted {new Date(item.created_at).toLocaleDateString()}
+                  Submitted {item.created_at ? new Date(item.created_at).toLocaleDateString() : "Date unavailable"}
                 </p>
               </article>
             ))}
@@ -750,7 +750,7 @@ function PartnerPortal() {
   );
 }
 
-function Metric({ icon, label, value }: { icon: ReactNode; label: string; value: unknown }) {
+function Metric({ icon, label, value }: { icon: ReactNode; label: string; value: ReactNode }) {
   return (
     <div className="rounded-xl border bg-card p-4">
       <div className="flex items-center gap-2 text-muted-foreground">
