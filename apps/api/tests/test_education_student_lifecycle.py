@@ -508,3 +508,24 @@ def test_transcript_model_retains_hmac_and_student_verification_audit():
     assert "student_verified_at" in columns
     assert "student_verified_by" in columns
 
+
+
+def test_transcript_tenant_student_index_has_forward_migration():
+    from pathlib import Path
+    from app.core.education_student_lifecycle_models import EducationTranscript
+
+    model_index = next(
+        (index for index in EducationTranscript.__table__.indexes
+         if index.name == "ix_education_transcript_org_student"),
+        None,
+    )
+    assert model_index is not None
+    assert tuple(column.name for column in model_index.columns) == (
+        "organization_id",
+        "student_id",
+    )
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0180_transcript_composite_index.py"
+    source = migration.read_text(encoding="utf-8")
+    assert 'revision = "0180_transcript_composite_index"' in source
+    assert 'down_revision = "0179_product_client_provisioning"' in source
+    assert '"ix_education_transcript_org_student"' in source
