@@ -373,7 +373,7 @@ async function rootRequest<T>(path: string, signal?: AbortSignal): Promise<T> {
   return parseResponse<T>(
     await fetch(`${base}${path}`, {
       headers: { Accept: "application/json" },
-      signal,
+      ...(signal ? { signal } : {}),
       cache: "no-store",
       credentials: "omit",
     }),

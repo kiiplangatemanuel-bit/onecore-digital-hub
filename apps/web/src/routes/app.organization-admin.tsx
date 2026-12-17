@@ -295,7 +295,7 @@ function OrganizationPermissionControls({members}:{members:Member[]}) {
   const [overrideReason,setOverrideReason]=useState("Approved individual access adjustment");
   const roleRow=roles.data?.find(row=>row.role===selectedRole);
   const permissionKeys=Object.keys(roleRow?.permissions??{});
-  const modules=[...new Set(permissionKeys.map(key=>key.split(".")[0]))].sort();
+  const modules=[...new Set(permissionKeys.map(key=>key.split(".")[0]).filter((module):module is string=>Boolean(module)))].sort();
   const memberChoices=members.filter(member=>member.is_active&&member.user_is_active&&member.role!=="org_admin");
   const saveRole=useMutation({
     mutationFn:()=>apiRequest(`/workspace/permissions/roles/${selectedRole}`,{method:"PUT",body:{permissions:permissionKeys.map(permission_key=>({permission_key,allowed:roleEdits[permission_key]??false}))}}),

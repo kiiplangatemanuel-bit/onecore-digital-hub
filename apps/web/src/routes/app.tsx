@@ -12,7 +12,25 @@ import { pageHead } from "@/lib/site";
 export const Route = createFileRoute("/app")({
   head: () => pageHead({ title: "Workspace", description: "Your secure OneCore customer workspace.", path: "/app", noindex: true }),
   component: Workspace,
+  errorComponent: WorkspaceRouteError,
 });
+
+export type WorkspaceDashboardState = "organization_required" | "loading" | "error" | "ready";
+
+export function getWorkspaceDashboardState(organizationId: string, isLoading: boolean, isError: boolean, authorized = true): WorkspaceDashboardState {
+  if (!organizationId || !authorized) return "organization_required";
+  if (isLoading) return "loading";
+  if (isError) return "error";
+  return "ready";
+}
+
+export function WorkspaceRouteError({ reset }: { error: Error; reset: () => void }) {
+  return <SiteLayout><Section><div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6">
+    <h2 className="font-semibold">Your organization workspace could not be displayed</h2>
+    <p className="mt-2 text-sm text-muted-foreground">Your session has not been cleared. You can retry the workspace request.</p>
+    <Button className="mt-4" onClick={reset}>Try again</Button>
+  </div></Section></SiteLayout>;
+}
 
 function Workspace() {
   const token = getAccessToken();
@@ -43,6 +61,7 @@ function Workspace() {
     }
   }, [activeOrg, organizations.data, brandedStaffHost]);
   const signOut = () => { api.logout(); window.location.assign("/login"); };
+  const dashboardState = getWorkspaceDashboardState(activeOrg, dashboard.isPending, dashboard.isError);
 
   return <SiteLayout>
     <PageHero eyebrow="Your business, connected" title="Your OneCore workspace" intro="A single secure command centre for your people, finances and day-to-day operations." />
@@ -63,8 +82,9 @@ function Workspace() {
            <><label className="mt-4 block text-sm font-medium" htmlFor="active-organization">Active organization</label><select id="active-organization" className="mt-2 h-10 w-full rounded-md border bg-background px-3 text-sm" value={activeOrg} onChange={e=>{setActiveOrg(e.target.value);setActiveOrganizationId(e.target.value);setActiveBranch("");setActiveBranchId(null);}}><option value="" disabled>Select an organization</option>{organizations.data.map(org=><option key={org.id} value={String(org.id)}>{org.name} — {org.role}</option>)}</select><p className="mt-2 text-xs text-muted-foreground">The selected organization is sent as X-Organization-ID on tenant-scoped API requests.</p>{access.data?.branches?.length ? <><label className="mt-4 block text-sm font-medium" htmlFor="active-branch">Active branch</label><select id="active-branch" className="mt-2 h-10 w-full rounded-md border bg-background px-3 text-sm" value={activeBranch} onChange={e=>{setActiveBranch(e.target.value);setActiveBranchId(e.target.value || null);void queryClient.invalidateQueries();}}><option value="">All branches in my assigned scope</option>{access.data.branches.map(branch=><option key={branch.id} value={branch.id}>{branch.name} ({branch.code})</option>)}</select><p className="mt-2 text-xs text-muted-foreground">The API validates X-Branch-ID against your organization and assigned branch scope. PostgreSQL row-level security applies that scope to branch-owned records, including direct API requests.</p></> : null}</>}
         </div>
         {organizations.data?.some(org => String(org.id) === activeOrg && org.role === "org_admin") ? <div className="rounded-xl border border-primary/30 bg-card p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="font-semibold">Organisation administrator setup</p><p className="mt-1 text-sm text-muted-foreground">Set up branches, invite staff by email and manage your organisation’s access.</p></div><a href="/app/setup" className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">Complete first-time setup</a><a href="/app/organization-admin" className="rounded-md border px-4 py-2 text-sm font-semibold">Manage organisation</a></div></div> : null}
-        {dashboard.isPending ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading your role-specific dashboard…</div> :
-          dashboard.isError ? <div role="alert" className="rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive">{describeApiError(dashboard.error)}</div> :
+        {dashboardState === "organization_required" ? <EmptyNotice title="Choose an organization" body="Select an organization above to load your role-specific dashboard." /> :
+          dashboardState === "loading" ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading your role-specific dashboard…</div> :
+          dashboardState === "error" ? <div role="alert" className="rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive">{describeApiError(dashboard.error)}</div> :
           <section className="space-y-4" aria-label="Role-specific workspace dashboard">
             <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="eyebrow text-primary">Your operations</p><h2 className="mt-2 text-xl font-semibold">Dashboard · {dashboard.data.role.replaceAll("_", " ")}</h2><p className="mt-1 text-sm text-muted-foreground">{dashboard.data.pending_task_count} assigned tasks · {dashboard.data.overdue_task_count} overdue · {dashboard.data.active_branch_id ? "Selected branch scope" : "Assigned organization scope"}</p></div><a href="/app/workflows" className="text-sm font-semibold text-primary underline">Open task queue</a></div>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{dashboard.data.kpis.map(item=><div key={item.key} className="workspace-metric rounded-2xl border border-border/80 bg-card p-5"><p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{item.label}</p><p className="mt-2 text-2xl font-semibold tabular-nums">{item.value.toLocaleString()}</p><p className="mt-1 text-xs text-muted-foreground">{item.module}</p></div>)}</div>
