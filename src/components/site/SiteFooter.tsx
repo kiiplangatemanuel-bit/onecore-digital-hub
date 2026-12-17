@@ -59,7 +59,7 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
         <div className="lg:col-span-2">
           <Logo tone="ink" />
           <p className="mt-4 max-w-xs text-sm text-ink-muted">
-            Infrastructure, security, mobile, data and financial integrations — delivered by one accountable team.
+            We consult, design, implement and support integrated software, portals and digital infrastructure for institutions and businesses.
           </p>
         </div>
         <Column title="Services" links={offerings.map((o) => ({ label: o.name, to: `/products/${o.slug}`, slug: o.slug }))} />
