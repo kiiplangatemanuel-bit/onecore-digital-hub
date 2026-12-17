@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, type WorkspaceModuleCatalog } from "@/lib/api";
+import { api, type WorkspaceModuleCatalog, setAuthToken, setActiveOrganizationId, resetAuthSessionForTest } from "@/lib/api";
 import { SiteHeader } from "@/components/site/SiteHeader";
 import { WorkspaceSidebar, groupWorkspaceModules } from "@/components/workspace/WorkspaceSidebar";
 
@@ -59,11 +59,12 @@ describe("workspace navigation", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    resetAuthSessionForTest(true);
     window.sessionStorage.clear();
   });
 
   it("does not show Superadmin feature catalogues in the administrator menu", async () => {
-    window.sessionStorage.setItem("onecore_access_token", "verified-admin-token");
+    setAuthToken("verified-admin-token");
     vi.spyOn(api, "me").mockResolvedValue({
       id: 1, email: "root@example.test", full_name: "Root", platform_role: "root_superadmin",
     });
@@ -76,7 +77,7 @@ describe("workspace navigation", () => {
   });
 
   it("does not show organization feature catalogues in the customer menu", async () => {
-    window.sessionStorage.setItem("onecore_access_token", "customer-token");
+    setAuthToken("customer-token");
     vi.spyOn(api, "me").mockResolvedValue({
       id: 2, email: "owner@example.test", full_name: "Owner", platform_role: "customer",
     });
@@ -92,8 +93,8 @@ describe("workspace navigation", () => {
   });
 
   it("shows every module returned by the selected organization's entitlement API", async () => {
-    window.sessionStorage.setItem("onecore_access_token", "tenant-token");
-    window.sessionStorage.setItem("onecore_active_organization_id", "42");
+    setAuthToken("tenant-token");
+    setActiveOrganizationId("42");
     vi.spyOn(api, "workspaceAccess").mockResolvedValue({
       organization_id: 42, role: "org_admin", platform_role: "customer",
       subscription: { status: "active", plan_code: "enterprise", ends_at: null },
