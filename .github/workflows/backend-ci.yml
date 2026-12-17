@@ -52,7 +52,7 @@ jobs:
       # Explicitly opt the concurrency acceptance test into this disposable CI
       # PostgreSQL database after migrations; never point this at production.
       ONECORE_POSTGRES_ACCEPTANCE_URL: postgresql+psycopg://postgres@localhost:5432/onecore_test
-      ONECORE_CI_RLS_ROLE: onecore_ci_runtime
+      ONECORE_CI_RLS_ROLE: onecore_api
       # Ephemeral test-only key; never used by Render or production deployments.
       MFA_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
     steps:
@@ -128,8 +128,8 @@ jobs:
                   connection.execute(text("""
                       DO $onecore$
                       BEGIN
-                        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'onecore_ci_runtime') THEN
-                          CREATE ROLE onecore_ci_runtime NOLOGIN NOSUPERUSER NOCREATEDB
+                        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'onecore_api') THEN
+                          CREATE ROLE onecore_api NOLOGIN NOSUPERUSER NOCREATEDB
                             NOCREATEROLE NOINHERIT NOBYPASSRLS;
                         END IF;
                       END
@@ -167,14 +167,14 @@ jobs:
               with engine.connect() as connection:
                   connection.execute(text(
                       "DO $onecore$ BEGIN IF NOT EXISTS "
-                      "(SELECT 1 FROM pg_roles WHERE rolname = 'onecore_ci_runtime') THEN "
-                      "CREATE ROLE onecore_ci_runtime NOLOGIN NOSUPERUSER NOCREATEDB "
+                      "(SELECT 1 FROM pg_roles WHERE rolname = 'onecore_api') THEN "
+                      "CREATE ROLE onecore_api NOLOGIN NOSUPERUSER NOCREATEDB "
                       "NOCREATEROLE NOINHERIT NOBYPASSRLS; END IF; END $onecore$"
                   ))
-                  connection.execute(text("GRANT USAGE ON SCHEMA public TO onecore_ci_runtime"))
+                  connection.execute(text("GRANT USAGE ON SCHEMA public TO onecore_api"))
                   connection.execute(text(
                       "GRANT SELECT ON TABLE public.users, public.organizations, public.branches, "
-                      "public.membership_permission_overrides, public.organization_role_permissions TO onecore_ci_runtime"
+                      "public.membership_permission_overrides, public.organization_role_permissions TO onecore_api"
                   ))
                   connection.execute(text(
                       "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "
@@ -184,22 +184,22 @@ jobs:
                       "public.sacco_loan_guarantors, public.sacco_loan_collateral, "
                       "public.sacco_loan_installments, public.sacco_loan_disbursements, "
                       "public.sacco_loan_repayments, public.sacco_loan_repayment_allocations, "
-                      "public.sacco_loan_repayment_journal_lines TO onecore_ci_runtime"
+                      "public.sacco_loan_repayment_journal_lines TO onecore_api"
                   ))
                   connection.execute(text(
-                      "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO onecore_ci_runtime"
+                      "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO onecore_api"
                   ))
                   connection.execute(text(
-                      "GRANT SELECT, INSERT ON TABLE public.identity_email_deliveries TO onecore_ci_runtime"
+                      "GRANT SELECT, INSERT ON TABLE public.identity_email_deliveries TO onecore_api"
                   ))
                   connection.execute(text(
                       "GRANT UPDATE (status, last_error, updated_at) "
-                      "ON TABLE public.identity_email_deliveries TO onecore_ci_runtime"
+                      "ON TABLE public.identity_email_deliveries TO onecore_api"
                   ))
                   connection.execute(text(
                       "GRANT EXECUTE ON FUNCTION public.onecore_is_org_admin(integer), "
                       "public.onecore_is_platform_admin(), "
-                      "public.onecore_is_org_owner(integer) TO onecore_ci_runtime"
+                      "public.onecore_is_org_owner(integer) TO onecore_api"
                   ))
           finally:
               engine.dispose()
