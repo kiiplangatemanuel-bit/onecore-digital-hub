@@ -432,7 +432,7 @@ async function ensureCsrfToken(): Promise<string | null> {
   const response = await fetch(buildApiUrl("/auth/session/csrf"), {
     method: "GET",
     headers: { Accept: "application/json" },
-    credentials: options.credentials ?? "include",
+    credentials: "include",
   });
   if (!response.ok) return null;
   const payload = (await response.json()) as {
@@ -628,7 +628,7 @@ async function executeRequest<T>(
     ...options,
     headers,
     body,
-    credentials: "include",
+    credentials: options.credentials ?? "include",
   });
 
   if (
