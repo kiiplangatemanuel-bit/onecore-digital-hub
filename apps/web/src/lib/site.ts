@@ -591,12 +591,25 @@ export function searchSite(query: string): SearchEntry[] {
 }
 
 /** Per-page head metadata with canonical URL on the single OneCore domain. */
-export function pageHead(opts: {
+export function pageHead(opts: PageHeadInput): {
   title: string;
-  description: string;
-  path: string;
-  noindex?: boolean;
-}) {
+  meta: Array<Record<string, string>>;
+  links: Array<{ rel: string; href: string }>;
+};
+export function pageHead(title: string, description: string, path: string, noindex?: boolean): {
+  title: string;
+  meta: Array<Record<string, string>>;
+  links: Array<{ rel: string; href: string }>;
+};
+export function pageHead(
+  input: PageHeadInput | string,
+  description?: string,
+  path?: string,
+  noindex = false,
+) {
+  const opts: PageHeadInput = typeof input === "string"
+    ? { title: input, description: description ?? "", path: path ?? "/", noindex }
+    : input;
   const title = opts.path === "/" ? opts.title : `${opts.title} — OneCore Solutions Ltd`;
   const meta: Array<Record<string, string>> = [
     { title },
