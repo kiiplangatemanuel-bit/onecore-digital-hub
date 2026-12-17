@@ -170,13 +170,31 @@ export type PlatformStatus = {
 };
 type Health = { status: string; service?: string };
 export type WorkspaceModuleCatalog = {
-  key: string;
-  name: string;
-  description?: string;
-  category?: string;
-  route?: string;
-  enabled?: boolean;
-  permissions?: string[];
+  groups: Array<{
+    key: string;
+    name: string;
+    description: string;
+    order: number;
+    modules: Array<{
+      key: string; name: string; group: string; description: string; order: number;
+      dependencies: string[]; platform_status: string; entitled: boolean;
+      organization_enabled: boolean; user_can_read: boolean; available: boolean;
+    }>;
+  }>;
+  solutions: Array<{
+    key: string; name: string; available_capabilities: number;
+    capabilities: Array<{
+      key: string; name: string; description: string; workspace_path: string;
+      api_operations: Array<{ path: string; methods: string[] }>;
+      entitled: boolean; organization_enabled: boolean; user_can_read: boolean; available: boolean;
+    }>;
+  }>;
+  access_model: {
+    entitlement: string;
+    organization_activation: string;
+    user_permission: string;
+    module_activation_grants_user_access: boolean;
+  };
 };
 
 export function resolveActiveOrganizationId(
@@ -241,12 +259,14 @@ export type RegistrationPlanOption = {
   currency?: string;
   module_keys?: string[];
   solution_categories?: string[];
+  category_names?: string[];
 };
 
 export type RegistrationSolutionOption = {
   key: string;
   name: string;
   available: boolean;
+  modules?: string[];
   publication_readiness?: string;
   pricing_readiness?: string;
   pricing?: {
@@ -1169,11 +1189,17 @@ export const api = {
       method: "POST",
       body: { token },
     }),
-  completeMfaChallenge: (challengeToken: string, code: string) =>
-    apiRequest<AuthResponse>("/auth/mfa/challenge", {
+  completeMfaChallenge: (
+    challenge: string | { challenge_token: string; code: string },
+    suppliedCode?: string,
+  ) => {
+    const challengeToken = typeof challenge === "string" ? challenge : challenge.challenge_token;
+    const code = typeof challenge === "string" ? suppliedCode ?? "" : challenge.code;
+    return apiRequest<AuthResponse>("/auth/mfa/challenge", {
       method: "POST",
       body: { challenge_token: challengeToken, code },
-    }).then(persistAuth),
+    }).then(persistAuth);
+  },
   startMfaEnrollment: (password: string) =>
     apiRequest<{ status: string; secret: string; otpauth_uri: string; expires_in: number }>(
       "/auth/mfa/enroll",
@@ -1287,6 +1313,13 @@ export const api = {
     ),
   createOrganization: (body: { name: string; slug: string }) =>
     apiRequest<Organization>("/organizations", { method: "POST", body }),
+  enrollMfa: (password: string) => api.startMfaEnrollment(password),
+  confirmMfa: (code: string) => api.confirmMfaEnrollment(code),
+  sessions: () => api.listSessions(),
+  downloadPublicSupportAttachment: (ticketNumber: string, token: string, id: number) =>
+    api.getPublicSupportAttachmentDownload(ticketNumber, token, id),
+  workspaceModuleCatalog: () =>
+    apiRequest<WorkspaceModuleCatalog>("/workspace/modules/catalog"),
   listPublicProducts: () => publicApiRequest<PublicProduct[]>("/catalog/products", { credentials: "omit" }),
   listPublicPortalContent: (portal: string, recordType: string, signal?: AbortSignal) =>
     publicApiRequest<PublicPortalRecord[]>(
