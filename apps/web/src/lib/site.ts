@@ -84,7 +84,7 @@ export const offerings: Offering[] = [
     highlights: [
       "Double-entry general ledger with maker-checker approvals",
       "Bank statement matching, M-Pesa settlement reconciliation and FX revaluation",
-      "Automated posting from POS, payroll, procurement, healthcare and SACCO modules",
+      "Automated posting from approved institutional and business workflows",
     ],
     modules: ["finance", "billing", "reports"],
   },
@@ -173,7 +173,7 @@ export const publicOfferings = offerings
   );
 
 export function getOffering(slug: string): Offering | undefined {
-  return offerings.find((item) => item.slug === slug);
+  return publicOfferings.find((item) => item.slug === slug);
 }
 
 export const publicSearchEntries = [
