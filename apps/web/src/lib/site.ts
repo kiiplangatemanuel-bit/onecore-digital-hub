@@ -4,6 +4,7 @@
  * Private areas (customer workspace, administration) are intentionally NOT listed here.
  */
 import type { LucideIcon } from "lucide-react";
+import type { FileRoutesByTo } from "@/routeTree.gen";
 import {
   Server,
   ShieldCheck,
@@ -22,38 +23,7 @@ import {
 } from "lucide-react";
 
 /** Static (non-parameterised) public paths known to the router. */
-export type StaticPath =
-  | "/"
-  | "/products"
-  | "/solutions"
-  | "/pricing"
-  | "/docs"
-  | "/search"
-  | "/support"
-  | "/about"
-  | "/trust"
-  | "/partners"
-  | "/community"
-  | "/events"
-  | "/careers"
-  | "/careers/portal"
-  | "/privacy"
-  | "/terms"
-  | "/login"
-  | "/register"
-  | "/forgot-password"
-  | "/reset-password"
-  | "/admin/login"
-  | "/app"
-  | "/app/support"
-  | "/account/security"
-  | "/admin"
-  | "/superadmin"
-  | "/superadmin-white-label"
-  | "/news"
-  | "/faqs"
-  | "/developers"
-  | "/status";
+export type StaticPath = Exclude<keyof FileRoutesByTo, `${string}$${string}`>;
 
 export const SITE_URL = "https://onecore.co.ke";
 export const CANONICAL_ORIGIN = SITE_URL;
