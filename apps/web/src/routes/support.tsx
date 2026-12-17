@@ -16,8 +16,8 @@ import { pageHead, type StaticPath } from "@/lib/site";
 export const Route = createFileRoute("/support")({
   head: () =>
     pageHead({
-      title: "Support and help centre",
-      description: "Get help from OneCore: submit a support request, report a security issue, check system status or find billing help.",
+      title: "Education demonstrations, consultations and support",
+      description: "Request a OneCore Education demonstration or implementation consultation, or get help with an existing OneCore service.",
       path: "/support",
     }),
   component: Support,
