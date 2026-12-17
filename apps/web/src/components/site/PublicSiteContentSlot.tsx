@@ -23,14 +23,14 @@ const PUBLIC_CONTENT_ROUTE_TARGETS: Record<string, PublicContentRouteTarget> = {
 };
 
 export function routeTarget(path: string): PublicContentRouteTarget {
-  const normalized = path.split("?")[0]?.replace(/\\/+$/, "") || "/";
+  const normalized = path.split("?")[0]?.replace(/\/+$/, "") || "/";
   const direct = PUBLIC_CONTENT_ROUTE_TARGETS[normalized];
   if (direct) return { ...direct };
-  const productMatch = normalized.match(/^\\/products\\/([^/]+)$/);
+  const productMatch = normalized.match(/^\/products\/([^/]+)$/);
   if (productMatch?.[1]) return { section: "pages", slug: productMatch[1] };
-  const solutionMatch = normalized.match(/^\\/solutions\\/([^/]+)$/);
+  const solutionMatch = normalized.match(/^\/solutions\/([^/]+)$/);
   if (solutionMatch?.[1]) return { section: "pages", slug: solutionMatch[1] };
-  return { section: "pages", slug: normalized.replace(/^\\/+|\\/+$/g, "") };
+  return { section: "pages", slug: normalized.replace(/^\/+|\/+$/g, "") };
 }
 
 type PublicContent = {
