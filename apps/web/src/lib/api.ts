@@ -28,8 +28,21 @@ export type PortalRecord = {
   id: number;
   status: string;
   payload: Record<string, unknown>;
-  created_at?: string;
-  updated_at?: string;
+  created_at: string;
+  updated_at: string;
+};
+export type PublicPortalRecord = PortalRecord & {
+  portal: string;
+  record_type: string;
+};
+export type PublicProduct = {
+  slug: string;
+  name: string;
+  description: string;
+  category: string;
+  version: string;
+  features: string[];
+  url: string;
 };
 export type WorkspaceDashboard = {
   organization_id: number;
@@ -109,6 +122,20 @@ export function setActiveOrganizationId(value: string | null) {
   if (value) window.sessionStorage.setItem("onecore_active_organization_id", value);
   else window.sessionStorage.removeItem("onecore_active_organization_id");
 }
+export function resolveActiveOrganizationId(
+  selectedId: string | null,
+  memberships: Organization[],
+): string | null {
+  if (selectedId && memberships.some((item) => String(item.id) === selectedId)) return selectedId;
+  const first = memberships[0];
+  return first ? String(first.id) : null;
+}
+export function resolveActiveBranchId(
+  selectedId: string | null,
+  branches: Array<{ id: string }>,
+): string | null {
+  return selectedId && branches.some((branch) => branch.id === selectedId) ? selectedId : null;
+}
 export function clearAccessToken() {
   if (typeof window !== "undefined") {
     window.sessionStorage.removeItem("onecore_access_token");
@@ -177,7 +204,7 @@ export async function publicApiRequest<T>(
   const request: RequestInit = {
     method: init.method ?? "GET",
     headers,
-    signal: init.signal,
+    ...(init.signal ? { signal: init.signal } : {}),
     cache: "no-store",
     credentials: "omit",
   };
@@ -225,7 +252,7 @@ export async function apiRequest<T>(
   const req: RequestInit = {
     method: init.method ?? "GET",
     headers,
-    signal: init.signal,
+    ...(init.signal ? { signal: init.signal } : {}),
     cache: "no-store",
   };
   if (init.body !== undefined) {
@@ -269,6 +296,29 @@ export async function apiDownload(path: string): Promise<Blob> {
   }
   if (!response.headers.get("content-type")?.toLowerCase().includes("application/pdf")) {
     throw new ApiError("The server returned an unexpected document type.", 502);
+  }
+  return response.blob();
+}
+
+export async function apiDownloadCsv(path: string): Promise<Blob> {
+  const base = getApiBaseUrl();
+  if (!base) throw new ApiNotConfiguredError();
+  const headers: Record<string, string> = { Accept: "text/csv" };
+  const token = getAccessToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const organizationId = getActiveOrganizationId();
+  if (organizationId) headers["X-Organization-ID"] = organizationId;
+  const branchId = getActiveBranchId();
+  if (branchId) headers["X-Branch-ID"] = branchId;
+  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
+  const response = await fetch(`${base}${requestPath}`, { headers, cache: "no-store" });
+  if (!response.ok) {
+    await parseResponse<never>(response);
+    throw new ApiError("The requested CSV could not be downloaded.", response.status);
+  }
+  const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+  if (!contentType.includes("text/csv") && !contentType.includes("application/csv")) {
+    throw new ApiError("The server returned an unexpected CSV type.", 502);
   }
   return response.blob();
 }
@@ -490,7 +540,7 @@ export const api = {
     email: string;
     password: string;
     partnerType: "referral" | "reseller" | "implementation" | "integration" | "technology";
-    website?: string;
+    website?: string | undefined;
     overview: string;
   }) =>
     apiRequest<{ status: string; message: string }>("/auth/register-partner", {
@@ -793,6 +843,22 @@ export const api = {
     ),
   createOrganization: (body: { name: string; slug: string }) =>
     apiRequest<Organization>("/organizations", { method: "POST", body }),
+  listPublicPortalContent: (portal: string, recordType: string, signal?: AbortSignal) =>
+    publicApiRequest<PublicPortalRecord[]>(
+      `/portals/${encodeURIComponent(portal)}/public/${encodeURIComponent(recordType)}`,
+      signal ? { signal } : {},
+    ),
+  listPublicProducts: () => publicApiRequest<PublicProduct[]>("/catalog/products"),
+  getPublicSupportTicket: (ticketNumber: string, token: string) =>
+    publicTicketRequest<Record<string, unknown>>(
+      "/support/public/tickets/" + encodeURIComponent(ticketNumber),
+      token,
+    ),
+  acceptOrganizationInvitation: (token: string) =>
+    apiRequest<Record<string, unknown>>("/invitations/accept", {
+      method: "POST",
+      body: { token },
+    }),
   logout: () => {
     clearAccessToken();
     setActiveOrganizationId(null);
