@@ -70,3 +70,28 @@ export function applyTenantBrand(brand?: TenantBrand): () => void {
     else root.style.removeProperty("--ring");
   };
 }
+
+
+export function isTenantRouteAllowed(pathname: string): boolean {
+  return (
+    pathname === "/" ||
+    pathname === "/login" ||
+    pathname === "/forgot-password" ||
+    pathname === "/reset-password" ||
+    pathname === "/verify-email" ||
+    pathname === "/accept-invitation" ||
+    pathname === "/mfa" ||
+    pathname === "/app" ||
+    pathname.startsWith("/app/") ||
+    pathname === "/account" ||
+    pathname.startsWith("/account/") ||
+    pathname === "/files" ||
+    pathname.startsWith("/files/") ||
+    pathname === "/support" ||
+    pathname.startsWith("/support/")
+  );
+}
+
+export function tenantBrandLabel(hostname: string, brand: TenantBrand | undefined): string {
+  return isPlatformHostname(hostname) ? "OneCore" : brand?.name || "Workspace";
+}
