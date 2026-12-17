@@ -482,7 +482,9 @@ function DocumentCentre() {
       try {
         printWindow.focus();
         printWindow.print();
-      } catch {}
+      } catch {
+        toast.error("The print dialog could not be opened. Download the PDF instead.");
+      }
       URL.revokeObjectURL(url);
     }, 700);
   };
