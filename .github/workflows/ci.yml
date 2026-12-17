@@ -98,7 +98,7 @@ jobs:
         run: bun run build 2>&1 | tee /tmp/onecore-frontend-build.log
       - name: Type-check frontend source after route generation
         id: typecheck_frontend
-        run: bunx tsc -p tsconfig.app.json --noEmit 2>&1 | tee /tmp/onecore-frontend-typecheck.log
+        run: bunx tsc -b 2>&1 | tee /tmp/onecore-frontend-typecheck.log
       - name: Smoke-test built public and private route responses
         id: frontend_smoke
         run: |
