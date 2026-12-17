@@ -136,6 +136,19 @@ jobs:
           if [[ -d apps/web/src/routes/developers ]]; then
             git rm -r apps/web/src/routes/developers
           fi
+          archived=(
+            archive/legacy-root-frontend/src/routes/developers.tsx
+            archive/legacy-root-frontend/src/routes/developers.login.tsx
+            archive/legacy-root-frontend/src/routes/developers.register.tsx
+            archive/legacy-root-frontend/src/routes/developers.portal.tsx
+            archive/legacy-root-frontend/src/routes/status.tsx
+          )
+          for path in "${archived[@]}"; do
+            if [[ -f "$path" ]]; then git rm "$path"; fi
+          done
+          if [[ -d archive/legacy-root-frontend/src/routes/developers ]]; then
+            git rm -r archive/legacy-root-frontend/src/routes/developers
+          fi
       - name: Install frontend dependencies and reconcile committed lockfile
         id: install_frontend
         working-directory: ${{ github.workspace }}
