@@ -288,18 +288,49 @@ jobs:
             python scripts/postgres_backup.py restore --archive /tmp/onecore-ci-backup.dump \
             --confirm-target onecore_restore_test --allow-restore
           python - <<'PY'
+          import json
           import re
           import subprocess
 
+          def strip_outer_parentheses(value):
+              value = value.strip()
+              while value.startswith("(") and value.endswith(")"):
+                  depth = 0
+                  quoted = False
+                  closing = -1
+                  index = 0
+                  while index < len(value):
+                      char = value[index]
+                      if char == "'" and quoted and index + 1 < len(value) and value[index + 1] == "'":
+                          index += 2
+                          continue
+                      if char == "'":
+                          quoted = not quoted
+                      elif not quoted:
+                          if char == "(":
+                              depth += 1
+                          elif char == ")":
+                              depth -= 1
+                              if depth == 0:
+                                  closing = index
+                                  break
+                      index += 1
+                  if closing != len(value) - 1:
+                      break
+                  value = value[1:-1].strip()
+              return value
+
           def normalize_policy_expression(value):
-              # PostgreSQL versions can deparse equivalent text-array predicates
-              # with casts on the array or on each literal. Normalize only these
-              # redundant text casts; policy names, roles, commands and predicates
-              # remain compared after canonicalization.
+              # pg_get_expr can retain or add redundant casts/grouping when a
+              # policy is restored. Preserve predicate structure while
+              # canonicalizing equivalent text-array and outer-group syntax.
               value = re.sub(r"(?<=')::character varying", "::text", value)
               value = re.sub(r"\((('(?:''|[^'])*')::text)\)::text", r"\1", value)
-              value = re.sub(r"\((ARRAY\[.*?\])\)::text\[\]", r"\1", value)
-              return value
+              value = re.sub(r"\((ARRAY\[.*?\])\)::text\[\]", r"\1", value, flags=re.S)
+              value = re.sub(r"\bANY ARRAY\[(.*?)\]", r"ANY (ARRAY[\1]", value, flags=re.S)
+              value = re.sub(r"\bANY \(\(ARRAY\[(.*?)\]\)\)", r"ANY (ARRAY[\1])", value, flags=re.S)
+              value = re.sub(r"\s+", " ", value).strip()
+              return strip_outer_parentheses(value)
 
           source = "postgresql://postgres@localhost:5432/onecore_test"
           target = "postgresql://postgres@localhost:5432/onecore_restore_test"
@@ -314,8 +345,12 @@ jobs:
           def equal(label, sql):
               left, right = query(source, sql), query(target, sql)
               if label == "RLS policy definitions":
-                  left = normalize_policy_expression(left)
-                  right = normalize_policy_expression(right)
+                  left, right = json.loads(left), json.loads(right)
+                  for policies in (left, right):
+                      for policy in policies:
+                          policy["roles"] = sorted(policy["roles"] or [])
+                          policy["qual"] = normalize_policy_expression(policy["qual"] or "")
+                          policy["with_check"] = normalize_policy_expression(policy["with_check"] or "")
               assert left == right, f"{label} differs after independent restore: source={left!r}, target={right!r}"
 
           equal("Alembic revision", "SELECT string_agg(version_num, ',' ORDER BY version_num) FROM alembic_version")
@@ -331,9 +366,13 @@ jobs:
             WHERE n.nspname='public' AND c.relkind='r'
           """)
           equal("RLS policy definitions", """
-            SELECT string_agg(format('%I.%I:%I:%s:%s:%s:%s', schemaname, tablename, policyname, cmd, roles, coalesce(qual,''), coalesce(with_check,'')), E'\\n' ORDER BY schemaname, tablename, policyname)
-            FROM pg_policies WHERE schemaname='public'
-          """)
+             SELECT coalesce(json_agg(json_build_object(
+               'schema', schemaname, 'table', tablename, 'name', policyname,
+               'permissive', permissive, 'command', cmd, 'roles', roles,
+               'qual', coalesce(qual,''), 'with_check', coalesce(with_check,'')
+             ) ORDER BY schemaname, tablename, policyname), '[]'::json)::text
+             FROM pg_policies WHERE schemaname='public'
+           """)
           equal("constraint definitions", """
             SELECT string_agg(format('%I.%I:%I:%s', n.nspname, c.relname, con.conname, pg_get_constraintdef(con.oid)), E'\\n' ORDER BY n.nspname, c.relname, con.conname)
             FROM pg_constraint con JOIN pg_class c ON c.oid=con.conrelid
