@@ -230,7 +230,8 @@ export function SuperadminWorkspace() {
         setPermissions(access);
         setMfa(mfaStatus);
         const allowed = visibleSuperadminTabs(access.permissions);
-        if (allowed.length) setActiveTab(allowed[0].id);
+        const firstAllowedTab = allowed[0];
+        if (firstAllowedTab) setActiveTab(firstAllowedTab.id);
         else setError("This administrator account has no Superadmin workspace permissions.");
       })
       .catch((cause: unknown) => {
