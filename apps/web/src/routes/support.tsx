@@ -102,7 +102,7 @@ function Support() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="affected-module">Affected OneCore module</Label>
-                <select id="affected-module" value={moduleKey} onChange={e=>setModuleKey(e.target.value)} className="h-10 w-full rounded-md border bg-background px-3">{["general","billing","subscriptions","invoices","payments","finance","accounting","payroll","pos","inventory","procurement","education","school","healthcare","pharmacy","laboratory","sacco","property","hotel","restaurant","services","developer"].map(x=><option key={x} value={x}>{x.replaceAll("-"," ")}</option>)}</select>
+                <select id="affected-module" value={moduleKey} onChange={e=>setModuleKey(e.target.value)} className="h-10 w-full rounded-md border bg-background px-3">{["general","billing","subscriptions","invoices","payments","finance","accounting","payroll","pos","inventory","procurement","education","school","services","developer"].map(x=><option key={x} value={x}>{x.replaceAll("-"," ")}</option>)}</select>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="topic">Topic</Label>
