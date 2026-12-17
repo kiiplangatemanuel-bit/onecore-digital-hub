@@ -19,6 +19,8 @@ export const Route = createFileRoute("/app/hr-workforce")({
   head: () => pageHead("HR Workforce | OneCore", "Guided HR lifecycle and employee self-service."),
   component: HRWorkforcePage,
 });
+
+const candidateStatusOptions = ["draft", "applied", "screening", "shortlisted", "interview", "offered", "offer_accepted", "offer_declined", "offer_withdrawn", "hired", "rejected", "withdrawn"] as const;
 const workflows = [
   {
     id: "candidates",
@@ -1115,7 +1117,7 @@ function HRWorkforcePage() {
             {myOffers.data?.length > 0 && (
               <div className="mb-4 space-y-3 rounded-lg border p-3">
                 <h3 className="font-semibold">Employment offers awaiting your response</h3>
-                {myOffers.data.map((offer: any) => (
+                {(myOffers.data ?? []).map((offer: any) => (
                   <div key={offer.id} className="space-y-2 rounded-md bg-muted p-3">
                     <p className="font-semibold">
                       {offer.position} · {offer.department}
@@ -1847,7 +1849,7 @@ function HRWorkforcePage() {
                   onChange={(e) => setCandidateStatus(e.target.value)}
                 >
                   <option value="">All statuses</option>
-                  {statuses.candidates.map((value) => (
+                  {candidateStatusOptions.map((value) => (
                     <option key={value} value={value}>
                       {value.replaceAll("_", " ")}
                     </option>
