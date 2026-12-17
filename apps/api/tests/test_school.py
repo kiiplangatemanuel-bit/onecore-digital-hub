@@ -488,3 +488,13 @@ def test_school_finance_frontend_exposes_statement_and_provider_reconciliation_s
     assert '"/accounting/bank-statements/{id}/reconcile"' in source
     assert '"/school/fees/refunds/{id}/post"' in source
     assert '"/school/notifications/{id}/deliveries"' in source
+
+
+def test_school_mpesa_verification_requires_independent_operator_and_reconciled_batch():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "school_advanced.py").read_text(encoding="utf-8")
+    assert '@router.post("/school/fees/payments/{payment_id}/verify-mpesa")' in source
+    assert 'payment.created_by == u.id' in source
+    assert 'intent.requested_by == u.id' in source
+    assert 'status="reconciled"' in source
+    assert 'daraja_callback_and_reconciled_settlement' in source
