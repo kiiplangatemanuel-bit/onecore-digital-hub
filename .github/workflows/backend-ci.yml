@@ -240,7 +240,7 @@ jobs:
         run: python -m pytest -q apps/pos-bridge/tests/test_bridge.py
       - name: Rehearse PostgreSQL backup, checksum verification, and isolated restore
         id: postgres_restore
-        if: always() && steps.install_backend.conclusion == 'success' && steps.migrate_postgres.conclusion == 'success' && steps.migration_roundtrip.conclusion == 'success'
+        if: always() && !cancelled() && steps.install_backend.conclusion == 'success' && steps.migrate_postgres.conclusion == 'success' && steps.migration_roundtrip.conclusion == 'success'
         run: |
           mkdir -p /tmp/pgtools
           cat > /tmp/pgtools/pg_dump <<'EOF'
