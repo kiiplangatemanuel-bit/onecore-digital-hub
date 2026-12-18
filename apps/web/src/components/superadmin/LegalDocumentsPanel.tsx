@@ -42,6 +42,11 @@ const TYPES = [
   { value: "cookies", label: "Cookie Policy", slug: "cookies" },
   { value: "refund", label: "Refund & Cancellation Policy", slug: "refund-policy" },
   { value: "dpa", label: "Data Processing Agreement", slug: "data-processing-agreement" },
+  { value: "contract", label: "Contract", slug: "contract" },
+  { value: "agreement", label: "Agreement", slug: "agreement" },
+  { value: "notice", label: "Official Notice", slug: "notice" },
+  { value: "policy", label: "Company Policy", slug: "company-policy" },
+  { value: "master_plan", label: "Company Master Plan", slug: "master-plan" },
 ] as const;
 
 const emptyForm = {
@@ -202,9 +207,7 @@ export function LegalDocumentsPanel() {
               <h2 className="text-lg font-semibold">Legal & Compliance</h2>
             </div>
             <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-              Create, edit, preview, approve and publish OneCore's official platform policies.
-              Publication is controlled centrally and public pages show only the active published
-              version.
+              Create, edit, preview and publish OneCore contracts, agreements, policies, notices and master plans. Superadmin is the final publishing authority; downloaded PDFs use the official OneCore layout and authorised stamp.
             </p>
           </div>
           <Button onClick={startNew}>
@@ -224,7 +227,7 @@ export function LegalDocumentsPanel() {
             </p>
           </div>
           <div className="rounded-lg border p-3">
-            <p className="text-xs text-muted-foreground">Awaiting approval</p>
+            <p className="text-xs text-muted-foreground">Draft documents</p>
             <p className="mt-1 text-2xl font-semibold">
               {ordered.filter((item) => item.status === "draft").length}
             </p>
@@ -311,24 +314,9 @@ export function LegalDocumentsPanel() {
                     <Download className="mr-1 size-3.5" />
                     PDF
                   </Button>
-                  {document.status === "draft" && (
-                    <Button
-                      size="sm"
-                      onClick={() => void action(document, "approve")}
-                      disabled={busyAction === `${document.id}:approve`}
-                    >
-                      <CheckCircle2 className="mr-1 size-3.5" />
-                      Approve
-                    </Button>
-                  )}
-                  {document.status === "approved" && (
-                    <Button
-                      size="sm"
-                      onClick={() => void action(document, "publish")}
-                      disabled={busyAction === `${document.id}:publish`}
-                    >
-                      <Globe className="mr-1 size-3.5" />
-                      Publish
+                  {(document.status === "draft" || document.status === "approved") && (
+                    <Button size="sm" onClick={() => void action(document, "publish")} disabled={busyAction === `${document.id}:publish`}>
+                      <Globe className="mr-1 size-3.5" /> Publish final
                     </Button>
                   )}
                   {document.status === "published" && (
@@ -369,8 +357,7 @@ export function LegalDocumentsPanel() {
                 : "Create legal document"}
             </h3>
             <p className="text-xs text-muted-foreground">
-              Saving never publishes a document. Approval and publication are separate explicit
-              actions.
+              Saving keeps a private draft. Superadmin publishes the final version directly; no second approver is required.
             </p>
           </div>
           {editing && (
@@ -409,6 +396,11 @@ export function LegalDocumentsPanel() {
                 <option value="cookies">Cookie Policy</option>
                 <option value="refund">Refund & Cancellation Policy</option>
                 <option value="dpa">Data Processing Agreement</option>
+                <option value="contract">Contract</option>
+                <option value="agreement">Agreement</option>
+                <option value="notice">Official Notice</option>
+                <option value="policy">Company Policy</option>
+                <option value="master_plan">Company Master Plan</option>
               </select>
             </label>
             <label className="text-sm font-medium">
