@@ -70,24 +70,41 @@ export function ClientImplementationPanel({ canManage }: { canManage: boolean })
     retry: false,
   });
   const [taskDrafts, setTaskDrafts] = useState<Record<number, { status: string; notes: string; evidence_reference: string }>>({});
+  const [implementationError, setImplementationError] = useState<string | null>(null);
   async function initializeTasks() {
     if (!selectedId) return;
-    await apiRequest("/admin/platform/product-centre/clients/" + selectedId + "/implementation/initialize", { method: "POST" });
-    setTaskDrafts({});
-    await tasks.refetch();
+    setImplementationError(null);
+    try {
+      await apiRequest("/admin/platform/product-centre/clients/" + selectedId + "/implementation/initialize", { method: "POST" });
+      setTaskDrafts({});
+      await tasks.refetch();
+    } catch (cause) {
+      setImplementationError(describeApiError(cause));
+    }
   }
   async function saveTask(task: ImplementationTask) {
     if (!selectedId) return;
     const draft = taskDrafts[task.id] ?? { status: task.status, notes: task.notes, evidence_reference: task.evidence_reference };
-    await apiRequest("/admin/platform/product-centre/clients/" + selectedId + "/implementation/tasks/" + task.id, {
-      method: "PATCH", body: draft,
-    });
-    await tasks.refetch();
+    setImplementationError(null);
+    try {
+      await apiRequest("/admin/platform/product-centre/clients/" + selectedId + "/implementation/tasks/" + task.id, {
+        method: "PATCH", body: draft,
+      });
+      setTaskDrafts((old) => { const next = { ...old }; delete next[task.id]; return next; });
+      await tasks.refetch();
+    } catch (cause) {
+      setImplementationError(describeApiError(cause));
+    }
   }
   async function approveTask(task: ImplementationTask) {
     if (!selectedId) return;
-    await apiRequest("/admin/platform/product-centre/clients/" + selectedId + "/implementation/tasks/" + task.id + "/approve", { method: "POST" });
-    await tasks.refetch();
+    setImplementationError(null);
+    try {
+      await apiRequest("/admin/platform/product-centre/clients/" + selectedId + "/implementation/tasks/" + task.id + "/approve", { method: "POST" });
+      await tasks.refetch();
+    } catch (cause) {
+      setImplementationError(describeApiError(cause));
+    }
   }
 
   const filtered = useMemo(() => (clients.data?.items ?? []).filter((item) =>
@@ -158,6 +175,7 @@ export function ClientImplementationPanel({ canManage }: { canManage: boolean })
                 <div><h5 className="text-sm font-semibold">Persisted implementation checklist</h5><p className="text-xs text-muted-foreground">Task status, notes, evidence references and independent approvals are saved against this client.</p></div>
                 {canManage && <button type="button" onClick={() => void initializeTasks()} className="rounded-md border px-3 py-2 text-xs">Create / complete checklist setup</button>}
               </div>
+              {implementationError && <p role="alert" className="mt-3 text-xs text-destructive">{implementationError}</p>}
               {tasks.isPending ? <p className="mt-3 text-xs text-muted-foreground">Loading implementation tasks…</p> :
                 tasks.isError ? <p role="alert" className="mt-3 text-xs text-destructive">{describeApiError(tasks.error)}</p> :
                 !tasks.data?.total ? <p className="mt-3 rounded-md border border-dashed p-3 text-xs text-muted-foreground">No persisted checklist exists yet. An authorized Superadmin can initialize the standard 7-stage checklist.</p> :
