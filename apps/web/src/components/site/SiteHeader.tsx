@@ -233,6 +233,9 @@ export function SiteHeader() {
     staleTime: 30_000,
   });
   const authenticated = !!token && user.isSuccess;
+  const selectedOrganizationRole =
+    organizations.data?.find((item) => String(item.id) === organizationId)?.role ?? "";
+  const isOrganizationAdmin = ["org_admin", "owner"].includes(selectedOrganizationRole);
   const role = user.data?.platform_role ?? "";
   const isPlatformAdmin = privilegedRoles.has(role);
   const platformPermissions = useQuery({
@@ -306,6 +309,31 @@ export function SiteHeader() {
       >
         <LayoutDashboard className="size-4" /> Dashboard
       </Link>
+      {isOrganizationAdmin && (
+        <>
+          <Link to="/app/workflows" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
+            Tasks & approvals
+          </Link>
+          <Link to="/app/customer-admin" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
+            Users, roles & permissions
+          </Link>
+          <Link to="/app/permissions" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
+            Permissions matrix
+          </Link>
+          <Link to="/app/customer-admin#branches" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
+            Branches & departments
+          </Link>
+          <Link to="/app/reports" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
+            Reports & analytics
+          </Link>
+          <Link to="/app/customer-admin#settings" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
+            Organisation settings
+          </Link>
+          <Link to="/app/support" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
+            Support centre
+          </Link>
+        </>
+      )}
       <Link
         to="/account/security"
         onClick={() => setOpen(false)}
@@ -313,28 +341,30 @@ export function SiteHeader() {
       >
         <ShieldCheck className="size-4" /> Account security & devices
       </Link>
-      {modules.map((key) =>
-        key === "support" ? (
-          <Link
-            key={key}
-            to="/app/support"
-            onClick={() => setOpen(false)}
-            className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"
-          >
-            {moduleLabels[key]}
-          </Link>
-        ) : (
-          <Link
-            key={key}
-            to="/app/$module"
-            params={{ module: key }} search={{ section: undefined }}
-            onClick={() => setOpen(false)}
-            className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"
-          >
-            {moduleLabels[key]}
-          </Link>
-        ),
-      )}
+      {modules
+        .filter((key) => !isOrganizationAdmin || !["customer-admin", "permissions", "support", "reports"].includes(key))
+        .map((key) =>
+          key === "support" ? (
+            <Link
+              key={key}
+              to="/app/support"
+              onClick={() => setOpen(false)}
+              className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"
+            >
+              {moduleLabels[key]}
+            </Link>
+          ) : (
+            <Link
+              key={key}
+              to="/app/$module"
+              params={{ module: key }} search={{ section: undefined }}
+              onClick={() => setOpen(false)}
+              className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"
+            >
+              {moduleLabels[key]}
+            </Link>
+          ),
+        )}
       <button
         type="button"
         onClick={() => void signOut()}
@@ -654,51 +684,14 @@ export function SiteHeader() {
                   <Button variant="outline" asChild>
                     <Link to="/app">Dashboard</Link>
                   </Button>
-                  {
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
-                        className={`${linkBase} inline-flex items-center gap-1`}
-                        aria-label="Open assigned workspace features"
-                      >
-                        My features <ChevronDown className="size-3.5" />
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent
-                        align="end"
-                        className="max-h-[70vh] w-72 overflow-y-auto"
-                      >
-                        {modules.filter((key) => key !== "customer-admin" && key !== "permissions")
-                          .length ? (
-                          modules
-                            .filter((key) => key !== "customer-admin" && key !== "permissions")
-                            .map((key) => (
-                              <DropdownMenuItem key={key} asChild>
-                                {key === "support" ? (
-                                  <Link to="/app/support">{moduleLabels[key]}</Link>
-                                ) : (
-                                  <Link to="/app/$module" params={{ module: key }} search={{ section: undefined }}>
-                                    {moduleLabels[key]}
-                                  </Link>
-                                )}
-                              </DropdownMenuItem>
-                            ))
-                        ) : (
-                          <div className="px-3 py-3 text-xs text-muted-foreground">
-                            {access.isPending
-                              ? "Loading your assigned features…"
-                              : access.isError
-                                ? "Could not load features. Open your dashboard and retry."
-                                : "No business modules are currently assigned to this organization."}
-                            <Link
-                              to="/app"
-                              className="mt-2 block font-semibold text-primary underline"
-                            >
-                              Open workspace dashboard
-                            </Link>
-                          </div>
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  }
+                  <DropdownMenu>
+                    <DropdownMenuTrigger className={`${linkBase} inline-flex items-center gap-1`}>
+                      Workspace <ChevronDown className="size-3.5" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="max-h-[70vh] w-80 overflow-y-auto p-2">
+                      {workspaceLinks}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                   {modules.includes("customer-admin") && (
                     <Button variant="ghost" asChild>
                       <Link to="/app/$module" params={{ module: "customer-admin" }} search={{ section: undefined }}>
