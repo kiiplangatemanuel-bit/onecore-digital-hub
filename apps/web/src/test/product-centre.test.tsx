@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { ClientProvisioningWizard } from "@/components/superadmin/ClientProvisioningWizard";
+import { ClientSetupGuide } from "@/components/superadmin/ClientSetupGuide";
 import { EducationDashboard } from "@/components/workspace/EducationDashboard";
 import {
   SUPERADMIN_TABS,
@@ -503,6 +504,20 @@ const SAMPLE_CATALOG: ProductCentreCatalog = {
     unavailable_education_modules: 1,
   },
 };
+
+describe("Superadmin client setup guide", () => {
+  it("explains the Education setup workflow and flags unavailable catalogue modules", () => {
+    render(<ClientSetupGuide catalog={SAMPLE_CATALOG} />);
+
+    expect(screen.getByRole("heading", { name: "OneCore client setup guide" })).toBeInTheDocument();
+    expect(screen.getByText(/Confirm scope and readiness/)).toBeInTheDocument();
+    expect(screen.getByText(/Provision an isolated client tenant/)).toBeInTheDocument();
+    expect(
+      screen.getByText("Library Catalogue, Lending & Returns"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/not implemented \/ unavailable/i)).toBeInTheDocument();
+  });
+});
 
 describe("Superadmin Product & Client Management Centre", () => {
   it("exposes Product & Client Centre only to authorized Superadmin permissions", () => {

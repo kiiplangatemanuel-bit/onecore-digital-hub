@@ -4,22 +4,24 @@ Uses the existing global portal_workflow_records and audit_events tables.
 Only published versions are exposed through the public read endpoint.
 """
 from datetime import datetime, timezone
+import hashlib
 import uuid
 from typing import Literal
 from io import BytesIO
 from xml.sax.saxutils import escape
 
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import AuditEvent, PortalWorkflowRecord, User
+from app.core.models import AuditEvent, PlatformGlobalConfig, PortalWorkflowRecord, User
 from app.core.security import require_platform_permission
 
 router = APIRouter(tags=["legal documents"])
-
+COMPANY_SIGNATURE_CONFIG_KEY = "legal_company_ceo_signature"
+PUBLIC_CONTACT_CONFIG_KEY = "onecore_public_contact"
 DOCUMENT_TYPES = {
     "terms": "Terms & Conditions",
     "privacy": "Privacy Policy",
@@ -28,6 +30,89 @@ DOCUMENT_TYPES = {
     "dpa": "Data Processing Agreement",
 }
 MAX_BODY_LENGTH = 200_000
+MAX_SIGNATURE_BYTES = 2 * 1024 * 1024
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+STARTER_DRAFTS = (
+    {
+        "document_type": "terms",
+        "title": "OneCore Terms & Conditions (Draft)",
+        "slug": "terms",
+        "summary": "Starter outline only. Complete and obtain Kenyan legal counsel review before approval or publication.",
+        "body": (
+            "# DRAFT — LEGAL COUNSEL REVIEW REQUIRED\n\n"
+            "This is a drafting outline, not approved legal advice or final contractual language.\n\n"
+            "## Parties and scope\n[Identify OneCore Solutions Ltd, the contracting customer, covered products and services, and commencement date.]\n\n"
+            "## Accounts and authorised users\n[Set account ownership, user responsibilities, access controls, and administrator obligations.]\n\n"
+            "## Fees, subscriptions, and payment\n[Specify applicable pricing, taxes, billing cycles, payment methods, and changes.]\n\n"
+            "## Customer data and privacy\n[Describe data roles and link to the approved Privacy Policy and Data Processing Agreement.]\n\n"
+            "## Availability, support, and security\n[Describe service commitments, support channels, security responsibilities, and exclusions.]\n\n"
+            "## Intellectual property and permitted use\n[Define ownership, licences, restrictions, and third-party materials.]\n\n"
+            "## Suspension, termination, and data export\n[Set grounds, notice, effects, retention, and export arrangements.]\n\n"
+            "## Liability, warranties, and indemnities\n[Insert counsel-approved provisions consistent with Kenyan law and the service.]\n\n"
+            "## Governing law, disputes, and notices\n[Confirm governing law, dispute process, notice contacts, and effective date.]\n"
+        ),
+    },
+    {
+        "document_type": "privacy",
+        "title": "OneCore Privacy Policy (Draft)",
+        "slug": "privacy",
+        "summary": "Starter outline only. Confirm actual processing and obtain Kenyan legal counsel review before publication.",
+        "body": (
+            "# DRAFT — LEGAL COUNSEL REVIEW REQUIRED\n\n"
+            "This is a drafting outline. Verify every statement against OneCore's actual data practices.\n\n"
+            "## Who we are\n[Insert verified company details and privacy contact.]\n\n"
+            "## Data we collect and why\n[Inventory account, organisation, usage, support, billing, and other data; state each purpose and lawful basis.]\n\n"
+            "## Customer and end-user data\n[Explain customer-controller and OneCore-processor roles where applicable; link to the DPA.]\n\n"
+            "## Sharing, subprocessors, and transfers\n[List actual recipients, subprocessors, locations, and safeguards.]\n\n"
+            "## Retention and security\n[Document actual retention periods, deletion processes, and safeguards without overstating guarantees.]\n\n"
+            "## Individual rights and complaints\n[Explain applicable rights, request channels, response process, and regulator contact.]\n\n"
+            "## Cookies and contact\n[Link to the Cookie Policy and provide verified contact details.]\n"
+        ),
+    },
+    {
+        "document_type": "cookies",
+        "title": "OneCore Cookie Policy (Draft)",
+        "slug": "cookie-policy",
+        "summary": "Starter outline only. Inventory deployed cookies and obtain Kenyan legal counsel review before publication.",
+        "body": (
+            "# DRAFT — LEGAL COUNSEL REVIEW REQUIRED\n\n"
+            "## Technologies in use\n[Inventory cookies and similar technologies actually deployed on each OneCore surface.]\n\n"
+            "## Purposes and providers\n[For each technology, identify provider, purpose, duration, and whether it is essential or optional.]\n\n"
+            "## Consent and preferences\n[Describe the actual consent controls and how users can change preferences.]\n\n"
+            "## Contact\n[Insert the verified OneCore privacy contact and link to the Privacy Policy.]\n"
+        ),
+    },
+    {
+        "document_type": "refund",
+        "title": "OneCore Refund & Cancellation Policy (Draft)",
+        "slug": "refund-policy",
+        "summary": "Starter outline only. Confirm product billing practices and obtain Kenyan legal counsel review before publication.",
+        "body": (
+            "# DRAFT — LEGAL COUNSEL REVIEW REQUIRED\n\n"
+            "## Scope and subscription types\n[Identify covered plans, one-time purchases, and any exclusions.]\n\n"
+            "## Cancellation process and timing\n[State how customers cancel, when cancellation takes effect, and any notice requirements.]\n\n"
+            "## Refund eligibility and process\n[Define eligibility, calculation, processing timelines, and payment-method limitations.]\n\n"
+            "## Statutory rights and exceptions\n[Confirm applicable consumer rights and exceptions with Kenyan legal counsel.]\n\n"
+            "## Support and disputes\n[Insert the verified support contact and complaint process.]\n"
+        ),
+    },
+    {
+        "document_type": "dpa",
+        "title": "OneCore Data Processing Agreement (Draft)",
+        "slug": "data-processing-agreement",
+        "summary": "Starter outline only. Complete the technical and subprocessor schedules and obtain Kenyan legal counsel review.",
+        "body": (
+            "# DRAFT — LEGAL COUNSEL REVIEW REQUIRED\n\n"
+            "## Parties, roles, and processing instructions\n[Identify parties, controller/processor roles, processing subject matter, duration, purposes, and data categories.]\n\n"
+            "## Confidentiality and security measures\n[Attach verified technical and organisational measures; do not claim controls that are not implemented.]\n\n"
+            "## Subprocessors and international transfers\n[List actual subprocessors, locations, notification process, and transfer safeguards.]\n\n"
+            "## Data subject requests and incident support\n[Specify assistance, escalation, and notification timelines for review by counsel.]\n\n"
+            "## Retention, deletion, and audit evidence\n[Define return/deletion at termination, backup handling, and proportionate audit evidence.]\n\n"
+            "## Schedules and precedence\n[Complete schedules, document precedence, governing law, and execution details.]\n"
+        ),
+    },
+)
 
 
 class LegalDocumentIn(BaseModel):
@@ -100,6 +185,255 @@ def _audit(db: Session, user: User, row: PortalWorkflowRecord, action: str, reas
         resource_id=str(p.get("document_key", row.id)),
         detail=f"type={p.get('document_type')};version={p.get('version')};reason={reason[:400]}",
     ))
+
+
+def _signature_row(db: Session) -> PlatformGlobalConfig | None:
+    return db.query(PlatformGlobalConfig).filter_by(
+        config_key=COMPANY_SIGNATURE_CONFIG_KEY, is_current=True
+    ).first()
+
+
+def _signature_out(row: PlatformGlobalConfig | None) -> dict | None:
+    if row is None or not isinstance(row.value, dict):
+        return None
+    value = row.value
+    return {
+        "version": row.version,
+        "filename": value.get("filename"),
+        "content_type": value.get("content_type"),
+        "sha256": value.get("sha256"),
+        "signer_name": value.get("signer_name"),
+        "signer_title": value.get("signer_title"),
+        "authorization_reference": value.get("authorization_reference"),
+        "created_at": row.created_at.isoformat(),
+    }
+
+
+def _public_contact_snapshot(db: Session) -> dict:
+    row = db.query(PlatformGlobalConfig).filter_by(
+        config_key=PUBLIC_CONTACT_CONFIG_KEY, is_current=True
+    ).first()
+    value = row.value if row is not None and isinstance(row.value, dict) else {}
+    offices = value.get("offices", [])
+    safe_offices = []
+    if isinstance(offices, list):
+        for office in offices[:10]:
+            if not isinstance(office, dict):
+                continue
+            safe_offices.append({
+                key: str(office.get(key) or "").strip()[:500]
+                for key in ("name", "address", "city", "country")
+            })
+    return {
+        "phone": str(value.get("phone") or "").strip()[:40],
+        "email": str(value.get("email") or "").strip()[:254],
+        "offices": safe_offices,
+        "version": row.version if row is not None else None,
+    }
+
+
+def _stamp_snapshot(db: Session) -> dict:
+    row = _signature_row(db)
+    if row is None or not isinstance(row.value, dict):
+        raise HTTPException(
+            409,
+            "Upload the authorised CEO signature and record its written authorisation before publishing official legal documents",
+        )
+    signature = row.value
+    required = ("object_key", "sha256", "signer_name", "signer_title", "authorization_reference")
+    if any(not signature.get(key) for key in required):
+        raise HTTPException(409, "The current CEO signature record is incomplete; replace it before publishing")
+    return {
+        "signature_version": row.version,
+        "signature_object_key": signature["object_key"],
+        "signature_sha256": signature["sha256"],
+        "signer_name": signature["signer_name"],
+        "signer_title": signature["signer_title"],
+        "authorization_reference": signature["authorization_reference"],
+        "contact": _public_contact_snapshot(db),
+    }
+
+
+def _save_company_signature(
+    raw: bytes,
+    filename: str,
+    signer_name: str,
+    signer_title: str,
+    authorization_reference: str,
+    user: User,
+    db: Session,
+) -> dict:
+    from app.api.platform_commerce import _scan, _s3
+    from app.core.config import settings
+
+    content_type = "image/png"
+    if (not raw.startswith(PNG_SIGNATURE) or len(raw) < 24
+            or raw[12:16] != b"IHDR"):
+        raise HTTPException(415, "Signature image must be a valid PNG")
+    width = int.from_bytes(raw[16:20], "big")
+    height = int.from_bytes(raw[20:24], "big")
+    if not width or not height or width > 6000 or height > 2000:
+        raise HTTPException(422, "Signature image dimensions must be between 1×1 and 6000×2000 pixels")
+    _scan(raw)
+    digest = hashlib.sha256(raw).hexdigest()
+    versions = db.query(PlatformGlobalConfig).filter_by(
+        config_key=COMPANY_SIGNATURE_CONFIG_KEY
+    ).with_for_update().all()
+    version = max((item.version for item in versions), default=0) + 1
+    signature_id = uuid.uuid4().hex
+    object_key = f"platform/legal/company-signatures/{signature_id}"
+    client = _s3()
+    try:
+        client.put_object(
+            Bucket=settings.s3_bucket,
+            Key=object_key,
+            Body=raw,
+            ContentType=content_type,
+            Metadata={"sha256": digest, "purpose": "private-company-signature"},
+        )
+    except Exception as exc:
+        raise HTTPException(502, "Private storage rejected the CEO signature image") from exc
+
+    for existing in versions:
+        existing.is_current = False
+    row = PlatformGlobalConfig(
+        config_key=COMPANY_SIGNATURE_CONFIG_KEY,
+        version=version,
+        value={
+            "object_key": object_key,
+            "filename": filename,
+            "content_type": content_type,
+            "sha256": digest,
+            "signer_name": signer_name.strip(),
+            "signer_title": signer_title.strip(),
+            "authorization_reference": authorization_reference.strip(),
+        },
+        reason="Superadmin uploaded the authorised OneCore representative signature",
+        is_current=True,
+        created_by_user_id=user.id,
+    )
+    db.add(row)
+    db.add(AuditEvent(
+        organization_id=None,
+        actor_user_id=user.id,
+        action="legal_document.company_signature_uploaded",
+        resource_type="legal_company_signature",
+        resource_id=str(version),
+        detail=f"version={version};sha256={digest};authorization_reference={authorization_reference.strip()[:120]}",
+    ))
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        try:
+            client.delete_object(Bucket=settings.s3_bucket, Key=object_key)
+        except Exception:
+            pass
+        raise
+    db.refresh(row)
+    return _signature_out(row) or {}
+
+
+@router.get("/api/v1/admin/legal-documents/company-signature")
+def get_company_signature(
+    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    db: Session = Depends(get_db),
+):
+    return _signature_out(_signature_row(db))
+
+
+@router.post("/api/v1/admin/legal-documents/company-signature", status_code=201)
+async def upload_company_signature(
+    file: UploadFile = File(...),
+    signer_name: str = Form(..., min_length=2, max_length=180),
+    signer_title: str = Form(default="Chief Executive Officer", min_length=2, max_length=120),
+    authorization_reference: str = Form(..., min_length=3, max_length=180),
+    authorization_confirmed: bool = Form(...),
+    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    db: Session = Depends(get_db),
+):
+    if not authorization_confirmed:
+        raise HTTPException(422, "Confirm that written standing authorisation exists before uploading")
+    filename = (file.filename or "ceo-signature.png").replace("\\", "/").split("/")[-1].strip()
+    if not filename or len(filename) > 180 or any(ord(char) < 32 for char in filename):
+        raise HTTPException(422, "Invalid signature image filename")
+    if (file.content_type or "").lower().strip() != "image/png":
+        raise HTTPException(415, "Upload the CEO signature as a PNG image")
+    raw = await file.read(MAX_SIGNATURE_BYTES + 1)
+    if not raw or len(raw) > MAX_SIGNATURE_BYTES:
+        raise HTTPException(413, "Signature image must be between 1 byte and 2 MB")
+    return _save_company_signature(
+        raw,
+        filename,
+        signer_name,
+        signer_title,
+        authorization_reference,
+        user,
+        db,
+    )
+
+
+@router.get("/api/v1/admin/legal-documents/company-signature/preview")
+def preview_company_signature(
+    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    db: Session = Depends(get_db),
+):
+    row = _signature_row(db)
+    if row is None or not isinstance(row.value, dict):
+        raise HTTPException(404, "No CEO signature has been uploaded")
+    from app.api.platform_commerce import _s3
+    from app.core.config import settings
+
+    try:
+        remote = _s3().get_object(Bucket=settings.s3_bucket, Key=row.value["object_key"])
+        raw = remote["Body"].read(MAX_SIGNATURE_BYTES + 1)
+    except Exception as exc:
+        raise HTTPException(503, "Private CEO signature storage is temporarily unavailable") from exc
+    if not raw.startswith(PNG_SIGNATURE) or len(raw) > MAX_SIGNATURE_BYTES:
+        raise HTTPException(502, "Stored CEO signature failed image validation")
+    return Response(
+        raw,
+        media_type="image/png",
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.post("/api/v1/admin/legal-documents/starter-drafts", status_code=201)
+def create_legal_starter_drafts(
+    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    db: Session = Depends(get_db),
+):
+    existing_rows = _query(db).all()
+    existing_slugs = {
+        str(_payload(row).get("slug"))
+        for row in existing_rows
+        if row.status not in {"unpublished", "archived"}
+    }
+    created = []
+    for template in STARTER_DRAFTS:
+        if template["slug"] in existing_slugs:
+            continue
+        payload = {
+            **template,
+            "document_key": str(uuid.uuid4()),
+            "version": 1,
+        }
+        row = PortalWorkflowRecord(
+            portal_key="legal",
+            record_type="document_version",
+            organization_id=None,
+            owner_user_id=user.id,
+            visibility="private",
+            status="draft",
+            payload=payload,
+        )
+        db.add(row)
+        db.flush()
+        _audit(db, user, row, "legal_document.starter_draft_created")
+        created.append(_out(row))
+        existing_slugs.add(template["slug"])
+    db.commit()
+    return {"created": created, "created_count": len(created)}
 
 
 @router.get("/api/v1/admin/legal-documents")
@@ -246,6 +580,7 @@ def publish_legal_document(
     if row.status != "approved":
         raise HTTPException(409, "Only approved versions can be published")
     p = _payload(row)
+    stamp = _stamp_snapshot(db)
     document_key = str(p.get("document_key"))
     # Retire the previous live version in the same transaction.
     previous = _query(db).filter(
@@ -259,7 +594,12 @@ def publish_legal_document(
         _audit(db, user, old, "legal_document.superseded", data.reason)
     row.status = "published"
     row.visibility = "public"
-    row.payload = {**p, "published_by_user_id": user.id, "published_at": datetime.now(timezone.utc).isoformat()}
+    row.payload = {
+        **p,
+        "published_by_user_id": user.id,
+        "published_at": datetime.now(timezone.utc).isoformat(),
+        "corporate_stamp": stamp,
+    }
     _audit(db, user, row, "legal_document.published", data.reason)
     db.commit()
     db.refresh(row)
@@ -298,13 +638,33 @@ def download_legal_document_pdf(
     row = _query(db).filter_by(id=document_id).first()
     if not row:
         raise HTTPException(404, "Legal document version not found")
+    output = _build_legal_pdf(row, db)
+    _audit(db, user, row, "legal_document.pdf_exported", "Platform-branded PDF export")
+    db.commit()
+    payload = _payload(row)
+    return StreamingResponse(
+        output,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="onecore-{payload.get("slug") or "legal-document"}-v{payload.get("version", 1)}.pdf"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
     payload = _payload(row)
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
+    from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer
     from app.core.pdf_branding import draw_platform_pdf_header
 
+    stamp = payload.get("corporate_stamp")
+    if not isinstance(stamp, dict):
+        stamp = {}
+    contact = stamp.get("contact") if isinstance(stamp.get("contact"), dict) else _public_contact_snapshot(db)
     output = BytesIO()
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle("OneCoreLegalTitle", parent=styles["Title"], fontSize=16, leading=20)
@@ -331,6 +691,62 @@ def download_legal_document_pdf(
         else:
             story.append(Paragraph(_pdf_escape(line), styles["BodyText"]))
             story.append(Spacer(1, 1.5 * mm))
+    story.extend([
+        Spacer(1, 8 * mm),
+        Paragraph("OneCore Solutions Ltd — document stamp", styles["Heading2"]),
+        Spacer(1, 2 * mm),
+        Paragraph(
+            _pdf_escape(f"PDF generated: {datetime.now(timezone.utc).isoformat()}"),
+            meta_style,
+        ),
+    ])
+    if contact.get("phone"):
+        story.append(Paragraph(_pdf_escape(f"Phone: {contact['phone']}"), meta_style))
+    if contact.get("email"):
+        story.append(Paragraph(_pdf_escape(f"Email: {contact['email']}"), meta_style))
+    offices = contact.get("offices", [])
+    if isinstance(offices, list):
+        for office in offices:
+            if not isinstance(office, dict):
+                continue
+            address = ", ".join(
+                str(office.get(key) or "").strip()
+                for key in ("name", "address", "city", "country")
+                if str(office.get(key) or "").strip()
+            )
+            if address:
+                story.append(Paragraph(_pdf_escape(f"Office: {address}"), meta_style))
+
+    signature_object_key = stamp.get("signature_object_key")
+    if row.status == "published" and signature_object_key:
+        from app.api.platform_commerce import _s3
+        from app.core.config import settings
+
+        try:
+            remote = _s3().get_object(Bucket=settings.s3_bucket, Key=signature_object_key)
+            signature_bytes = remote["Body"].read(MAX_SIGNATURE_BYTES + 1)
+        except Exception as exc:
+            raise HTTPException(503, "The authorised CEO signature is temporarily unavailable") from exc
+        if (not signature_bytes.startswith(PNG_SIGNATURE)
+                or len(signature_bytes) > MAX_SIGNATURE_BYTES):
+            raise HTTPException(502, "The stored CEO signature failed image validation")
+        story.extend([
+            Spacer(1, 3 * mm),
+            Image(BytesIO(signature_bytes), width=48 * mm, height=20 * mm, kind="proportional"),
+            Paragraph(
+                _pdf_escape(
+                    f"{stamp.get('signer_name', '')} · {stamp.get('signer_title', '')}"
+                ),
+                meta_style,
+            ),
+            Paragraph("Authorised representative stamp applied under recorded standing written authorisation.", meta_style),
+        ])
+    else:
+        story.extend([
+            Spacer(1, 3 * mm),
+            Paragraph("DRAFT COPY — not approved, published, or signed.", meta_style),
+        ])
+
     document = SimpleDocTemplate(
         output, pagesize=A4, rightMargin=20 * mm, leftMargin=20 * mm,
         topMargin=28 * mm, bottomMargin=18 * mm,
@@ -339,14 +755,23 @@ def download_legal_document_pdf(
     )
     document.build(story, onFirstPage=draw_platform_pdf_header, onLaterPages=draw_platform_pdf_header)
     output.seek(0)
-    safe_slug = str(payload.get("slug") or "legal-document")
-    _audit(db, user, row, "legal_document.pdf_exported", "Platform-branded PDF export")
-    db.commit()
+    return output
+
+
+@router.get("/api/v1/legal-documents/{slug}/pdf")
+def download_published_legal_document_pdf(slug: str, db: Session = Depends(get_db)):
+    row = _query(db).filter_by(status="published", visibility="public").filter(
+        PortalWorkflowRecord.payload["slug"].as_string() == slug
+    ).order_by(PortalWorkflowRecord.updated_at.desc()).first()
+    if not row:
+        raise HTTPException(404, "Published legal document not found")
+    output = _build_legal_pdf(row, db)
     return StreamingResponse(
-        output, media_type="application/pdf",
+        output,
+        media_type="application/pdf",
         headers={
-            "Content-Disposition": f'attachment; filename="onecore-{safe_slug}-v{payload.get("version", 1)}.pdf"',
-            "Cache-Control": "private, no-store",
+            "Content-Disposition": f'attachment; filename="onecore-{slug}-v{_payload(row).get("version", 1)}.pdf"',
+            "Cache-Control": "public, max-age=300",
             "X-Content-Type-Options": "nosniff",
         },
     )

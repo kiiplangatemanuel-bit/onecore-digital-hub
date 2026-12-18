@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Boxes,
+  BookOpen,
   Building2,
   CheckCircle2,
   Lock,
@@ -24,12 +25,13 @@ import {
   type ServicePackageItem,
 } from "@/lib/product-centre";
 import { ClientProvisioningWizard } from "@/components/superadmin/ClientProvisioningWizard";
+import { ClientSetupGuide } from "@/components/superadmin/ClientSetupGuide";
 
 type Props = {
   canManage: boolean;
 };
 
-type CentreTab = "overview" | "clients" | "modules" | "packages";
+type CentreTab = "overview" | "clients" | "guide" | "modules" | "packages";
 
 export function ProductClientCentrePanel({ canManage }: Props) {
   const [subTab, setSubTab] = useState<CentreTab>("clients");
@@ -355,6 +357,12 @@ export function ProductClientCentrePanel({ canManage }: Props) {
               </li>
             ))}
           </ol>
+          <div className="mt-4">
+            <Button type="button" variant="outline" onClick={() => setSubTab("guide")}>
+              <BookOpen className="size-4" />
+              Open the full client setup guide
+            </Button>
+          </div>
         </section>
       )}
 
@@ -367,6 +375,7 @@ export function ProductClientCentrePanel({ canManage }: Props) {
         {(
           [
             { id: "clients", label: "Clients & Provisioning", icon: Building2 },
+            { id: "guide", label: "Client Setup Guide", icon: BookOpen },
             { id: "overview", label: "Product Catalogue & Priority", icon: Boxes },
             {
               id: "modules",
@@ -413,6 +422,8 @@ export function ProductClientCentrePanel({ canManage }: Props) {
           {error}
         </div>
       )}
+
+      {subTab === "guide" && <ClientSetupGuide catalog={catalog} />}
 
       {/* SUBTAB 1: Product Catalogue & Priority */}
       {subTab === "overview" && (
@@ -474,7 +485,7 @@ export function ProductClientCentrePanel({ canManage }: Props) {
                   <span>Supported types: {prod.supported_institution_types.length}</span>
                   {prod.available_for_provisioning && canManage ? (
                     <Button type="button" size="sm" onClick={() => setShowWizard(true)}>
-                      Provision Education Client
+                      Provision {prod.short_name} Client
                     </Button>
                   ) : (
                     <span>Provisioning locked until Education release acceptance</span>
