@@ -40,6 +40,7 @@ from app.core import developer_access_models  # noqa: F401 - register developer 
 from app.core import tax_models  # noqa: F401 - register Stage 19 tax and eTIMS tables
 from app.core import website_review_models  # noqa: F401 - register customer website reviews and reports tables
 from app.core import platform_product_models  # noqa: F401 - register product packages, profiles and provisioning jobs
+from app.core import client_implementation_models  # noqa: F401 - register Superadmin client implementation tasks
 from app.core.security import hash_password, set_verified_user_context
 from app.api.routes import router
 from app.api.inventory_completion import router as inventory_completion_router
@@ -96,6 +97,7 @@ from app.api.developer_webhooks import router as developer_webhooks_router
 from app.api.platform_commerce import router as platform_commerce_router
 from app.api.platform_admin import router as platform_admin_router
 from app.api.product_centre import router as product_centre_router
+from app.api.client_implementation import router as client_implementation_router
 from app.api.catalogue_price_approvals import router as catalogue_price_approvals_router
 from app.api.integration_registry import router as integration_registry_router
 from app.api.qa_tenants import router as qa_tenants_router
@@ -447,6 +449,7 @@ app.include_router(developer_webhooks_router)
 app.include_router(platform_commerce_router)
 app.include_router(platform_admin_router)
 app.include_router(product_centre_router)
+app.include_router(client_implementation_router)
 app.include_router(catalogue_price_approvals_router)
 app.include_router(integration_registry_router)
 app.include_router(qa_tenants_router)

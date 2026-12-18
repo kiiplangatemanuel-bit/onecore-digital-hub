@@ -105,6 +105,36 @@ jobs:
           set +x
           python -m pytest -q tests/test_education_management.py tests/test_school_student_portal.py
 
+      - name: Run expanded education lifecycle acceptance
+        id: education_lifecycle
+        working-directory: apps/api
+        run: |
+          set +x
+          python -m pytest -q \
+            tests/test_education_academics.py \
+            tests/test_education_examinations.py \
+            tests/test_education_finance.py \
+            tests/test_education_student_lifecycle.py \
+            --junitxml=../../staging-education-lifecycle-results.xml
+
+      - name: Run healthcare privacy, hospital, pharmacy, laboratory and accounting acceptance
+        id: healthcare_acceptance
+        working-directory: apps/api
+        run: |
+          set +x
+          python -m pytest -q \
+            tests/test_crm_automation_healthcare.py \
+            tests/test_pharmacy_lab_operations.py \
+            tests/test_healthcare_accounting_and_admissions.py \
+            --junitxml=../../staging-healthcare-results.xml
+
+      - name: Run Superadmin client implementation workflow contracts
+        id: client_implementation
+        working-directory: apps/api
+        run: |
+          set +x
+          python -m pytest -q tests/test_client_implementation_workflow.py
+
       - name: Install frontend dependencies
         id: frontend_install
         run: |
@@ -127,6 +157,9 @@ jobs:
           MIGRATIONS: ${{ steps.migrations.outcome }}
           TENANT_SECURITY: ${{ steps.tenant_security.outcome }}
           EDUCATION_CONTRACTS: ${{ steps.education_contracts.outcome }}
+          EDUCATION_LIFECYCLE: ${{ steps.education_lifecycle.outcome }}
+          HEALTHCARE_ACCEPTANCE: ${{ steps.healthcare_acceptance.outcome }}
+          CLIENT_IMPLEMENTATION: ${{ steps.client_implementation.outcome }}
           FRONTEND_INSTALL: ${{ steps.frontend_install.outcome }}
           FRONTEND_BUILD: ${{ steps.frontend_build.outcome }}
           FRONTEND_TESTS: ${{ steps.frontend_tests.outcome }}
@@ -153,6 +186,9 @@ jobs:
               ("Alembic migrations", "MIGRATIONS"),
               ("Existing PostgreSQL tenant-isolation acceptance", "TENANT_SECURITY"),
               ("Education API and role contract tests", "EDUCATION_CONTRACTS"),
+              ("Education academic, examination, finance and student lifecycle", "EDUCATION_LIFECYCLE"),
+              ("Healthcare privacy, hospital, pharmacy, laboratory and accounting", "HEALTHCARE_ACCEPTANCE"),
+              ("Persisted Superadmin client implementation checklist and approvals", "CLIENT_IMPLEMENTATION"),
               ("Frontend dependency installation", "FRONTEND_INSTALL"),
               ("Frontend production build", "FRONTEND_BUILD"),
               ("Frontend test suite", "FRONTEND_TESTS"),
@@ -169,6 +205,8 @@ jobs:
           story.extend([table, Spacer(1, 14)])
           story.append(Paragraph(
               "Scope limitation: this baseline workflow runs the repository's existing PostgreSQL tenant-isolation and education/frontend suites. "
+              "Healthcare coverage in this workflow runs the repository's existing privacy, hospital, pharmacy, laboratory and accounting regression modules; " 
+              "it is not a full patient-to-discharge PostgreSQL/browser journey. " 
               "It does not claim complete authenticated browser journeys for student, parent, teacher, registrar, staff and lecturer, "
               "nor complete lecturer assignment, attendance, assessment, moderation and publication acceptance unless dedicated tests for those "
               "flows are present and explicitly reported by the test suite. A green baseline is not release approval.",
@@ -185,5 +223,7 @@ jobs:
           path: |
             onecore-staging-acceptance-report.pdf
             staging-api-results.xml
+            staging-education-lifecycle-results.xml
+            staging-healthcare-results.xml
           if-no-files-found: warn
           retention-days: 14
