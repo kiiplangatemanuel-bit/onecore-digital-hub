@@ -19,7 +19,9 @@ const slots = [
   ["trust", "Trust & Security"],
 ] as const;
 type Slot = typeof slots[number][0];
-type Appearance = { logo_media_id: string | null; logo_url: string | null; auth_background_media_id?: string | null; auth_background_url?: string | null; auth_background_content_type?: string | null; section_backgrounds: Record<string, string>; version: number };
+type Theme = { font_family: string; heading_font: string; body_size: number; heading_scale: number; primary: string; secondary: string; accent: string; background: string; surface: string; text: string; muted_text: string; header_background: string; footer_background: string; border: string };
+const defaultTheme: Theme = { font_family:"IBM Plex Sans", heading_font:"Space Grotesk", body_size:16, heading_scale:1, primary:"#ed7628", secondary:"#172b4d", accent:"#f28c28", background:"#fbfaf8", surface:"#ffffff", text:"#0f172a", muted_text:"#475569", header_background:"#ffffff", footer_background:"#1b2d3b", border:"#e2e8f0" };
+type Appearance = { theme: Theme; logo_media_id: string | null; logo_url: string | null; auth_background_media_id?: string | null; auth_background_url?: string | null; auth_background_content_type?: string | null; section_backgrounds: Record<string, string>; version: number };
 type Uploaded = { media_id: string; filename: string; content_type: string };
 
 export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
@@ -27,12 +29,14 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [authBackgroundFile, setAuthBackgroundFile] = useState<File | null>(null);
   const [files, setFiles] = useState<Partial<Record<Slot, File>>>({});
+  const [theme, setTheme] = useState<Theme>(defaultTheme);
   const appearance = useQuery({
     queryKey: ["public-site-appearance-admin"],
     queryFn: () => apiRequest<Appearance>("/admin/public-site/appearance"),
     retry: false,
   });
   const mediaBase = getApiBaseUrl();
+  useEffect(() => { if (appearance.data?.theme) setTheme({ ...defaultTheme, ...appearance.data.theme }); }, [appearance.data?.theme]);
   const save = useMutation({
     mutationFn: async () => {
       const current = appearance.data;
@@ -51,7 +55,7 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
       }
       return apiRequest<Appearance>("/admin/public-site/appearance", {
         method: "PUT",
-        body: { logo_media_id: logoId, auth_background_media_id: authBackgroundId, section_backgrounds: backgrounds, reason: "Updated public brand logo and section background images" },
+        body: { logo_media_id: logoId, auth_background_media_id: authBackgroundId, section_backgrounds: backgrounds, theme, reason: "Updated public brand logo and section background images" },
       });
     },
     onSuccess: async () => {
@@ -78,7 +82,7 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
     return () => Object.values(urls).forEach((url) => URL.revokeObjectURL(url));
   }, [files]);
   const imageUrl = (path?: string | null) => path && mediaBase ? mediaBase + path : null;
-  const canSave = !!logoFile || !!authBackgroundFile || Object.keys(files).length > 0;
+  const canSave = !!logoFile || !!authBackgroundFile || Object.keys(files).length > 0 || JSON.stringify(theme) !== JSON.stringify({ ...defaultTheme, ...(appearance.data?.theme ?? {}) });
   return (
     <section className="space-y-5 rounded-xl border bg-card p-5">
       <header className="flex items-start gap-3">
@@ -106,6 +110,16 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
             {canManage && <input aria-label="Upload sign-in background image or video" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" onChange={(event) => setAuthBackgroundFile(event.target.files?.[0] ?? null)} className="block w-full text-sm" />}
             <p className="text-xs text-muted-foreground">Images: up to 12 MB. Videos: MP4/WebM, up to 50 MB.</p>
           </div>
+          <div className="space-y-4 rounded-lg border p-4"><div><h3 className="font-semibold">Public website typography & colour system</h3><p className="text-xs text-muted-foreground">Controls apply across OneCore public pages; client portals keep their own branding.</p></div><div className="grid gap-3 sm:grid-cols-2"><label className="text-sm">Body font<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={theme.font_family} onChange={e=>setTheme(t=>({...t,font_family:e.target.value}))}>{["IBM Plex Sans","Inter","Arial","Georgia","system-ui"].map(v=><option key={v}>{v}</option>)}</select></label><label className="text-sm">Heading font<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={theme.heading_font} onChange={e=>setTheme(t=>({...t,heading_font:e.target.value}))}>{["Space Grotesk","IBM Plex Sans","Inter","Arial","Georgia","system-ui"].map(v=><option key={v}>{v}</option>)}</select></label><label className="text-sm">Body size: {theme.body_size}px<input type="range" min="13" max="22" value={theme.body_size} onChange={e=>setTheme(t=>({...t,body_size:Number(e.target.value)}))} className="mt-2 w-full" /></label><label className="text-sm">Heading scale: {theme.heading_scale.toFixed(2)}×<input type="range" min="0.75" max="1.35" step="0.05" value={theme.heading_scale} onChange={e=>setTheme(t=>({...t,heading_scale:Number(e.target.value)}))} className="mt-2 w-full" /></label><label className="flex items-center justify-between gap-3 rounded-md border p-2 text-sm">primary<input aria-label="primary colour" type="color" value={theme.primary} onChange={e=>setTheme(t=>({...t,primary:e.target.value}))} className="h-9 w-12 cursor-pointer" /></label>
+<label className="flex items-center justify-between gap-3 rounded-md border p-2 text-sm">secondary<input aria-label="secondary colour" type="color" value={theme.secondary} onChange={e=>setTheme(t=>({...t,secondary:e.target.value}))} className="h-9 w-12 cursor-pointer" /></label>
+<label className="flex items-center justify-between gap-3 rounded-md border p-2 text-sm">accent<input aria-label="accent colour" type="color" value={theme.accent} onChange={e=>setTheme(t=>({...t,accent:e.target.value}))} className="h-9 w-12 cursor-pointer" /></label>
+<label className="flex items-center justify-between gap-3 rounded-md border p-2 text-sm">background<input aria-label="background colour" type="color" value={theme.background} onChange={e=>setTheme(t=>({...t,background:e.target.value}))} className="h-9 w-12 cursor-pointer" /></label>
+<label className="flex items-center justify-between gap-3 rounded-md border p-2 text-sm">surface<input aria-label="surface colour" type="color" value={theme.surface} onChange={e=>setTheme(t=>({...t,surface:e.target.value}))} className="h-9 w-12 cursor-pointer" /></label>
+<label className="flex items-center justify-between gap-3 rounded-md border p-2 text-sm">text<input aria-label="text colour" type="color" value={theme.text} onChange={e=>setTheme(t=>({...t,text:e.target.value}))} className="h-9 w-12 cursor-pointer" /></label>
+<label className="flex items-center justify-between gap-3 rounded-md border p-2 text-sm">muted text<input aria-label="muted_text colour" type="color" value={theme.muted_text} onChange={e=>setTheme(t=>({...t,muted_text:e.target.value}))} className="h-9 w-12 cursor-pointer" /></label>
+<label className="flex items-center justify-between gap-3 rounded-md border p-2 text-sm">header background<input aria-label="header_background colour" type="color" value={theme.header_background} onChange={e=>setTheme(t=>({...t,header_background:e.target.value}))} className="h-9 w-12 cursor-pointer" /></label>
+<label className="flex items-center justify-between gap-3 rounded-md border p-2 text-sm">footer background<input aria-label="footer_background colour" type="color" value={theme.footer_background} onChange={e=>setTheme(t=>({...t,footer_background:e.target.value}))} className="h-9 w-12 cursor-pointer" /></label>
+<label className="flex items-center justify-between gap-3 rounded-md border p-2 text-sm">border<input aria-label="border colour" type="color" value={theme.border} onChange={e=>setTheme(t=>({...t,border:e.target.value}))} className="h-9 w-12 cursor-pointer" /></label></div><div className="rounded-lg p-4" style={{backgroundColor:theme.background,color:theme.text,fontFamily:theme.font_family}}><h4 style={{fontFamily:theme.heading_font,color:theme.secondary,fontSize:(24*theme.heading_scale)+"px"}}>Live brand preview</h4><p style={{fontSize:theme.body_size+"px"}}>OneCore public website content preview.</p><button type="button" className="mt-3 rounded-md px-4 py-2 text-white" style={{backgroundColor:theme.primary}}>Primary action</button></div></div>
           <div className="grid gap-4 md:grid-cols-2">
             {slots.map(([key, label]) => {
               const existing = appearance.data?.section_backgrounds?.[key];
