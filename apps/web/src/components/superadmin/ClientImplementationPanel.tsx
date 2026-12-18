@@ -80,7 +80,7 @@ export function ClientImplementationPanel({ canManage }: { canManage: boolean })
     if (!selectedId) return;
     const draft = taskDrafts[task.id] ?? { status: task.status, notes: task.notes, evidence_reference: task.evidence_reference };
     await apiRequest("/admin/platform/product-centre/clients/" + selectedId + "/implementation/tasks/" + task.id, {
-      method: "PATCH", body: JSON.stringify(draft),
+      method: "PATCH", body: draft,
     });
     await tasks.refetch();
   }
