@@ -42,7 +42,7 @@ function Product() {
       <PageHero eyebrow={o.short} title={o.name} intro={o.summary}>
         <div className="flex flex-wrap gap-3">
           <Button variant="hero" size="lg" asChild>
-            <Link to="/register">Get Started</Link>
+            <Link to="/support">Request a consultation</Link>
           </Button>
           <Button variant="ink" size="lg" asChild>
             <a href="#product-enquiry">Request a quote</a>
