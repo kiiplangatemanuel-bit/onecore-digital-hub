@@ -29,6 +29,11 @@ DOCUMENT_TYPES = {
     "cookies": "Cookie Policy",
     "refund": "Refund & Cancellation Policy",
     "dpa": "Data Processing Agreement",
+    "contract": "Contract",
+    "agreement": "Agreement",
+    "notice": "Official Notice",
+    "policy": "Company Policy",
+    "master_plan": "Company Master Plan",
 }
 MAX_BODY_LENGTH = 200_000
 MAX_SIGNATURE_BYTES = 2 * 1024 * 1024
@@ -117,7 +122,7 @@ STARTER_DRAFTS = (
 
 
 class LegalDocumentIn(BaseModel):
-    document_type: Literal["terms", "privacy", "cookies", "refund", "dpa"]
+    document_type: Literal["terms", "privacy", "cookies", "refund", "dpa", "contract", "agreement", "notice", "policy", "master_plan"]
     title: str = Field(min_length=3, max_length=200)
     slug: str = Field(min_length=2, max_length=100, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
     summary: str = Field(default="", max_length=1000)
@@ -659,7 +664,7 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-    from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
     from app.core.pdf_branding import draw_platform_pdf_header
 
     stamp = payload.get("corporate_stamp")
@@ -668,8 +673,11 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
     contact = stamp.get("contact") if isinstance(stamp.get("contact"), dict) else _public_contact_snapshot(db)
     output = BytesIO()
     styles = getSampleStyleSheet()
-    title_style = ParagraphStyle("OneCoreLegalTitle", parent=styles["Title"], fontSize=16, leading=20)
-    meta_style = ParagraphStyle("OneCoreLegalMeta", parent=styles["Normal"], fontSize=8, leading=10)
+    title_style = ParagraphStyle("OneCoreOfficialTitle", parent=styles["Title"], fontName="Helvetica-Bold", fontSize=18, leading=23, textColor="#172B4D", spaceAfter=5 * mm)
+    meta_style = ParagraphStyle("OneCoreOfficialMeta", parent=styles["Normal"], fontSize=8, leading=11, textColor="#64748B", spaceAfter=2 * mm)
+    body_style = ParagraphStyle("OneCoreOfficialBody", parent=styles["BodyText"], fontName="Helvetica", fontSize=9.5, leading=15, textColor="#243247", spaceAfter=2 * mm)
+    h1_style = ParagraphStyle("OneCoreOfficialH1", parent=styles["Heading1"], fontName="Helvetica-Bold", fontSize=13, leading=17, textColor="#172B4D", spaceBefore=5 * mm, spaceAfter=2 * mm)
+    h2_style = ParagraphStyle("OneCoreOfficialH2", parent=styles["Heading2"], fontName="Helvetica-Bold", fontSize=10.5, leading=14, textColor="#E87924", spaceBefore=3 * mm, spaceAfter=1.5 * mm)
     story = [
         Paragraph(_pdf_escape(payload.get("title") or "Legal Document"), title_style),
         Paragraph(
@@ -680,17 +688,17 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
     if payload.get("effective_at"):
         story.append(Paragraph(_pdf_escape(f"Effective: {payload['effective_at']}"), meta_style))
     if payload.get("summary"):
-        story.extend([Spacer(1, 4 * mm), Paragraph(_pdf_escape(payload["summary"]), styles["BodyText"])])
+        story.extend([Spacer(1, 4 * mm), Paragraph(_pdf_escape(payload["summary"]), body_style)])
     story.append(Spacer(1, 6 * mm))
     for line in str(payload.get("body") or "").splitlines():
         if not line.strip():
             story.append(Spacer(1, 3 * mm))
         elif line.startswith("# "):
-            story.append(Paragraph(_pdf_escape(line[2:].strip()), styles["Heading1"]))
+            story.append(Paragraph(_pdf_escape(line[2:].strip()), h1_style))
         elif line.startswith("## "):
-            story.append(Paragraph(_pdf_escape(line[3:].strip()), styles["Heading2"]))
+            story.append(Paragraph(_pdf_escape(line[3:].strip()), h2_style))
         else:
-            story.append(Paragraph(_pdf_escape(line), styles["BodyText"]))
+            story.append(Paragraph(_pdf_escape(line), body_style))
             story.append(Spacer(1, 1.5 * mm))
     signature_bytes = None
     if row.status == "published" and stamp.get("signature_object_key"):
@@ -709,6 +717,17 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
     # The document body remains clear and never flows underneath the stamp.
     def draw_page(pdf_canvas, page_document):
         draw_platform_pdf_header(pdf_canvas, page_document)
+        from reportlab.lib import colors
+        page_width, _ = page_document.pagesize
+        pdf_canvas.saveState()
+        pdf_canvas.setStrokeColor(colors.HexColor("#E2E8F0"))
+        pdf_canvas.setLineWidth(0.5)
+        pdf_canvas.line(18 * mm, 13 * mm, page_width - 18 * mm, 13 * mm)
+        pdf_canvas.setFillColor(colors.HexColor("#64748B"))
+        pdf_canvas.setFont("Helvetica", 6.5)
+        pdf_canvas.drawString(18 * mm, 8 * mm, "ONECORE SOLUTIONS LTD - OFFICIAL DOCUMENT")
+        pdf_canvas.drawRightString(page_width - 18 * mm, 8 * mm, f"Page {page_document.page}")
+        pdf_canvas.restoreState()
         if row.status != "published" or not signature_bytes:
             return
         from reportlab.lib import colors
@@ -756,7 +775,7 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
 
     document = SimpleDocTemplate(
         output, pagesize=A4, rightMargin=20 * mm, leftMargin=20 * mm,
-        topMargin=28 * mm, bottomMargin=41 * mm,
+        topMargin=30 * mm, bottomMargin=42 * mm,
         title=str(payload.get("title") or "Legal Document"),
         author="OneCore Solutions Ltd",
     )
