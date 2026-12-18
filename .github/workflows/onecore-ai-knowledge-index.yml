@@ -98,7 +98,10 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add apps/api/app/data/onecore_knowledge_index.json.gz docs/onecore-ai/generated/modules
+          # The generated runtime index is intentionally ignored by the broad
+          # app-data rule; this workflow is the controlled source of truth for it.
+          git add -f apps/api/app/data/onecore_knowledge_index.json.gz
+          git add docs/onecore-ai/generated/modules
           if git diff --cached --quiet; then
             echo "Knowledge index and module dossiers are already current."
             exit 0
