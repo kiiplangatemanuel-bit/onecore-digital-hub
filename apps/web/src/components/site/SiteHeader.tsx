@@ -710,9 +710,16 @@ export function SiteHeader() {
                 <Menu />
               </Button>
             </SheetTrigger>
-            <SheetContent side="right" className="w-full max-w-none overflow-y-auto bg-background p-0 sm:max-w-none">
-              <div className="border-b px-6 py-5"><SheetHeader><SheetTitle className="text-left">{brandIdentity}</SheetTitle></SheetHeader></div>
-              <nav aria-label="Mobile" className="mx-auto flex w-full max-w-2xl flex-col gap-1 px-6 py-6 pb-10">
+            <SheetContent side="right" className="w-full max-w-none overflow-y-auto border-0 bg-white p-0 text-slate-900 sm:max-w-none [&>button]:right-5 [&>button]:top-5 [&>button]:z-50 [&>button]:size-10 [&>button]:rounded-none [&>button]:border-l [&>button]:border-slate-200 [&>button]:text-slate-800">
+              <div className="min-h-[5.5rem] border-b border-slate-200 bg-white px-6 py-4 pr-20">
+                <SheetHeader className="flex h-full flex-row items-center justify-between">
+                  <SheetTitle className="text-left">{brandIdentity}</SheetTitle>
+                  <button type="button" aria-label="Open search" onClick={() => { setOpen(false); setSearchOpen(true); }} className="mr-3 inline-flex size-10 items-center justify-center text-slate-800">
+                    <Search className="size-5" />
+                  </button>
+                </SheetHeader>
+              </div>
+              <nav aria-label="Mobile" className="mx-auto flex w-full flex-col gap-1 px-6 py-6 pb-10 sm:max-w-2xl">
                 {authenticated ? (
                   isPlatformAdmin ? (
                     adminLinks
@@ -733,7 +740,7 @@ export function SiteHeader() {
                   </Link>
                 ) : (
                   <>
-                    <Link to="/" onClick={() => setOpen(false)} className="min-h-12 px-3 py-3 text-lg font-semibold hover:text-primary">Home</Link>
+                    <Link to="/" onClick={() => setOpen(false)} className="min-h-12 px-3 py-3 text-xl font-semibold text-slate-800 hover:text-primary">Home</Link>
                     {([
                       { label: "About", to: "/about" as const, children: [{ label: "About OneCore", to: "/about" as const }, { label: "Careers", to: "/careers" as const }, { label: "Trust & Security", to: "/trust" as const }] },
                       { label: "Solutions", to: "/solutions" as const, children: [{ label: "Industry solutions", to: "/solutions" as const }, { label: "Technology services", to: "/services" as const }] },
@@ -741,8 +748,8 @@ export function SiteHeader() {
                     ]).map((group) => (
                       <div key={group.label} className="border-b border-border/60">
                         <div className="flex min-h-12 items-center gap-2">
-                          <Link to={group.to} onClick={() => setOpen(false)} className="flex-1 px-3 py-3 text-lg font-semibold hover:text-primary">{group.label}</Link>
-                          <button type="button" aria-label={"Toggle " + group.label + " links"} aria-expanded={expandedMenu === group.label} onClick={() => setExpandedMenu(expandedMenu === group.label ? null : group.label)} className="mr-1 inline-flex size-10 items-center justify-center rounded-md bg-primary/10">
+                          <Link to={group.to} onClick={() => setOpen(false)} className="flex-1 px-3 py-3 text-xl font-semibold text-slate-800 hover:text-primary">{group.label}</Link>
+                          <button type="button" aria-label={"Toggle " + group.label + " links"} aria-expanded={expandedMenu === group.label} onClick={() => setExpandedMenu(expandedMenu === group.label ? null : group.label)} className="mr-1 inline-flex size-10 items-center justify-center rounded-md bg-rose-100 text-slate-800">
                             <ChevronDown className={"size-5 transition-transform " + (expandedMenu === group.label ? "rotate-180" : "")} />
                           </button>
                         </div>
@@ -751,7 +758,7 @@ export function SiteHeader() {
                     ))}
                     <Link to="/news" onClick={() => setOpen(false)} className="min-h-12 px-3 py-3 text-lg font-semibold hover:text-primary">Blog</Link>
                     <Link to="/support" onClick={() => setOpen(false)} className="min-h-12 px-3 py-3 text-lg font-semibold hover:text-primary">Let's Talk</Link>
-                    <Button className="mt-7 min-h-14 w-full rounded-xl text-base font-bold" variant="hero" asChild>
+                    <Button className="mt-7 min-h-16 w-full rounded-xl bg-orange-600 text-base font-bold text-white hover:bg-orange-700" variant="hero" asChild>
                       <Link to="/support" onClick={() => setOpen(false)}>Request a Quote <span aria-hidden="true">→</span></Link>
                     </Button>
                   </>
