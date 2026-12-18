@@ -1,4 +1,4 @@
-import { Link, useLocation } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api";
 import { COMPANY, offerings, type NavLink } from "@/lib/site";
@@ -59,7 +59,6 @@ const companyLinks: NavLink[] = [
 ];
 
 export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
-  const { pathname } = useLocation();
   const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
   const platformHost = isPlatformHostname(hostname);
   const tenantBrandQuery = useQuery({
