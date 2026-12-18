@@ -23,7 +23,7 @@ function Column({
   links: { label: string; to: string; slug?: string }[];
 }) {
   return (
-    <div className="w-full text-center md:text-left">
+    <div className="flex w-full flex-col items-center text-center">
       <h3 className="eyebrow text-ink-muted">{title}</h3>
       <ul className="mt-4 space-y-2.5">
         {links.map((l) => (
@@ -87,8 +87,8 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
 
   return (
     <footer className="surface-ink">
-      <div className="container-page grid justify-items-center gap-10 py-16 text-center md:grid-cols-2 md:justify-items-start md:text-left lg:grid-cols-6">
-        <div className="flex w-full flex-col items-center text-center md:items-start md:text-left lg:col-span-2">
+      <div className="container-page grid justify-items-center gap-10 py-16 text-center sm:grid-cols-2 lg:grid-cols-6">
+        <div className="flex w-full flex-col items-center text-center lg:col-span-2">
           <Logo tone="ink" />
           <p className="mt-4 max-w-xs text-sm text-ink-muted">
             Enterprise software, industry solutions and ICT services that help organisations
@@ -109,7 +109,7 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
         </div>
       </div>
       <div className="border-t border-ink-border">
-        <div className="container-page flex flex-col gap-2 py-6 text-xs text-ink-muted sm:flex-row sm:justify-between">
+        <div className="container-page flex flex-col items-center gap-2 py-6 text-center text-xs text-ink-muted">
           <p>
             © {new Date().getFullYear()} {COMPANY}. All rights reserved.
           </p>
