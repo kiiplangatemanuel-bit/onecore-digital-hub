@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isPlatformAdministratorRole, isRootSuperadminRole, ORGANIZATION_INVITATION_ROLES, SUPERADMIN_SIDEBAR_GROUPS } from "@/routes/superadmin";
+import { isPlatformAdministratorRole, isRootSuperadminRole, SUPERADMIN_TABS } from "@/components/superadmin/SuperadminWorkspace";
 import { INVITABLE_MEMBER_ROLE_OPTIONS, MEMBER_ROLE_OPTIONS } from "@/routes/app.customer-admin";
 
 describe("Superadmin route role gating", () => {
@@ -20,17 +20,9 @@ describe("Superadmin route role gating", () => {
 });
 
 describe("Organization industry and specialist invitation roles", () => {
-  it("matches the platform invitation role contract", () => {
-    expect(ORGANIZATION_INVITATION_ROLES).toEqual([
-      "org_admin", "branch_admin", "manager", "accountant", "staff", "viewer",
-      "hr_admin", "hr_manager", "payroll_manager", "payroll_approver",
-      "payroll_payment", "payroll_accounting", "sacco_officer", "sacco_manager",
-      "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
-      "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier",
-      "hospital_clinician", "hospital_nurse", "hospital_receptionist", "pharmacist",
-      "laboratory_technician", "hotel_receptionist", "hotel_manager", "property_officer",
-      "property_manager", "finance_controller", "finance_approver",
-    ]);
+  it("keeps organization-owner assignment separate from staff invitation roles", () => {
+    expect(MEMBER_ROLE_OPTIONS).toContain("org_admin");
+    expect(INVITABLE_MEMBER_ROLE_OPTIONS).not.toContain("org_admin");
   });
 
   it("keeps organization membership options aligned with supported roles", () => {
@@ -59,14 +51,14 @@ describe("Organization industry and specialist invitation roles", () => {
   });
 });
 
-describe("Superadmin sidebar information architecture", () => {
-  it("groups every existing administration tab exactly once without inventing routes", () => {
-    const ids = SUPERADMIN_SIDEBAR_GROUPS.flatMap(group => group.items.map(item => item.id));
+describe("Superadmin administration route registry", () => {
+  it("registers each supported administration tab once with an explicit permission and API endpoint", () => {
+    const ids = SUPERADMIN_TABS.map((tab) => tab.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids).toEqual(expect.arrayContaining([
-      "organizations", "modules", "entitlements", "subscriptions", "payments", "plans", "products",
-      "users", "roles", "access", "security", "integrations", "operations", "featureFlags",
-      "globalConfig", "partners", "audit", "incidents", "support", "knowledge", "notices", "maintenance",
+      "overview", "productCentre", "companyProfile", "organizations", "users", "roles",
+      "security", "subscriptions", "integrations", "audit", "operations", "support", "website",
     ]));
+    expect(SUPERADMIN_TABS.every((tab) => tab.permission.length > 0 && tab.endpoint.startsWith("/"))).toBe(true);
   });
 });

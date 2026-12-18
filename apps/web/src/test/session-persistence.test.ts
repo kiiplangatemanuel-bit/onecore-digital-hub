@@ -26,15 +26,21 @@ describe("browser session persistence (in-memory token + HttpOnly refresh + CSRF
   });
 
   it("stores access tokens strictly in memory and never writes localStorage or sessionStorage", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/ready")) {
+        return new Response(JSON.stringify({ status: "ready" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(
         JSON.stringify({
           access_token: "mem-jwt-token-1",
           csrf_token: "csrf-token-value-1234567890",
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
+      );
+    });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     await api.login("user@example.com", "StrongPass!2026");
@@ -86,6 +92,12 @@ describe("browser session persistence (in-memory token + HttpOnly refresh + CSRF
   it("clears memory and forwards X-OneCore-CSRF on logout", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url.endsWith("/ready")) {
+        return new Response(JSON.stringify({ status: "ready" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       if (url.endsWith("/api/v1/auth/login")) {
         return new Response(
           JSON.stringify({

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { LogOut, Building2, UserRound, Clock3, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, type ErrorComponentProps } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
@@ -10,8 +10,43 @@ import { api, describeApiError, getAccessToken, getActiveOrganizationId, setActi
 import { pageHead } from "@/lib/site";
 import { isPlatformHostname } from "@/lib/tenant-branding";
 
+export type WorkspaceDashboardState =
+  | "organization_required"
+  | "loading"
+  | "error"
+  | "ready";
+
+export function getWorkspaceDashboardState(
+  organizationId: string,
+  isPending: boolean,
+  isError: boolean,
+  hasOrganizationAccess = true,
+): WorkspaceDashboardState {
+  if (!organizationId) return "organization_required";
+  if (isPending) return "loading";
+  if (isError) return "error";
+  if (!hasOrganizationAccess) return "organization_required";
+  return "ready";
+}
+
+export function WorkspaceRouteError({ reset }: ErrorComponentProps) {
+  return (
+    <main className="container-page flex min-h-[60vh] items-center justify-center py-12">
+      <section role="alert" className="w-full max-w-lg rounded-2xl border bg-card p-6 text-center shadow-elevated">
+        <AlertTriangle className="mx-auto size-8 text-destructive" aria-hidden="true" />
+        <h1 className="mt-4 text-xl font-semibold">Your organization workspace could not be displayed</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Your session has been preserved. Retry the workspace, or return to the workspace home if the problem continues.
+        </p>
+        <Button type="button" className="mt-5" onClick={reset}>Try again</Button>
+      </section>
+    </main>
+  );
+}
+
 export const Route = createFileRoute("/app")({
   head: () => pageHead({ title: "Workspace", description: "Your secure organisation workspace.", path: "/app", noindex: true }),
+  errorComponent: WorkspaceRouteError,
   component: Workspace,
 });
 
@@ -27,7 +62,22 @@ function Workspace() {
   const organizations = useQuery({ queryKey: ["organizations"], queryFn: api.organizations, enabled: !!token && !tenantHost, retry: false });
   const tenantOrganizationReady = !tenantHost || (!!hostContext.data?.organization_id && activeOrg === String(hostContext.data.organization_id));
   const access = useQuery({ queryKey: ["workspace-access", activeOrg], queryFn: api.workspaceAccess, enabled: !!token && !!activeOrg && tenantOrganizationReady, retry: false });
-  const dashboard = useQuery({ queryKey: ["workspace-dashboard", activeOrg, activeBranch], queryFn: api.workspaceDashboard, enabled: !!token && !!activeOrg && tenantOrganizationReady, retry: false });
+  const hasOrganizationAccess =
+    !!activeOrg &&
+    !!access.data &&
+    String(access.data.organization_id ?? "") === activeOrg;
+  const dashboard = useQuery({
+    queryKey: ["workspace-dashboard", activeOrg, activeBranch],
+    queryFn: api.workspaceDashboard,
+    enabled: !!token && !!activeOrg && tenantOrganizationReady && hasOrganizationAccess,
+    retry: false,
+  });
+  const dashboardState = getWorkspaceDashboardState(
+    activeOrg,
+    access.isPending || (hasOrganizationAccess && dashboard.isPending),
+    access.isError || dashboard.isError,
+    hasOrganizationAccess,
+  );
   useEffect(() => {
     const hostOrganizationId = hostContext.data?.organization_id;
     if (hostOrganizationId) {
@@ -69,16 +119,17 @@ function Workspace() {
           {access.data?.branches?.length ? <><label className="mt-4 block text-sm font-medium" htmlFor="active-branch">Active branch</label><select id="active-branch" className="mt-2 h-10 w-full rounded-md border bg-background px-3 text-sm" value={activeBranch} onChange={e=>{setActiveBranch(e.target.value);setActiveBranchId(e.target.value || null);void queryClient.invalidateQueries();}}><option value="">All branches in my assigned scope</option>{access.data.branches.map(branch=><option key={branch.id} value={branch.id}>{branch.name} ({branch.code})</option>)}</select><p className="mt-2 text-xs text-muted-foreground">The API validates X-Branch-ID against your organization and assigned branch scope. PostgreSQL row-level security applies that scope to branch-owned records, including direct API requests.</p></> : null}
         </div>
         {(tenantHost ? access.data?.role === "org_admin" : organizations.data?.some(org => String(org.id) === activeOrg && org.role === "org_admin")) ? <div className="rounded-xl border border-primary/30 bg-card p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="font-semibold">Organisation administrator setup</p><p className="mt-1 text-sm text-muted-foreground">Set up branches, invite staff by email and manage your organisation’s access.</p></div><a href="/app/setup" className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">Complete first-time setup</a><a href="/app/organization-admin" className="rounded-md border px-4 py-2 text-sm font-semibold">Manage organisation</a></div></div> : null}
-        {dashboard.isPending ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading your role-specific dashboard…</div> :
-          dashboard.isError ? <div role="alert" className="rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive">{describeApiError(dashboard.error)}</div> :
-          <section className="space-y-4" aria-label="Role-specific workspace dashboard">
+        {dashboardState === "loading" ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading your role-specific dashboard…</div> :
+          dashboardState === "organization_required" ? <EmptyNotice title="Select an authorized organization" body="Choose an organization where your account has an active membership before loading its dashboard." /> :
+          dashboardState === "error" ? <div role="alert" className="rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive">{describeApiError(access.error ?? dashboard.error)}</div> :
+          dashboard.data ? <section className="space-y-4" aria-label="Role-specific workspace dashboard">
             <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="eyebrow text-primary">Your operations</p><h2 className="mt-2 text-xl font-semibold">Dashboard · {dashboard.data.role.replaceAll("_", " ")}</h2><p className="mt-1 text-sm text-muted-foreground">{dashboard.data.pending_task_count} assigned tasks · {dashboard.data.overdue_task_count} overdue · {dashboard.data.active_branch_id ? "Selected branch scope" : "Assigned organization scope"}</p></div><a href="/app/workflows" className="text-sm font-semibold text-primary underline">Open task queue</a></div>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{dashboard.data.kpis.map(item=><div key={item.key} className="workspace-metric rounded-2xl border border-border/80 bg-card p-5"><p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{item.label}</p><p className="mt-2 text-2xl font-semibold tabular-nums">{item.value.toLocaleString()}</p><p className="mt-1 text-xs text-muted-foreground">{item.module}</p></div>)}</div>
             <div className="grid gap-4 lg:grid-cols-2">
               <div className="rounded-2xl border border-border/80 bg-card p-5 shadow-elevated"><h3 className="flex items-center gap-2 font-semibold"><Clock3 className="size-4 text-primary"/> My tasks & approvals</h3>{dashboard.data.tasks.length ? <ul className="mt-3 space-y-2">{dashboard.data.tasks.slice(0,6).map(task=><li key={task.id} className="flex items-start justify-between gap-3 rounded-lg border p-3"><div className="min-w-0"><p className="text-sm font-medium">{task.title}</p><p className="mt-1 text-xs text-muted-foreground">{task.module_key ?? "Workflow"}{task.due_at ? " · Due "+new Date(task.due_at).toLocaleString() : ""}</p></div>{task.overdue ? <span className="shrink-0 text-xs font-semibold text-destructive">Overdue</span> : null}</li>)}</ul> : <p className="mt-3 text-sm text-muted-foreground">No pending tasks are assigned to your user or role.</p>}</div>
               <div className="rounded-xl border bg-card p-5"><h3 className="flex items-center gap-2 font-semibold"><AlertTriangle className="size-4 text-primary"/> Alerts & notices</h3>{dashboard.data.alerts.length ? <ul className="mt-3 space-y-2">{dashboard.data.alerts.slice(0,6).map(alert=><li key={alert.key} className="rounded-lg border p-3"><div className="flex items-center gap-2"><span className={"size-2 rounded-full "+(alert.severity==="critical"||alert.severity==="warning"?"bg-destructive":"bg-primary")}/><p className="text-sm font-medium">{alert.title}</p></div><p className="mt-1 text-xs text-muted-foreground">{alert.message}</p></li>)}</ul> : <p className="mt-3 flex items-center gap-2 text-sm text-muted-foreground"><CheckCircle2 className="size-4"/> No active alerts.</p>}</div>
             </div>
-          </section>}
+          </section> : null}
         <div className="rounded-xl border bg-card p-5">
           <h2 className="font-semibold">Your connected features</h2>
           <p className="mt-1 text-sm text-muted-foreground">

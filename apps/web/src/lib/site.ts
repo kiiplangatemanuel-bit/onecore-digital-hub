@@ -40,7 +40,6 @@ export const primaryNav: NavLink[] = [
   { label: "News", to: "/news" },
   { label: "FAQs", to: "/faqs" },
   { label: "Pricing", to: "/pricing" },
-  { label: "Developers", to: "/developers" },
   { label: "Documentation", to: "/docs" },
   { label: "Support", to: "/support" },
 ];
@@ -56,7 +55,6 @@ export const companyNav: NavLink[] = [
     to: "/trust",
     description: "How we protect your systems and data",
   },
-  { label: "System Status", to: "/status", description: "Live platform availability" },
 ];
 
 export type Offering = {

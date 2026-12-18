@@ -14,6 +14,7 @@ describe("administrator nested routes", () => {
       history: createMemoryHistory({ initialEntries: ["/admin/login"] }),
       context: { queryClient },
     });
+    await router.load();
 
     render(
       <QueryClientProvider client={queryClient}>

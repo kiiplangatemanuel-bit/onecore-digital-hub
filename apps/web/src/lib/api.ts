@@ -405,7 +405,26 @@ function notifySessionListeners() {
   }
 }
 
+// Access tokens are memory-only. Remove tokens written by older client builds
+// before exposing auth state so an upgrade cannot silently reuse a persisted JWT.
+function purgeLegacyAccessTokenStorage() {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem("onecore-access-token");
+    window.localStorage.removeItem("onecore_access_token");
+  } catch {
+    // Storage can be unavailable in privacy-restricted browser contexts.
+  }
+  try {
+    window.sessionStorage.removeItem("onecore-access-token");
+    window.sessionStorage.removeItem("onecore_access_token");
+  } catch {
+    // Storage can be unavailable in privacy-restricted browser contexts.
+  }
+}
+
 export function setAuthToken(token: string | null) {
+  purgeLegacyAccessTokenStorage();
   sessionState = { token, ready: true };
   notifySessionListeners();
 }
@@ -415,10 +434,12 @@ export function setAccessToken(token: string | null) {
 }
 
 export function getAuthToken(): string | null {
+  purgeLegacyAccessTokenStorage();
   return sessionState.token;
 }
 
 export function getAccessToken(): string | null {
+  purgeLegacyAccessTokenStorage();
   return sessionState.token;
 }
 
@@ -742,9 +763,11 @@ async function executeRequest<T>(
 
   const response = await fetch(url, {
     ...options,
+    method: options.method ?? "GET",
     headers,
     body,
     credentials: options.credentials ?? "include",
+    cache: options.cache ?? "no-store",
   });
 
   if (
@@ -775,7 +798,11 @@ async function executeRequest<T>(
 }
 
 export function publicApiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  return executeRequest<T>(path, options, false);
+  // Public resources must not receive refresh cookies or ambient user identity.
+  // Auth bootstrap endpoints are the exception: they deliberately use the
+  // HttpOnly refresh cookie and CSRF token to establish or rotate a session.
+  const credentials = options.credentials ?? (isAuthCredentialRoute(path) ? "include" : "omit");
+  return executeRequest<T>(path, { ...options, credentials }, false);
 }
 
 export function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -933,6 +960,7 @@ export const api = {
       email: string;
       password: string;
       audience?: LoginAudience;
+      scope?: LoginAudience;
       onStatus?: (message: string) => void;
     },
     passwordArg?: string,
@@ -942,7 +970,7 @@ export const api = {
     const password = typeof emailOrPayload === "string" ? (passwordArg ?? "") : emailOrPayload.password;
     const requestedScope = typeof emailOrPayload === "string"
       ? scopeOrOptions
-      : (emailOrPayload.audience ?? "customer");
+      : (emailOrPayload.audience ?? emailOrPayload.scope ?? "customer");
     const scope =
       typeof requestedScope === "string"
         ? requestedScope

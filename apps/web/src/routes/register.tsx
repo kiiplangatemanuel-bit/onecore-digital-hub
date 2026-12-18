@@ -15,7 +15,7 @@ export const Route = createFileRoute("/register")({
   component: Register,
 });
 
-function Register() {
+export function Register() {
   const configured = isApiConfigured();
   const [errors, setErrors] = useState<FieldErrors>({});
   const [planCode, setPlanCode] = useState<"starter" | "custom" | "enterprise">("starter");
@@ -27,11 +27,14 @@ function Register() {
     enabled: configured,
     retry: 1,
   });
-  const mutation = useMutation({ mutationFn: api.register });
+  const mutation = useMutation({
+    mutationFn: (payload: Parameters<typeof api.register>[0]) => api.register(payload),
+  });
   const plans = options.data?.plans ?? [];
   const selectedPlan = plans.find((item) => item.code === planCode);
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (mutation.isPending) return;
     const fd = new FormData(e.currentTarget);
     const parsed = registerSchema.safeParse({ name: fd.get("name"), organization: fd.get("organization"), email: fd.get("email"), password: fd.get("password") });
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
@@ -41,7 +44,7 @@ function Register() {
       setErrors({ company_registration_number: "Enter a valid company or business registration number." });
       return;
     }
-    if (!/^\\+?[0-9]{9,15}$/.test(phone.replace(/[\\s()-]/g, ""))) {
+    if (!/^\+?[0-9]{9,15}$/.test(phone.replace(/[\s()-]/g, ""))) {
       setErrors({ phone: "Enter a valid mobile number including country code, for example +254712345678." });
       return;
     }
@@ -80,7 +83,7 @@ function Register() {
           <Button asChild className="w-full"><a href={mutation.data.payment_url}>Continue to secure payment <ArrowRight className="ml-2 size-4" /></a></Button>
         </div>
       ) : (
-        <form onSubmit={onSubmit} noValidate className="space-y-5">
+        <form onSubmit={onSubmit} noValidate aria-label="Create organisation account" className="space-y-5">
           {!configured && <ApiPendingNotice feature="Organisation registration" />}
           {mutation.isError && <div role="alert" className="flex gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"><AlertCircle className="mt-0.5 size-4 shrink-0" />{describeApiError(mutation.error)}</div>}
           <section className="space-y-3">

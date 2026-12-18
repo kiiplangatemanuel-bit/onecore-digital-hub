@@ -16,7 +16,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import AuditEvent, PlatformGlobalConfig, PortalWorkflowRecord, User
+from app.core.models import AuditEvent, PortalWorkflowRecord, User
+from app.core.platform_catalog_models import PlatformGlobalConfig
 from app.core.security import require_platform_permission
 
 router = APIRouter(tags=["legal documents"])

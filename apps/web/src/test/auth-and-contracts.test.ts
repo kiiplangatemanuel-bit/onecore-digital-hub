@@ -35,7 +35,9 @@ describe("OneCore frontend-to-backend auth, CSRF, and API contracts", () => {
   });
 
   it("sends OAuth2 form-urlencoded login with explicit audience scope and stores token + CSRF", async () => {
-    fetchMock.mockResolvedValueOnce(
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ status: "ready" }))
+      .mockResolvedValueOnce(
       jsonResponse({
         access_token: "jwt-admin-token",
         token_type: "bearer",
@@ -50,7 +52,7 @@ describe("OneCore frontend-to-backend auth, CSRF, and API contracts", () => {
     expect(res.access_token).toBe("jwt-admin-token");
     expect(getCsrfToken()).toBe("csrf-token-value-123456");
 
-    const [url, init] = fetchMock.mock.calls[0];
+    const [url, init] = fetchMock.mock.calls[1];
     expect(url).toBe("https://api.onecore.test/api/v1/auth/login");
     expect(init?.method).toBe("POST");
     expect(init?.credentials).toBe("include");
@@ -63,7 +65,9 @@ describe("OneCore frontend-to-backend auth, CSRF, and API contracts", () => {
   });
 
   it("handles two-step MFA challenge without prematurely authenticating before challenge verification", async () => {
-    fetchMock.mockResolvedValueOnce(
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ status: "ready" }))
+      .mockResolvedValueOnce(
       jsonResponse({
         mfa_required: true,
         challenge_token: "challenge-token-0123456789abcdef0123456789",
@@ -88,7 +92,7 @@ describe("OneCore frontend-to-backend auth, CSRF, and API contracts", () => {
     expect(step2.access_token).toBe("mfa-verified-jwt");
     expect(getCsrfToken()).toBe("csrf-after-mfa-12345678");
 
-    const [url, init] = fetchMock.mock.calls[1];
+    const [url, init] = fetchMock.mock.calls[2];
     expect(url).toBe("https://api.onecore.test/api/v1/auth/mfa/challenge");
     expect(init?.credentials).toBe("include");
     expect(JSON.parse(String(init?.body))).toEqual({
@@ -149,6 +153,7 @@ describe("OneCore frontend-to-backend auth, CSRF, and API contracts", () => {
 
   it("sends X-OneCore-CSRF on logout and clears local token, csrf, and active organization", async () => {
     fetchMock
+      .mockResolvedValueOnce(jsonResponse({ status: "ready" }))
       .mockResolvedValueOnce(
         jsonResponse({
           access_token: "jwt-token",
@@ -162,7 +167,7 @@ describe("OneCore frontend-to-backend auth, CSRF, and API contracts", () => {
 
     await api.logout();
 
-    const [logoutUrl, logoutInit] = fetchMock.mock.calls[1];
+    const [logoutUrl, logoutInit] = fetchMock.mock.calls[2];
     expect(logoutUrl).toBe("https://api.onecore.test/api/v1/auth/logout");
     const logoutHeaders = logoutInit?.headers as Record<string, string>;
     expect(logoutHeaders["X-OneCore-CSRF"]).toBe("csrf-logout-token-12345");

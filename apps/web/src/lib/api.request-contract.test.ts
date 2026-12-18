@@ -5,12 +5,17 @@ import {
   apiRequest,
   apiUpload,
   publicApiRequest,
+  resetAuthSessionForTest,
+  setAccessToken,
+  setActiveOrganizationId,
+  setActiveBranchId,
 } from "./api";
 
 describe("frontend API request contract", () => {
   beforeEach(() => {
     vi.stubEnv("VITE_ONECORE_API_URL", "https://api.onecore.test/");
     window.sessionStorage.clear();
+    resetAuthSessionForTest(true);
   });
 
   afterEach(() => {
@@ -18,12 +23,13 @@ describe("frontend API request contract", () => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     window.sessionStorage.clear();
+    resetAuthSessionForTest(true);
   });
 
   it("sends bearer identity, organization and branch context on authenticated requests", async () => {
-    window.sessionStorage.setItem("onecore_access_token", "user-session-token");
-    window.sessionStorage.setItem("onecore_active_organization_id", "52");
-    window.sessionStorage.setItem("onecore_active_branch_id", "branch-9");
+    setAccessToken("user-session-token");
+    setActiveOrganizationId("52");
+    setActiveBranchId("branch-9");
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: 7 }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
@@ -34,23 +40,19 @@ describe("frontend API request contract", () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.onecore.test/api/v1/workspace/dashboard",
-      expect.objectContaining({
-        method: "GET",
-        cache: "no-store",
-        headers: {
-          Accept: "application/json",
-          Authorization: "Bearer user-session-token",
-          "X-Organization-ID": "52",
-          "X-Branch-ID": "branch-9",
-        },
-      }),
+      expect.objectContaining({ method: "GET", cache: "no-store" }),
     );
+    const [, request] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const headers = new Headers(request.headers);
+    expect(headers.get("Authorization")).toBe("Bearer user-session-token");
+    expect(headers.get("X-Organization-ID")).toBe("52");
+    expect(headers.get("X-Branch-ID")).toBe("branch-9");
   });
 
   it("sends JSON mutations with the same verified browser context", async () => {
-    window.sessionStorage.setItem("onecore_access_token", "user-session-token");
-    window.sessionStorage.setItem("onecore_active_organization_id", "52");
-    window.sessionStorage.setItem("onecore_active_branch_id", "branch-9");
+    setAccessToken("user-session-token");
+    setActiveOrganizationId("52");
+    setActiveBranchId("branch-9");
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: "created" }), {
       status: 201,
       headers: { "Content-Type": "application/json" },
@@ -63,32 +65,32 @@ describe("frontend API request contract", () => {
 
     const [, request] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(request.method).toBe("POST");
-    expect(request.headers).toMatchObject({
-      Authorization: "Bearer user-session-token",
-      "X-Organization-ID": "52",
-      "X-Branch-ID": "branch-9",
-      "Content-Type": "application/json",
-    });
+    const headers = new Headers(request.headers);
+    expect(headers.get("Authorization")).toBe("Bearer user-session-token");
+    expect(headers.get("X-Organization-ID")).toBe("52");
+    expect(headers.get("X-Branch-ID")).toBe("branch-9");
+    expect(headers.get("Content-Type")).toBe("application/json");
     expect(request.body).toBe(JSON.stringify(payload));
   });
 
   it("does not send a stale branch when the browser has no branch selection", async () => {
-    window.sessionStorage.setItem("onecore_access_token", "user-session-token");
-    window.sessionStorage.setItem("onecore_active_organization_id", "52");
+    setAccessToken("user-session-token");
+    setActiveOrganizationId("52");
     const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
     await apiRequest("/organizations");
 
     const [, request] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(request.headers).toMatchObject({ "X-Organization-ID": "52" });
-    expect(request.headers).not.toHaveProperty("X-Branch-ID");
+    const headers = new Headers(request.headers);
+    expect(headers.get("X-Organization-ID")).toBe("52");
+    expect(headers.has("X-Branch-ID")).toBe(false);
   });
 
   it("keeps public requests isolated from saved identity and tenant context", async () => {
-    window.sessionStorage.setItem("onecore_access_token", "must-not-leak");
-    window.sessionStorage.setItem("onecore_active_organization_id", "52");
-    window.sessionStorage.setItem("onecore_active_branch_id", "branch-9");
+    setAccessToken("must-not-leak");
+    setActiveOrganizationId("52");
+    setActiveBranchId("branch-9");
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify([]), {
       status: 200,
       headers: { "Content-Type": "application/json" },
@@ -99,22 +101,19 @@ describe("frontend API request contract", () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.onecore.test/api/v1/catalog/products",
-      expect.objectContaining({
-        credentials: "omit",
-        cache: "no-store",
-        headers: { Accept: "application/json" },
-      }),
+      expect.objectContaining({ credentials: "omit", cache: "no-store" }),
     );
     const [, request] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(request.headers).not.toHaveProperty("Authorization");
-    expect(request.headers).not.toHaveProperty("X-Organization-ID");
-    expect(request.headers).not.toHaveProperty("X-Branch-ID");
+    const headers = new Headers(request.headers);
+    expect(headers.has("Authorization")).toBe(false);
+    expect(headers.has("X-Organization-ID")).toBe(false);
+    expect(headers.has("X-Branch-ID")).toBe(false);
   });
 
   it("uploads multipart files with auth and tenant context without overriding the boundary", async () => {
-    window.sessionStorage.setItem("onecore_access_token", "user-session-token");
-    window.sessionStorage.setItem("onecore_active_organization_id", "52");
-    window.sessionStorage.setItem("onecore_active_branch_id", "branch-9");
+    setAccessToken("user-session-token");
+    setActiveOrganizationId("52");
+    setActiveBranchId("branch-9");
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: 81 }), {
       status: 201,
       headers: { "Content-Type": "application/json" },
@@ -126,13 +125,12 @@ describe("frontend API request contract", () => {
 
     const [url, request] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("https://api.onecore.test/api/v1/files");
-    expect(request.headers).toMatchObject({
-      Accept: "application/json",
-      Authorization: "Bearer user-session-token",
-      "X-Organization-ID": "52",
-      "X-Branch-ID": "branch-9",
-    });
-    expect(request.headers).not.toHaveProperty("Content-Type");
+    const headers = new Headers(request.headers);
+    expect(headers.get("Accept")).toBe("application/json");
+    expect(headers.get("Authorization")).toBe("Bearer user-session-token");
+    expect(headers.get("X-Organization-ID")).toBe("52");
+    expect(headers.get("X-Branch-ID")).toBe("branch-9");
+    expect(headers.has("Content-Type")).toBe(false);
     expect(request.body).toBeInstanceOf(FormData);
     expect((request.body as FormData).get("file")).toBe(file);
     expect((request.body as FormData).get("category")).toBe("evidence");

@@ -16,14 +16,16 @@ import { Toaster } from "@/components/ui/sonner";
 import { themeInitScript } from "@/components/site/ThemeToggle";
 import { OneCoreAIFloatingAssistant } from "@/components/workspace/OneCoreAIFloatingAssistant";
 import { isPlatformHostname, isTenantRouteAllowed } from "@/lib/tenant-branding";
-import { api, getAccessToken, setActiveBranchId, setActiveOrganizationId } from "@/lib/api";
+import { api, setActiveBranchId, setActiveOrganizationId, useAuthSession } from "@/lib/api";
+import { AuthSessionBootstrap } from "@/components/auth/AuthSessionBootstrap";
 
 function NotFoundComponent() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
         <p className="eyebrow text-primary">Error 404</p>
-        <h1 className="mt-2 text-6xl font-bold text-foreground">Not found</h1>
+        <h1 className="mt-2 text-4xl font-bold text-foreground">Page not found</h1>
+        <p className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground">404 · Not Found</p>
         <p className="mt-2 text-sm text-muted-foreground">
           The page you're looking for doesn't exist or has been moved.
         </p>
@@ -137,7 +139,7 @@ function TenantHostGate({ children }: { children: ReactNode }) {
   }, []);
   const tenantHost = !!hostname && !isPlatformHostname(hostname);
   const allowed = isTenantRouteAllowed(pathname);
-  const token = getAccessToken();
+  const { token } = useAuthSession();
   const tenantWorkspacePath =
     pathname === "/app" ||
     pathname.startsWith("/app/") ||
@@ -198,6 +200,7 @@ function RootComponent() {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <AuthSessionBootstrap />
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <TenantHostGate><Outlet /></TenantHostGate>
       <OneCoreAIFloatingAssistant />

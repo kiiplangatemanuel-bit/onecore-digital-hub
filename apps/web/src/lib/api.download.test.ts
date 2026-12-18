@@ -29,11 +29,14 @@ describe("authenticated file downloads", () => {
     expect(blob.type).toBe("application/pdf");
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.onecore.test/api/v1/hr/self-service/payslips/71.pdf",
-      expect.objectContaining({ cache: "no-store", headers: {
-        Accept: "application/pdf", Authorization: "Bearer employee-session-token",
-        "X-Organization-ID": "51", "X-Branch-ID": "branch-7",
-      } }),
+      expect.objectContaining({ cache: "no-store" }),
     );
+    const [, request] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const headers = new Headers(request.headers);
+    expect(headers.get("Accept")).toBe("application/pdf");
+    expect(headers.get("Authorization")).toBe("Bearer employee-session-token");
+    expect(headers.get("X-Organization-ID")).toBe("51");
+    expect(headers.get("X-Branch-ID")).toBe("branch-7");
   });
 
   it("rejects unexpected response content types", async () => {
@@ -49,10 +52,10 @@ describe("authenticated file downloads", () => {
 describe("authenticated CSV downloads", () => {
   beforeEach(() => {
     vi.stubEnv("VITE_ONECORE_API_URL", "https://api.onecore.test");
-    window.sessionStorage.clear();
-    window.sessionStorage.setItem("onecore_access_token", "employee-session-token");
-    window.sessionStorage.setItem("onecore_active_organization_id", "51");
-    window.sessionStorage.setItem("onecore_active_branch_id", "branch-7");
+    resetAuthSessionForTest(true);
+    setAuthToken("employee-session-token");
+    setActiveOrganizationId("51");
+    setActiveBranchId("branch-7");
   });
 
   afterEach(() => {
@@ -60,6 +63,7 @@ describe("authenticated CSV downloads", () => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     window.sessionStorage.clear();
+    resetAuthSessionForTest(true);
   });
 
   it("sends authenticated tenant and branch context and returns a CSV blob", async () => {
@@ -73,11 +77,14 @@ describe("authenticated CSV downloads", () => {
     expect(blob.type).toContain("text/csv");
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.onecore.test/api/v1/procurement/suppliers/export.csv",
-      expect.objectContaining({ cache: "no-store", headers: {
-        Accept: "text/csv", Authorization: "Bearer employee-session-token",
-        "X-Organization-ID": "51", "X-Branch-ID": "branch-7",
-      } }),
+      expect.objectContaining({ cache: "no-store" }),
     );
+    const [, request] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const headers = new Headers(request.headers);
+    expect(headers.get("Accept")).toBe("text/csv");
+    expect(headers.get("Authorization")).toBe("Bearer employee-session-token");
+    expect(headers.get("X-Organization-ID")).toBe("51");
+    expect(headers.get("X-Branch-ID")).toBe("branch-7");
   });
 
   it("rejects unexpected response content types", async () => {

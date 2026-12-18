@@ -356,16 +356,19 @@ def test_postgresql_17_five_institution_provisioning_rls_and_security_isolation(
             db.add(u_applicant)
             db.flush()
 
+            # ManagedFile is the shared tenant-scoped object record. Branch and
+            # institution/module context belongs to EducationApplicantDocument,
+            # not to the shared storage row.
             u_file = ManagedFile(
                 organization_id=uni_org_id,
-                branch_id=u_branch.id if u_branch else None,
-                module_key="school",
-                storage_key=f"edu/{uni_org_id}/transcript-{suffix}.pdf",
-                original_filename="transcript.pdf",
+                uploaded_by=uni_admin.id,
+                name="transcript.pdf",
+                object_key=f"edu/{uni_org_id}/transcript-{suffix}.pdf",
                 content_type="application/pdf",
                 size_bytes=1024,
-                sha256_hex="a" * 64,
-                created_by=uni_admin.id,
+                sha256="a" * 64,
+                classification="confidential",
+                scan_status="clean",
             )
             db.add(u_file)
             db.flush()
@@ -377,7 +380,7 @@ def test_postgresql_17_five_institution_provisioning_rls_and_security_isolation(
                 managed_file_id=u_file.id,
                 document_type="academic_certificate",
                 status="pending",
-                created_by=uni_admin.id,
+                uploaded_by=uni_admin.id,
             )
             u_student = EducationStudent(
                 organization_id=uni_org_id,

@@ -8,8 +8,9 @@ describe("organization staff invitation roles", () => {
       "hr_admin", "hr_manager", "payroll_manager", "payroll_approver",
       "payroll_payment", "payroll_accounting", "sacco_officer",
       "sacco_manager", "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
+      "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier",
     ]));
-    expect(INVITATION_ROLE_OPTIONS).toHaveLength(16);
+    expect(INVITATION_ROLE_OPTIONS).toHaveLength(19);
     expect(INVITATION_ROLE_OPTIONS).not.toContain("org_admin");
     expect(new Set(INVITATION_ROLE_OPTIONS).size).toBe(INVITATION_ROLE_OPTIONS.length);
   });

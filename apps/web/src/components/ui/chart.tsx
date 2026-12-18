@@ -32,6 +32,19 @@ function useChart() {
   return context;
 }
 
+function safeCssIdentifier(value: string): string {
+  const normalized = value.trim().replace(/[^a-zA-Z0-9_-]/g, "-");
+  return /^[a-zA-Z_]/.test(normalized) ? normalized : `_${normalized}`;
+}
+
+function safeCssColor(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const color = value.trim();
+  const safeColor =
+    /^(?:#[\da-f]{3,8}|[a-z]{1,32}|(?:rgb|rgba|hsl|hsla|oklch|oklab|color)\([a-z\d#(),.%\s/+_-]+\)|var\(--[a-z\d_-]+(?:,\s*(?:#[\da-f]{3,8}|[a-z]{1,32}))?\))$/i;
+  return safeColor.test(color) ? color : null;
+}
+
 const ChartContainer = React.forwardRef<
   HTMLDivElement,
   React.ComponentProps<"div"> & {
@@ -40,7 +53,7 @@ const ChartContainer = React.forwardRef<
   }
 >(({ id, className, children, config, ...props }, ref) => {
   const uniqueId = React.useId();
-  const chartId = `chart-${id || uniqueId.replace(/:/g, "")}`;
+  const chartId = `chart-${safeCssIdentifier(id || uniqueId.replace(/:/g, ""))}`;
 
   return (
     <ChartContext.Provider value={{ config }}>
@@ -62,7 +75,14 @@ const ChartContainer = React.forwardRef<
 ChartContainer.displayName = "Chart";
 
 const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
-  const colorConfig = Object.entries(config).filter(([, config]) => config.theme || config.color);
+  const selectorId = safeCssIdentifier(id);
+  const colorConfig = Object.entries(config)
+    .map(([key, itemConfig]) => ({
+      key: safeCssIdentifier(key),
+      theme: itemConfig.theme,
+      color: itemConfig.color,
+    }))
+    .filter((item) => item.theme || item.color);
 
   if (!colorConfig.length) {
     return null;
@@ -74,12 +94,15 @@ const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
         __html: Object.entries(THEMES)
           .map(
             ([theme, prefix]) => `
-${prefix} [data-chart=${id}] {
+${prefix} [data-chart="${selectorId}"] {
 ${colorConfig
-  .map(([key, itemConfig]) => {
-    const color = itemConfig.theme?.[theme as keyof typeof itemConfig.theme] || itemConfig.color;
-    return color ? `  --color-${key}: ${color};` : null;
+  .map((item) => {
+    const color = safeCssColor(
+      item.theme?.[theme as keyof typeof item.theme] || item.color,
+    );
+    return color ? `  --color-${item.key}: ${color};` : null;
   })
+  .filter(Boolean)
   .join("\n")}
 }
 `,

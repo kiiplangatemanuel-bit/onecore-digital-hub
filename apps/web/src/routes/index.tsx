@@ -19,6 +19,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
+import { TestimonialsSection } from "@/components/site/TestimonialsSection";
+import { WebsiteReviewsSection } from "@/components/site/WebsiteReviewsSection";
 import { CtaBand, Section } from "@/components/site/blocks";
 import { getOffering, pageHead } from "@/lib/site";
 import { applyTenantBrand, isPlatformHostname } from "@/lib/tenant-branding";
@@ -596,7 +598,9 @@ function Home() {
         </div>
       </Section>
 
-      <PublicSiteContentSlot sections={["homepage", "testimonials", "awards"]} />
+      <TestimonialsSection />
+      <WebsiteReviewsSection />
+      <PublicSiteContentSlot sections={["homepage", "awards"]} />
       <CtaBand
         title="Let's design the operating system your organisation needs."
         body="Start with your industry, workflows and goals. We’ll map the requirements, agree the delivery stages and build around measurable outcomes."

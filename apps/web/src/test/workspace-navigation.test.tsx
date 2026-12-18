@@ -2,13 +2,19 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, type WorkspaceModuleCatalog, setAuthToken, setActiveOrganizationId, resetAuthSessionForTest } from "@/lib/api";
+import { api, type WorkspaceModuleCatalog, setAuthToken, setActiveOrganizationId, getActiveOrganizationId, resetAuthSessionForTest } from "@/lib/api";
 import { SiteHeader } from "@/components/site/SiteHeader";
 import { WorkspaceSidebar, groupWorkspaceModules } from "@/components/workspace/WorkspaceSidebar";
 
 vi.mock("@tanstack/react-router", () => ({
-  Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) =>
-    <a href={to} className={className}>{children}</a>,
+  Link: ({ to, params, hash, children, className }: { to: string; params?: { module?: string }; hash?: string; children: ReactNode; className?: string }) => {
+    const route = to.replace("$module", params?.module ?? "$module");
+    const href = hash ? `${route}#${hash}` : route;
+    return <a href={href} className={className}>{children}</a>;
+  },
+  useLocation: ({ select }: { select?: (location: { pathname: string }) => unknown } = {}) =>
+    select ? select({ pathname: "/" }) : { pathname: "/" },
+  useNavigate: () => () => Promise.resolve(),
 }));
 
 function renderHeader() {
@@ -71,7 +77,7 @@ describe("workspace navigation", () => {
     vi.spyOn(api, "organizations").mockResolvedValue([]);
     renderHeader();
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
-    await screen.findByRole("link", { name: "Superadmin console" });
+    await screen.findByRole("link", { name: "Administration overview" });
     expect(screen.queryByText(/Superadmin features/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Connected modules/i)).not.toBeInTheDocument();
   });
@@ -89,7 +95,7 @@ describe("workspace navigation", () => {
     await screen.findByRole("link", { name: "Dashboard" });
     expect(screen.queryByText(/Organization features/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Connected modules/i)).not.toBeInTheDocument();
-    await waitFor(() => expect(window.sessionStorage.getItem("onecore_active_organization_id")).toBe("10"));
+    await waitFor(() => expect(getActiveOrganizationId()).toBe("10"));
   });
 
   it("shows every module returned by the selected organization's entitlement API", async () => {
@@ -123,7 +129,7 @@ describe("workspace navigation", () => {
   });
 
   it("fails closed while no organization is selected", () => {
-    window.sessionStorage.setItem("onecore_access_token", "customer-token");
+    setAuthToken("customer-token");
     vi.spyOn(api, "workspaceAccess");
     renderSidebar();
     expect(screen.getByText(/Select an organization/i)).toBeInTheDocument();
@@ -131,8 +137,8 @@ describe("workspace navigation", () => {
   });
 
   it("routes every organization workspace action to its dedicated page and hides duplicate business-module entries", async () => {
-    window.sessionStorage.setItem("onecore_access_token", "tenant-token");
-    window.sessionStorage.setItem("onecore_active_organization_id", "42");
+    setAuthToken("tenant-token");
+    setActiveOrganizationId("42");
     vi.spyOn(api, "me").mockResolvedValue({
       id: 42, email: "owner@example.test", full_name: "Owner", platform_role: "customer",
     });
@@ -149,7 +155,7 @@ describe("workspace navigation", () => {
     renderHeader();
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
 
-    await screen.findByRole("link", { name: "Dashboard" });
+    await screen.findByRole("link", { name: "Tasks & approvals" });
     expect(screen.getAllByRole("link", { name: "Dashboard" }).some(link => link.getAttribute("href") === "/app")).toBe(true);
     expect(screen.getByRole("link", { name: "Tasks & approvals" })).toHaveAttribute("href", "/app/workflows");
     expect(screen.getByRole("link", { name: "Users, roles & permissions" })).toHaveAttribute("href", "/app/customer-admin");
@@ -165,8 +171,8 @@ describe("workspace navigation", () => {
   });
 
   it("exposes the same organization workspace destinations in the desktop Workspace menu", async () => {
-    window.sessionStorage.setItem("onecore_access_token", "tenant-token");
-    window.sessionStorage.setItem("onecore_active_organization_id", "42");
+    setAuthToken("tenant-token");
+    setActiveOrganizationId("42");
     vi.spyOn(api, "me").mockResolvedValue({
       id: 42, email: "owner@example.test", full_name: "Owner", platform_role: "customer",
     });

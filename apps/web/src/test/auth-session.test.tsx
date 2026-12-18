@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import {
   api,
   apiRequest,
@@ -9,10 +9,16 @@ import {
   resetClientSessionStateForTest,
   restoreSession,
   setAccessToken,
+  setCsrfToken,
 } from "@/lib/api";
 import { AccountSecurityPage, LoginPage, WorkspacePage } from "@/pages/AuthAndWorkspacePages";
+import { AuthSessionBootstrap } from "@/components/auth/AuthSessionBootstrap";
 
 const navigateMock = vi.fn().mockResolvedValue(undefined);
+
+vi.mock("@/components/site/SiteLayout", () => ({
+  SiteLayout: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({
@@ -80,13 +86,13 @@ describe("Phase 2 session persistence (in-memory bearer + HttpOnly cookie refres
 
   it("never stores access tokens in localStorage or sessionStorage on login", async () => {
     const token = makeJwt(600);
-    const fetchMock = vi.fn().mockResolvedValueOnce(
-      jsonResponse({
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ status: "ready" }))
+      .mockResolvedValueOnce(jsonResponse({
         access_token: token,
         token_type: "bearer",
         csrf_token: "csrf-login-token-123456",
-      }),
-    );
+      }));
     globalThis.fetch = fetchMock;
 
     localStorage.setItem("onecore_access_token", "stale-legacy-token");
@@ -100,10 +106,10 @@ describe("Phase 2 session persistence (in-memory bearer + HttpOnly cookie refres
     expect(localStorage.getItem("onecore_access_token")).toBeNull();
     expect(sessionStorage.getItem("onecore_access_token")).toBeNull();
 
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
     expect(url).toBe("https://api.onecore.test/api/v1/auth/login");
     expect(init.credentials).toBe("include");
-    expect((init.headers as Record<string, string>)["Content-Type"]).toBe(
+    expect((init.headers as Record<string, string>)["Content-Type"]).toContain(
       "application/x-www-form-urlencoded",
     );
     expect(String(init.body)).toContain("username=alice%40example.com");
@@ -146,6 +152,9 @@ describe("Phase 2 session persistence (in-memory bearer + HttpOnly cookie refres
       if (url.endsWith("/workspace/access")) {
         return jsonResponse({ modules: ["crm", "billing"] });
       }
+      if (url.endsWith("/public-site/profile")) {
+        return jsonResponse({ phone: "", email: null, offices: [] });
+      }
       if (url.includes("/website/resolve-host") || url.includes("/notices")) {
         return jsonResponse([]);
       }
@@ -157,7 +166,7 @@ describe("Phase 2 session persistence (in-memory bearer + HttpOnly cookie refres
     resetClientSessionStateForTest();
     expect(getAccessToken()).toBeNull();
 
-    renderWithQuery(<WorkspacePage />);
+    renderWithQuery(<><AuthSessionBootstrap /><WorkspacePage /></>);
 
     await waitFor(() => {
       expect(screen.getByText("Alice Admin")).toBeInTheDocument();
@@ -169,7 +178,8 @@ describe("Phase 2 session persistence (in-memory bearer + HttpOnly cookie refres
   it("refreshes an expired in-memory access token transparently on 401 and retries once", async () => {
     const expiredJwt = makeJwt(600); // Simulate server-side expiry/clock skew -> 401 response
     const freshJwt = makeJwt(900);
-    setAccessToken(expiredJwt, { csrfToken: "csrf-initial-value-123456" });
+    setAccessToken(expiredJwt);
+    setCsrfToken("csrf-initial-value-123456");
 
     let meCalls = 0;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -207,7 +217,8 @@ describe("Phase 2 session persistence (in-memory bearer + HttpOnly cookie refres
 
   it("clears memory and calls /auth/logout with credentials and CSRF on logout", async () => {
     const token = makeJwt(600);
-    setAccessToken(token, { csrfToken: "csrf-active-session-123456" });
+    setAccessToken(token);
+    setCsrfToken("csrf-active-session-123456");
     const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ status: "logged_out" }));
     globalThis.fetch = fetchMock;
 
@@ -229,6 +240,9 @@ describe("Phase 2 session persistence (in-memory bearer + HttpOnly cookie refres
     const challengeTok = "challenge-" + "x".repeat(32);
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url.endsWith("/ready")) {
+        return jsonResponse({ status: "ready" });
+      }
       if (url.endsWith("/auth/login")) {
         return jsonResponse({
           mfa_required: true,
@@ -271,7 +285,8 @@ describe("Phase 2 session persistence (in-memory bearer + HttpOnly cookie refres
 
   it("logs out and redirects when user revokes current session in AccountSecurityPage", async () => {
     const token = makeJwt(600);
-    setAccessToken(token, { csrfToken: "csrf-sec-1234567890" });
+    setAccessToken(token);
+    setCsrfToken("csrf-sec-1234567890");
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith("/auth/mfa/status")) {

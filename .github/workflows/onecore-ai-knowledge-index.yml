@@ -39,7 +39,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: onecore-ai-knowledge-index-${{ github.ref }}
+  group: onecore-ai-knowledge-index-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -98,10 +98,17 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add apps/api/app/data/onecore_knowledge_index.json.gz docs/onecore-ai/generated/modules
+          # The generated runtime index is intentionally ignored by the broad
+          # app-data rule; this workflow is the controlled source of truth for it.
+          git add -f apps/api/app/data/onecore_knowledge_index.json.gz
+          git add docs/onecore-ai/generated/modules
           if git diff --cached --quiet; then
             echo "Knowledge index and module dossiers are already current."
             exit 0
           fi
           git commit -m "chore(ai): refresh repository knowledge index"
+          # Push and pull_request events can both refresh the same branch. Rebase
+          # the generated artifact commit on the latest remote tip before pushing.
+          git fetch origin "$TARGET_BRANCH"
+          git rebase "origin/$TARGET_BRANCH"
           git push origin "HEAD:${TARGET_BRANCH}"

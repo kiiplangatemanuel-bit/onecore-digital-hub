@@ -8,7 +8,15 @@ import { nitro } from "nitro/vite";
 export default defineConfig({
   // This app uses TanStack Start (SSR + server functions), not a plain Vite SPA.
   // Nitro supplies the production server output consumed by Vercel.
-  plugins: [tanstackStart(), nitro(), react(), tailwindcss()],
+  // Do not let Nitro install its generic HTML-template renderer: it takes
+  // precedence over TanStack Start's SSR catch-all and returns the empty
+  // index.html shell for every document request.
+  plugins: [
+    tanstackStart(),
+    nitro({ renderer: false }),
+    react(),
+    tailwindcss(),
+  ],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

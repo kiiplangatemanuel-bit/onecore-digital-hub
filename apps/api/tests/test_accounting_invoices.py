@@ -12,7 +12,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.core.database import Base
-from app.core.models import (AccountingAccount, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, AccountingJournal, AccountingJournalLine, CRMCampaignAttribution, CRMContact, Membership, Organization, User)
+from app.core.models import (AccountingAccount, AccountingBankStatement, AccountingBankStatementLine, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, AccountingJournal, AccountingJournalLine, CRMCampaignAttribution, CRMContact, Membership, Organization, User)
 from app.core.schemas import AccountingInvoiceIn, AccountingInvoicePaymentIn
 from app.main import app
 from app.api import routes as accounting_routes
@@ -469,6 +469,32 @@ def test_customer_invoice_payment_and_journal_commit_audit_atomically():
                 status="posted", created_by=user.id,
             )
             db.add(invoice)
+            db.flush()
+
+            statement = AccountingBankStatement(
+                organization_id=org.id,
+                bank_account_id=cash.id,
+                statement_reference="STMT-RECEIPT-E2E-001",
+                start_date=datetime(2026, 11, 1, tzinfo=timezone.utc),
+                end_date=datetime(2026, 11, 30, tzinfo=timezone.utc),
+                opening_balance=Decimal("0.00"),
+                closing_balance=Decimal("125.00"),
+                status="imported",
+                created_by=user.id,
+            )
+            db.add(statement)
+            db.flush()
+            statement_line = AccountingBankStatementLine(
+                organization_id=org.id,
+                statement_id=statement.id,
+                bank_account_id=cash.id,
+                line_number=1,
+                transaction_date=datetime(2026, 11, 10, tzinfo=timezone.utc),
+                description="Imported customer receipt",
+                reference="RCPT-E2E-001",
+                amount=Decimal("125.00"),
+            )
+            db.add(statement_line)
             db.commit()
 
             membership = SimpleNamespace(
@@ -492,6 +518,7 @@ def test_customer_invoice_payment_and_journal_commit_audit_atomically():
                     payment_account_id=cash.id, amount="125.00",
                     payment_date="2026-11-10", reference="RCPT-E2E-001",
                     idempotency_key="receivable-payment-e2e-001",
+                    bank_statement_line_id=statement_line.id,
                 ),
                 membership=membership, user=user, db=db,
             )
@@ -523,6 +550,7 @@ def test_customer_invoice_payment_and_journal_commit_audit_atomically():
 
 def test_invoice_to_payment_http_workflow_enforces_approval_tenant_permissions_and_atomic_ledger():
     """Exercise invoice creation through the HTTP API using an isolated SQLite database."""
+    from datetime import datetime, timezone
     from fastapi.testclient import TestClient
     from types import SimpleNamespace
     from sqlalchemy.orm import sessionmaker
@@ -690,6 +718,47 @@ def test_invoice_to_payment_http_workflow_enforces_approval_tenant_permissions_a
             assert check.query(AccountingInvoiceLine).filter_by(invoice_id=invoice_id).count() == 1
             check.close()
 
+            # Customer receipts must be matched to separately imported bank evidence.
+            evidence_db = TestingSession()
+            statement = AccountingBankStatement(
+                organization_id=org_id,
+                bank_account_id=cash_id,
+                statement_reference="STMT-HTTP-E2E-001",
+                start_date=datetime(2026, 11, 12, tzinfo=timezone.utc),
+                end_date=datetime(2026, 11, 12, tzinfo=timezone.utc),
+                opening_balance=Decimal("0.00"),
+                closing_balance=Decimal("1000.00"),
+                status="imported",
+                created_by=creator.id,
+            )
+            evidence_db.add(statement)
+            evidence_db.flush()
+            first_statement_line = AccountingBankStatementLine(
+                organization_id=org_id,
+                statement_id=statement.id,
+                bank_account_id=cash_id,
+                line_number=1,
+                transaction_date=datetime(2026, 11, 12, tzinfo=timezone.utc),
+                description="Imported first customer receipt",
+                reference="RCPT-HTTP-001",
+                amount=Decimal("600.00"),
+            )
+            final_statement_line = AccountingBankStatementLine(
+                organization_id=org_id,
+                statement_id=statement.id,
+                bank_account_id=cash_id,
+                line_number=2,
+                transaction_date=datetime(2026, 11, 12, tzinfo=timezone.utc),
+                description="Imported final customer receipt",
+                reference="RCPT-HTTP-002",
+                amount=Decimal("400.00"),
+            )
+            evidence_db.add_all([first_statement_line, final_statement_line])
+            evidence_db.commit()
+            first_statement_line_id = first_statement_line.id
+            final_statement_line_id = final_statement_line.id
+            evidence_db.close()
+
             # An unauthorized user cannot record a receipt.
             state["membership"] = SimpleNamespace(
                 organization_id=org_id, role="viewer", branch_scope="*",
@@ -730,6 +799,7 @@ def test_invoice_to_payment_http_workflow_enforces_approval_tenant_permissions_a
                 "payment_date": "2026-11-12",
                 "reference": "RCPT-HTTP-001",
                 "idempotency_key": "http-payment-e2e-001",
+                "bank_statement_line_id": first_statement_line_id,
             }
             first_payment = client.post(
                 f"/api/v1/accounting/invoices/{invoice_id}/payments", json=first_payment_payload,
@@ -751,6 +821,7 @@ def test_invoice_to_payment_http_workflow_enforces_approval_tenant_permissions_a
                 "amount": "400.00",
                 "reference": "RCPT-HTTP-002",
                 "idempotency_key": "http-payment-e2e-002",
+                "bank_statement_line_id": final_statement_line_id,
             }
             payment = client.post(
                 f"/api/v1/accounting/invoices/{invoice_id}/payments", json=final_payment_payload,
@@ -790,6 +861,14 @@ def test_invoice_to_payment_http_workflow_enforces_approval_tenant_permissions_a
             assert invoice.status == "paid"
             assert Decimal(invoice.amount_paid) == Decimal("1000.00")
             assert len(payment_rows) == 2
+            assert {row.bank_statement_line_id for row in payment_rows} == {
+                first_statement_line_id, final_statement_line_id,
+            }
+            matched_statement_lines = check.query(AccountingBankStatementLine).filter(
+                AccountingBankStatementLine.id.in_([first_statement_line_id, final_statement_line_id]),
+            ).all()
+            assert len(matched_statement_lines) == 2
+            assert all(line.matched_journal_line_id is not None for line in matched_statement_lines)
             assert sum((Decimal(row.amount) for row in payment_rows), Decimal("0.00")) == Decimal("1000.00")
             assert {Decimal(row.amount) for row in payment_rows} == {Decimal("600.00"), Decimal("400.00")}
             assert len({row.idempotency_key for row in payment_rows}) == 2

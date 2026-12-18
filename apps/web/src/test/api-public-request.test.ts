@@ -1,18 +1,25 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { publicApiRequest } from "@/lib/api";
+import {
+  publicApiRequest,
+  resetAuthSessionForTest,
+  setAccessToken,
+  setActiveOrganizationId,
+  setActiveBranchId,
+} from "@/lib/api";
 
 describe("public API request isolation", () => {
   afterEach(() => {
     window.sessionStorage.clear();
+    resetAuthSessionForTest(true);
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
 
   it("does not forward bearer, organization, or branch context", async () => {
     vi.stubEnv("VITE_ONECORE_API_URL", "https://api.onecore.test");
-    window.sessionStorage.setItem("onecore_access_token", "private-session-token");
-    window.sessionStorage.setItem("onecore_active_organization_id", "org-private");
-    window.sessionStorage.setItem("onecore_active_branch_id", "branch-private");
+    setAccessToken("private-session-token");
+    setActiveOrganizationId("org-private");
+    setActiveBranchId("branch-private");
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ configured: true }), {
         status: 200,
@@ -34,7 +41,9 @@ describe("public API request isolation", () => {
 
   it("sends a public JSON request without attaching a signed-in session", async () => {
     vi.stubEnv("VITE_ONECORE_API_URL", "https://api.onecore.test");
-    window.sessionStorage.setItem("onecore_access_token", "private-session-token");
+    setAccessToken("private-session-token");
+    setActiveOrganizationId("org-private");
+    setActiveBranchId("branch-private");
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ answer: "Public answer" }), {
         status: 200,

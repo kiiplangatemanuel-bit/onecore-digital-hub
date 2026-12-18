@@ -7,7 +7,7 @@ import {
   createRootRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { router } from "@/router";
+import { routeTree } from "@/routeTree.gen";
 import { TestimonialsSection } from "@/components/site/TestimonialsSection";
 import { WebsiteReviewsSection } from "@/components/site/WebsiteReviewsSection";
 import { resetAuthSessionForTest } from "@/lib/api";
@@ -41,9 +41,9 @@ async function renderAppAt(pathname: string) {
     defaultOptions: { queries: { retry: false } },
   });
   const testRouter = createRouter({
-    routeTree: router.routeTree,
+    routeTree,
     history: createMemoryHistory({ initialEntries: [pathname] }),
-    defaultNotFoundComponent: router.options.defaultNotFoundComponent,
+    context: { queryClient: qc },
   });
   await testRouter.load();
   const result = render(
@@ -66,7 +66,7 @@ describe("homepage, route cleanup, testimonials and website reviews", () => {
     await renderAppAt("/");
 
     expect(
-      await screen.findByRole("heading", { name: "One platform. Every organization. Anywhere." }),
+      await screen.findByRole("heading", { name: "Technology solutions for every stage of growth." }),
     ).toBeInTheDocument();
     expect(
       screen.getAllByText(
@@ -108,24 +108,22 @@ describe("homepage, route cleanup, testimonials and website reviews", () => {
     expect(mobileNav).not.toHaveTextContent("Developer sign in");
   });
 
-  it("returns the 404 Not Found experience for /developers without redirecting", async () => {
+  it("keeps the direct Developers page available without adding it to public navigation", async () => {
     const { testRouter } = await renderAppAt("/developers");
-    expect(await screen.findByRole("heading", { name: "Page not found" })).toBeInTheDocument();
-    expect(screen.getByText("404 · Not Found")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Build on OneCore." })).toBeInTheDocument();
     expect(testRouter.state.location.pathname).toBe("/developers");
   });
 
-  it("returns the 404 Not Found experience for /status without redirecting", async () => {
+  it("keeps the direct System Status page available without adding it to public navigation", async () => {
     const { testRouter } = await renderAppAt("/status");
-    expect(await screen.findByRole("heading", { name: "Page not found" })).toBeInTheDocument();
-    expect(screen.getByText("404 · Not Found")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Platform availability." })).toBeInTheDocument();
     expect(testRouter.state.location.pathname).toBe("/status");
   });
 
-  it("returns the 404 Not Found experience for /developers/login without redirecting", async () => {
+  it("keeps the separately routed Developer sign-in page available without redirecting", async () => {
     const { testRouter } = await renderAppAt("/developers/login");
-    expect(await screen.findByRole("heading", { name: "Page not found" })).toBeInTheDocument();
-    expect(screen.getByText("404 · Not Found")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Work email")).toBeInTheDocument();
+    expect(screen.getByLabelText("Password")).toBeInTheDocument();
     expect(testRouter.state.location.pathname).toBe("/developers/login");
   });
 

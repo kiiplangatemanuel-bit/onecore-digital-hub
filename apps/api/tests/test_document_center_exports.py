@@ -1,4 +1,5 @@
 import pytest
+from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.api.document_center_exports import BulkExportIn, MAX_BULK_EXPORT_BYTES, _check_bulk_export_size

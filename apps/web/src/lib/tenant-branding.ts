@@ -34,20 +34,20 @@ export function isPlatformHostname(hostname: string): boolean {
   return false;
 }
 
-export function safeTenantLogoUrl(url?: string | null): string | null {
-  if (!url) return null;
+export function safeTenantLogoUrl(url?: string | null): string {
+  if (!url) return "";
   const trimmed = url.trim();
-  if (!trimmed) return null;
-  if (trimmed.startsWith("/")) return trimmed;
+  if (!trimmed) return "";
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return trimmed;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === "https:" || parsed.protocol === "http:") {
       return parsed.toString();
     }
   } catch {
-    return null;
+    return "";
   }
-  return null;
+  return "";
 }
 
 export function applyTenantBrand(brand?: TenantBrand): () => void {

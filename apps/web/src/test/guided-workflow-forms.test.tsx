@@ -26,10 +26,17 @@ describe("guided multi-line workflow forms", () => {
 
   it("keeps UUID branch identifiers as text while treating employee manager IDs as optional numbers", () => {
     const onChange = vi.fn();
-    render(<GuidedPayloadForm value={JSON.stringify({
-      branch_id: "branch-uuid-001",
-      manager_employee_id: null,
-    })} onChange={onChange} />);
+    const ControlledHarness = () => {
+      const [value, setValue] = useState(JSON.stringify({
+        branch_id: "branch-uuid-001",
+        manager_employee_id: null,
+      }));
+      return <GuidedPayloadForm value={value} onChange={next => {
+        onChange(next);
+        setValue(next);
+      }} />;
+    };
+    render(<ControlledHarness />);
 
     const branch = screen.getByLabelText("Branch Id");
     const manager = screen.getByLabelText("Manager Employee Id");
@@ -43,7 +50,7 @@ describe("guided multi-line workflow forms", () => {
       manager_employee_id: 17,
     });
 
-    fireEvent.change(manager, { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Manager Employee Id"), { target: { value: "" } });
     expect(JSON.parse(onChange.mock.calls.at(-1)![0])).toEqual({
       branch_id: "branch-uuid-001",
       manager_employee_id: null,
@@ -74,8 +81,10 @@ describe("OneCore API path routing", () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.onecore.test/api/v1/accounting/fx/rates",
-      expect.objectContaining({ headers: expect.objectContaining({ "X-Organization-ID": "42" }) }),
+      expect.anything(),
     );
+    const [, request] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(new Headers(request.headers).get("X-Organization-ID")).toBe("42");
     setActiveOrganizationId(null);
   });
 
