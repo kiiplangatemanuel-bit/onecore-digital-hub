@@ -1708,7 +1708,7 @@ function StudentPortalSection() {
   }
 
   return (
-    <div className="min-w-0 space-y-4">
+    <div className="min-w-0 space-y-5" data-testid="university-student-dashboard">
       <StatusBanner
         error={
           me.error ??
@@ -1732,52 +1732,84 @@ function StudentPortalSection() {
         </p>
       )}
       {me.data && (
-        <div className="min-w-0 overflow-hidden rounded-xl border bg-card">
-          <div className="h-1.5 bg-primary" />
-          <div className="flex flex-wrap items-start justify-between gap-4 p-5">
+        <header className="min-w-0 overflow-hidden rounded-xl border border-emerald-900/10 bg-[#167c4b] text-white shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-5 sm:px-7">
             <div className="min-w-0">
-              <p className="text-xs font-semibold uppercase tracking-wider text-primary">
-                Student portal
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-100">
+                OneCore Education
               </p>
-              <h3 className="mt-1 break-words text-xl font-semibold">{me.data.full_name}</h3>
-              <p className="mt-1 break-all text-sm text-muted-foreground">
-                {me.data.student_number} · Level {me.data.current_level} ·{" "}
-                <span className="capitalize">{me.data.status}</span>
+              <h2 className="mt-1 text-2xl font-semibold tracking-tight">Student dashboard</h2>
+              <p className="mt-1 text-sm text-emerald-50/90">
+                Your academic life, fees and student services in one place.
               </p>
             </div>
-            <span className="rounded-full border px-3 py-1 text-xs font-medium">
-              Student account active
+            <span className="rounded-full border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-medium">
+              Student portal
             </span>
           </div>
-        </div>
+        </header>
+        {me.data && (
+          <section className="flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-4 shadow-sm sm:flex-row sm:items-center sm:p-5" aria-label="Student profile">
+            <div className="flex size-16 shrink-0 items-center justify-center rounded-full border-4 border-emerald-100 bg-emerald-50 text-xl font-bold text-emerald-800" aria-hidden="true">
+              {me.data.full_name.split(/\\s+/).map((part) => part[0]).filter(Boolean).slice(0, 2).join("").toUpperCase()}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">My profile</p>
+              <h3 className="mt-1 break-words text-xl font-semibold text-foreground">{me.data.full_name}</h3>
+              <p className="mt-1 break-all text-sm text-muted-foreground">
+                {me.data.student_number} · Level {me.data.current_level}
+              </p>
+            </div>
+            <span className="w-fit rounded-full border border-emerald-600/20 bg-emerald-50 px-3 py-1 text-xs font-semibold capitalize text-emerald-800">
+              {me.data.status}
+            </span>
+          </section>
+        )}
       )}
-      <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <article className="min-w-0 rounded-xl border bg-card p-5">
-          <GraduationCap className="size-5 text-primary" />
-          <p className="mt-3 text-xs text-muted-foreground">Academic level</p>
-          <p className="mt-1 text-xl font-semibold">
-            {me.data ? `Level ${me.data.current_level}` : "Loading"}
-          </p>
+      <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <article className="min-w-0 overflow-hidden rounded-lg border border-amber-700/20 bg-[#e99a12] text-white shadow-sm">
+          <div className="flex min-h-28 items-center">
+            <div className="flex w-24 shrink-0 items-center justify-center self-stretch bg-amber-800/25">
+              <GraduationCap className="size-9" aria-hidden="true" />
+            </div>
+            <div className="min-w-0 px-4 py-3">
+              <p className="text-xs font-medium uppercase tracking-wide text-white/90">Academic level</p>
+              <p className="mt-1 text-2xl font-bold">{me.data ? `Level ${me.data.current_level}` : "Loading"}</p>
+              <p className="mt-1 text-xs text-white/90">Current programme stage</p>
+            </div>
+          </div>
         </article>
-        <article className="rounded-xl border bg-card p-5">
-          <ReceiptText className="size-5 text-primary" />
-          <p className="mt-3 text-xs text-muted-foreground">Outstanding fees</p>
-          <p className="mt-1 break-all text-xl font-semibold">{outstanding}</p>
+        <article className="min-w-0 overflow-hidden rounded-lg border border-emerald-800/20 bg-[#07965b] text-white shadow-sm">
+          <div className="flex min-h-28 items-center">
+            <div className="flex w-24 shrink-0 items-center justify-center self-stretch bg-emerald-900/25">
+              <ReceiptText className="size-9" aria-hidden="true" />
+            </div>
+            <div className="min-w-0 px-4 py-3">
+              <p className="text-xs font-medium uppercase tracking-wide text-white/90">Outstanding fees</p>
+              <p className="mt-1 break-all text-2xl font-bold">KES {outstanding}</p>
+              <p className="mt-1 text-xs text-white/90">Current student balance</p>
+            </div>
+          </div>
         </article>
-        <article className="rounded-xl border bg-card p-5">
-          <ClipboardCheck className="size-5 text-primary" />
-          <p className="mt-3 text-xs text-muted-foreground">Clearance items</p>
-          <p className="mt-1 text-xl font-semibold">{clearances.data?.length ?? 0}</p>
-        </article>
-        <article className="rounded-xl border bg-card p-5">
-          <GraduationCap className="size-5 text-primary" />
-          <p className="mt-3 text-xs text-muted-foreground">Official transcripts</p>
-          <p className="mt-1 text-xl font-semibold">{transcripts.data?.length ?? 0}</p>
+        <article className="min-w-0 overflow-hidden rounded-lg border border-cyan-700/20 bg-[#08a9c7] text-white shadow-sm">
+          <div className="flex min-h-28 items-center">
+            <div className="flex w-24 shrink-0 items-center justify-center self-stretch bg-cyan-900/25">
+              <ClipboardCheck className="size-9" aria-hidden="true" />
+            </div>
+            <div className="min-w-0 px-4 py-3">
+              <p className="text-xs font-medium uppercase tracking-wide text-white/90">Student records</p>
+              <p className="mt-1 text-2xl font-bold">{transcripts.data?.length ?? 0}</p>
+              <p className="mt-1 text-xs text-white/90">Official transcripts · {clearances.data?.length ?? 0} clearances</p>
+            </div>
+          </div>
         </article>
       </div>
       <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-        <article className="min-w-0 rounded-xl border bg-card p-5">
-          <h3 className="font-semibold">Service requests</h3>
+        <article className="min-w-0 rounded-xl border bg-card p-5 shadow-sm">
+          <div className="mb-3 flex items-center justify-between gap-3 border-b pb-3">
+            <h3 className="font-semibold">Student requests</h3>
+            <ClipboardCheck className="size-5 text-emerald-700" aria-hidden="true" />
+          </div>
           {!serviceRequests.data?.length && (
             <p className="mt-3 text-sm text-muted-foreground">No service requests submitted.</p>
           )}
@@ -1797,8 +1829,11 @@ function StudentPortalSection() {
             ))}
           </ul>
         </article>
-        <article className="min-w-0 rounded-xl border bg-card p-5">
-          <h3 className="font-semibold">Payments &amp; receipts</h3>
+        <article className="min-w-0 rounded-xl border bg-card p-5 shadow-sm">
+          <div className="mb-3 flex items-center justify-between gap-3 border-b pb-3">
+            <h3 className="font-semibold">Financials &amp; receipts</h3>
+            <ReceiptText className="size-5 text-emerald-700" aria-hidden="true" />
+          </div>
           {!payments.data?.length && (
             <p className="mt-3 text-sm text-muted-foreground">No fee payments recorded.</p>
           )}
@@ -1822,8 +1857,8 @@ function StudentPortalSection() {
         </article>
       </div>
       <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-        <article className="min-w-0 rounded-xl border bg-card p-5">
-          <h3 className="font-semibold">Register a unit</h3>
+        <article className="min-w-0 rounded-xl border bg-card p-5 shadow-sm">
+          <h3 className="border-b pb-3 font-semibold">Academics · Register a unit</h3>
           <form
             className="mt-4 grid gap-3 md:grid-cols-3"
             onSubmit={(event) => {
@@ -1884,8 +1919,8 @@ function StudentPortalSection() {
             ))}
           </ul>
         </article>
-        <article className="min-w-0 rounded-xl border bg-card p-5">
-          <h3 className="font-semibold">Downloads</h3>
+        <article className="min-w-0 rounded-xl border bg-card p-5 shadow-sm">
+          <h3 className="border-b pb-3 font-semibold">Academic documents</h3>
           <div className="mt-4 space-y-3">
             {(examinations.data ?? []).slice(0, 6).map((exam) => (
               <Button
@@ -1935,8 +1970,8 @@ function StudentPortalSection() {
           </div>
         </article>
       </div>
-      <article className="rounded-xl border bg-card p-5">
-        <h3 className="font-semibold">Departmental clearance</h3>
+      <article className="rounded-xl border bg-card p-5 shadow-sm">
+        <h3 className="border-b pb-3 font-semibold">Personal information · Departmental clearance</h3>
         {!clearances.data?.length && (
           <p className="mt-3 text-sm text-muted-foreground">
             No graduation or departmental clearance has been opened.
