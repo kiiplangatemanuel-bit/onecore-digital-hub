@@ -128,6 +128,8 @@ class LegalDocumentIn(BaseModel):
     summary: str = Field(default="", max_length=1000)
     body: str = Field(min_length=1, max_length=MAX_BODY_LENGTH)
     effective_at: datetime | None = None
+    content_font: Literal["Helvetica", "Times-Roman", "Courier"] = "Helvetica"
+    content_font_size: float = Field(default=9.5, ge=8, le=16)
 
 
 class LegalDocumentAction(BaseModel):
@@ -140,6 +142,8 @@ class LegalDocumentPatch(BaseModel):
     summary: str | None = Field(default=None, max_length=1000)
     body: str | None = Field(default=None, min_length=1, max_length=MAX_BODY_LENGTH)
     effective_at: datetime | None = None
+    content_font: Literal["Helvetica", "Times-Roman", "Courier"] | None = None
+    content_font_size: float | None = Field(default=None, ge=8, le=16)
 
 
 def _pdf_escape(value):
@@ -675,7 +679,15 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle("OneCoreOfficialTitle", parent=styles["Title"], fontName="Helvetica-Bold", fontSize=18, leading=23, textColor="#172B4D", spaceAfter=5 * mm)
     meta_style = ParagraphStyle("OneCoreOfficialMeta", parent=styles["Normal"], fontSize=8, leading=11, textColor="#64748B", spaceAfter=2 * mm)
-    body_style = ParagraphStyle("OneCoreOfficialBody", parent=styles["BodyText"], fontName="Helvetica", fontSize=9.5, leading=15, textColor="#243247", spaceAfter=2 * mm)
+    content_font = payload.get("content_font", "Helvetica")
+    if content_font not in {"Helvetica", "Times-Roman", "Courier"}:
+        content_font = "Helvetica"
+    content_font_size = payload.get("content_font_size", 9.5)
+    try:
+        content_font_size = min(16, max(8, float(content_font_size)))
+    except (TypeError, ValueError):
+        content_font_size = 9.5
+    body_style = ParagraphStyle("OneCoreOfficialBody", parent=styles["BodyText"], fontName=content_font, fontSize=content_font_size, leading=content_font_size * 1.55, textColor="#243247", spaceAfter=2 * mm)
     h1_style = ParagraphStyle("OneCoreOfficialH1", parent=styles["Heading1"], fontName="Helvetica-Bold", fontSize=13, leading=17, textColor="#172B4D", spaceBefore=5 * mm, spaceAfter=2 * mm)
     h2_style = ParagraphStyle("OneCoreOfficialH2", parent=styles["Heading2"], fontName="Helvetica-Bold", fontSize=10.5, leading=14, textColor="#E87924", spaceBefore=3 * mm, spaceAfter=1.5 * mm)
     story = [
