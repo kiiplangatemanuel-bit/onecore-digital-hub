@@ -256,9 +256,6 @@ export function WebsiteReviewsSection() {
                   Sign in with your OneCore customer account to verify your organization membership
                   before submitting a review.
                 </p>
-                <Button asChild className="shrink-0">
-                  <Link to="/login">Customer sign in</Link>
-                </Button>
               </div>
             ) : (
               <form onSubmit={(e) => void handleSubmitReview(e)} className="mt-5 space-y-4">
