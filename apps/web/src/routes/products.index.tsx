@@ -22,12 +22,12 @@ const catalogueGroups = [
   {
     title: "Industry solutions",
     intro: "Purpose-built operating workflows for institutions and sector-specific teams.",
-    slugs: ["education-management", "healthcare-management", "financial-institutions", "hospitality-property", "corporate-management"],
+    slugs: ["education-management", "healthcare-management", "financial-institutions", "hospitality-property", "corporate-management", "library-management", "agriculture-dairy", "manufacturing-management"],
   },
   {
     title: "Business operations",
     intro: "Connected systems for the processes every growing organisation runs.",
-    slugs: ["finance-accounting", "people-workforce", "inventory-supply-chain", "sales-customer-operations", "fintech"],
+    slugs: ["finance-accounting", "people-workforce", "inventory-supply-chain", "sales-customer-operations", "fintech", "fleet-management", "document-management"],
   },
   {
     title: "Digital platforms & technology foundations",
