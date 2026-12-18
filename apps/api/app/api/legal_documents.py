@@ -692,69 +692,75 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
         else:
             story.append(Paragraph(_pdf_escape(line), styles["BodyText"]))
             story.append(Spacer(1, 1.5 * mm))
-    story.extend([
-        Spacer(1, 8 * mm),
-        Paragraph("OneCore Solutions Ltd — document stamp", styles["Heading2"]),
-        Spacer(1, 2 * mm),
-        Paragraph(
-            _pdf_escape(f"PDF generated: {datetime.now(timezone.utc).isoformat()}"),
-            meta_style,
-        ),
-    ])
-    if contact.get("phone"):
-        story.append(Paragraph(_pdf_escape(f"Phone: {contact['phone']}"), meta_style))
-    if contact.get("email"):
-        story.append(Paragraph(_pdf_escape(f"Email: {contact['email']}"), meta_style))
-    offices = contact.get("offices", [])
-    if isinstance(offices, list):
-        for office in offices:
-            if not isinstance(office, dict):
-                continue
-            address = ", ".join(
-                str(office.get(key) or "").strip()
-                for key in ("name", "address", "city", "country")
-                if str(office.get(key) or "").strip()
-            )
-            if address:
-                story.append(Paragraph(_pdf_escape(f"Office: {address}"), meta_style))
-
-    signature_object_key = stamp.get("signature_object_key")
-    if row.status == "published" and signature_object_key:
+    signature_bytes = None
+    if row.status == "published" and stamp.get("signature_object_key"):
         from app.api.platform_commerce import _s3
         from app.core.config import settings
 
         try:
-            remote = _s3().get_object(Bucket=settings.s3_bucket, Key=signature_object_key)
+            remote = _s3().get_object(Bucket=settings.s3_bucket, Key=stamp["signature_object_key"])
             signature_bytes = remote["Body"].read(MAX_SIGNATURE_BYTES + 1)
         except Exception as exc:
             raise HTTPException(503, "The authorised CEO signature is temporarily unavailable") from exc
-        if (not signature_bytes.startswith(PNG_SIGNATURE)
-                or len(signature_bytes) > MAX_SIGNATURE_BYTES):
+        if not signature_bytes.startswith(PNG_SIGNATURE) or len(signature_bytes) > MAX_SIGNATURE_BYTES:
             raise HTTPException(502, "The stored CEO signature failed image validation")
-        story.extend([
-            Spacer(1, 3 * mm),
-            Image(BytesIO(signature_bytes), width=48 * mm, height=20 * mm, kind="proportional"),
-            Paragraph(
-                _pdf_escape(
-                    f"{stamp.get('signer_name', '')} · {stamp.get('signer_title', '')}"
-                ),
-                meta_style,
-            ),
-            Paragraph("Authorised representative stamp applied under recorded standing written authorisation.", meta_style),
-        ])
-    else:
-        story.extend([
-            Spacer(1, 3 * mm),
-            Paragraph("DRAFT COPY — not approved, published, or signed.", meta_style),
-        ])
+
+    # Keep a compact official stamp in the lower-right corner on every page.
+    # The document body remains clear and never flows underneath the stamp.
+    def draw_page(pdf_canvas, page_document):
+        draw_platform_pdf_header(pdf_canvas, page_document)
+        if row.status != "published" or not signature_bytes:
+            return
+        from reportlab.lib import colors
+        from reportlab.lib.utils import ImageReader
+
+        page_width, _ = page_document.pagesize
+        box_width, box_height = 61 * mm, 29 * mm
+        x, y = page_width - 18 * mm - box_width, 7 * mm
+        pdf_canvas.saveState()
+        pdf_canvas.setStrokeColor(colors.HexColor("#9AA8BA"))
+        pdf_canvas.setLineWidth(0.6)
+        pdf_canvas.roundRect(x, y, box_width, box_height, 2 * mm, stroke=1, fill=0)
+        pdf_canvas.setFillColor(colors.HexColor("#253B59"))
+        pdf_canvas.setFont("Helvetica-Bold", 6.5)
+        pdf_canvas.drawString(x + 3 * mm, y + box_height - 4.5 * mm, "ONECORE · OFFICIAL DOCUMENT")
+        pdf_canvas.setFillColor(colors.HexColor("#475569"))
+        pdf_canvas.setFont("Helvetica", 5.5)
+        pdf_canvas.drawString(x + 3 * mm, y + box_height - 8 * mm,
+                              _pdf_escape(f"Generated: {datetime.now(timezone.utc).strftime('%d %b %Y %H:%M UTC')}"))
+        if contact.get("phone"):
+            pdf_canvas.drawString(x + 3 * mm, y + box_height - 11 * mm,
+                                  _pdf_escape(f"Tel: {contact['phone']}")[:90])
+        offices = contact.get("offices", [])
+        address = ""
+        if isinstance(offices, list):
+            for office in offices:
+                if isinstance(office, dict):
+                    address = ", ".join(str(office.get(key) or "").strip()
+                                        for key in ("address", "city", "country")
+                                        if str(office.get(key) or "").strip())
+                    if address:
+                        break
+        if address:
+            pdf_canvas.drawString(x + 3 * mm, y + box_height - 14 * mm, _pdf_escape(address)[:90])
+        pdf_canvas.drawImage(ImageReader(BytesIO(signature_bytes)),
+                             x + 3 * mm, y + 2 * mm, width=17 * mm, height=8 * mm,
+                             preserveAspectRatio=True, anchor="c", mask="auto")
+        pdf_canvas.setFont("Helvetica-Bold", 5.5)
+        pdf_canvas.drawString(x + 22 * mm, y + 7 * mm,
+                              _pdf_escape(stamp.get("signer_name", ""))[:55])
+        pdf_canvas.setFont("Helvetica", 5)
+        pdf_canvas.drawString(x + 22 * mm, y + 4 * mm,
+                              _pdf_escape(stamp.get("signer_title", ""))[:65])
+        pdf_canvas.restoreState()
 
     document = SimpleDocTemplate(
         output, pagesize=A4, rightMargin=20 * mm, leftMargin=20 * mm,
-        topMargin=28 * mm, bottomMargin=18 * mm,
+        topMargin=28 * mm, bottomMargin=41 * mm,
         title=str(payload.get("title") or "Legal Document"),
         author="OneCore Solutions Ltd",
     )
-    document.build(story, onFirstPage=draw_platform_pdf_header, onLaterPages=draw_platform_pdf_header)
+    document.build(story, onFirstPage=draw_page, onLaterPages=draw_page)
     output.seek(0)
     return output
 
