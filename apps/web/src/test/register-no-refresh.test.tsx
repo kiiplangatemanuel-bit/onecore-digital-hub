@@ -38,6 +38,13 @@ const starterCatalogue = {
       dependencies: [],
     }],
   }],
+  solutions: [{
+    key: "finance",
+    name: "Finance",
+    available: true,
+    modules: ["finance"],
+    settings: { enabled: true },
+  }],
   plans: [{
     code: "starter" as const,
     name: "Starter",
@@ -63,8 +70,9 @@ const catalogue = {
   ...starterCatalogue,
   plans: [
     starterCatalogue.plans[0],
-    { ...starterCatalogue.plans[0], code: "business" as const, name: "Business", discount_percent: 10, monthly_amount: "1350", annual_amount: "13500" },
-    { ...starterCatalogue.plans[0], code: "enterprise" as const, name: "Enterprise", discount_percent: 15, monthly_amount: "1275", annual_amount: "12750" },
+    { ...starterCatalogue.plans[0], code: "custom", name: "Custom" },
+    { ...starterCatalogue.plans[0], code: "business", name: "Business", discount_percent: 10, monthly_amount: "1350", annual_amount: "13500" },
+    { ...starterCatalogue.plans[0], code: "enterprise", name: "Enterprise", discount_percent: 15, monthly_amount: "1275", annual_amount: "12750" },
   ],
 };
 
@@ -93,6 +101,7 @@ describe("business registration submission", () => {
     await screen.findByLabelText("Full name");
     fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "Jane Doe" } });
     fireEvent.change(screen.getByLabelText("Organisation"), { target: { value: "Example Limited" } });
+    fireEvent.change(screen.getByLabelText("Company / business registration number"), { target: { value: "C-123456" } });
     fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "jane@example.test" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "strong-password-123" } });
     fireEvent.change(screen.getByLabelText("M-Pesa phone number"), { target: { value: "0712345678" } });
@@ -115,7 +124,9 @@ describe("business registration submission", () => {
     expect(api.register).toHaveBeenCalledWith({
       name: "Jane Doe", organization: "Example Limited", email: "jane@example.test",
       phone: "0712345678", password: "strong-password-123",
-      plan_code: "starter", billing_interval: "monthly",
+      companyRegistrationNumber: "C-123456", planCode: "starter",
+      solutionCategories: [], billingInterval: "monthly", industry: "general",
+      country: "KE", timezone: "Africa/Nairobi",
     });
     expect(await screen.findByText("Your business account request has been received")).toBeInTheDocument();
   });
@@ -129,7 +140,9 @@ describe("business registration submission", () => {
     await waitFor(() => expect(api.register).toHaveBeenCalledWith({
       name: "Jane Doe", organization: "Example Limited", email: "jane@example.test",
       phone: "0712345678", password: "strong-password-123",
-      module_keys: ["finance"], billing_interval: "monthly",
+      companyRegistrationNumber: "C-123456", planCode: "custom",
+      solutionCategories: ["finance"], billingInterval: "monthly", industry: "general",
+      country: "KE", timezone: "Africa/Nairobi",
     }));
   });
 
