@@ -216,7 +216,7 @@ export function OneCoreAIFloatingAssistant() {
                 ? <Link to="/admin" className="text-xs font-medium text-primary underline underline-offset-2">Platform administration</Link>
                 : publicMode
                   ? <Link to="/support" className="text-xs font-medium text-primary underline underline-offset-2">Contact support</Link>
-                  : <Link to="/app/$module" params={{ module: "ai" }} className="text-xs font-medium text-primary underline underline-offset-2">Open full AI workspace</Link>}
+                  : <Link to="/app/$module" params={{ module: "ai" }} search={{ section: undefined }} className="text-xs font-medium text-primary underline underline-offset-2">Open full AI workspace</Link>}
               <button type="submit" disabled={!configured || busy || !prompt.trim()} className="inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50">
                 <Send className="size-3.5" /> {busy ? "Sending…" : "Send"}
               </button>
