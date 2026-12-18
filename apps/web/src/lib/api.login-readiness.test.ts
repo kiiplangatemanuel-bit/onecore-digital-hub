@@ -22,8 +22,8 @@ describe("API sign-in readiness", () => {
 
   it("checks database readiness before sending the one-time login POST", async () => {
     vi.mocked(fetch)
-      .mockResolvedValueOnce(new Response(JSON.stringify({ status: "ready" }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "session-token" }), { status: 200 }));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ status: "ready" }), { status: 200, headers: { "Content-Type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "session-token" }), { status: 200, headers: { "Content-Type": "application/json" } }));
     const onStatus = vi.fn();
 
     await expect(api.login({
