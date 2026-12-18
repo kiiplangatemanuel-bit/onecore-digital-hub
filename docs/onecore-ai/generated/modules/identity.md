@@ -237,6 +237,7 @@
 - `apps/api/tests/test_workflow_escalation_scheduler_security.py`
 - `apps/api/tests/test_workflow_notification_provider_security.py`
 - `apps/api/tests/test_workspace_permissions.py`
+- `apps/web/src/components/auth/AuthSessionBootstrap.tsx`
 - `apps/web/src/components/site/AuthShell.tsx`
 - `apps/web/src/lib/api.auth-context.test.ts`
 - `apps/web/src/pages/AuthAndWorkspacePages.tsx`
