@@ -362,6 +362,7 @@ APPEARANCE_SLOTS = {"hero", "platform", "products", "solutions", "services", "se
 
 class PublicAppearanceIn(BaseModel):
     logo_media_id: str | None = Field(default=None, max_length=64)
+    auth_background_media_id: str | None = Field(default=None, max_length=64)
     section_backgrounds: dict[str, str] = Field(default_factory=dict)
     reason: str = Field(default="Updated public website appearance", min_length=5, max_length=500)
 
@@ -373,6 +374,9 @@ def _appearance_value(db: Session) -> dict:
     return {
         "logo_url": "/api/v1/public-site/media/" + logo_id if logo_id else None,
         "logo_media_id": logo_id,
+        "auth_background_url": ("/api/v1/public-site/media/" + value["auth_background_media_id"]) if value.get("auth_background_media_id") else None,
+        "auth_background_media_id": value.get("auth_background_media_id"),
+        "auth_background_content_type": (db.query(PlatformGlobalConfig).filter_by(config_key="public_site_media:" + value["auth_background_media_id"], is_current=True).first().value or {}).get("content_type") if value.get("auth_background_media_id") and db.query(PlatformGlobalConfig).filter_by(config_key="public_site_media:" + value["auth_background_media_id"], is_current=True).first() else None,
         "section_backgrounds": {key: "/api/v1/public-site/media/" + media_id for key, media_id in backgrounds.items() if key in APPEARANCE_SLOTS and isinstance(media_id, str)},
         "version": row.version if row else 0,
         "updated_at": row.created_at.isoformat() if row else None,
@@ -393,13 +397,15 @@ def save_public_site_appearance(payload: PublicAppearanceIn, user: User = Depend
     media_ids = list(payload.section_backgrounds.values())
     if payload.logo_media_id:
         media_ids.append(payload.logo_media_id)
+    if payload.auth_background_media_id:
+        media_ids.append(payload.auth_background_media_id)
     for media_id in media_ids:
         _ensure_media_exists(db, media_id)
     latest = db.query(PlatformGlobalConfig).filter_by(config_key=PUBLIC_APPEARANCE_KEY).order_by(PlatformGlobalConfig.version.desc()).with_for_update().first()
     version = (latest.version if latest else 0) + 1
     db.query(PlatformGlobalConfig).filter_by(config_key=PUBLIC_APPEARANCE_KEY, is_current=True).update({"is_current": False})
     row = PlatformGlobalConfig(config_key=PUBLIC_APPEARANCE_KEY, version=version,
-        value={"logo_media_id": payload.logo_media_id, "section_backgrounds": payload.section_backgrounds},
+        value={"logo_media_id": payload.logo_media_id, "auth_background_media_id": payload.auth_background_media_id, "section_backgrounds": payload.section_backgrounds},
         reason=payload.reason.strip(), is_current=True, created_by_user_id=user.id)
     db.add(row)
     db.add(AuditEvent(organization_id=None, actor_user_id=user.id, action="public_site.appearance.updated",
@@ -410,12 +416,14 @@ def save_public_site_appearance(payload: PublicAppearanceIn, user: User = Depend
     return _appearance_value(db)
 
 MAX_SITE_IMAGE_BYTES = 12 * 1024 * 1024
+MAX_SITE_VIDEO_BYTES = 50 * 1024 * 1024
 SITE_IMAGES = {
     "image/jpeg": (b"\xff\xd8\xff",),
     "image/png": (b"\x89PNG\r\n\x1a\n",),
     "image/gif": (b"GIF87a", b"GIF89a"),
     "image/webp": (b"RIFF",),
 }
+SITE_VIDEOS = {"video/mp4": (b"ftyp",), "video/webm": (b"\x1a\x45\xdf\xa3",)}
 
 
 @router.get("/api/v1/admin/public-site/media")
@@ -447,13 +455,18 @@ async def upload_public_site_media(
     if not filename or len(filename) > 180 or any(ord(char) < 32 for char in filename):
         raise HTTPException(422, "Invalid media filename")
     content_type = (file.content_type or "").lower().strip()
-    if content_type not in SITE_IMAGES:
-        raise HTTPException(415, "Upload a JPEG, PNG, GIF or WebP image")
-    data = await file.read(MAX_SITE_IMAGE_BYTES + 1)
-    if not data or len(data) > MAX_SITE_IMAGE_BYTES:
-        raise HTTPException(413, "Image must be between 1 byte and 12 MB")
-    if not any(data.startswith(signature) for signature in SITE_IMAGES[content_type]):
-        raise HTTPException(415, "Image content does not match its declared file type")
+    allowed_types = {**SITE_IMAGES, **SITE_VIDEOS}
+    if content_type not in allowed_types:
+        raise HTTPException(415, "Upload a JPEG, PNG, GIF, WebP, MP4 or WebM file")
+    limit = MAX_SITE_VIDEO_BYTES if content_type in SITE_VIDEOS else MAX_SITE_IMAGE_BYTES
+    data = await file.read(limit + 1)
+    if not data or len(data) > limit:
+        raise HTTPException(413, "Image files must be at most 12 MB; videos must be at most 50 MB")
+    valid_signature = any(data.startswith(signature) for signature in allowed_types[content_type])
+    if content_type == "video/mp4":
+        valid_signature = len(data) >= 12 and data[4:8] == b"ftyp"
+    if not valid_signature:
+        raise HTTPException(415, "Media content does not match its declared file type")
     if content_type == "image/webp" and (len(data) < 12 or data[8:12] != b"WEBP"):
         raise HTTPException(415, "Invalid WebP image")
     _scan(data)
@@ -499,14 +512,15 @@ def preview_public_site_media(
     if not row or not isinstance(row.value, dict):
         raise HTTPException(404, "Website media not found")
     content_type = row.value.get("content_type", "")
-    if content_type not in SITE_IMAGES:
-        raise HTTPException(415, "Website media has an unsupported image type")
+    if content_type not in {**SITE_IMAGES, **SITE_VIDEOS}:
+        raise HTTPException(415, "Website media has an unsupported type")
+    limit = MAX_SITE_VIDEO_BYTES if content_type in SITE_VIDEOS else MAX_SITE_IMAGE_BYTES
     try:
         remote = _s3().get_object(Bucket=settings.s3_bucket, Key=row.value["object_key"])
-        data = remote["Body"].read(MAX_SITE_IMAGE_BYTES + 1)
+        data = remote["Body"].read(limit + 1)
     except Exception as exc:
         raise HTTPException(503, "Website media is temporarily unavailable") from exc
-    if not data or len(data) > MAX_SITE_IMAGE_BYTES:
+    if not data or len(data) > limit:
         raise HTTPException(502, "Website media could not be read safely")
     return Response(data, media_type=row.value["content_type"], headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
@@ -518,7 +532,7 @@ def public_site_media(media_id: str, db: Session = Depends(get_db)):
         raise HTTPException(404, "Website media not found")
     appearance = db.query(PlatformGlobalConfig).filter_by(config_key=PUBLIC_APPEARANCE_KEY, is_current=True).first()
     appearance_value = appearance.value if appearance and isinstance(appearance.value, dict) else {}
-    referenced_ids = {appearance_value.get("logo_media_id")}
+    referenced_ids = {appearance_value.get("logo_media_id"), appearance_value.get("auth_background_media_id")}
     referenced_ids.update((appearance_value.get("section_backgrounds") or {}).values())
     is_public = media_id in referenced_ids
     linked = db.query(PortalWorkflowRecord).filter(
@@ -552,10 +566,11 @@ def public_site_media(media_id: str, db: Session = Depends(get_db)):
         data = remote["Body"].read(MAX_SITE_IMAGE_BYTES + 1)
     except Exception as exc:
         raise HTTPException(503, "Published website media is temporarily unavailable") from exc
-    if not data or len(data) > MAX_SITE_IMAGE_BYTES:
+    limit = MAX_SITE_VIDEO_BYTES if row.value.get("content_type") in SITE_VIDEOS else MAX_SITE_IMAGE_BYTES
+    if not data or len(data) > limit:
         raise HTTPException(502, "Published website media could not be read safely")
     content_type = row.value.get("content_type", "")
-    if content_type not in SITE_IMAGES:
+    if content_type not in {**SITE_IMAGES, **SITE_VIDEOS}:
         raise HTTPException(502, "Published website media has an unsupported type")
     return Response(data, media_type=content_type, headers={
         "Cache-Control": "public, max-age=300, stale-while-revalidate=3600",
