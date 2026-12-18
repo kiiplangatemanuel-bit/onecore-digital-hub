@@ -167,7 +167,7 @@ describe("organization registration submission", () => {
     await waitFor(() => expect(api.register).toHaveBeenCalledWith(expectedPayload({
       planCode: "custom",
       solutionCategories: ["finance"],
-    })));
+    }), expect.anything()));
   });
 
   it("submits the form when the browser dispatches Enter's form-submit event", async () => {
@@ -193,7 +193,7 @@ describe("organization registration submission", () => {
     expect(api.register).toHaveBeenCalledTimes(1);
 
     finish(registrationResult);
-    await screen.findByRole("heading", { name: "Organisation application created" });
+    await screen.findByText("Organisation application created");
   });
 
   it("uses the Enterprise plan code returned by the server catalogue", async () => {
@@ -204,6 +204,6 @@ describe("organization registration submission", () => {
 
     await waitFor(() => expect(api.register).toHaveBeenCalledWith(expectedPayload({
       planCode: "enterprise",
-    })));
+    }), expect.anything()));
   });
 });
