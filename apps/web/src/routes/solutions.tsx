@@ -20,8 +20,8 @@ function Solutions() {
     <SiteLayout>
       <PageHero
         eyebrow="Solutions"
-        title="Industry workflows, connected end to end."
-        intro="OneCore combines the right solution categories around your operating model, with shared records, permissions, approvals and financial controls."
+        title="Purpose-built technology for the industries we serve."
+        intro="OneCore delivers configurable enterprise systems for institutions, businesses and public organisations. Connect sector workflows with finance, people, documents, integrations and decision-ready reporting."
       />
       <Section>
         <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
