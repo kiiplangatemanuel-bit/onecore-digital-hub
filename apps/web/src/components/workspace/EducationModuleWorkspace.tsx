@@ -1751,7 +1751,7 @@ function StudentPortalSection() {
         {me.data && (
           <section className="flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-4 shadow-sm sm:flex-row sm:items-center sm:p-5" aria-label="Student profile">
             <div className="flex size-16 shrink-0 items-center justify-center rounded-full border-4 border-emerald-100 bg-emerald-50 text-xl font-bold text-emerald-800" aria-hidden="true">
-              {me.data.full_name.split(/\\s+/).map((part) => part[0]).filter(Boolean).slice(0, 2).join("").toUpperCase()}
+              {me.data.full_name.split(/\s+/).map((part) => part[0]).filter(Boolean).slice(0, 2).join("").toUpperCase()}
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">My profile</p>
