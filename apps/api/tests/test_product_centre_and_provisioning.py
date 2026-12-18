@@ -15,6 +15,7 @@ from app.core.education_models import EducationDepartment, EducationProgramme
 from app.core.models import (
     AuditEvent,
     Branch,
+    CustomDomain,
     HealthcareRoleAssignment,
     Membership,
     Organization,
@@ -154,7 +155,7 @@ def test_dependency_engine_blocks_missing_dependencies_and_mandatory_removal():
     assert "Admissions" in deact["reason"]
 
 
-def test_end_to_end_provisioning_isolation_deactivation_and_security():
+def test_end_to_end_provisioning_isolation_deactivation_and_security(monkeypatch):
     engine, TestingSession, client = _make_test_env()
     try:
         with TestingSession() as db:
