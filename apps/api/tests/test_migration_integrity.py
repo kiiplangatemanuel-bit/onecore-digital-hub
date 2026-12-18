@@ -8,7 +8,7 @@ import pytest
 
 API_ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS_DIR = API_ROOT / "migrations" / "versions"
-EXPECTED_HEAD = "0180_transcript_composite_index"
+EXPECTED_HEAD = "0182_tertiary_student_temporary_passwords"
 
 
 def _migration_paths():
