@@ -50,3 +50,15 @@ This library records a repeatable implementation method for OneCore client engag
 - Keep customer data tenant-scoped; platform support access must remain permissioned and audited.
 - Do not mark an integration connected without a provider-specific successful verification.
 - Treat the templates as starting points: every engagement must be tailored and approved by the client.
+
+
+## Persisted per-client delivery tracking
+
+The Superadmin Client Implementation area stores a checklist for each provisioned client. An authorized Superadmin initializes the seven-stage checklist once; repeated initialization is idempotent. Each task records its state, implementation notes, an evidence reference, the last updater and (when independently approved) the approver and approval timestamp.
+
+- Task states: not started, in progress, blocked, completed and approved.
+- Only completed tasks with a non-empty evidence reference can be approved.
+- The person who last updated a task cannot approve that same task.
+- Approved tasks are immutable; create a follow-up task for subsequent work.
+- Evidence references should point to access-controlled records (for example a ticket or vault reference). Do not paste credentials, patient data, student records or other sensitive data into notes.
+- This is evidence-reference tracking, not binary file upload or a document repository. The referenced system remains the authoritative evidence store.
