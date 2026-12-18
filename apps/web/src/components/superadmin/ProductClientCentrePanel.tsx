@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Boxes,
-  BookOpen,
   Building2,
   CheckCircle2,
   Lock,
@@ -24,13 +23,12 @@ import {
   type ServicePackageItem,
 } from "@/lib/product-centre";
 import { ClientProvisioningWizard } from "@/components/superadmin/ClientProvisioningWizard";
-import { ClientSetupGuide } from "@/components/superadmin/ClientSetupGuide";
 
 type Props = {
   canManage: boolean;
 };
 
-type CentreTab = "clients" | "guide" | "products" | "packages";
+type CentreTab = "clients" | "products" | "packages";
 
 export function ProductClientCentrePanel({ canManage }: Props) {
   const [subTab, setSubTab] = useState<CentreTab>("clients");
@@ -295,8 +293,7 @@ export function ProductClientCentrePanel({ canManage }: Props) {
           </p>
           <h3 className="text-xl font-bold">Product &amp; Client Management Centre</h3>
           <p className="mt-1 text-sm text-muted-foreground">
-            Manage official product priority, Education module dependencies, service packages, and
-            client tenant provisioning.
+            Manage client tenants and view each product with its corresponding modules.
           </p>
         </div>
         {canManage && (
@@ -305,64 +302,6 @@ export function ProductClientCentrePanel({ canManage }: Props) {
           </Button>
         )}
       </div>
-
-      {subTab === "clients" && (
-        <section className="rounded-xl border border-primary/20 bg-primary/[0.03] p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-primary">
-                Client delivery reference
-              </p>
-              <h3 className="mt-1 text-lg font-bold">OneCore implementation playbook</h3>
-            </div>
-            <a
-              href="https://appkings.co.ke"
-              target="_blank"
-              rel="noreferrer"
-              className="text-sm font-medium text-primary underline"
-            >
-              AppKings public reference
-            </a>
-          </div>
-          <p className="mt-2 text-sm text-muted-foreground">
-            AppKings’ public site highlights sector-specific products, client references and a
-            contact/quote path. It does not publish its first-client setup records, so OneCore uses
-            this transparent delivery sequence rather than claiming private AppKings procedures.
-          </p>
-          <ol className="mt-4 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
-            {[
-              [
-                "Discover",
-                "Record sector, organization structure, needs, users and success criteria.",
-              ],
-              ["Scope", "Agree products, modules, branches, integrations and subscription limits."],
-              [
-                "Provision",
-                "Create the isolated tenant, administrator, roles, permissions and branding.",
-              ],
-              ["Configure", "Set up workflows and import validated client-owned data."],
-              [
-                "Accept",
-                "Run client-led user acceptance, correct issues and train administrators.",
-              ],
-              ["Launch", "Record go-live approval, support contacts and the follow-up owner."],
-            ].map(([title, detail], index) => (
-              <li key={title} className="rounded-lg border bg-card p-3">
-                <span className="font-semibold">
-                  {index + 1}. {title}
-                </span>
-                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{detail}</p>
-              </li>
-            ))}
-          </ol>
-          <div className="mt-4">
-            <Button type="button" variant="outline" onClick={() => setSubTab("guide")}>
-              <BookOpen className="size-4" />
-              Open the full client setup guide
-            </Button>
-          </div>
-        </section>
-      )}
 
       {/* Sub-navigation */}
       <div
@@ -373,7 +312,6 @@ export function ProductClientCentrePanel({ canManage }: Props) {
         {(
           [
             { id: "clients", label: "Clients & Provisioning", icon: Building2 },
-            { id: "guide", label: "Client Setup Guide", icon: BookOpen },
             { id: "products", label: "Products & Modules", icon: Boxes },
             { id: "packages", label: "Service Packages", icon: Package },
           ] as const
@@ -415,8 +353,6 @@ export function ProductClientCentrePanel({ canManage }: Props) {
           {error}
         </div>
       )}
-
-      {subTab === "guide" && <ClientSetupGuide catalog={catalog} />}
 
       {/* Products first; selecting a product reveals its registered modules. */}
       {subTab === "products" && (
