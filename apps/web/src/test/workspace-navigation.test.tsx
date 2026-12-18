@@ -7,8 +7,9 @@ import { SiteHeader } from "@/components/site/SiteHeader";
 import { WorkspaceSidebar, groupWorkspaceModules } from "@/components/workspace/WorkspaceSidebar";
 
 vi.mock("@tanstack/react-router", () => ({
-  Link: ({ to, params, children, className }: { to: string; params?: { module?: string }; children: ReactNode; className?: string }) => {
-    const href = to.replace("$module", params?.module ?? "$module");
+  Link: ({ to, params, hash, children, className }: { to: string; params?: { module?: string }; hash?: string; children: ReactNode; className?: string }) => {
+    const route = to.replace("$module", params?.module ?? "$module");
+    const href = hash ? `${route}#${hash}` : route;
     return <a href={href} className={className}>{children}</a>;
   },
   useLocation: ({ select }: { select?: (location: { pathname: string }) => unknown } = {}) =>
