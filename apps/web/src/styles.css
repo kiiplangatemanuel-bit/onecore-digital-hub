@@ -373,5 +373,11 @@ main#main section:not(.surface-ink) select,
 :root[data-onecore-public-theme="true"] header[data-onecore-public-header="true"] [data-radix-popper-content-wrapper] { color: var(--foreground); }
 :root[data-onecore-public-theme="true"] footer[data-onecore-public-footer="true"] { background-color: var(--footer-background) !important; }
 :root[data-onecore-public-theme="true"] footer[data-onecore-public-footer="true"] .text-orange-400 { color: var(--accent) !important; }
+:root[data-onecore-public-theme="true"] [data-onecore-public-mobile-menu="true"] { background-color: var(--header-background) !important; color: var(--foreground) !important; }
+:root[data-onecore-public-theme="true"] [data-onecore-public-mobile-menu="true"] a,
+:root[data-onecore-public-theme="true"] [data-onecore-public-mobile-menu="true"] button,
+:root[data-onecore-public-theme="true"] [data-onecore-public-mobile-menu="true"] [role="menuitem"] { color: var(--foreground) !important; }
+:root[data-onecore-public-theme="true"] [data-onecore-public-mobile-menu="true"] .bg-white { background-color: var(--header-background) !important; }
+:root[data-onecore-public-theme="true"] [data-onecore-public-mobile-menu="true"] .border-slate-200 { border-color: var(--border) !important; }
 :root[data-onecore-public-theme="true"] footer[data-onecore-public-footer="true"] .text-slate-300 { color: rgba(255,255,255,.82) !important; }
 :root[data-onecore-public-theme="true"] .public-theme-surface { background-color: var(--card) !important; color: var(--foreground) !important; }
