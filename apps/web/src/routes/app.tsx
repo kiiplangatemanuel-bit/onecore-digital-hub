@@ -58,7 +58,7 @@ function Workspace() {
   });
   const dashboardState = getWorkspaceDashboardState(
     activeOrg,
-    access.isPending || dashboard.isPending,
+    access.isPending || (hasOrganizationAccess && dashboard.isPending),
     access.isError || dashboard.isError,
     hasOrganizationAccess,
   );
