@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { COMPANY, companyNav, offerings, type NavLink } from "@/lib/site";
+import { COMPANY, offerings, type NavLink } from "@/lib/site";
 import { Logo } from "./Logo";
 import { PublicContactDetails } from "./PublicContactDetails";
 import { isPlatformHostname } from "@/lib/tenant-branding";
@@ -8,7 +8,7 @@ const platform: NavLink[] = [
   { label: "Solutions", to: "/solutions" },
   { label: "Pricing", to: "/pricing" },
   { label: "Documentation", to: "/docs" },
-  { label: "Search", to: "/search" },
+  { label: "Support", to: "/support" },
 ];
 
 const account: NavLink[] = [
@@ -53,6 +53,12 @@ function Column({
   );
 }
 
+const companyLinks: NavLink[] = [
+  { label: "About us", to: "/about" },
+  { label: "Careers", to: "/careers" },
+  { label: "Trust and Security", to: "/trust" },
+];
+
 export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
   if (minimal) {
     const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
@@ -83,7 +89,7 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
           links={offerings.map((o) => ({ label: o.name, to: `/products/${o.slug}`, slug: o.slug }))}
         />
         <Column title="Platform" links={platform} />
-        <Column title="Company" links={companyNav.map((c) => ({ label: c.label, to: c.to }))} />
+        <Column title="Company" links={companyLinks} />
         <Column title="Account" links={account} />
         <div>
           <h3 className="eyebrow text-ink-muted">Contact</h3>
