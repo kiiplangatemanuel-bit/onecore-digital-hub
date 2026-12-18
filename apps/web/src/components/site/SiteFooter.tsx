@@ -115,7 +115,6 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
           <p>
             © {new Date().getFullYear()} {COMPANY}. All rights reserved.
           </p>
-          {!isHomepage ? <p>onecore.co.ke</p> : null}
         </div>
       </div>
     </footer>
