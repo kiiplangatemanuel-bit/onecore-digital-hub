@@ -15,7 +15,7 @@ export const Route = createFileRoute("/register")({
   component: Register,
 });
 
-function Register() {
+export function Register() {
   const configured = isApiConfigured();
   const [errors, setErrors] = useState<FieldErrors>({});
   const [planCode, setPlanCode] = useState<"starter" | "custom" | "enterprise">("starter");
