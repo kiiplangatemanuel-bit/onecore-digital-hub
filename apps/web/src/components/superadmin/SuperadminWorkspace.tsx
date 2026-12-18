@@ -138,6 +138,10 @@ const PLATFORM_ROLES = new Set([
 export function isPlatformAdministratorRole(role: unknown): boolean {
   return typeof role === "string" && PLATFORM_ROLES.has(role.trim().toLowerCase());
 }
+
+export function isRootSuperadminRole(role: unknown): boolean {
+  return typeof role === "string" && role.trim().toLowerCase() === "root_superadmin";
+}
 export function visibleSuperadminTabs(permissions: string[]): Tab[] {
   const effective = new Set(permissions);
   return SUPERADMIN_TABS.filter((tab) => effective.has("*") || effective.has(tab.permission));
