@@ -28,7 +28,7 @@ function FooterGroup({
   links: { label: string; to: string; slug?: string }[];
 }) {
   return (
-    <section className="flex w-full flex-col items-center text-center">
+    <section className="flex w-full flex-col items-center justify-center text-center">
       <h3 className="text-base font-semibold text-white">{title}</h3>
       <ul className="mt-5 flex flex-col items-center gap-3">
         {links.map((link) => (
@@ -85,8 +85,8 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
   }
 
   return (
-    <footer className="bg-[#1b2d3b] text-white">
-      <div className="mx-auto flex w-full max-w-5xl flex-col items-center gap-12 px-5 py-14 text-center">
+    <footer className="!bg-[#1b2d3b] bg-none text-white [&_*]:text-center">
+      <div className="mx-auto flex w-full max-w-5xl flex-col items-center justify-center gap-12 px-5 py-14 text-center">
         <FooterGroup title="Quick Links" links={quickLinks} />
         <FooterGroup title="Our Solutions" links={solutionLinks} />
         <FooterGroup
@@ -99,7 +99,7 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
         />
         <section className="flex w-full flex-col items-center text-center">
           <h3 className="text-base font-semibold text-white">Contact Us</h3>
-          <div className="mt-5 flex w-full justify-center text-center text-sm text-slate-300 [&>div]:flex [&>div]:flex-col [&>div]:items-center [&_a]:justify-center [&_li]:flex-col [&_li]:items-center">
+          <div className="mt-5 flex w-full justify-center text-center text-sm text-slate-300 [&>div]:!mx-auto [&>div]:!flex [&>div]:!w-full [&>div]:!flex-col [&>div]:!items-center [&_a]:!justify-center [&_li]:!flex-col [&_li]:!items-center">
             <PublicContactDetails compact />
           </div>
         </section>
