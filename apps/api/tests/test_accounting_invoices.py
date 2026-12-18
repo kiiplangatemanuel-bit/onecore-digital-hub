@@ -12,7 +12,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.core.database import Base
-from app.core.models import (AccountingAccount, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, AccountingJournal, AccountingJournalLine, CRMCampaignAttribution, CRMContact, Membership, Organization, User)
+from app.core.models import (AccountingAccount, AccountingBankStatement, AccountingBankStatementLine, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, AccountingJournal, AccountingJournalLine, CRMCampaignAttribution, CRMContact, Membership, Organization, User)
 from app.core.schemas import AccountingInvoiceIn, AccountingInvoicePaymentIn
 from app.main import app
 from app.api import routes as accounting_routes
@@ -469,6 +469,32 @@ def test_customer_invoice_payment_and_journal_commit_audit_atomically():
                 status="posted", created_by=user.id,
             )
             db.add(invoice)
+            db.flush()
+
+            statement = AccountingBankStatement(
+                organization_id=org.id,
+                bank_account_id=cash.id,
+                statement_reference="STMT-RECEIPT-E2E-001",
+                start_date=datetime(2026, 11, 1, tzinfo=timezone.utc),
+                end_date=datetime(2026, 11, 30, tzinfo=timezone.utc),
+                opening_balance=Decimal("0.00"),
+                closing_balance=Decimal("125.00"),
+                status="imported",
+                created_by=user.id,
+            )
+            db.add(statement)
+            db.flush()
+            statement_line = AccountingBankStatementLine(
+                organization_id=org.id,
+                statement_id=statement.id,
+                bank_account_id=cash.id,
+                line_number=1,
+                transaction_date=datetime(2026, 11, 10, tzinfo=timezone.utc),
+                description="Imported customer receipt",
+                reference="RCPT-E2E-001",
+                amount=Decimal("125.00"),
+            )
+            db.add(statement_line)
             db.commit()
 
             membership = SimpleNamespace(
@@ -492,6 +518,7 @@ def test_customer_invoice_payment_and_journal_commit_audit_atomically():
                     payment_account_id=cash.id, amount="125.00",
                     payment_date="2026-11-10", reference="RCPT-E2E-001",
                     idempotency_key="receivable-payment-e2e-001",
+                    bank_statement_line_id=statement_line.id,
                 ),
                 membership=membership, user=user, db=db,
             )
