@@ -94,7 +94,7 @@ export function WorkspaceSidebar() {
   }));
 
   return (
-    <nav aria-label="Workspace navigation" className="rounded-2xl border border-border/80 bg-card/95 p-3 shadow-elevated">
+    <nav aria-label="Workspace navigation" className="workspace-sidebar rounded-2xl border border-border/80 bg-card/95 p-3 shadow-elevated">
       <a href="/app" className="block rounded-xl px-3 py-3 text-sm font-semibold transition-colors hover:bg-muted">Workspace overview</a>
       {!organizationId ? (
         <p className="px-3 py-2 text-xs text-muted-foreground">Select an organization to load its assigned modules.</p>
