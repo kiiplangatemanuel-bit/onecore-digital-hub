@@ -23,6 +23,7 @@ import { HomepageMediaPanel } from "@/components/superadmin/HomepageMediaPanel";
 import { ReviewModerationPanel } from "@/components/superadmin/ReviewModerationPanel";
 import { ProductClientCentrePanel } from "@/components/superadmin/ProductClientCentrePanel";
 import { PlatformContactProfilePanel } from "@/components/superadmin/PlatformContactProfilePanel";
+import { ClientImplementationPanel } from "@/components/superadmin/ClientImplementationPanel";
 
 type PermissionSnapshot = { platform_role: string; permissions: string[]; root: boolean };
 type MfaSnapshot = {
@@ -64,6 +65,12 @@ export const SUPERADMIN_TABS: Tab[] = [
     label: "Company Profile & Contacts",
     permission: "global_config.read",
     endpoint: "/admin/platform/global-config",
+  },
+  {
+    id: "clientImplementation",
+    label: "Client Implementation",
+    permission: "organizations.read",
+    endpoint: "/admin/platform/product-centre/clients",
   },
   {
     id: "organizations",
@@ -396,6 +403,8 @@ export function SuperadminWorkspace() {
             canRead={canManagePlatformArea(permissions.permissions, "global_config.read")}
             canManage={canManagePlatformArea(permissions.permissions, "global_config.manage")}
           />
+        ) : activeTab === "clientImplementation" ? (
+          <ClientImplementationPanel canManage={canManagePlatformArea(permissions.permissions, "organizations.manage")} />
         ) : activeTab === "organizations" ? (
           <OrganizationsPanel
             canManage={canManagePlatformArea(permissions.permissions, "organizations.manage")}
