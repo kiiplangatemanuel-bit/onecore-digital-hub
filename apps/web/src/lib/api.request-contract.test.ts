@@ -50,9 +50,9 @@ describe("frontend API request contract", () => {
   });
 
   it("sends JSON mutations with the same verified browser context", async () => {
-    window.sessionStorage.setItem("onecore_access_token", "user-session-token");
-    window.sessionStorage.setItem("onecore_active_organization_id", "52");
-    window.sessionStorage.setItem("onecore_active_branch_id", "branch-9");
+    setAccessToken("user-session-token");
+    setActiveOrganizationId("52");
+    setActiveBranchId("branch-9");
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: "created" }), {
       status: 201,
       headers: { "Content-Type": "application/json" },
@@ -74,8 +74,8 @@ describe("frontend API request contract", () => {
   });
 
   it("does not send a stale branch when the browser has no branch selection", async () => {
-    window.sessionStorage.setItem("onecore_access_token", "user-session-token");
-    window.sessionStorage.setItem("onecore_active_organization_id", "52");
+    setAccessToken("user-session-token");
+    setActiveOrganizationId("52");
     const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -88,9 +88,9 @@ describe("frontend API request contract", () => {
   });
 
   it("keeps public requests isolated from saved identity and tenant context", async () => {
-    window.sessionStorage.setItem("onecore_access_token", "must-not-leak");
-    window.sessionStorage.setItem("onecore_active_organization_id", "52");
-    window.sessionStorage.setItem("onecore_active_branch_id", "branch-9");
+    setAccessToken("must-not-leak");
+    setActiveOrganizationId("52");
+    setActiveBranchId("branch-9");
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify([]), {
       status: 200,
       headers: { "Content-Type": "application/json" },
@@ -111,9 +111,9 @@ describe("frontend API request contract", () => {
   });
 
   it("uploads multipart files with auth and tenant context without overriding the boundary", async () => {
-    window.sessionStorage.setItem("onecore_access_token", "user-session-token");
-    window.sessionStorage.setItem("onecore_active_organization_id", "52");
-    window.sessionStorage.setItem("onecore_active_branch_id", "branch-9");
+    setAccessToken("user-session-token");
+    setActiveOrganizationId("52");
+    setActiveBranchId("branch-9");
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: 81 }), {
       status: 201,
       headers: { "Content-Type": "application/json" },
