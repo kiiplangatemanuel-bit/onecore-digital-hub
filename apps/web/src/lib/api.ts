@@ -796,7 +796,11 @@ async function executeRequest<T>(
 }
 
 export function publicApiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  return executeRequest<T>(path, options, false);
+  // Public resources must not receive refresh cookies or ambient user identity.
+  // Auth bootstrap endpoints are the exception: they deliberately use the
+  // HttpOnly refresh cookie and CSRF token to establish or rotate a session.
+  const credentials = options.credentials ?? (isAuthCredentialRoute(path) ? "include" : "omit");
+  return executeRequest<T>(path, { ...options, credentials }, false);
 }
 
 export function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
