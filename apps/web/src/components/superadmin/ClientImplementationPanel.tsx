@@ -19,7 +19,7 @@ type ClientList = { items: Client[]; total: number; limit: number; offset: numbe
 type ImplementationTask = {
   id: number; organization_id: number; stage_key: string; task_key: string;
   title: string; description: string; status: "not_started" | "in_progress" | "blocked" | "completed" | "approved";
-  notes: string; evidence_reference: string; approved_by_user_id: number | null;
+  notes: string; evidence_reference: string; updated_by_user_id: number; approved_by_user_id: number | null;
   approved_at: string | null; updated_at: string | null;
 };
 type ClientDetail = {
