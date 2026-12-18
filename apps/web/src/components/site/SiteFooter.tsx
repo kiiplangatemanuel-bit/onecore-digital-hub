@@ -8,7 +8,7 @@ const platform: NavLink[] = [
   { label: "Solutions", to: "/solutions" },
   { label: "Pricing", to: "/pricing" },
   { label: "Documentation", to: "/docs" },
-  { label: "Support", to: "/support" },
+  { label: "Products", to: "/products" },
 ];
 
 const account: NavLink[] = [
