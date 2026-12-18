@@ -403,7 +403,9 @@ export function SuperadminWorkspace() {
             {dataError}
           </div>
         )}
-        {activeTab === "productCentre" ? (
+        {activeTab === "documents" ? (
+          <SuperadminDocumentsPanel />
+        ) : activeTab === "productCentre" ? (
           <ProductClientCentrePanel
             canManage={canManagePlatformArea(permissions.permissions, "organizations.manage")}
           />
