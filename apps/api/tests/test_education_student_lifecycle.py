@@ -5,6 +5,7 @@ from app.main import app
 from app.api.education_student_lifecycle import ServiceRequestIn, ServiceRequestAction, ClearanceDecision, GraduationSubmit, GraduationDecision, FinanceClearanceIn, complete_registry_clearance, approve_graduation_award, issue_graduation_transcript, record_student_finance_clearance, action_student_service_request
 from app.api.education_student_lifecycle import ServiceRequestIn, ServiceRequestAction, ClearanceDecision, GraduationSubmit, GraduationDecision
 from app.core.authorization import request_module_action
+from app.core.education_models import EducationDepartment
 from app.core.education_student_lifecycle_models import (
     EducationGraduationApplication, EducationTranscript, EducationFinanceClearance,
     EducationStudentServiceRequest, EducationDepartmentalClearance,
@@ -124,12 +125,12 @@ def test_lifecycle_row_lookup_rejects_cross_tenant_and_cross_branch_records():
     assert branch_error.value.status_code == 404
 
 def test_transcript_digest_detects_snapshot_tampering():
-    from app.api.education_student_lifecycle import _transcript_digest
+    from app.api.education_student_lifecycle import _snapshot_digest
     original = {"student_number": "SYN-001", "academic_records": [{"unit_code": "ICT101", "grade": "A"}]}
-    digest = _transcript_digest(original)
+    digest = _snapshot_digest(original)
     tampered = {"student_number": "SYN-001", "academic_records": [{"unit_code": "ICT101", "grade": "F"}]}
-    assert _transcript_digest(original) == digest
-    assert _transcript_digest(tampered) != digest
+    assert _snapshot_digest(original) == digest
+    assert _snapshot_digest(tampered) != digest
 
 class _FakeQuery:
     def __init__(self, rows):
@@ -407,7 +408,7 @@ def test_graduation_eligibility_blocks_outstanding_finance_balance(monkeypatch):
     monkeypatch.setattr(lifecycle, "_branch", lambda *args: True)
     student = SimpleNamespace(
         id=7, organization_id=1, programme_id=2, curriculum_id=10,
-        branch_id=None, status="active",
+        branch_id=None, status="active", current_level=1,
     )
     membership = SimpleNamespace(organization_id=1)
     eligibility = lifecycle._graduation_eligibility(DB(), membership, student)
@@ -488,7 +489,7 @@ def test_finance_approval_requires_zero_balance_and_explicit_officer_attestation
     assert "finance_attestation" in eligibility
     assert "finance_attestation.verified_by is not None" in eligibility
     assert "finance_attestation.verified_at is not None" in eligibility
-    assert "\"finance_cleared\": outstanding<=Decimal(\"0.00\")" not in eligibility
+    assert "\"finance_cleared\": outstanding<=Decimal(\"0.00\") and finance_attestation is not None" in eligibility
 
 
 def test_finance_clearance_downgrade_is_guarded_and_0174_is_data_preserving():
@@ -508,3 +509,24 @@ def test_transcript_model_retains_hmac_and_student_verification_audit():
     assert "student_verified_at" in columns
     assert "student_verified_by" in columns
 
+
+
+def test_transcript_tenant_student_index_has_forward_migration():
+    from pathlib import Path
+    from app.core.education_student_lifecycle_models import EducationTranscript
+
+    model_index = next(
+        (index for index in EducationTranscript.__table__.indexes
+         if index.name == "ix_education_transcript_org_student"),
+        None,
+    )
+    assert model_index is not None
+    assert tuple(column.name for column in model_index.columns) == (
+        "organization_id",
+        "student_id",
+    )
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0180_transcript_composite_index.py"
+    source = migration.read_text(encoding="utf-8")
+    assert 'revision = "0180_transcript_composite_index"' in source
+    assert 'down_revision = "0179_product_client_provisioning"' in source
+    assert '"ix_education_transcript_org_student"' in source

@@ -41,12 +41,13 @@ describe("API sign-in readiness", () => {
     const loginCall = vi.mocked(fetch).mock.calls[1];
     const loginUrl = String(loginCall?.[0]);
     const loginInit = loginCall?.[1] as RequestInit;
-    expect(loginUrl).toContain("/api/v1/auth/login?audience=admin");
+    expect(loginUrl).toContain("/api/v1/auth/login");
     expect(loginUrl).not.toContain("admin@example.test");
     expect(loginUrl).not.toContain("password");
     expect(loginInit.method).toBe("POST");
     expect(String(loginInit.body)).toContain("username=admin%40example.test");
     expect(String(loginInit.body)).toContain("password=password");
+    expect(String(loginInit.body)).toContain("scope=admin");
     expect(onStatus).toHaveBeenCalledWith(expect.stringContaining("Waking up"));
     expect(onStatus).toHaveBeenCalledWith(expect.stringContaining("ready"));
   });

@@ -338,7 +338,7 @@ def test_school_mpesa_stk_route_is_provider_callback_bound():
     from pathlib import Path
     source=(Path(__file__).resolve().parents[1]/"app"/"api"/"mpesa.py").read_text(encoding="utf-8")
     assert '/school/fees/payments/{payment_id}/stk-push' in source
-    assert 'verification_method="daraja_stk_callback"' in source
+    assert '"verification_method": "daraja_stk_callback"' in source
     assert "school_fee_payment_id=payment.id" in source
     assert "intent.school_fee_payment_id is not None" in source
 
@@ -356,10 +356,10 @@ def test_school_refund_b2c_provider_callback_and_ledger_post_routes_are_register
 def test_school_mpesa_callbacks_use_token_bound_branch_scope_before_lookup():
     from pathlib import Path
     source=(Path(__file__).resolve().parents[1]/"app"/"api"/"mpesa.py").read_text(encoding="utf-8")
-    assert source.count("set_verified_branch_scope(db, \"*\")") >= 2
+    assert source.count("set_verified_branch_scope(db, intent.branch_id)") >= 2
     assert "school_fee_payment_id=payment.id" in source
     assert "school_fee_refund_id=refund.id" in source
-    assert "verification_method=\"daraja_stk_callback\"" in source
+    assert '"verification_method": "daraja_stk_callback"' in source
     assert "provider_confirmed_pending_ledger" in source
     paths=app.openapi()["paths"]
     assert "/api/v1/integrations/mpesa/school/fees/payments/{payment_id}/stk-push" in paths
@@ -442,7 +442,7 @@ def test_school_mpesa_refund_payout_must_match_approved_destination():
     from pathlib import Path
     source=(Path(__file__).resolve().parents[1]/"app"/"api"/"mpesa.py").read_text(encoding="utf-8")
     assert 'expected_phone=normalize_phone(str(data.get("destination_reference","")))' in source
-    assert 'if phone!=expected_phone:' in source
+    assert 'if phone != expected_phone:' in source
     assert 'M-Pesa payout phone must match the approved refund destination' in source
 
 
@@ -488,3 +488,25 @@ def test_school_finance_frontend_exposes_statement_and_provider_reconciliation_s
     assert '"/accounting/bank-statements/{id}/reconcile"' in source
     assert '"/school/fees/refunds/{id}/post"' in source
     assert '"/school/notifications/{id}/deliveries"' in source
+
+
+def test_school_mpesa_verification_requires_independent_operator_and_reconciled_batch():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "school_advanced.py").read_text(encoding="utf-8")
+    assert '@router.post("/school/fees/payments/{payment_id}/verify-mpesa")' in source
+    assert 'payment.created_by == u.id' in source
+    assert 'intent.requested_by == u.id' in source
+    assert 'status="reconciled"' in source
+    assert 'daraja_callback_and_reconciled_settlement' in source
+
+
+def test_school_mpesa_callbacks_preserve_collection_verification_and_refund_idempotency():
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "mpesa.py").read_text(encoding="utf-8")
+    assert "if intent.school_fee_payment_id is not None:" in source
+    assert '"verification_method": "daraja_stk_callback"' in source
+    assert '"awaiting_settlement_reconciliation"' in source
+    assert "if intent.school_fee_refund_id is not None:" in source
+    assert "_mpesa_receipt_already_used(db, receipt, exclude_refund_intent_id=intent.id)" in source
+    assert '"provider_confirmed_pending_ledger"' in source

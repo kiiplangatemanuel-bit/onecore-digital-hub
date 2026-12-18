@@ -162,7 +162,7 @@ export function OneCoreAiPlatformPanel() {
 
   if (features.isPending) return <div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">Loading OneCore AI product entitlements…</div>;
   if (features.isError) return <div role="alert" className="rounded-xl border border-destructive/30 bg-card p-4 text-sm text-destructive">{describeApiError(features.error)}</div>;
-  const subscribed = features.data.subscribed;
+  const aiAvailable = features.data.module_access && features.data.provider_configured;
   const feature = (key: string) => features.data.features.some((x) => x.key === key && x.enabled);
   const busy = saveSettings.isPending || createAgent.isPending || runAgent.isPending || analyze.isPending || generateDocument.isPending || answerSupport.isPending || createSupportTicket.isPending || draftTicketReply.isPending || publishTicketReply.isPending || resolveTicket.isPending || saveKnowledge.isPending || archiveKnowledge.isPending;
 
@@ -170,19 +170,19 @@ export function OneCoreAiPlatformPanel() {
     <section className="rounded-xl border bg-card p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div><h2 className="text-lg font-semibold">OneCore AI product controls</h2><p className="text-sm text-muted-foreground">Subscription entitlements and organisation-level feature access.</p></div>
-        <span className={"rounded-full px-3 py-1 text-xs font-semibold " + (subscribed ? "bg-emerald-100 text-emerald-800" : "bg-muted text-muted-foreground")}>{subscribed ? "AI subscription active" : "AI subscription required"}</span>
+        <span className={"rounded-full px-3 py-1 text-xs font-semibold " + (aiAvailable ? "bg-emerald-100 text-emerald-800" : "bg-muted text-muted-foreground")}>{aiAvailable ? "AI access available" : "AI access unavailable"}</span>
       </div>
       <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {features.data.features.map((item) => <label key={item.key} className="flex items-start gap-3 rounded-lg border p-3 text-sm">
-          <input type="checkbox" className="mt-1" checked={enabled.includes(item.key)} disabled={!item.subscribed || !subscribed}
+          <input type="checkbox" className="mt-1" checked={enabled.includes(item.key)} disabled={!item.available || !aiAvailable}
             onChange={(event) => setEnabled((current) => event.target.checked ? [...current, item.key] : current.filter((x) => x !== item.key))} />
-          <span><span className="block font-medium">{item.name}</span><span className="text-xs text-muted-foreground">{!item.subscribed ? "Not in subscription" : item.enabled ? "Enabled" : "Disabled"}</span></span>
+          <span><span className="block font-medium">{item.name}</span><span className="text-xs text-muted-foreground">{!item.available ? "Unavailable for this organisation" : item.enabled ? "Enabled" : "Disabled"}</span></span>
         </label>)}
       </div>
       <div className="mt-4 grid gap-3 sm:grid-cols-3">
         <label className="text-sm font-medium">Default language<select value={language} onChange={(e) => setLanguage(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="en">English</option><option value="sw">Kiswahili</option><option value="fr">French</option><option value="ar">Arabic</option><option value="so">Somali</option><option value="am">Amharic</option></select></label>
         <label className="text-sm font-medium">Monthly token budget<input type="number" min="0" value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="No organisation limit" className="mt-1 h-10 w-full rounded-md border bg-background px-3" /></label>
-        <div className="flex items-end"><Button disabled={!subscribed || busy} onClick={() => saveSettings.mutate()}>Save organisation controls</Button></div>
+        <div className="flex items-end"><Button disabled={!aiAvailable || busy} onClick={() => saveSettings.mutate()}>Save organisation controls</Button></div>
       </div>
       <p className="mt-3 text-xs text-muted-foreground">Only organisation administrators can save these controls. Superadmin subscription entitlements remain authoritative.</p>
     </section>

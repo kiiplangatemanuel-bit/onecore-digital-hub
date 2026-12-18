@@ -13,7 +13,7 @@ export const Route = createFileRoute("/careers/portal")({
   component: ApplicantPortal,
 });
 
-type Vacancy = {id:number;payload:Record<string,unknown>};
+type Vacancy = {id:number;payload:Record<string,unknown>;created_at?:string};
 type Application = {id:number;payload:Record<string,unknown>;status:string;created_at:string};
 
 function ApplicantPortal() {

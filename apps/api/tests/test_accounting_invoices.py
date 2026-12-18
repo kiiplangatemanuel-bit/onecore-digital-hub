@@ -12,7 +12,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.core.database import Base
-from app.core.models import (AccountingAccount, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, AccountingJournal, AccountingJournalLine, CRMCampaignAttribution, Membership, Organization, User)
+from app.core.models import (AccountingAccount, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, AccountingJournal, AccountingJournalLine, CRMCampaignAttribution, CRMContact, Membership, Organization, User)
 from app.core.schemas import AccountingInvoiceIn, AccountingInvoicePaymentIn
 from app.main import app
 from app.api import routes as accounting_routes
@@ -271,7 +271,7 @@ def test_supplier_invoice_payment_requires_matching_unmatched_bank_evidence():
         def first(self): return bank_line if self.model is AccountingBankStatementLine else statement
     class DB:
         def query(self, model): return Query(model)
-    membership = SimpleNamespace(organization_id=4, branch_scope=None, _effective_permissions={"manage"})
+    membership = SimpleNamespace(organization_id=4, branch_scope="*", _effective_permissions={"manage"})
     invoice = SimpleNamespace(invoice_type="payable", branch_id=None)
     account = SimpleNamespace(id=3)
     payload = SimpleNamespace(bank_statement_line_id=10, amount=Decimal("125.00"),
@@ -366,7 +366,7 @@ def test_bank_statement_import_match_and_reconcile_commit_audit_atomically():
             db.commit()
 
             membership = SimpleNamespace(
-                organization_id=org.id, branch_scope=None,
+                organization_id=org.id, branch_scope="*",
                 _effective_permissions={"manage"},
             )
             audit_commits = []
@@ -472,7 +472,7 @@ def test_customer_invoice_payment_and_journal_commit_audit_atomically():
             db.commit()
 
             membership = SimpleNamespace(
-                organization_id=org.id, branch_scope=None,
+                organization_id=org.id, branch_scope="*",
                 _effective_permissions={"create"},
             )
             audit_commits = []

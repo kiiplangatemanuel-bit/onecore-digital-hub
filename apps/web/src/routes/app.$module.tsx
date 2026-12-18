@@ -25,9 +25,9 @@ export function resolveWorkflowActionPath(template: string, targetId: string): s
   if (template.includes("{mark_id}") && !ids[1]) throw new Error("Enter assessment ID and mark ID separated by a comma");
   return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? "")).replace("{mark_id}", encodeURIComponent(ids[1] ?? "")).replace("{payment_id}", encodeURIComponent(ids[1] ?? ids[0] ?? ""));
 }
-const resource = (id: string, label: string, endpoint: string, createPath?: string, payload?: unknown, actions: Action[] = []): Resource =>
+const resource = (id: string, label: string, endpoint: Resource["endpoint"], createPath?: string, payload?: unknown, actions: Action[] = []): Resource =>
   ({ id, label, endpoint, createPath, payload: payload ? json(payload) : "{}", actions });
-const modules: Record<string, ModuleConfig> = {
+export const modules: Record<string, ModuleConfig> = {
   website: { title: "Website & Digital Presence", description: "Manage your branded public website, pages, SEO and customer-owned public and staff domains. Existing OneCore staff, roles, permissions, branches and subscriptions remain unchanged.", resources: [
     resource("settings", "Website identity, branding & SEO", "/website/settings", undefined, undefined, [
       { label: "Save website settings and publish state", method: "PUT", path: "/website/settings", body: json({ site_name: "", tagline: "", logo_url: "", favicon_url: "", primary_color: "#173b67", accent_color: "#e6a23c", font_family: "system", contact_email: "", contact_phone: "", address: "", about: "", social_links: {}, seo_title: "", seo_description: "", published: false }) }
@@ -108,7 +108,7 @@ const modules: Record<string, ModuleConfig> = {
     resource("bank-evidence","Unmatched Bank Payment Evidence","/accounting/bank-statements/unmatched"),
     resource("fiscal-periods","Fiscal Periods","/accounting/fiscal-periods","/accounting/fiscal-periods",{code:"FY2026",start_date:"2026-01-01",end_date:"2026-12-31"},[{label:"Check close readiness",method:"GET",path:"/accounting/fiscal-periods/{id}/close-check"},{label:"Close fiscal period",path:"/accounting/fiscal-periods/{id}/close"}]),
     resource("fx-settlements","FX Settlements","/api/v1/accounting/fx/settlements","/api/v1/accounting/fx/settlements",{currency:"USD",settlement_date:"2026-11-13",position_type:"asset",foreign_amount:"100",carrying_base_amount:"13000",settlement_rate:"0.0076923077",settlement_rate_source:"Treasury",settlement_rate_reference:"TREASURY-REF",position_account_id:1,bank_account_id:2,fx_gain_account_id:3,fx_loss_account_id:4,reference:"FX-SET-001",memo:"USD receivable settlement",idempotency_key:"fx-settlement-001"}),
-    resource("fixed-assets","Fixed Assets","/accounting/fixed-assets","/accounting/fixed-assets",{asset_code:"FA-001",name:"Equipment",acquisition_date:"2026-11-13",cost:"100000",salvage_value:"10000",useful_life_months:60,asset_account_id:1,accumulated_depreciation_account_id:2,depreciation_expense_account_id:3,payment_account_id:4},[{label:"Run depreciation",path:"/accounting/fixed-assets/{id}/depreciation",body:json({period_date:"2026-11-30",idempotency_key:"depreciation-001"})}])
+    resource("fixed-assets","Fixed Assets","/accounting/fixed-assets","/accounting/fixed-assets",{asset_code:"FA-001",name:"Equipment",acquisition_date:"2026-11-13",cost:"100000",salvage_value:"10000",useful_life_months:60,asset_account_id:1,accumulated_depreciation_account_id:2,depreciation_expense_account_id:3,payment_account_id:4},[{label:"Run depreciation",path:"/accounting/fixed-assets/{id}/depreciation",body:json({period_date:"2026-11-30",idempotency_key:"depreciation-001"})}]),
     resource("university-fee-structures","University Fee Structures","/education/finance/fee-structures","/education/finance/fee-structures",{programme_id:1,academic_year_id:1,semester_id:1,branch_id:null,code:"BSCIT-2027",name:"BSc IT 2027 Fee Structure",currency:"KES",lines:[{code:"TUITION",description:"Tuition fees",amount:"45000.00",revenue_account_id:1,sort_order:10},{code:"REGISTRATION",description:"Registration fee",amount:"2500.00",revenue_account_id:1,sort_order:20}]},[
       {label:"Submit fee structure for approval (enter structure ID)",path:"/education/finance/fee-structures/{id}/submit"},
       {label:"Approve fee structure (enter structure ID)",path:"/education/finance/fee-structures/{id}/decision",body:json({decision:"approve",note:"Fee schedule reviewed and approved"})},
@@ -528,6 +528,7 @@ const modules: Record<string, ModuleConfig> = {
 };
  
 export const Route = createFileRoute("/app/$module")({
+  validateSearch: (search: Record<string, unknown>) => ({ section: typeof search.section === "string" ? search.section : undefined }),
   head: ({ params }) => pageHead({ title: "OneCore workspace module", description: "Authenticated OneCore business operations.", path: "/app/" + params.module, noindex: true }),
   component: ModulePage,
 });

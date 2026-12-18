@@ -126,7 +126,7 @@ def test_concurrent_admissions_cannot_overbook_last_school_place():
                 db.query(Record).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
                 db.query(SchoolClass).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
                 db.query(Membership).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
-                db.query(AuditEvent).filter_by(organization_id=state["org_id"]).delete(synchronize_session=False)
+                # Immutable audit evidence is retained in the disposable CI database until job teardown.
                 db.query(Organization).filter_by(id=state["org_id"]).delete(synchronize_session=False)
                 db.query(User).filter_by(id=state["user_id"]).delete(synchronize_session=False)
                 db.commit()

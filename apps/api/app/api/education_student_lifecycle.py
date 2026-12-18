@@ -305,7 +305,7 @@ def get_graduation_eligibility(student_id:int,m=Depends(active_membership),u:Use
 
 @router.post("/students/me/graduation-applications",status_code=201)
 def submit_graduation_application(p:GraduationSubmit,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
-    require_permission(m,"read")
+    require_permission(m, "read")
     if _role(m)!="student": raise HTTPException(403,"Only the student can submit their graduation application")
     student=_student(db,m,u)
     year=db.query(EducationAcademicYear).filter_by(id=p.academic_year_id,organization_id=m.organization_id).first()

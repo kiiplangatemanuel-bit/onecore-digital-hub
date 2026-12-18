@@ -244,7 +244,7 @@ export function ProductDetailPage() {
             <div className="rounded-xl border bg-card p-6 shadow-elevated">
               <h2 className="text-xl font-semibold">Included capabilities</h2>
               <ul className="mt-4 space-y-3">
-                {offering.highlights.map((item) => (
+                {(offering.highlights ?? []).map((item) => (
                   <li key={item} className="flex items-start gap-2.5 text-sm">
                     <Check className="mt-0.5 size-4 shrink-0 text-primary" />
                     <span>{item}</span>
