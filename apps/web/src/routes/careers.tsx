@@ -4,7 +4,7 @@ import { BriefcaseBusiness, MapPin, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { EmptyNotice, PageHero, Section } from "@/components/site/blocks";
-import { api, describeApiError, isApiConfigured } from "@/lib/api";
+import { api, apiRequest, describeApiError, isApiConfigured } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/careers")({
@@ -20,6 +20,8 @@ const titleOf = (vacancy: Vacancy) => value(vacancy.payload, "title") || value(v
 function Careers() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const configured = isApiConfigured();
+  const contact = useQuery({ queryKey: ["public-site-contact-profile"], queryFn: () => apiRequest<{ email?: string | null }>("/public-site/profile"), retry: false, staleTime: 5 * 60 * 1000 });
+  const recruitmentEmail = contact.data?.email || "careers@onecore.co.ke";
   const vacancies = useQuery({
     queryKey: ["careers-public-vacancies"],
     queryFn: api.listPublicVacancies,
@@ -31,7 +33,7 @@ function Careers() {
 
   return (
     <SiteLayout>
-      <PageHero eyebrow="Careers" title="Build technology that helps organisations move forward." intro="OneCore brings together enterprise software, industry platforms, digital product engineering and professional ICT services. Explore published opportunities and apply through your secure applicant account." />
+      <PageHero eyebrow="Careers" title="Build technology that helps organisations move forward." intro="OneCore brings together enterprise software, industry platforms, digital product engineering and professional ICT services. Explore published opportunities and send your CV directly to our recruitment team by email." />
       <Section eyebrow="Teams" title="Where you could work">
         <div className="flex flex-wrap gap-2">
           {teams.map((team) => <span key={team} className="rounded-full border bg-card px-4 py-2 text-sm">{team}</span>)}
@@ -62,8 +64,7 @@ function Careers() {
                   {location && <p className="mt-4 flex items-center gap-2 text-sm text-muted-foreground"><MapPin className="size-4"/>{location}</p>}
                   <p className="mt-4 flex-1 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">{description}</p>
                   <div className="mt-6 flex flex-wrap gap-2 border-t pt-4">
-                    <Button asChild><Link to="/careers/register">Create applicant account</Link></Button>
-                    <Button variant="outline" asChild><Link to="/careers/login">Sign in to apply</Link></Button>
+                    <Button asChild><a href={`mailto:${recruitmentEmail}?subject=${encodeURIComponent("Application: " + titleOf(vacancy))}&body=${encodeURIComponent("Dear OneCore Recruitment Team,\n\nPlease find my CV attached for the " + titleOf(vacancy) + " position.\n\nName:\nPhone:\n")}`}>Email your CV</a></Button>
                   </div>
                 </article>
               );
@@ -73,14 +74,6 @@ function Careers() {
           <EmptyNotice title="No current vacancies" body="There are no published roles at the moment. Please check again later; we publish opportunities here when recruitment opens." />
         )}
       </Section>
-      <Section eyebrow="Applicant access" title="Your application, in one place">
-        <p className="max-w-2xl text-sm leading-6 text-muted-foreground">Create a separate applicant account to submit applications and track their progress. Applicant access is separate from customer workspace and administrator accounts.</p>
-        <div className="mt-5 flex flex-wrap gap-3">
-          <Button asChild><Link to="/careers/register">Create applicant account</Link></Button>
-          <Button variant="outline" asChild><Link to="/careers/login">Applicant sign in</Link></Button>
-          <Button variant="ghost" asChild><Link to="/careers/portal">My applications</Link></Button>
-        </div>
-      </Section>
-    </SiteLayout>
+   </SiteLayout>
   );
 }
