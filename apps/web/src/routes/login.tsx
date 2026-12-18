@@ -304,7 +304,9 @@ export function LoginForm({
     if (privileged) {
       api.logout();
       setAccessMessage(
-        "Platform administrator accounts must use the restricted administrator sign-in page. Enter /admin/login directly in your browser.",
+        role === "root_superadmin"
+          ? "OneCore Superadmin accounts must use /admin/login."
+          : "OneCore staff accounts must use /staffs/login.",
       );
       return;
     }
