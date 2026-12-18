@@ -495,6 +495,30 @@ export const solutions: Solution[] = [
     body: "Connect lead generation, sales pipeline, customer contracts, project delivery, service requests and executive reporting.",
     uses: ["corporate-management", "sales-customer-operations", "platform-intelligence"],
   },
+  {
+    title: "Digitise libraries and learning resources",
+    audience: "Schools, colleges, universities and public libraries",
+    body: "Manage catalogues, circulation, memberships, acquisitions and digital collections with accurate usage records.",
+    uses: ["library-management", "education-management", "document-management"],
+  },
+  {
+    title: "Manage fleet and transport operations",
+    audience: "Logistics companies, institutions and public agencies",
+    body: "Coordinate vehicles, drivers, trips, fuel, maintenance and fleet costs, with optional third-party tracking integrations.",
+    uses: ["fleet-management", "inventory-supply-chain", "finance-accounting"],
+  },
+  {
+    title: "Digitise public services and records",
+    audience: "County governments and public institutions",
+    body: "Support revenue, permits, citizen requests, inspections, document workflows and accountable service delivery.",
+    uses: ["platform-intelligence", "document-management", "finance-accounting"],
+  },
+  {
+    title: "Manage manufacturing operations",
+    audience: "Manufacturers, processors and distributors",
+    body: "Connect production plans, work orders, raw materials, quality checks, inventory and production costing.",
+    uses: ["manufacturing-management", "inventory-supply-chain", "finance-accounting"],
+  },
 ];
 
 /** Public pages indexed by on-site search. Private areas are never included. */
@@ -590,18 +614,6 @@ export const searchIndex: SearchEntry[] = [
     to: "/status",
     description: "Platform availability",
     keywords: "status uptime incidents outage",
-  },
-  {
-    title: "Log in",
-    to: "/login",
-    description: "Sign in to your workspace",
-    keywords: "login sign in account",
-  },
-  {
-    title: "Create an account",
-    to: "/register",
-    description: "Register your organisation",
-    keywords: "register sign up get started",
   },
   ...offerings.map((o) => ({
     title: o.name,
