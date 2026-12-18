@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, api, describeApiError, type PublicPortalRecord } from "./api";
 
+const jsonResponse = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
 describe("public API content client", () => {
   beforeEach(() => {
     vi.stubEnv("VITE_ONECORE_API_URL", "https://api.onecore.test");
@@ -23,7 +29,7 @@ describe("public API content client", () => {
       created_at: "2026-11-01T10:00:00Z",
       updated_at: "2026-11-02T10:00:00Z",
     };
-    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify([record]), { status: 200 }));
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse([record]));
     await expect(api.listPublicPortalContent("events", "event")).resolves.toEqual([record]);
     expect(fetch).toHaveBeenCalledWith(
       "https://api.onecore.test/api/v1/portals/events/public/event",
@@ -33,7 +39,7 @@ describe("public API content client", () => {
 
   it("loads the dedicated public product catalogue without sending tenant credentials", async () => {
     const products = [{ slug: "finance", name: "Finance", description: "Public summary", category: "business", version: "1.0.0", features: ["Reconciliation"], url: "" }];
-    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(products), { status: 200 }));
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(products));
     await expect(api.listPublicProducts()).resolves.toEqual(products);
     expect(fetch).toHaveBeenCalledWith(
       "https://api.onecore.test/api/v1/catalog/products",
@@ -46,7 +52,7 @@ describe("public API content client", () => {
 
   it("retrieves guest support tickets with the private token and no tenant credentials", async () => {
     const ticket = { ticket_number: "OCS-123456789ABC", subject: "Help", category: "general", status: "open", priority: "normal", contact_name: "Visitor", contact_email: "visitor@example.test", created_at: "2026-11-16T09:00:00Z", updated_at: "2026-11-16T09:00:00Z", messages: [] };
-    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(ticket), { status: 200 }));
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(ticket));
     await expect(api.getPublicSupportTicket(ticket.ticket_number, "x".repeat(48))).resolves.toEqual(ticket);
     const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit];
     expect(url).toBe("https://api.onecore.test/api/v1/support/public/tickets/OCS-123456789ABC");
@@ -63,7 +69,7 @@ describe("public API content client", () => {
 
   it("sends guest replies with the support token and JSON body", async () => {
     const ticket = { ticket_number: "OCS-123456789ABC", subject: "Help", category: "general", status: "open", priority: "normal", contact_name: "Visitor", contact_email: "visitor@example.test", created_at: "2026-11-16T09:00:00Z", updated_at: "2026-11-16T09:05:00Z", messages: [] };
-    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(ticket), { status: 201 }));
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(ticket, 201));
     await expect(api.replyPublicSupportTicket(ticket.ticket_number, "y".repeat(48), "Please help")).resolves.toEqual(ticket);
     const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit];
     expect(url).toBe("https://api.onecore.test/api/v1/support/public/tickets/OCS-123456789ABC/messages");
@@ -76,10 +82,7 @@ describe("public API content client", () => {
   });
 
   it("surfaces backend failures as typed API errors for retry/error UI", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Catalogue unavailable" }), {
-      status: 503,
-      headers: { "Content-Type": "application/json" },
-    }));
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ detail: "Catalogue unavailable" }, 503));
     await expect(api.listPublicProducts()).rejects.toMatchObject<ApiError>({ status: 503, message: "Catalogue unavailable" });
     expect(describeApiError(new ApiError("Catalogue unavailable", 503))).toBe("Catalogue unavailable");
   });
@@ -95,9 +98,9 @@ describe("public API content client", () => {
 
 
   it("creates a guest support request without leaking signed-in tenant headers", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({
       ticket_number: "OCS-123456789ABC", status: "open", access_token: "z".repeat(48),
-    }), { status: 201 }));
+    }, 201));
     await expect(api.createSupportRequest({
       name: "Visitor", email: "visitor@example.test", topic: "Technical issue", message: "The public portal is not loading.",
     })).resolves.toMatchObject({ ticket_number: "OCS-123456789ABC", status: "open" });
