@@ -55,8 +55,8 @@ export function AuthShell({
   }, [brand, tenantHost, title]);
 
   return (
-    <div className="auth-shell grid min-h-screen bg-background lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-      <div className="relative flex flex-col px-5 py-6 md:px-10 lg:px-14">
+    <div className="auth-shell relative isolate grid min-h-screen bg-background lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">\n      {authBackgroundUrl && <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden lg:hidden">{authBackgroundIsVideo ? <video src={authBackgroundUrl} autoPlay muted loop playsInline aria-hidden="true" className="h-full w-full object-cover opacity-25" /> : <img src={authBackgroundUrl} alt="" aria-hidden="true" className="h-full w-full object-cover opacity-25" />}<div className="absolute inset-0 bg-background/55" /></div>}
+      <div className="relative z-10 flex flex-col bg-background/85 px-5 py-6 backdrop-blur-sm md:px-10 lg:px-14">
         <div className="flex items-center justify-between">
           {tenantHost ? (
             <a
