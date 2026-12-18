@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import { COMPANY, offerings, type NavLink } from "@/lib/site";
 import { Logo } from "./Logo";
 import { PublicContactDetails } from "./PublicContactDetails";
@@ -56,13 +56,9 @@ function Column({
   );
 }
 
-const companyLinks: NavLink[] = [
-  { label: "About us", to: "/about" },
-  { label: "Careers", to: "/careers" },
-  { label: "Trust and Security", to: "/trust" },
-];
-
 export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
+  const { pathname } = useLocation();
+  const isHomepage = pathname === "/";
   if (minimal) {
     const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
     const platformHost = isPlatformHostname(hostname);
@@ -79,7 +75,7 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
 
   return (
     <footer className="surface-ink">
-      <div className="container-page grid gap-10 py-16 md:grid-cols-2 lg:grid-cols-5">
+      <div className="container-page grid gap-10 py-16 md:grid-cols-2 lg:grid-cols-6">
         <div className="lg:col-span-2">
           <Logo tone="ink" />
           <p className="mt-4 max-w-xs text-sm text-ink-muted">
@@ -105,7 +101,7 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
           <p>
             © {new Date().getFullYear()} {COMPANY}. All rights reserved.
           </p>
-          <p>onecore.co.ke</p>
+          {!isHomepage ? <p>onecore.co.ke</p> : null}
         </div>
       </div>
     </footer>
