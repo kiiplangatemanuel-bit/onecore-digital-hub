@@ -66,7 +66,7 @@ describe("homepage, route cleanup, testimonials and website reviews", () => {
     await renderAppAt("/");
 
     expect(
-      await screen.findByRole("heading", { name: "One platform. Every organization. Anywhere." }),
+      await screen.findByRole("heading", { name: "Technology solutions for every stage of growth." }),
     ).toBeInTheDocument();
     expect(
       screen.getAllByText(
