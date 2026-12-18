@@ -7,7 +7,7 @@ import {
   createRootRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { router } from "@/router";
+import { routeTree } from "@/routeTree.gen";
 import { TestimonialsSection } from "@/components/site/TestimonialsSection";
 import { WebsiteReviewsSection } from "@/components/site/WebsiteReviewsSection";
 import { resetAuthSessionForTest } from "@/lib/api";
@@ -41,9 +41,8 @@ async function renderAppAt(pathname: string) {
     defaultOptions: { queries: { retry: false } },
   });
   const testRouter = createRouter({
-    routeTree: router.routeTree,
+    routeTree,
     history: createMemoryHistory({ initialEntries: [pathname] }),
-    defaultNotFoundComponent: router.options.defaultNotFoundComponent,
   });
   await testRouter.load();
   const result = render(
