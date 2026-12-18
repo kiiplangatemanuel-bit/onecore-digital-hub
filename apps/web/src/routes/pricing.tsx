@@ -45,7 +45,7 @@ function Pricing() {
               <ul className="mt-6 flex-1 space-y-2.5">
                 {m.items.map((i) => (<li key={i} className="flex gap-2 text-sm"><Check className="mt-0.5 size-4 shrink-0 text-primary" />{i}</li>))}
               </ul>
-              <Button variant={m.featured ? "hero" : "outline"} className="mt-8" asChild><Link to="/register">Request a quote</Link></Button>
+              <Button variant={m.featured ? "hero" : "outline"} className="mt-8" asChild><Link to="/support">Request a quote</Link></Button>
             </article>
           ))}
         </div>
