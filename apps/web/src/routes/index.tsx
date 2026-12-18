@@ -353,27 +353,28 @@ function Home() {
 
   return (
     <SiteLayout>
-      <section className="home-hero surface-ink relative overflow-hidden">
+      <section className="home-hero surface-ink relative isolate flex min-h-[38rem] items-center justify-center overflow-hidden text-center md:min-h-[44rem]">
         <img
           src={hero}
-          alt="OneCore enterprise technology solutions"
+          alt=""
+          aria-hidden="true"
           width={1600}
           height={1104}
-          className="absolute inset-y-0 right-0 hidden h-full w-3/5 object-cover opacity-80 lg:block"
+          className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover opacity-70"
         />
-        <div className="bg-fade-ink absolute inset-0 hidden lg:block" />
-        <div className="grid-lines pointer-events-none absolute inset-0 opacity-30 lg:hidden" />
-        <div className="container-page relative py-20 md:py-32">
+        <div className="pointer-events-none absolute inset-0 z-10 bg-slate-950/70" />
+        <div className="container-page relative z-20 flex w-full justify-center py-16 md:py-24">
+          <div className="w-full max-w-5xl rounded-2xl border border-white/15 bg-slate-950/70 px-5 py-10 shadow-2xl backdrop-blur-sm md:px-12 md:py-14">
           <p className="eyebrow animate-rise text-primary">
             OneCore Solutions Ltd · Enterprise technology, software & ICT services
           </p>
-          <h1 className="animate-rise mt-5 max-w-2xl text-4xl font-semibold leading-[1.05] md:text-6xl lg:text-7xl">
+          <h1 className="animate-rise mx-auto mt-5 max-w-4xl text-4xl font-semibold leading-[1.05] md:text-6xl lg:text-7xl">
             Technology solutions for organisations building what comes next.
           </h1>
-          <p className="animate-rise mt-6 max-w-xl text-base text-ink-muted md:text-lg">
+          <p className="animate-rise mx-auto mt-6 max-w-3xl text-base text-white/90 md:text-lg">
             We deliver enterprise software, industry-specific management systems, custom web and mobile applications, cloud infrastructure, cybersecurity, data intelligence and ICT consultancy. From strategy and implementation to support, OneCore is your technology partner.
           </p>
-          <div className="animate-rise mt-9 flex flex-wrap gap-3">
+          <div className="animate-rise mt-9 flex flex-wrap justify-center gap-3">
             <Button variant="hero" size="lg" asChild>
               <Link to="/support">
                 Book a consultation <ArrowRight />
@@ -383,18 +384,19 @@ function Home() {
               <Link to="/solutions">Explore our solutions</Link>
             </Button>
           </div>
-          <div className="animate-rise mt-14 grid max-w-2xl grid-cols-2 gap-px overflow-hidden rounded-xl border border-ink-border bg-ink-border sm:grid-cols-4">
+          <div className="animate-rise mx-auto mt-14 grid max-w-3xl grid-cols-2 gap-px overflow-hidden rounded-xl border border-white/20 bg-white/20 text-left sm:grid-cols-4">
             {[
               ["Education", "Schools, colleges & universities"],
               ["Financial services", "SACCOs, lenders & insurers"],
               ["Healthcare", "Hospitals, clinics & pharmacies"],
               ["Enterprise & public sector", "Business and government operations"],
             ].map(([title, detail]) => (
-              <div key={title} className="bg-ink-raised px-4 py-4">
+              <div key={title} className="bg-slate-950/85 px-4 py-4">
                 <p className="text-sm font-semibold text-ink-foreground">{title}</p>
                 <p className="mt-1 text-xs leading-5 text-ink-muted">{detail}</p>
               </div>
             ))}
+          </div>
           </div>
         </div>
       </section>
