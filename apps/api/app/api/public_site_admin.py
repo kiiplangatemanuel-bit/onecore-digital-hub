@@ -356,6 +356,59 @@ def archive_content(content_id: int, reason: str = Query(min_length=3, max_lengt
     _audit(db, user, row, "public_site.content.archived", reason)
     db.commit(); db.refresh(row); return _out(row)
 
+# Superadmin-controlled public brand and section imagery.
+PUBLIC_APPEARANCE_KEY = "onecore_public_site_appearance"
+APPEARANCE_SLOTS = {"hero", "platform", "products", "solutions", "services", "sectors", "testimonials", "cta", "about", "careers", "trust"}
+
+class PublicAppearanceIn(BaseModel):
+    logo_media_id: str | None = Field(default=None, max_length=64)
+    section_backgrounds: dict[str, str] = Field(default_factory=dict)
+    reason: str = Field(default="Updated public website appearance", min_length=5, max_length=500)
+
+def _appearance_value(db: Session) -> dict:
+    row = db.query(PlatformGlobalConfig).filter_by(config_key=PUBLIC_APPEARANCE_KEY, is_current=True).first()
+    value = row.value if row and isinstance(row.value, dict) else {}
+    logo_id = value.get("logo_media_id")
+    backgrounds = value.get("section_backgrounds") or {}
+    return {
+        "logo_url": "/api/v1/public-site/media/" + logo_id if logo_id else None,
+        "logo_media_id": logo_id,
+        "section_backgrounds": {key: "/api/v1/public-site/media/" + media_id for key, media_id in backgrounds.items() if key in APPEARANCE_SLOTS and isinstance(media_id, str)},
+        "version": row.version if row else 0,
+        "updated_at": row.created_at.isoformat() if row else None,
+    }
+
+@router.get("/api/v1/public-site/appearance")
+def public_site_appearance(db: Session = Depends(get_db)):
+    return _appearance_value(db)
+
+@router.get("/api/v1/admin/public-site/appearance")
+def admin_public_site_appearance(user: User = Depends(require_platform_permission("global_config.read")), db: Session = Depends(get_db)):
+    return _appearance_value(db)
+
+@router.put("/api/v1/admin/public-site/appearance")
+def save_public_site_appearance(payload: PublicAppearanceIn, user: User = Depends(require_platform_permission("global_config.manage")), db: Session = Depends(get_db)):
+    if set(payload.section_backgrounds) - APPEARANCE_SLOTS:
+        raise HTTPException(422, "Unsupported public website section image slot")
+    media_ids = list(payload.section_backgrounds.values())
+    if payload.logo_media_id:
+        media_ids.append(payload.logo_media_id)
+    for media_id in media_ids:
+        _ensure_media_exists(db, media_id)
+    latest = db.query(PlatformGlobalConfig).filter_by(config_key=PUBLIC_APPEARANCE_KEY).order_by(PlatformGlobalConfig.version.desc()).with_for_update().first()
+    version = (latest.version if latest else 0) + 1
+    db.query(PlatformGlobalConfig).filter_by(config_key=PUBLIC_APPEARANCE_KEY, is_current=True).update({"is_current": False})
+    row = PlatformGlobalConfig(config_key=PUBLIC_APPEARANCE_KEY, version=version,
+        value={"logo_media_id": payload.logo_media_id, "section_backgrounds": payload.section_backgrounds},
+        reason=payload.reason.strip(), is_current=True, created_by_user_id=user.id)
+    db.add(row)
+    db.add(AuditEvent(organization_id=None, actor_user_id=user.id, action="public_site.appearance.updated",
+        resource_type="global_config", resource_id=PUBLIC_APPEARANCE_KEY,
+        detail=f"version={version};logo_set={bool(payload.logo_media_id)};background_slots={len(payload.section_backgrounds)};reason={payload.reason.strip()}"))
+    db.commit()
+    db.refresh(row)
+    return _appearance_value(db)
+
 MAX_SITE_IMAGE_BYTES = 12 * 1024 * 1024
 SITE_IMAGES = {
     "image/jpeg": (b"\xff\xd8\xff",),
@@ -463,6 +516,11 @@ def public_site_media(media_id: str, db: Session = Depends(get_db)):
     row = db.query(PlatformGlobalConfig).filter_by(config_key="public_site_media:" + media_id, is_current=True).first()
     if not row or not isinstance(row.value, dict):
         raise HTTPException(404, "Website media not found")
+    appearance = db.query(PlatformGlobalConfig).filter_by(config_key=PUBLIC_APPEARANCE_KEY, is_current=True).first()
+    appearance_value = appearance.value if appearance and isinstance(appearance.value, dict) else {}
+    referenced_ids = {appearance_value.get("logo_media_id")}
+    referenced_ids.update((appearance_value.get("section_backgrounds") or {}).values())
+    is_public = media_id in referenced_ids
     linked = db.query(PortalWorkflowRecord).filter(
         PortalWorkflowRecord.portal_key == "website",
         PortalWorkflowRecord.record_type == "content",
@@ -471,7 +529,6 @@ def public_site_media(media_id: str, db: Session = Depends(get_db)):
         PortalWorkflowRecord.visibility == "public",
     ).limit(500).all()
     now = datetime.now(timezone.utc)
-    is_public = False
     for item in linked:
         payload = item.payload or {}
         if payload.get("media_id") != media_id or payload.get("audience", "public") != "public":
