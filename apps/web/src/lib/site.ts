@@ -55,7 +55,6 @@ export const companyNav: NavLink[] = [
     to: "/trust",
     description: "How we protect your systems and data",
   },
-  { label: "System Status", to: "/status", description: "Live platform availability" },
 ];
 
 export type Offering = {
