@@ -380,7 +380,7 @@ def test_postgresql_17_five_institution_provisioning_rls_and_security_isolation(
                 managed_file_id=u_file.id,
                 document_type="academic_certificate",
                 status="pending",
-                created_by=uni_admin.id,
+                uploaded_by=uni_admin.id,
             )
             u_student = EducationStudent(
                 organization_id=uni_org_id,
