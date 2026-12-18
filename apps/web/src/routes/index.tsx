@@ -9,10 +9,12 @@ import {
   Building2,
   Check,
   GraduationCap,
+  HeartPulse,
   Landmark,
   Server,
   ShieldCheck,
   Smartphone,
+  Truck,
   Workflow,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -29,9 +31,9 @@ export const Route = createFileRoute("/")({
   head: () =>
     pageHead({
       title:
-        "OneCore Solutions Ltd — Business systems, industry solutions and digital transformation",
+        "OneCore Solutions Ltd — Enterprise technology, software and ICT services",
       description:
-        "OneCore designs, implements and operates integrated business systems for universities, healthcare providers, SACCOs, enterprises and growing organisations.",
+        "OneCore delivers enterprise software, industry management systems, custom applications, ICT consultancy, cloud infrastructure, cybersecurity and data services.",
       path: "/",
     }),
   component: Home,
@@ -72,10 +74,46 @@ const sectors = [
     icon: Workflow,
   },
   {
-    title: "Government & institutions",
-    detail: "Secure identity, controlled workflows, records, reporting and accountable service delivery.",
+    title: "Government & public sector",
+    detail: "County revenue, licensing, citizen services, digital records and accountable public service delivery.",
     slug: "platform-intelligence",
     icon: ShieldCheck,
+  },
+  {
+    title: "Healthcare",
+    detail: "Hospital, clinic, pharmacy and laboratory workflows, patient administration and billing.",
+    slug: "healthcare-management",
+    icon: HeartPulse,
+  },
+  {
+    title: "Financial cooperatives",
+    detail: "SACCO, microfinance, savings, lending, member services and financial reporting.",
+    slug: "financial-institutions",
+    icon: Landmark,
+  },
+  {
+    title: "Agriculture & dairy",
+    detail: "Farm production, farmer accounts, milk collection, cooperative operations and payments.",
+    slug: "agriculture-dairy",
+    icon: Workflow,
+  },
+  {
+    title: "Manufacturing & logistics",
+    detail: "Production planning, inventory, fleet, dispatch and supply chain management.",
+    slug: "manufacturing-management",
+    icon: Server,
+  },
+  {
+    title: "Libraries & knowledge services",
+    detail: "Catalogues, circulation, digital resources, memberships and learning collections.",
+    slug: "library-management",
+    icon: GraduationCap,
+  },
+  {
+    title: "Fleet & transport",
+    detail: "Vehicles, drivers, dispatch, maintenance, fuel and fleet cost controls.",
+    slug: "fleet-management",
+    icon: Truck,
   },
 ];
 
@@ -327,32 +365,30 @@ function Home() {
         <div className="grid-lines pointer-events-none absolute inset-0 opacity-30 lg:hidden" />
         <div className="container-page relative py-20 md:py-32">
           <p className="eyebrow animate-rise text-primary">
-            OneCore Solutions Ltd · Enterprise software & digital transformation
+            OneCore Solutions Ltd · Enterprise technology, software & ICT services
           </p>
           <h1 className="animate-rise mt-5 max-w-2xl text-4xl font-semibold leading-[1.05] md:text-6xl lg:text-7xl">
-            Enterprise systems that move your organisation forward.
+            Technology solutions for organisations building what comes next.
           </h1>
           <p className="animate-rise mt-6 max-w-xl text-base text-ink-muted md:text-lg">
-            OneCore designs, implements and supports integrated business systems, digital platforms
-            and data solutions for universities, schools, growing companies and public institutions.
-            One accountable technology partner — from planning to long-term support.
+            We deliver enterprise software, industry-specific management systems, custom web and mobile applications, cloud infrastructure, cybersecurity, data intelligence and ICT consultancy. From strategy and implementation to support, OneCore is your technology partner.
           </p>
           <div className="animate-rise mt-9 flex flex-wrap gap-3">
             <Button variant="hero" size="lg" asChild>
               <Link to="/support">
-                Talk to our team <ArrowRight />
+                Book a consultation <ArrowRight />
               </Link>
             </Button>
             <Button variant="ink" size="lg" asChild>
-              <Link to="/products">Explore our products</Link>
+              <Link to="/solutions">Explore our solutions</Link>
             </Button>
           </div>
           <div className="animate-rise mt-14 grid max-w-2xl grid-cols-2 gap-px overflow-hidden rounded-xl border border-ink-border bg-ink-border sm:grid-cols-4">
             {[
-              ["Education", "Universities, colleges & schools"],
-              ["Enterprise", "Finance, people & operations"],
-              ["Public sector", "Institutions & service delivery"],
-              ["Digital services", "Cloud, data & integrations"],
+              ["Education", "Schools, colleges & universities"],
+              ["Financial services", "SACCOs, lenders & insurers"],
+              ["Healthcare", "Hospitals, clinics & pharmacies"],
+              ["Enterprise & public sector", "Business and government operations"],
             ].map(([title, detail]) => (
               <div key={title} className="bg-ink-raised px-4 py-4">
                 <p className="text-sm font-semibold text-ink-foreground">{title}</p>
@@ -467,8 +503,7 @@ function Home() {
             return (
               <Link
                 key={service.slug}
-                to="/products/$slug"
-                params={{ slug: service.slug }}
+                to="/services"
                 className="group flex flex-col bg-card p-7 transition-colors hover:bg-accent/40"
               >
                 <span className="inline-flex rounded-lg bg-primary/10 p-2.5 text-primary">
@@ -485,6 +520,9 @@ function Home() {
               </Link>
             );
           })}
+        </div>
+        <div className="mt-7">
+          <Button variant="outline" asChild><Link to="/services">Explore all technology services <ArrowRight /></Link></Button>
         </div>
       </Section>
 
