@@ -681,7 +681,7 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
     story = [
         Paragraph(_pdf_escape(payload.get("title") or "Legal Document"), title_style),
         Paragraph(
-            _pdf_escape(f"{payload.get('document_type', '').upper()} · Version {payload.get('version', 1)} · {row.status.upper()}"),
+            _pdf_escape(f"ONECORE OFFICIAL DOCUMENT  |  {DOCUMENT_TYPES.get(payload.get('document_type'), str(payload.get('document_type', 'DOCUMENT')).replace('_', ' ').upper())}  |  VERSION {payload.get('version', 1)}"),
             meta_style,
         ),
     ]
@@ -722,11 +722,11 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
         pdf_canvas.saveState()
         pdf_canvas.setStrokeColor(colors.HexColor("#E2E8F0"))
         pdf_canvas.setLineWidth(0.5)
-        pdf_canvas.line(18 * mm, 13 * mm, page_width - 18 * mm, 13 * mm)
+        pdf_canvas.line(18 * mm, 5 * mm, page_width - 18 * mm, 5 * mm)
         pdf_canvas.setFillColor(colors.HexColor("#64748B"))
         pdf_canvas.setFont("Helvetica", 6.5)
-        pdf_canvas.drawString(18 * mm, 8 * mm, "ONECORE SOLUTIONS LTD - OFFICIAL DOCUMENT")
-        pdf_canvas.drawRightString(page_width - 18 * mm, 8 * mm, f"Page {page_document.page}")
+        pdf_canvas.drawString(18 * mm, 2.5 * mm, "ONECORE SOLUTIONS LTD - OFFICIAL DOCUMENT")
+        pdf_canvas.drawRightString(page_width - 18 * mm, 2.5 * mm, f"Page {page_document.page}")
         pdf_canvas.restoreState()
         if row.status != "published" or not signature_bytes:
             return
@@ -740,9 +740,13 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
         pdf_canvas.setStrokeColor(colors.HexColor("#9AA8BA"))
         pdf_canvas.setLineWidth(0.6)
         pdf_canvas.roundRect(x, y, box_width, box_height, 2 * mm, stroke=1, fill=0)
-        pdf_canvas.setFillColor(colors.HexColor("#253B59"))
-        pdf_canvas.setFont("Helvetica-Bold", 6.5)
-        pdf_canvas.drawString(x + 3 * mm, y + box_height - 4.5 * mm, "ONECORE · OFFICIAL DOCUMENT")
+        pdf_canvas.setFillColor(colors.HexColor("#172B4D"))
+        pdf_canvas.roundRect(x + 2 * mm, y + box_height - 7 * mm, 4 * mm, 4 * mm, 0.8 * mm, stroke=0, fill=1)
+        pdf_canvas.setFillColor(colors.HexColor("#F28C28"))
+        pdf_canvas.circle(x + 4 * mm, y + box_height - 5 * mm, 0.8 * mm, stroke=0, fill=1)
+        pdf_canvas.setFillColor(colors.HexColor("#172B4D"))
+        pdf_canvas.setFont("Helvetica-Bold", 6.2)
+        pdf_canvas.drawString(x + 8 * mm, y + box_height - 4.5 * mm, "ONECORE  |  OFFICIAL")
         pdf_canvas.setFillColor(colors.HexColor("#475569"))
         pdf_canvas.setFont("Helvetica", 5.5)
         pdf_canvas.drawString(x + 3 * mm, y + box_height - 8 * mm,
