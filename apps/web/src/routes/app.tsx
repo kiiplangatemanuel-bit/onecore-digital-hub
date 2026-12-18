@@ -29,7 +29,7 @@ export function getWorkspaceDashboardState(
   return "ready";
 }
 
-export function WorkspaceRouteError({ reset }: { error: Error; reset: () => void }) {
+export function WorkspaceRouteError({ reset }: ErrorComponentProps) {
   return (
     <main className="container-page flex min-h-[60vh] items-center justify-center py-12">
       <section role="alert" className="w-full max-w-lg rounded-2xl border bg-card p-6 text-center shadow-elevated">
