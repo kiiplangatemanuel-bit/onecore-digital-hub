@@ -41,9 +41,9 @@ describe("frontend tenant and branch request context", () => {
     await apiRequest("/workspace/dashboard");
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    const headers = init.headers as Record<string, string>;
-    expect(headers["X-Organization-ID"]).toBe("202");
-    expect(headers["X-Branch-ID"]).toBeUndefined();
+    const headers = new Headers(init.headers);
+    expect(headers.get("X-Organization-ID")).toBe("202");
+    expect(headers.get("X-Branch-ID")).toBeNull();
   });
 
   it("sends only the currently selected tenant and branch context", async () => {
@@ -61,8 +61,8 @@ describe("frontend tenant and branch request context", () => {
     await apiRequest("/workspace/dashboard");
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    const headers = init.headers as Record<string, string>;
-    expect(headers["X-Organization-ID"]).toBe("303");
-    expect(headers["X-Branch-ID"]).toBe("branch-303-b");
+    const headers = new Headers(init.headers);
+    expect(headers.get("X-Organization-ID")).toBe("303");
+    expect(headers.get("X-Branch-ID")).toBe("branch-303-b");
   });
 });
