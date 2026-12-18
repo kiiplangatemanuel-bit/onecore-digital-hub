@@ -1,8 +1,10 @@
 import { Link } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/api";
 import { COMPANY, offerings, type NavLink } from "@/lib/site";
 import { Logo } from "./Logo";
 import { PublicContactDetails } from "./PublicContactDetails";
-import { isPlatformHostname } from "@/lib/tenant-branding";
+import { isPlatformHostname, type TenantHostBrandResponse } from "@/lib/tenant-branding";
 
 const platform: NavLink[] = [
   { label: "Solutions", to: "/solutions" },
@@ -60,16 +62,28 @@ const companyLinks: NavLink[] = [
 ];
 
 export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
+  const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
+  const platformHost = isPlatformHostname(hostname);
+  const tenantBrandQuery = useQuery({
+    queryKey: ["tenant-public-brand", hostname],
+    queryFn: () =>
+      apiRequest<TenantHostBrandResponse>(
+        "/website/resolve-host?host=" + encodeURIComponent(hostname),
+      ),
+    enabled: minimal && !!hostname && !platformHost,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+  const tenantName = tenantBrandQuery.data?.custom_domain
+    ? tenantBrandQuery.data.brand?.name
+    : undefined;
+
   if (minimal) {
-    const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
-    const platformHost = isPlatformHostname(hostname);
     return (
       <footer className="surface-ink border-t border-ink-border">
-        <div className="container-page py-5 text-center text-xs text-ink-muted">
+        <div className="container-page flex flex-col items-center gap-1 py-5 text-center text-xs text-ink-muted">
+          <span>© {new Date().getFullYear()} {platformHost ? COMPANY : tenantName || "Client"}</span>
           <span className="font-semibold tracking-wide">Powered by OneCore</span>
-          {platformHost ? (
-            <span className="ml-2">© {new Date().getFullYear()} {COMPANY}</span>
-          ) : null}
         </div>
       </footer>
     );
