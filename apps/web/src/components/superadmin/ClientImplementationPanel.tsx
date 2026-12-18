@@ -16,6 +16,12 @@ type Client = {
   created_at: string;
 };
 type ClientList = { items: Client[]; total: number; limit: number; offset: number };
+type ImplementationTask = {
+  id: number; organization_id: number; stage_key: string; task_key: string;
+  title: string; description: string; status: "not_started" | "in_progress" | "blocked" | "completed" | "approved";
+  notes: string; evidence_reference: string; approved_by_user_id: number | null;
+  approved_at: string | null; updated_at: string | null;
+};
 type ClientDetail = {
   organization: { id: number; name: string; slug: string; industry: string; country: string; currency: string; timezone: string; is_active: boolean; created_at: string };
   product_profile: null | { product_key: string; institution_type: string; package_code: string; enabled_modules: string[]; display_name: string; contact_email: string; primary_color: string; secondary_color: string; academic_structure_config: Record<string, unknown> };
@@ -55,6 +61,35 @@ export function ClientImplementationPanel({ canManage }: { canManage: boolean })
     enabled: selectedId !== null,
     retry: false,
   });
+  const tasks = useQuery({
+    queryKey: ["superadmin-client-implementation-tasks", selectedId],
+    queryFn: () => apiRequest<{ items: ImplementationTask[]; total: number; stages: Array<{ key: string; title: string }> }>(
+      "/admin/platform/product-centre/clients/" + selectedId + "/implementation/tasks"
+    ),
+    enabled: selectedId !== null,
+    retry: false,
+  });
+  const [taskDrafts, setTaskDrafts] = useState<Record<number, { status: string; notes: string; evidence_reference: string }>>({});
+  async function initializeTasks() {
+    if (!selectedId) return;
+    await apiRequest("/admin/platform/product-centre/clients/" + selectedId + "/implementation/initialize", { method: "POST" });
+    setTaskDrafts({});
+    await tasks.refetch();
+  }
+  async function saveTask(task: ImplementationTask) {
+    if (!selectedId) return;
+    const draft = taskDrafts[task.id] ?? { status: task.status, notes: task.notes, evidence_reference: task.evidence_reference };
+    await apiRequest("/admin/platform/product-centre/clients/" + selectedId + "/implementation/tasks/" + task.id, {
+      method: "PATCH", body: JSON.stringify(draft),
+    });
+    await tasks.refetch();
+  }
+  async function approveTask(task: ImplementationTask) {
+    if (!selectedId) return;
+    await apiRequest("/admin/platform/product-centre/clients/" + selectedId + "/implementation/tasks/" + task.id + "/approve", { method: "POST" });
+    await tasks.refetch();
+  }
+
   const filtered = useMemo(() => (clients.data?.items ?? []).filter((item) =>
     [item.name, item.slug, item.institution_type_label, item.product_key ?? ""].join(" ").toLowerCase().includes(search.toLowerCase())
   ), [clients.data, search]);
@@ -118,12 +153,41 @@ export function ClientImplementationPanel({ canManage }: { canManage: boolean })
               {!detail.data.provisioning_history.length ? <p className="mt-1 text-xs text-muted-foreground">No provisioning job history returned.</p> :
                <ul className="mt-2 space-y-2">{detail.data.provisioning_history.map((job) => <li key={job.id} className="rounded-md bg-muted/40 p-2 text-xs"><div className="flex justify-between gap-2"><strong>{job.product_key} · {job.package_code}</strong><span>{job.status}</span></div><p className="mt-1 text-muted-foreground">{new Date(job.created_at).toLocaleString()}</p></li>)}</ul>}
             </div>
+            <div className="border-t pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div><h5 className="text-sm font-semibold">Persisted implementation checklist</h5><p className="text-xs text-muted-foreground">Task status, notes, evidence references and independent approvals are saved against this client.</p></div>
+                {canManage && <button type="button" onClick={() => void initializeTasks()} className="rounded-md border px-3 py-2 text-xs">Create / complete checklist setup</button>}
+              </div>
+              {tasks.isPending ? <p className="mt-3 text-xs text-muted-foreground">Loading implementation tasks…</p> :
+                tasks.isError ? <p role="alert" className="mt-3 text-xs text-destructive">{describeApiError(tasks.error)}</p> :
+                !tasks.data?.total ? <p className="mt-3 rounded-md border border-dashed p-3 text-xs text-muted-foreground">No persisted checklist exists yet. An authorized Superadmin can initialize the standard 7-stage checklist.</p> :
+                <div className="mt-3 space-y-3">
+                  <div className="text-xs text-muted-foreground">{tasks.data.total} tracked tasks across {tasks.data.stages.length} implementation stages.</div>
+                  {tasks.data.stages.map((stage) => <section key={stage.key} className="space-y-2">
+                    <h6 className="text-xs font-semibold">{stage.title}</h6>
+                    {tasks.data.items.filter((task) => task.stage_key === stage.key).map((task) => {
+                      const draft = taskDrafts[task.id] ?? { status: task.status, notes: task.notes, evidence_reference: task.evidence_reference };
+                      return <div key={task.id} className="rounded-md border p-3">
+                        <div className="flex flex-wrap items-start justify-between gap-2"><p className="text-xs font-medium">{task.title}</p><span className="text-[10px] uppercase text-muted-foreground">{task.status}</span></div>
+                        <p className="mt-1 text-[11px] leading-5 text-muted-foreground">{task.description}</p>
+                        {canManage && task.status !== "approved" ? <div className="mt-2 grid gap-2">
+                          <label className="text-[11px]">Status<select aria-label={"Status for "+task.title} value={draft.status} onChange={(e) => setTaskDrafts((old) => ({...old,[task.id]:{...draft,status:e.target.value}}))} className="mt-1 h-9 w-full rounded-md border bg-background px-2 text-xs"><option value="not_started">Not started</option><option value="in_progress">In progress</option><option value="blocked">Blocked</option><option value="completed">Completed</option></select></label>
+                          <label className="text-[11px]">Evidence reference (no secrets or patient data)<input aria-label={"Evidence reference for "+task.title} value={draft.evidence_reference} onChange={(e) => setTaskDrafts((old) => ({...old,[task.id]:{...draft,evidence_reference:e.target.value}}))} maxLength={500} placeholder="Ticket ID, document reference or secure vault pointer" className="mt-1 h-9 w-full rounded-md border bg-background px-2 text-xs"/></label>
+                          <label className="text-[11px]">Implementation notes<textarea aria-label={"Notes for "+task.title} value={draft.notes} onChange={(e) => setTaskDrafts((old) => ({...old,[task.id]:{...draft,notes:e.target.value}}))} maxLength={5000} rows={2} className="mt-1 w-full rounded-md border bg-background p-2 text-xs"/></label>
+                          <button type="button" onClick={() => void saveTask(task)} className="w-fit rounded-md border px-3 py-2 text-xs">Save task</button>
+                        </div> : <div className="mt-2 space-y-1 text-[11px] text-muted-foreground"><p>Evidence: {task.evidence_reference || "Not recorded"}</p><p>Notes: {task.notes || "None"}</p>{task.approved_at && <p>Approved {new Date(task.approved_at).toLocaleString()} by user #{task.approved_by_user_id}</p>}</div>}
+                        {canManage && task.status === "completed" && task.updated_by_user_id !== undefined && <button type="button" onClick={() => void approveTask(task)} className="mt-2 rounded-md border px-3 py-2 text-xs">Approve (independent reviewer)</button>}
+                      </div>;
+                    })}
+                  </section>)}
+                </div>}
+            </div>
             <div><h5 className="text-sm font-semibold">Implementation sequence</h5><ol className="mt-2 space-y-2">{stages.map(([number,title,description]) => <li key={number} className="flex gap-2 text-xs"><span className="font-mono text-primary">{number}</span><span><strong>{title}</strong><span className="block mt-0.5 leading-5 text-muted-foreground">{description}</span></span></li>)}</ol></div>
             {!canManage && <p className="rounded-md bg-muted/40 p-2 text-xs text-muted-foreground">Read-only access. Organisation provisioning and configuration changes require organizations.manage.</p>}
            </div>}
         </div>
        </div>}
     </section>
-    <p className="border-t pt-4 text-xs text-muted-foreground">This panel reads live provisioned-client records. Playbook templates are version-controlled reference content; per-client task completion, migration evidence, training attendance and go-live approvals are not yet captured as a separate persisted workflow.</p>
+    <p className="border-t pt-4 text-xs text-muted-foreground">This panel reads live provisioned-client records and stores per-client checklist status, notes, evidence references and independent task approvals. Evidence references point to approved external records; this panel does not upload files or store secrets or patient data.</p>
   </div>;
 }
