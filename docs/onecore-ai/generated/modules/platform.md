@@ -19,11 +19,21 @@
 - `/admin/tickets/{ticket_number}/events`
 - `/admin/tickets/{ticket_number}/messages`
 - `/admin/tickets/{ticket_number}/notes`
+- `/catalog`
+- `/clients`
+- `/clients/provision`
+- `/clients/{organization_id}`
+- `/clients/{organization_id}/modules`
+- `/clients/{organization_id}/package`
+- `/clients/{organization_id}/profile`
+- `/clients/{organization_id}/status`
 - `/domains`
 - `/domains/{domain_id}`
 - `/domains/{domain_id}/primary`
 - `/domains/{domain_id}/verify`
 - `/host-context`
+- `/packages`
+- `/packages/{package_code}`
 - `/pages`
 - `/pages/{page_id}`
 - `/public`
@@ -50,6 +60,7 @@
 - `/tickets/{ticket_number}/feedback`
 - `/tickets/{ticket_number}/messages`
 - `/tickets/{ticket_number}/reopen`
+- `/validate-modules`
 - `/{session_id}`
 
 ## Database tables
@@ -73,6 +84,7 @@
 - `accounting_refunds`
 - `audit_events`
 - `branches`
+- `client_implementation_tasks`
 - `corporate_contracts`
 - `corporate_customers`
 - `corporate_documents`
@@ -301,6 +313,8 @@
 - `0177_onecore_api_core_session_grants`
 - `0178_website_reviews`
 - `0179_product_client_provisioning`
+- `0183_healthcare_product_profile_types`
+- `0184_client_implementation_workflow`
 
 ## Permission references
 - `has_effective_permission(db, membership, "finance", "read"):`
@@ -402,6 +416,8 @@
 - `test_clamav_response_parser_accepts_clean_and_detects_infected_results`
 - `test_clamav_response_parser_fails_closed_on_errors`
 - `test_clamav_scan_response_parser_requires_explicit_verdict`
+- `test_client_implementation_migration_is_reversible_and_linked`
+- `test_client_implementation_routes_are_registered`
 - `test_cms_accepts_managed_products_solutions_testimonials_awards_and_homepage_sections`
 - `test_cms_revision_history_can_restore_previous_content_as_private_draft`
 - `test_comments_and_applications_cannot_reference_other_tenant_or_unpublished_records`
@@ -517,6 +533,7 @@
 - `test_http_publishing_lifecycle_and_unauthorized_role`
 - `test_https_proxy_cookies_use_secure_and_samesite_none`
 - `test_identity_session_migration_uses_account_owner_only_forced_rls`
+- `test_implementation_template_has_seven_stages_and_unique_task_keys`
 - `test_inactive_custom_domain_organization_remains_rejected`
 - `test_industry_api_branch_scope_excludes_org_wide_records_and_requires_branch_on_create`
 - `test_industry_create_update_and_transition_use_matching_permission_actions`
@@ -847,6 +864,8 @@
 - `test_support_verification_email_uses_readable_multiline_body`
 - `test_support_verification_tokens_are_hashed_and_single_use_fields_are_persistent`
 - `test_task_contract_rejects_invalid_priority_and_missing_assignee`
+- `test_task_model_is_client_scoped_and_has_approval_metadata`
+- `test_task_payload_limits_notes_and_evidence_reference`
 - `test_tax_api_routes_are_registered`
 - `test_tax_calculation_exclusive_and_inclusive_rounding`
 - `test_tax_calculation_rejects_invalid_discount_and_mode`
@@ -951,6 +970,7 @@
 - `.github/workflows/import-onecore-backend.yml`
 - `.github/workflows/runner-allocation-probe.yml`
 - `.github/workflows/runner-smoke.yml`
+- `.github/workflows/staging-database-acceptance.yml`
 - `.github/workflows/sync-canonical-frontend.yml`
 - `.pytest_cache/README.md`
 - `README.md`
@@ -958,6 +978,7 @@
 - `apps/api/alembic.ini`
 - `apps/api/app/api/business_intelligence.py`
 - `apps/api/app/api/catalogue_price_approvals.py`
+- `apps/api/app/api/client_implementation.py`
 - `apps/api/app/api/corporate_management.py`
 - `apps/api/app/api/crm_analytics.py`
 - `apps/api/app/api/crm_automation.py`
@@ -986,6 +1007,7 @@
 - `apps/api/app/api/workflow_notification_receipts.py`
 - `apps/api/app/api/workspace_access.py`
 - `apps/api/app/api/workspace_dashboard.py`
+- `apps/api/app/core/client_implementation_models.py`
 - `apps/api/app/core/config.py`
 - `apps/api/app/core/corporate_management_models.py`
 - `apps/api/app/core/database.py`
@@ -1260,6 +1282,7 @@
 - `apps/api/migrations/versions/0177_onecore_api_core_session_grants.py`
 - `apps/api/migrations/versions/0178_website_reviews.py`
 - `apps/api/migrations/versions/0179_product_client_provisioning.py`
+- `apps/api/migrations/versions/0184_client_implementation_workflow.py`
 - `apps/api/onecore.manifest.json`
 - `apps/api/requirements.txt`
 - `apps/api/scripts/__init__.py`
@@ -1274,6 +1297,7 @@
 - `apps/api/tests/test_bos_company_registration.py`
 - `apps/api/tests/test_branch_scope_rls.py`
 - `apps/api/tests/test_business_intelligence.py`
+- `apps/api/tests/test_client_implementation_workflow.py`
 - `apps/api/tests/test_configuration_secret_redaction.py`
 - `apps/api/tests/test_corporate_management.py`
 - `apps/api/tests/test_cors_preflight.py`
@@ -1348,6 +1372,10 @@
 - `apps/web/components.json`
 - `apps/web/eslint.config.js`
 - `apps/web/package.json`
+- `apps/web/public/documents/ONECORE_CLIENT_DEPLOYMENT_RUNBOOK.md`
+- `apps/web/public/documents/ONECORE_EXTERNAL_INTEGRATION_STANDARD.md`
+- `apps/web/public/documents/ONECORE_MASTER_PRODUCT_AND_DEPLOYMENT_PLAN.md`
+- `apps/web/public/documents/ONECORE_PRODUCT_ARCHITECTURE_STANDARD.md`
 - `apps/web/public/robots.txt`
 - `apps/web/src/client.tsx`
 - `apps/web/src/components/integrations/CommunicationSettingsPanels.tsx`
@@ -1484,6 +1512,7 @@
 - `apps/web/src/routes/reset-password.tsx`
 - `apps/web/src/routes/search.tsx`
 - `apps/web/src/routes/solutions.tsx`
+- `apps/web/src/routes/staffs.login.tsx`
 - `apps/web/src/routes/status.tsx`
 - `apps/web/src/routes/support.track.tsx`
 - `apps/web/src/routes/support.tsx`
@@ -1538,6 +1567,7 @@
 - `docs/ADMIN_PHASE_2_SCHEMA_HANDOFF.md`
 - `docs/APPKINGS_ALIGNMENT_AUDIT.md`
 - `docs/BOS_END_TO_END_ACCEPTANCE_EXECUTION.md`
+- `docs/CLIENT_IMPLEMENTATION_PLAYBOOK.md`
 - `docs/FRONTEND_API_ACCEPTANCE.md`
 - `docs/FRONTEND_COMPLETENESS_MATRIX.md`
 - `docs/HARDWARE_INTEGRATION.md`
@@ -1554,6 +1584,7 @@
 - `docs/ONECORE_CUSTOMER_UAT_EVIDENCE.md`
 - `docs/ONECORE_DOCUMENTATION_CENTRE.md`
 - `docs/ONECORE_FEATURE_GAP_IMPLEMENTATION_PLAN.md`
+- `docs/ONECORE_MASTER_PRODUCT_AND_DEPLOYMENT_PLAN.md`
 - `docs/ONECORE_OUTSTANDING_WORK_REGISTER.md`
 - `docs/ONECORE_SINGLE_RENDER_SERVICE.md`
 - `docs/ONECORE_SOLUTIONS_COMPLETION_STATUS.md`
@@ -1678,10 +1709,7 @@
 - `CRMSalesOrderLine`
 - `CRMSalesTarget`
 - `CRMWorkerHeartbeat`
-- `ClientModulesUpdateIn`
-- `ClientPackageUpdateIn`
-- `ClientProfileUpdateIn`
-- `ClientStatusUpdateIn`
+- `ClientImplementationTask`
 - `CompanyIdentityIn`
 - `ContactOfficeIn`
 - `ContentIn`
@@ -1760,7 +1788,6 @@
 - `MembershipPermissionOverride`
 - `MessageTemplateIn`
 - `ModuleActivationIn`
-- `ModuleSelectionValidateIn`
 - `ModuleValidationResult`
 - `MpesaPaymentIntent`
 - `MpesaRefundIntent`
@@ -1839,7 +1866,6 @@
 - `ProjectIn`
 - `ProviderCreateIn`
 - `ProviderGovernanceIn`
-- `ProvisionClientIn`
 - `PublicContactProfileIn`
 - `PublicSupportResendIn`
 - `PublicSupportVerificationIn`
@@ -1876,7 +1902,6 @@
 - `SchoolMarksIn`
 - `SchoolSubject`
 - `SchoolSubjectIn`
-- `ServicePackageUpdateIn`
 - `Settings`
 - `SignedFileIn`
 - `SmokeCheckError`
@@ -1904,6 +1929,7 @@
 - `TaskIn`
 - `TaskReviewIn`
 - `TaskSubmitIn`
+- `TaskUpdate`
 - `TaxBranchIn`
 - `TaxBranchRegistration`
 - `TaxCalculateIn`
@@ -1987,7 +2013,6 @@
 - `_can_read`
 - `_check_bulk_export_size`
 - `_clean_text`
-- `_client_usage_counts`
 - `_code_for_rate`
 - `_collect_transitive_dependencies`
 - `_commercial_catalogue`
@@ -2018,7 +2043,6 @@
 - `_edu_mod`
 - `_eligible`
 - `_encrypt_credentials`
-- `_ensure_default_packages`
 - `_ensure_media_exists`
 - `_entitled_modules`
 - `_entitlement`
@@ -2032,13 +2056,11 @@
 - `_grant_sequence`
 - `_hash`
 - `_healthcare_dependency_closure`
-- `_healthcare_encryption_is_configured`
 - `_heartbeat_path`
 - `_identity`
 - `_identity_email_delivery_loop`
 - `_image_config`
 - `_in_rollout`
-- `_institution_type_name`
 - `_invalidate_approved_assessment_moderation`
 - `_is_department_manager`
 - `_is_notification_recipient`
@@ -2073,9 +2095,6 @@
 - `_pos_cash_movement_totals`
 - `_pos_shift_cash_totals`
 - `_procurement_branch_check`
-- `_product_institution_types`
-- `_product_module_catalog`
-- `_product_module_deactivation`
 - `_production`
 - `_provision_partner_organization`
 - `_public_contact_profile`
@@ -2096,25 +2115,21 @@
 - `_rep`
 - `_report_rows`
 - `_request_id`
+- `_require`
 - `_require_accounting_invoice_approval_permission`
 - `_require_department_manager`
 - `_require_distinct_budget_approver`
 - `_require_document_access`
 - `_require_document_manager`
-- `_require_healthcare_encryption`
 - `_require_org_admin`
-- `_require_product_centre_permission`
 - `_requires_second_approver`
-- `_resolve_product_modules`
 - `_resolve_step_assignees`
 - `_retry_delay`
 - `_revision_refs`
 - `_role_administration_modules`
-- `_runtime_modules_for_product`
 - `_save_company_signature`
 - `_scope`
 - `_seed`
-- `_seed_initial_education_structure`
 - `_seed_org_with_subscription`
 - `_seed_superadmin_and_customer`
 - `_segment`
@@ -2123,14 +2138,12 @@
 - `_send_sms`
 - `_send_whatsapp`
 - `_serialize`
-- `_serialize_package`
 - `_service_datetime`
 - `_session`
 - `_settings`
 - `_shared_platform_hosts`
 - `_signature_out`
 - `_signature_row`
-- `_slugify_code`
 - `_sqlite_db`
 - `_sqlite_session`
 - `_staff_user`
@@ -2138,8 +2151,6 @@
 - `_start_or_reuse_review`
 - `_support_email_outbox_loop`
 - `_support_sla_alert_loop`
-- `_sync_runtime_entitlements`
-- `_sync_subscription_for_profile`
 - `_tax_codes`
 - `_template`
 - `_template_placeholders`
@@ -2150,7 +2161,6 @@
 - `_terms`
 - `_top_level_literal`
 - `_twilio_signature`
-- `_upsert_module_activation_record`
 - `_user`
 - `_users`
 - `_utc`
@@ -2160,11 +2170,9 @@
 - `_validate_branch`
 - `_validate_category`
 - `_validate_department_managers`
-- `_validate_hex_color`
 - `_validate_initial_linked_relationship`
 - `_validate_members`
 - `_validate_payload`
-- `_validate_product_modules`
 - `_validate_related_records`
 - `_validate_template`
 - `_validate_unique_bank_statement_references`
@@ -2207,6 +2215,7 @@
 - `apply_template`
 - `approve_accounting_budget`
 - `approve_accounting_journal`
+- `approve_implementation_task`
 - `approve_integration_production`
 - `approve_legal_document`
 - `approve_price_version`
@@ -2375,8 +2384,6 @@
 - `get_organization_profile`
 - `get_pos_sale_receipt`
 - `get_procurement_requisition`
-- `get_product_centre_catalog`
-- `get_provisioned_client_detail`
 - `get_public_homepage_image`
 - `get_public_homepage_image_metadata`
 - `get_public_products`
@@ -2395,6 +2402,7 @@
 - `healthcare_ui`
 - `import_accounting_bank_statement`
 - `import_accounting_bank_statement_csv`
+- `initialize_implementation`
 - `initialize_oscu_device`
 - `inspect_goods_receipt`
 - `integration_assignments`
@@ -2441,6 +2449,7 @@
 - `list_document_deliveries`
 - `list_documents`
 - `list_goods_receipts`
+- `list_implementation_tasks`
 - `list_industry_records`
 - `list_leads`
 - `list_legal_documents`
@@ -2459,7 +2468,6 @@
 - `list_procurement_rfqs`
 - `list_procurement_supplier_invoices`
 - `list_procurement_suppliers`
-- `list_provisioned_clients`
 - `list_public_portal_content`
 - `list_public_products`
 - `list_public_site_media`
@@ -2472,7 +2480,6 @@
 - `list_school_attendance`
 - `list_school_learner_placements`
 - `list_segments`
-- `list_service_packages`
 - `list_solution_categories`
 - `list_staff`
 - `list_status_alert_deliveries`
@@ -2530,7 +2537,7 @@
 - `module:Assign:12`
 - `module:Assign:13`
 - `module:Assign:14`
-- `module:Assign:145`
+- `module:Assign:147`
 - `module:Assign:15`
 - `module:Assign:16`
 - `module:Assign:17`
@@ -2554,18 +2561,20 @@
 - `module:Assign:32`
 - `module:Assign:33`
 - `module:Assign:34`
-- `module:Assign:347`
-- `module:Assign:348`
+- `module:Assign:349`
 - `module:Assign:35`
+- `module:Assign:350`
 - `module:Assign:359`
 - `module:Assign:36`
 - `module:Assign:360`
+- `module:Assign:361`
+- `module:Assign:362`
 - `module:Assign:37`
-- `module:Assign:3768`
-- `module:Assign:379`
+- `module:Assign:3769`
 - `module:Assign:38`
-- `module:Assign:384`
-- `module:Assign:387`
+- `module:Assign:381`
+- `module:Assign:386`
+- `module:Assign:389`
 - `module:Assign:39`
 - `module:Assign:4`
 - `module:Assign:41`
@@ -2598,5 +2607,27 @@
 - `module:Assign:82`
 - `module:Assign:83`
 - `module:Assign:88`
+- `module:Assign:9`
+- `module:Expr:1`
+- `module:Expr:12`
+- `module:Expr:2`
+- `module:Expr:365`
+- `module:Expr:393`
+- `module:Expr:394`
+- `module:Expr:395`
+- `module:Expr:396`
+- `module:Expr:397`
+- `module:Expr:398`
+- `module:Expr:399`
+- `module:Expr:400`
+- `module:Expr:401`
+- `module:Expr:402`
+- `module:Expr:403`
+- `module:Expr:404`
+- `module:Expr:405`
+- `module:Expr:406`
+- `module:Expr:407`
+- `module:Expr:408`
+- `module:Expr:409`
 
 Discovered symbols are not proof of complete or deployed workflows; verify handlers, policies, migrations, tests and staging evidence.

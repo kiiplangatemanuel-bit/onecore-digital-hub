@@ -338,6 +338,7 @@
 - `apps/api/tests/test_workspace_organization_mfa.py`
 - `apps/api/tests/test_workspace_organization_profile.py`
 - `apps/web/src/components/superadmin/CatalogControls.tsx`
+- `apps/web/src/components/superadmin/ClientImplementationPanel.tsx`
 - `apps/web/src/components/superadmin/ClientProvisioningWizard.tsx`
 - `apps/web/src/components/superadmin/ClientSetupGuide.tsx`
 - `apps/web/src/components/superadmin/HomepageMediaPanel.tsx`
@@ -346,11 +347,13 @@
 - `apps/web/src/components/superadmin/ProductClientCentrePanel.tsx`
 - `apps/web/src/components/superadmin/PublicWebsitePanel.tsx`
 - `apps/web/src/components/superadmin/ReviewModerationPanel.tsx`
+- `apps/web/src/components/superadmin/SuperadminDocumentsPanel.tsx`
 - `apps/web/src/components/superadmin/SuperadminManagement.tsx`
 - `apps/web/src/components/superadmin/SuperadminWorkspace.tsx`
 - `apps/web/src/components/superadmin/SuperadminWorkspaceShell.tsx`
 - `apps/web/src/components/superadmin/SupportInbox.tsx`
 - `apps/web/src/components/workspace/OneCoreAiPlatformPanel.tsx`
+- `apps/web/src/components/workspace/OrganizationDomainPanel.tsx`
 - `apps/web/src/lib/organization-context.test.ts`
 - `apps/web/src/routes/app.organization-admin.tsx`
 - `apps/web/src/routes/superadmin-ai-usage.tsx`
