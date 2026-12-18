@@ -5,7 +5,11 @@ import hashlib
 import hmac
 import json
 import secrets
+from io import BytesIO
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
+from reportlab.lib.pagesizes import A4
+from reportlab.pdfgen import canvas
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -281,18 +285,25 @@ def _graduation_eligibility(db,m,student):
     required_departments_q=db.query(EducationDepartment).filter_by(organization_id=m.organization_id,is_active=True)
     if student.branch_id is not None: required_departments_q=required_departments_q.filter((EducationDepartment.branch_id==None)|(EducationDepartment.branch_id==student.branch_id))
     required_departments=required_departments_q.count()
-    finance_attestation = db.query(EducationFinanceClearance).filter_by(
-        organization_id=m.organization_id,
-        student_id=student.id,
-        status="cleared",
-    ).first()
+    finance_attestation = None
+    if outstanding <= Decimal("0.00"):
+        finance_attestation = db.query(EducationFinanceClearance).filter_by(
+            organization_id=m.organization_id,
+            student_id=student.id,
+            status="cleared",
+        ).first()
     checks={
       "student_active": student.status in {"active","completed"},
       "curriculum_assigned": curriculum_complete and bool(curriculum_unit_ids),
       "compulsory_units_met": compulsory_units_met,
       "academic_credits_met": curriculum_complete and compulsory_units_met and programme.total_credits is not None and Decimal(earned)>=Decimal(str(programme.total_credits)),
       "finance_cleared": outstanding<=Decimal("0.00") and finance_attestation is not None and finance_attestation.verified_by is not None and finance_attestation.verified_at is not None and Decimal(str(finance_attestation.balance_snapshot or 0))<=Decimal("0.00"),
-      "departmental_clearance": required_departments>0 and len(clearances)>=required_departments and all(x.status in {"approved","waived"} and x.registry_completed_by is not None and x.registry_completed_at is not None for x in clearances),
+      "departmental_clearance": required_departments>0 and len(clearances)>=required_departments and all(
+          getattr(x, "status", None) in {"approved","waived"}
+          and getattr(x, "registry_completed_by", None) is not None
+          and getattr(x, "registry_completed_at", None) is not None
+          for x in clearances
+      ),
     }
     return {"eligible":all(checks.values()),"checks":checks,"curriculum_id":curriculum.id if curriculum else None,"curriculum_levels_assigned":len(set(curriculum_levels)),"curriculum_levels_required":student.current_level,"compulsory_units_required":len(required_unit_ids),"compulsory_units_passed":len(required_unit_ids.intersection(passed_units)),"earned_credits":earned,"required_credits":float(programme.total_credits) if programme.total_credits is not None else None,"outstanding_balance":str(outstanding),"passed_units":len(passed_units),"clearances_approved":sum(x.status in {"approved","waived"} for x in clearances),"clearances_required":required_departments}
 
@@ -426,3 +437,147 @@ def verify_my_transcript(transcript_id: int, m=Depends(active_membership), u: Us
         "student_verified": transcript.student_verified_at is not None,
         "student_verified_at": transcript.student_verified_at.isoformat() if transcript.student_verified_at else None,
     }
+
+
+@router.get("/students/me/transcripts/{transcript_id}/pdf")
+def download_my_transcript(transcript_id: int, m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
+    require_permission(m, "read")
+    if _role(m) != "student":
+        raise HTTPException(403, "Only students can download their own transcript")
+    student = _student(db, m, u)
+    transcript = db.query(EducationTranscript).filter_by(
+        id=transcript_id,
+        organization_id=m.organization_id,
+        student_id=student.id,
+        status="issued",
+    ).first()
+    if not transcript or not _branch(m, transcript.branch_id):
+        raise HTTPException(404, "Issued transcript not found")
+    snapshot = transcript.academic_snapshot or {}
+    actual = _snapshot_digest(snapshot)
+    if not hmac.compare_digest(str(transcript.snapshot_hmac_sha256 or ""), actual):
+        raise HTTPException(409, "Transcript integrity verification failed; contact the registry")
+
+    output = BytesIO()
+    pdf = canvas.Canvas(output, pagesize=A4)
+    width, height = A4
+    pdf.setTitle(f"Academic Transcript - {transcript.serial_number}")
+    pdf.setFont("Helvetica-Bold", 18)
+    pdf.drawCentredString(width / 2, height - 60, "OFFICIAL ACADEMIC TRANSCRIPT")
+    pdf.setFont("Helvetica", 10)
+    lines = [
+        f"Student: {snapshot.get('student_name') or ' '.join(x for x in [student.first_name, student.middle_name, student.last_name] if x)}",
+        f"Student Number: {snapshot.get('student_number') or student.student_number}",
+        f"Serial Number: {transcript.serial_number}",
+        f"Issued: {transcript.issued_at.strftime('%d %B %Y') if transcript.issued_at else 'N/A'}",
+        "",
+        "ACADEMIC RECORD",
+    ]
+    y = height - 105
+    for line in lines:
+        pdf.drawString(72, y, line)
+        y -= 22
+    records = snapshot.get("academic_records") or []
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        pdf.drawString(
+            72,
+            y,
+            f"{record.get('unit_code', '')}  {record.get('unit_name', '')}  "
+            f"{record.get('credits', '')} cr  {record.get('score', '')}  Grade {record.get('grade', '')}",
+        )
+        y -= 18
+        if y < 100:
+            pdf.showPage()
+            y = height - 60
+    if not records:
+        pdf.drawString(72, y, "No published academic records are included.")
+        y -= 18
+    pdf.setStrokeColorRGB(0.2, 0.2, 0.2)
+    pdf.line(72, 82, width - 72, 82)
+    pdf.setFont("Helvetica", 8)
+    pdf.drawString(72, 64, "Integrity-protected OneCore education record. Verify the serial number with the institution registry.")
+    pdf.showPage()
+    pdf.save()
+    content = output.getvalue()
+    digest = hashlib.sha256(content).hexdigest()
+    safe_serial = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in transcript.serial_number)
+    return StreamingResponse(
+        iter([content]),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="transcript-{safe_serial}.pdf"',
+            "X-Transcript-Algorithm": "SHA-256",
+            "X-Transcript-Digest": digest,
+            "Cache-Control": "no-store, private",
+        },
+    )
+
+
+@router.get("/transcripts/{transcript_id}/pdf")
+def download_authorised_transcript(transcript_id: int, m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
+    require_permission(m, "read")
+    role = _role(m)
+    if role not in REGISTRY | {"student"}:
+        raise HTTPException(403, "Transcript downloads are restricted to the student or authorised registry staff")
+    transcript = db.query(EducationTranscript).filter_by(
+        id=transcript_id,
+        organization_id=m.organization_id,
+        status="issued",
+    ).first()
+    if not transcript or not _branch(m, transcript.branch_id):
+        raise HTTPException(404, "Issued transcript not found")
+    student = _student(db, m, u, transcript.student_id)
+    if role == "student" and transcript.student_id != student.id:
+        raise HTTPException(404, "Issued transcript not found")
+    snapshot = transcript.academic_snapshot or {}
+    actual = _snapshot_digest(snapshot)
+    if not hmac.compare_digest(str(transcript.snapshot_hmac_sha256 or ""), actual):
+        raise HTTPException(409, "Transcript integrity verification failed")
+
+    output = BytesIO()
+    pdf = canvas.Canvas(output, pagesize=A4)
+    width, height = A4
+    pdf.setTitle(f"Academic Transcript - {transcript.serial_number}")
+    pdf.setFont("Helvetica-Bold", 18)
+    pdf.drawCentredString(width / 2, height - 60, "OFFICIAL ACADEMIC TRANSCRIPT")
+    pdf.setFont("Helvetica", 10)
+    lines = [
+        f"Student: {' '.join(x for x in [student.first_name, student.middle_name, student.last_name] if x)}",
+        f"Student Number: {student.student_number}",
+        f"Serial Number: {transcript.serial_number}",
+        f"Issued: {transcript.issued_at.strftime('%d %B %Y') if transcript.issued_at else 'N/A'}",
+    ]
+    y = height - 105
+    for line in lines:
+        pdf.drawString(72, y, line)
+        y -= 22
+    for record in snapshot.get("academic_records") or []:
+        if isinstance(record, dict):
+            pdf.drawString(
+                72,
+                y,
+                f"{record.get('unit_code', '')}  {record.get('unit_name', '')}  "
+                f"{record.get('credits', '')} cr  {record.get('score', '')}  Grade {record.get('grade', '')}",
+            )
+            y -= 18
+    pdf.setStrokeColorRGB(0.2, 0.2, 0.2)
+    pdf.line(72, 82, width - 72, 82)
+    pdf.setFont("Helvetica", 8)
+    pdf.drawString(72, 64, f"Integrity-protected OneCore transcript | Serial {transcript.serial_number}")
+    pdf.showPage()
+    pdf.save()
+    content = output.getvalue()
+    digest = hashlib.sha256(content).hexdigest()
+    safe_serial = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in transcript.serial_number)
+    return StreamingResponse(
+        iter([content]),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="transcript-{safe_serial}.pdf"',
+            "X-Transcript-Algorithm": "SHA-256",
+            "X-Transcript-Digest": digest,
+            "Cache-Control": "no-store, private",
+        },
+    )

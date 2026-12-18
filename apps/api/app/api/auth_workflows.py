@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.models import AuditEvent, Branch, EmailVerification, Membership, Organization, OrganizationInvitation, PasswordResetToken, PortalAuthorizationCode, PortalWorkflowRecord, User, Record
+from app.core.models import AuditEvent, Branch, EmailVerification, Membership, Organization, OrganizationInvitation, PasswordResetToken, PortalAuthorizationCode, PortalWorkflowRecord, User, Record, SchoolLearner
 from app.core.identity_models import IdentityEmailDelivery, UserSession
 from app.core.platform_catalog_models import PlatformModule, PlatformProduct
 from app.core.platform_solution_models import PlatformCommercialPackage
@@ -71,6 +71,19 @@ def register_invited_user(payload: InvitedRegistrationIn, db: Session = Depends(
     organization = db.get(Organization, invitation.organization_id)
     if not organization or not organization.is_active:
         raise HTTPException(404, "The invited organization is no longer available.")
+    if invitation.role == "school_student":
+        if invitation.learner_id is None:
+            raise HTTPException(409, "Student invitation has no learner link.")
+        learner = db.query(SchoolLearner).filter_by(
+            id=invitation.learner_id,
+            organization_id=invitation.organization_id,
+        ).with_for_update().first()
+        if not learner or learner.status not in {"active", "enrolled"}:
+            raise HTTPException(409, "The invited learner is no longer active.")
+        if learner.user_id is not None:
+            raise HTTPException(409, "The learner is already linked to a student account.")
+    elif invitation.learner_id is not None:
+        raise HTTPException(409, "Only student invitations may include a learner link.")
     raw_token = secrets.token_urlsafe(36)
     verification_expires = now + timedelta(hours=24)
     user = User(email=email, full_name=payload.full_name.strip(), phone="",

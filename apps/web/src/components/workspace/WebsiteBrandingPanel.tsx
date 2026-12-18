@@ -19,6 +19,7 @@ type WebsiteSettings = {
   about: string;
   seo_title: string;
   seo_description: string;
+  animation_style: "none" | "fade" | "rise" | "slide" | "float";
   published: boolean;
 };
 type WebsitePage = {
@@ -30,6 +31,7 @@ type WebsitePage = {
   page_type: string;
   published: boolean;
   sort_order: number;
+  animation_style: "none" | "fade" | "rise" | "slide" | "float";
 };
 type Domain = {
   id: number;
@@ -56,6 +58,7 @@ const emptyPage = {
   page_type: "content",
   published: false,
   sort_order: 0,
+  animation_style: "none" as const,
 };
 const defaults: WebsiteSettings = {
   site_name: "",
@@ -71,6 +74,7 @@ const defaults: WebsiteSettings = {
   about: "",
   seo_title: "",
   seo_description: "",
+  animation_style: "none",
   published: false,
 };
 
@@ -155,6 +159,7 @@ export function WebsiteBrandingPanel() {
           page_type: pageForm.page_type,
           published: pageForm.published,
           sort_order: pageForm.sort_order,
+          animation_style: pageForm.animation_style,
         },
       }),
     onSuccess: async () => {
@@ -281,6 +286,25 @@ export function WebsiteBrandingPanel() {
                   <option value="Arial, sans-serif">Arial</option>
                   <option value="Georgia, serif">Georgia</option>
                   <option value="Verdana, sans-serif">Verdana</option>
+                </select>
+              </label>
+              <label className="grid gap-1 text-sm">
+                Public page animation
+                <select
+                  value={settings.animation_style}
+                  onChange={(e) =>
+                    setSettings((s) => ({
+                      ...s,
+                      animation_style: e.target.value as WebsiteSettings["animation_style"],
+                    }))
+                  }
+                  className="h-10 rounded-md border bg-background px-3"
+                >
+                  <option value="none">None</option>
+                  <option value="fade">Gentle fade</option>
+                  <option value="rise">Rise into view</option>
+                  <option value="slide">Slide in</option>
+                  <option value="float">Soft float</option>
                 </select>
               </label>
               <Field
@@ -427,6 +451,26 @@ export function WebsiteBrandingPanel() {
                       <option value="contact">Contact</option>
                       <option value="blog">Blog</option>
                       <option value="home">Home</option>
+                    </select>
+                  </label>
+                  <label className="grid gap-1 text-sm">
+                    Page animation
+                    <select
+                      value={pageForm.animation_style}
+                      onChange={(e) =>
+                        setPageForm((s) => ({
+                          ...s,
+                          animation_style: e.target
+                            .value as WebsitePage["animation_style"],
+                        }))
+                      }
+                      className="h-10 rounded-md border bg-background px-3"
+                    >
+                      <option value="none">None</option>
+                      <option value="fade">Gentle fade</option>
+                      <option value="rise">Rise into view</option>
+                      <option value="slide">Slide in</option>
+                      <option value="float">Soft float</option>
                     </select>
                   </label>
                   <label className="grid gap-1 text-sm">

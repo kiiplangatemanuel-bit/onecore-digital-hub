@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { COMPANY, companyNav, offerings, type NavLink } from "@/lib/site";
 import { Logo } from "./Logo";
+import { PublicContactDetails } from "./PublicContactDetails";
 import { isPlatformHostname } from "@/lib/tenant-branding";
 
 const platform: NavLink[] = [
@@ -69,7 +70,7 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
 
   return (
     <footer className="surface-ink">
-      <div className="container-page grid gap-10 py-16 md:grid-cols-2 lg:grid-cols-6">
+      <div className="container-page grid gap-10 py-16 md:grid-cols-2 lg:grid-cols-7">
         <div className="lg:col-span-2">
           <Logo tone="ink" />
           <p className="mt-4 max-w-xs text-sm text-ink-muted">
@@ -84,6 +85,12 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
         <Column title="Platform" links={platform} />
         <Column title="Company" links={companyNav.map((c) => ({ label: c.label, to: c.to }))} />
         <Column title="Account" links={account} />
+        <div>
+          <h3 className="eyebrow text-ink-muted">Contact</h3>
+          <div className="mt-4">
+            <PublicContactDetails compact />
+          </div>
+        </div>
       </div>
       <div className="border-t border-ink-border">
         <div className="container-page flex flex-col gap-2 py-6 text-xs text-ink-muted sm:flex-row sm:justify-between">

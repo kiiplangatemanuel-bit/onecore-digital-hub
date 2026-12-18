@@ -7,15 +7,17 @@ from decimal import Decimal
 from sqlalchemy import func, and_, or_
 from sqlalchemy.exc import IntegrityError
 from pathlib import Path
-from fastapi import APIRouter, Depends, HTTPException, Query, Header, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Header, Request, Response, UploadFile, File
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from app.core.database import get_db
+from app.core.education_models import EducationStudent
+from app.core.identity_models import UserSession
 from app.core.inventory_models import InventoryWarehouse, InventoryReservation, InventoryBatch
 from app.core.pos_completion_models import POSCustomer, POSCustomerSale, POSLoyaltyEntry, POSLoyaltyRewardPolicy, POSPeripheralCommand
 from app.core.models import User, UserMFAFactor, Organization, Membership, Branch, Record, AuditEvent, InventoryProduct, InventoryStockMovement, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, AccountingFiscalPeriod, AccountingBudget, AccountingBudgetLine, AccountingFixedAsset, AccountingDepreciationEntry, AccountingBankStatement, AccountingBankStatementLine, AccountingInvoiceApproval, AccountingCreditNote, AccountingCreditNoteLine, CRMContact, CRMLead, CRMActivity, CRMQuote, CRMQuoteLine, CRMSalesOrder, CRMSalesOrderLine, CRMContactConsent, CRMCampaign, CRMCampaignRecipient, CRMCampaignAttribution, ProcurementSupplier, ProcurementPurchaseOrder, ProcurementPurchaseOrderLine, ProcurementRequisition, ProcurementRequisitionLine, ProcurementGoodsReceipt, ProcurementGoodsReceiptLine, ProcurementApprovalRule, ProcurementApprovalAction, ProcurementRFQ, ProcurementRFQLine, ProcurementRFQInvitation, ProcurementRFQQuote, ProcurementRFQQuoteLine, ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine, ProcurementSupplierReturn, ProcurementSupplierReturnLine, POSShift, POSCashMovement, POSSale, POSSaleLine, POSPayment, POSReturn, POSReturnLine, POSRefund, SchoolClass, SchoolLearner, SchoolSubject, SchoolAssessment, SchoolMark, SchoolGradeBand, SchoolAttendance, SchoolEnrollmentHistory
 from app.core.schemas import OrganizationIn, RecordIn, BranchIn, InventoryProductIn, InventoryProductTaxRateIn, InventoryMovementIn, AccountingAccountIn, AccountingAccountUpdateIn, AccountingJournalIn, AccountingInvoiceIn, AccountingInvoicePaymentIn, AccountingFiscalPeriodIn, AccountingBudgetIn, AccountingFixedAssetIn, AccountingDepreciationIn, AccountingBankStatementIn, AccountingBankStatementCsvIn, AccountingBankMatchIn, AccountingInvoiceApprovalDecisionIn, AccountingCreditNoteIn, CRMContactIn, CRMLeadIn, CRMLeadStageIn, CRMActivityIn, CRMQuoteIn, CRMQuoteConvertIn, CRMContactConsentIn, CRMCampaignIn, ProcurementSupplierIn, PurchaseOrderIn, PurchaseOrderReceiptIn, ProcurementRequisitionIn, ProcurementRequisitionReviewIn, GoodsReceiptIn, GoodsReceiptInspectionIn, RequisitionConvertIn, ProcurementApprovalRuleIn, ProcurementRFQIn, ProcurementRFQQuoteIn, SupplierInvoiceIn, SupplierReturnIn, POSShiftOpenIn, POSShiftCloseIn, POSCashMovementIn, POSShiftReviewIn, POSSaleSyncIn, POSReturnIn, SchoolClassIn, SchoolLearnerIn, SchoolSubjectIn, SchoolAssessmentIn, SchoolMarksIn, SchoolGradeBandIn, SchoolAttendanceIn, SchoolLearnerPlacementIn
-from app.core.security import current_user, verify_password, create_access_token, require_platform_admin, platform_role_requires_mfa, organization_requires_mfa, set_verified_user_context
+from app.core.security import current_user, verify_password, hash_password, create_access_token, require_platform_admin, platform_role_requires_mfa, organization_requires_mfa, set_verified_user_context, set_verified_organization_context
 from app.api.auth_mfa import issue_mfa_challenge
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
@@ -28,6 +30,16 @@ from app.services.pos import money, calculate_pos_line, validate_payment_total, 
 from datetime import date, datetime, time, timezone, timedelta
 
 router = APIRouter(prefix="/api/v1")
+
+
+class SchoolLearnerUpdateIn(BaseModel):
+    first_name: str | None = Field(default=None, min_length=1, max_length=100)
+    last_name: str | None = Field(default=None, min_length=1, max_length=100)
+    guardian_name: str | None = Field(default=None, max_length=180)
+    guardian_phone: str | None = Field(default=None, max_length=32)
+    class_id: int | None = Field(default=None, gt=0)
+    branch_id: str | None = Field(default=None, min_length=1, max_length=36)
+    status: str | None = Field(default=None, pattern=r"^(applicant|admitted|enrolled|suspended|withdrawn|graduated)$")
 
 class CRMOrderInvoiceIn(BaseModel):
     invoice_number: str = Field(min_length=2, max_length=60, pattern=r"^[A-Za-z0-9._/-]+$")
@@ -62,9 +74,44 @@ def login(
     request: Request = None,
     response: Response = None,
 ):
-    user = db.query(User).filter(User.email == form.username.lower()).first()
+    student_organization_id = None
+    if form.username.startswith("student:"):
+        parts = form.username.split(":", 2)
+        student = None
+        if len(parts) == 3 and parts[1].strip() and parts[2].strip():
+            organization = db.query(Organization).filter(
+                func.lower(Organization.slug) == parts[1].strip().casefold(),
+                Organization.is_active.is_(True),
+            ).first()
+            if organization:
+                student_organization_id = organization.id
+                set_verified_organization_context(db, organization.id)
+                student = db.query(EducationStudent).filter(
+                    EducationStudent.organization_id == organization.id,
+                    func.lower(EducationStudent.student_number) == parts[2].strip().casefold(),
+                    EducationStudent.status == "active",
+                ).first()
+        user = None
+        if student and student.user_id is not None:
+            student_membership = db.query(Membership).filter_by(
+                organization_id=student_organization_id,
+                user_id=student.user_id,
+                role="student",
+                is_active=True,
+            ).first()
+            if student_membership:
+                user = db.get(User, student.user_id)
+    else:
+        user = db.query(User).filter(User.email == form.username.lower()).first()
     if not user or not verify_password(form.password, user.password_hash) or not user.is_active:
         raise HTTPException(401, "Incorrect email or password")
+    if user.must_change_password:
+        if student_organization_id is None:
+            raise HTTPException(401, "Incorrect email or password")
+        return {
+            "password_change_required": True,
+            "organization_id": student_organization_id,
+        }
     # The OAuth2 scope field carries the requested OneCore login audience.
     # Requests without an explicit audience default to the customer login boundary.
     audiences = set(getattr(form, "scopes", []) or []) or {"customer"}
@@ -79,7 +126,10 @@ def login(
     set_verified_user_context(db, user.id)
     factor = db.query(UserMFAFactor).filter_by(user_id=user.id).first()
     if factor and factor.enabled_at is not None:
-        return issue_mfa_challenge(db, user)
+        challenge = issue_mfa_challenge(db, user)
+        if student_organization_id is not None:
+            challenge["organization_id"] = student_organization_id
+        return challenge
     # Organization MFA is an independent tenant policy. Platform administrator
     # MFA remains governed exclusively by platform_role_requires_mfa above.
     organization_mfa_required = (
@@ -88,11 +138,14 @@ def login(
     )
     if platform_role_requires_mfa(user.platform_role) or organization_mfa_required:
         audit(db, user.id, None, "account.mfa.enrollment_required", "user", user.id)
-        return {
+        result = {
             "mfa_enrollment_required": True,
             "access_token": create_access_token(user.id, user.auth_version, mfa_setup_only=True),
             "token_type": "bearer",
         }
+        if student_organization_id is not None:
+            result["organization_id"] = student_organization_id
+        return result
     session = create_user_session(db, user, request, auth_method="password")
     db.commit()
     csrf_token = issue_cookies_for_created_session(db, response, request)
@@ -104,7 +157,80 @@ def login(
     }
     if csrf_token:
         payload["csrf_token"] = csrf_token
+    if student_organization_id is not None:
+        payload["organization_id"] = student_organization_id
     return payload
+
+
+class StudentFirstPasswordChangeIn(BaseModel):
+    institution_slug: str = Field(min_length=2, max_length=120)
+    student_number: str = Field(min_length=1, max_length=48)
+    temporary_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def require_letter_and_number(cls, value: str) -> str:
+        if not re.search(r"[A-Za-z]", value) or not re.search(r"\d", value):
+            raise ValueError("New password must include at least one letter and one number")
+        return value
+
+
+@router.post("/auth/student/password-change")
+def change_student_temporary_password(
+    payload: StudentFirstPasswordChangeIn, db: Session = Depends(get_db),
+):
+    organization = db.query(Organization).filter(
+        func.lower(Organization.slug) == payload.institution_slug.strip().casefold(),
+        Organization.is_active.is_(True),
+    ).first()
+    if not organization:
+        raise HTTPException(401, "Student account or temporary password is invalid")
+    set_verified_organization_context(db, organization.id)
+    student = db.query(EducationStudent).filter(
+        EducationStudent.organization_id == organization.id,
+        func.lower(EducationStudent.student_number) == payload.student_number.strip().casefold(),
+        EducationStudent.status == "active",
+    ).with_for_update().first()
+    user = db.query(User).filter_by(
+        id=student.user_id if student and student.user_id else -1
+    ).with_for_update().first()
+    student_membership = db.query(Membership).filter_by(
+        organization_id=organization.id,
+        user_id=user.id if user else -1,
+        role="student",
+        is_active=True,
+    ).first()
+    if (
+        not student or not user or not user.is_active or not user.must_change_password
+        or not student_membership or not verify_password(payload.temporary_password, user.password_hash)
+    ):
+        raise HTTPException(401, "Student account or temporary password is invalid")
+    if verify_password(payload.new_password, user.password_hash):
+        raise HTTPException(422, "Choose a new password different from the temporary password")
+
+    set_verified_user_context(db, user.id)
+    user.password_hash = hash_password(payload.new_password)
+    user.must_change_password = False
+    user.auth_version = int(user.auth_version or 0) + 1
+    now = datetime.now(timezone.utc)
+    db.query(UserSession).filter(
+        UserSession.user_id == user.id,
+        UserSession.revoked_at.is_(None),
+    ).update(
+        {
+            UserSession.revoked_at: now,
+            UserSession.revoked_reason: "student_temporary_password_changed",
+            UserSession.refresh_token_hash: None,
+            UserSession.previous_refresh_token_hash: None,
+        },
+        synchronize_session=False,
+    )
+    audit(
+        db, user.id, organization.id, "education.student.temporary_password_changed",
+        "education_student", student.id,
+    )
+    return {"status": "password_updated"}
 
 @router.get("/auth/me")
 def me(user: User = Depends(current_user)):
@@ -2890,11 +3016,249 @@ def create_school_class(payload:SchoolClassIn,membership=Depends(active_membersh
 
 
 @router.get("/school/learners")
-def school_learners(membership=Depends(active_membership),db:Session=Depends(get_db)):
+def school_learners(
+    membership=Depends(active_membership),
+    user: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
     require_permission(membership,"read")
+    role = (membership.role or "").lower()
+    if role not in {"org_admin", "branch_admin", "school_admin", "manager", "registrar", "teacher"}:
+        raise HTTPException(403, "Learner records are restricted to authorised school staff")
     rows=db.query(SchoolLearner).filter_by(organization_id=membership.organization_id).order_by(SchoolLearner.admission_number).all()
-    return [{"id":x.id,"admission_number":x.admission_number,"first_name":x.first_name,"last_name":x.last_name,
-        "class_id":x.class_id,"branch_id":x.branch_id,"status":x.status} for x in rows if can_access_branch(membership,x.branch_id)]
+    pending_student_ids = set()
+    if role in {"org_admin", "school_admin"}:
+        from app.core.models import OrganizationInvitation
+        pending_student_ids = {
+            invitation.learner_id
+            for invitation in db.query(OrganizationInvitation).filter_by(
+                organization_id=membership.organization_id,
+                role="school_student",
+                accepted_at=None,
+                revoked_at=None,
+            ).all()
+            if invitation.learner_id is not None
+        }
+    if role == "teacher":
+        profiles = db.query(Record).filter_by(
+            organization_id=membership.organization_id,
+            module_key="school_advanced",
+            record_type="staff_profile",
+        ).all()
+        allowed_classes = {
+            int(class_id)
+            for profile in profiles
+            if (profile.data or {}).get("user_id") == user.id
+            and (profile.data or {}).get("staff_type") == "teacher"
+            for class_id in (profile.data or {}).get("class_ids", [])
+        }
+        rows = [row for row in rows if row.class_id in allowed_classes]
+    return [{
+        "id":x.id,"admission_number":x.admission_number,"first_name":x.first_name,"last_name":x.last_name,
+        "class_id":x.class_id,"branch_id":x.branch_id,"status":x.status,
+        "has_student_account":x.user_id is not None,
+        "student_invitation_pending":x.id in pending_student_ids,
+    } for x in rows if can_access_branch(membership,x.branch_id)]
+
+
+@router.get("/school/learners/export.csv")
+def export_school_learners_csv(
+    membership=Depends(active_membership),
+    user: User=Depends(current_user),
+    db:Session=Depends(get_db),
+):
+    require_permission(membership, "read")
+    role = (membership.role or "").lower()
+    if role not in {"org_admin", "branch_admin", "school_admin", "manager", "teacher", "registrar"}:
+        raise HTTPException(403, "Learner list downloads are restricted to authorised school staff")
+    rows = db.query(SchoolLearner).filter_by(
+        organization_id=membership.organization_id
+    ).order_by(SchoolLearner.admission_number).all()
+    if role == "teacher":
+        profiles = db.query(Record).filter_by(
+            organization_id=membership.organization_id,
+            module_key="school_advanced",
+            record_type="staff_profile",
+        ).all()
+        allowed_classes = {
+            int(class_id)
+            for profile in profiles
+            if (profile.data or {}).get("user_id") == user.id
+            for class_id in (profile.data or {}).get("class_ids", [])
+        }
+        rows = [row for row in rows if row.class_id in allowed_classes]
+    rows = [row for row in rows if can_access_branch(membership, row.branch_id)]
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["admission_number", "first_name", "last_name", "guardian_name", "guardian_phone", "class_id", "branch_id", "status"])
+    for row in rows:
+        writer.writerow([
+            row.admission_number, row.first_name, row.last_name,
+            row.guardian_name, row.guardian_phone, row.class_id or "",
+            row.branch_id or "", row.status,
+        ])
+    audit(db, user.id, membership.organization_id, "school.learners.exported", "school_learner", 0)
+    db.commit()
+    from fastapi.responses import StreamingResponse
+    return StreamingResponse(
+        iter([output.getvalue().encode("utf-8")]),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": 'attachment; filename="school-learners.csv"',
+            "Cache-Control": "no-store, private",
+        },
+    )
+
+
+@router.post("/school/learners/upload.csv", status_code=200)
+async def upload_school_learners_csv(
+    file: UploadFile = File(...),
+    membership=Depends(active_membership),
+    user: User=Depends(current_user),
+    db:Session=Depends(get_db),
+):
+    require_permission(membership, "create")
+    role = (membership.role or "").lower()
+    if role not in {"org_admin", "branch_admin", "school_admin", "manager", "registrar"}:
+        raise HTTPException(403, "Learner detail uploads are restricted to authorised school administration staff")
+    if (file.content_type or "").lower() not in {"text/csv", "application/vnd.ms-excel", "application/csv"}:
+        raise HTTPException(422, "Upload must be a CSV file")
+    content = await file.read(10 * 1024 * 1024)
+    if len(content) >= 10 * 1024 * 1024:
+        raise HTTPException(413, "Learner CSV exceeds the 10 MB upload limit")
+    try:
+        reader = csv.DictReader(io.StringIO(content.decode("utf-8-sig")))
+    except UnicodeDecodeError as exc:
+        raise HTTPException(422, "Learner CSV must be UTF-8 encoded") from exc
+    reader.fieldnames = [name.strip() if name else "" for name in reader.fieldnames or []]
+    if len(set(reader.fieldnames)) != len(reader.fieldnames):
+        raise HTTPException(422, "CSV headers must be unique")
+    required = {"admission_number", "first_name", "last_name"}
+    if not reader.fieldnames or not required.issubset(reader.fieldnames):
+        raise HTTPException(422, "CSV headers must include admission_number, first_name and last_name")
+    created = 0
+    updated = 0
+    seen = set()
+    for line, row in enumerate(reader, start=2):
+        admission_number = str(row.get("admission_number", "")).strip()
+        if not admission_number:
+            raise HTTPException(422, f"Missing admission_number at CSV row {line}")
+        if admission_number in seen:
+            raise HTTPException(422, f"Duplicate admission_number at CSV row {line}")
+        seen.add(admission_number)
+        class_id = None
+        if str(row.get("class_id", "")).strip():
+            try:
+                class_id = int(str(row.get("class_id", "")).strip())
+            except Exception as exc:
+                raise HTTPException(422, f"Invalid class_id at CSV row {line}") from exc
+            school_class = db.query(SchoolClass).filter_by(
+                id=class_id,
+                organization_id=membership.organization_id,
+            ).first()
+            if not school_class or not can_access_branch(membership, school_class.branch_id):
+                raise HTTPException(404, f"Class not found at CSV row {line}")
+        branch_id = str(row.get("branch_id", "")).strip() or None
+        existing = db.query(SchoolLearner).filter_by(
+            organization_id=membership.organization_id,
+            admission_number=admission_number,
+        ).with_for_update().first()
+        if existing and not can_access_branch(membership, existing.branch_id):
+            raise HTTPException(404, f"Learner not found at CSV row {line}")
+        if not branch_id:
+            branch_id = (
+                school_class.branch_id if class_id and school_class.branch_id
+                else existing.branch_id if existing else None
+            )
+        if branch_id and not can_access_branch(membership, branch_id):
+            raise HTTPException(403, f"Branch access denied at CSV row {line}")
+        if class_id and school_class.branch_id and branch_id != school_class.branch_id:
+            raise HTTPException(422, f"Class and branch do not match at CSV row {line}")
+        if not can_access_branch(membership, branch_id):
+            raise HTTPException(403, f"Branch access denied at CSV row {line}")
+        status = str(row.get("status", "applicant")).strip().lower()
+        if status not in {"applicant", "admitted", "enrolled", "suspended", "withdrawn", "graduated"}:
+            raise HTTPException(422, f"Invalid learner status at CSV row {line}")
+        if existing:
+            existing.first_name = str(row.get("first_name", "")).strip()
+            existing.last_name = str(row.get("last_name", "")).strip()
+            existing.guardian_name = str(row.get("guardian_name", "")).strip()
+            existing.guardian_phone = str(row.get("guardian_phone", "")).strip()
+            existing.class_id = class_id
+            existing.branch_id = branch_id
+            existing.status = status
+            updated += 1
+        else:
+            db.add(SchoolLearner(
+                organization_id=membership.organization_id,
+                branch_id=branch_id,
+                class_id=class_id,
+                admission_number=admission_number,
+                first_name=str(row.get("first_name", "")).strip(),
+                last_name=str(row.get("last_name", "")).strip(),
+                guardian_name=str(row.get("guardian_name", "")).strip(),
+                guardian_phone=str(row.get("guardian_phone", "")).strip(),
+                status=status,
+                created_by=user.id,
+            ))
+            created += 1
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "A learner record conflicts with an existing admission number")
+    audit(db, user.id, membership.organization_id, "school.learners.uploaded", "school_learner", 0)
+    db.commit()
+    return {"created": created, "updated": updated, "rows_processed": created + updated}
+
+
+@router.patch("/school/learners/{learner_id}")
+def update_school_learner(
+    learner_id: int,
+    payload: SchoolLearnerUpdateIn,
+    membership=Depends(active_membership),
+    user: User=Depends(current_user),
+    db:Session=Depends(get_db),
+):
+    require_permission(membership, "update")
+    role = (membership.role or "").lower()
+    if role not in {"org_admin", "branch_admin", "school_admin", "registrar", "manager"}:
+        raise HTTPException(403, "Learner profile changes are restricted to authorised school staff")
+    row = db.query(SchoolLearner).filter_by(
+        id=learner_id,
+        organization_id=membership.organization_id,
+    ).with_for_update().first()
+    if not row or not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Learner not found")
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(422, "Provide at least one learner profile field")
+    if "branch_id" in changes and changes["branch_id"] and not can_access_branch(membership, changes["branch_id"]):
+        raise HTTPException(403, "Branch access denied")
+    if "class_id" in changes and changes["class_id"] is not None:
+        school_class = db.query(SchoolClass).filter_by(
+            id=changes["class_id"],
+            organization_id=membership.organization_id,
+        ).first()
+        if not school_class or not can_access_branch(membership, school_class.branch_id):
+            raise HTTPException(404, "Class not found")
+    for key, value in changes.items():
+        setattr(row, key, value)
+    db.flush()
+    audit(db, user.id, membership.organization_id, "school.learner.updated", "school_learner", row.id)
+    db.commit()
+    db.refresh(row)
+    return {
+        "id": row.id,
+        "admission_number": row.admission_number,
+        "first_name": row.first_name,
+        "last_name": row.last_name,
+        "guardian_name": row.guardian_name,
+        "guardian_phone": row.guardian_phone,
+        "class_id": row.class_id,
+        "branch_id": row.branch_id,
+        "status": row.status,
+    }
 
 
 @router.post("/school/admissions",status_code=201)

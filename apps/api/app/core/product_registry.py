@@ -16,6 +16,7 @@ This module is the single source of truth for:
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -1480,6 +1481,7 @@ _EDUCATION_PATH_SUBMODULE_RULES: tuple[tuple[str, str], ...] = (
     ("/api/v1/education/graduation-applications", "edu.graduation_management"),
     ("/api/v1/education/clearances", "edu.student_clearance"),
     ("/api/v1/education/students/me", "edu.student_portal"),
+    ("/api/v1/school/student/portal", "edu.student_portal"),
     # Admissions & Student Records
     ("/api/v1/education/admission-documents", "edu.applicant_verification"),
     ("/api/v1/education/admissions", "edu.admissions"),
@@ -1517,6 +1519,8 @@ _EDUCATION_PATH_SUBMODULE_RULES: tuple[tuple[str, str], ...] = (
 def education_submodule_for_request(path: str) -> str | None:
     """Resolve an operational Education/School API route to its granular edu.* module key."""
     clean = (path or "").split("?")[0].rstrip("/")
+    if re.fullmatch(r"/api/v1/school/report-cards/\d+/pdf", clean):
+        return "edu.student_portal"
     for prefix, edu_key in _EDUCATION_PATH_SUBMODULE_RULES:
         if clean == prefix or clean.startswith(prefix + "/"):
             return edu_key
@@ -1574,6 +1578,8 @@ def build_client_product_profile_payload(
                 "edu.transcripts", "edu.results_publishing", "edu.institution_notifications",
             }:
                 continue
+            if role_lower == "school_student" and mod["key"] != "edu.student_portal":
+               continue
 
             entry = {
                 "key": mod["key"],

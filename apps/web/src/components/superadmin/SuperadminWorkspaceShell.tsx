@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { api } from "@/lib/api";
+import { LogoMark } from "@/components/site/Logo";
 import {
   Activity,
   BookOpen,
@@ -36,6 +37,7 @@ const groups = [
     title: "Platform Administration",
     items: [
       { label: "Product & Client Centre", tab: "productCentre", icon: Package },
+      { label: "Company Profile & Contacts", tab: "companyProfile", icon: Building2 },
       { label: "Organizations", tab: "organizations", icon: Building2 },
       { label: "Module Catalogue", tab: "modules", icon: Boxes },
       { label: "Module Entitlements", tab: "entitlements", icon: Package },
@@ -122,8 +124,8 @@ export function SuperadminWorkspaceShell({ activeTab, onTabChange, visibleTabs, 
       <div className="grid min-h-[calc(100vh-9rem)] grid-cols-1 lg:grid-cols-[248px_minmax(0,1fr)]">
         <aside className="flex min-h-0 flex-col border-r border-slate-200 bg-white text-slate-900">
           <div className="flex items-center gap-3 border-b border-slate-200 px-5 py-5">
-            <span className="grid size-11 place-items-center rounded-xl bg-[#d92332] text-xl font-black">
-              ◆
+            <span className="grid size-11 place-items-center">
+              <LogoMark className="size-10 text-[#d92332]" />
             </span>
             <span>
               <strong className="block text-lg leading-tight">OneCore</strong>

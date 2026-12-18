@@ -9,7 +9,7 @@ import uuid
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from pydantic import AnyHttpUrl, BaseModel, Field
+from pydantic import AnyHttpUrl, BaseModel, EmailStr, Field, ValidationError
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -23,6 +23,35 @@ from app.core.security import require_platform_permission
 router = APIRouter(tags=["public website governance"])
 SECTIONS = {"pages", "homepage", "products", "solutions", "testimonials", "awards", "news", "faqs", "community", "events", "careers", "docs",
             "partners", "trust", "maintenance"}
+PUBLIC_CONTACT_CONFIG_KEY = "onecore_public_contact"
+
+
+class ContactOfficeIn(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    address: str = Field(min_length=5, max_length=500)
+    city: str = Field(default="", max_length=100)
+    country: str = Field(default="Kenya", min_length=2, max_length=100)
+
+
+class PublicContactProfileIn(BaseModel):
+    phone: str = Field(default="", max_length=40)
+    email: EmailStr | None = None
+    offices: list[ContactOfficeIn] = Field(default_factory=list, max_length=10)
+    reason: str = Field(default="Updated OneCore public contact profile", min_length=5, max_length=500)
+
+
+def _public_contact_profile(db: Session) -> dict:
+    row = db.query(PlatformGlobalConfig).filter_by(
+        config_key=PUBLIC_CONTACT_CONFIG_KEY, is_current=True
+    ).first()
+    if not row:
+        return {"phone": "", "email": None, "offices": []}
+    try:
+        return PublicContactProfileIn.model_validate(row.value or {}).model_dump(
+            mode="json", exclude={"reason"}
+        )
+    except ValidationError as exc:
+        raise HTTPException(500, "OneCore public contact profile is invalid; correct it in administration") from exc
 
 class ContentIn(BaseModel):
     section: str = Field(min_length=2, max_length=32)
@@ -81,6 +110,61 @@ def _audit(db, user, row, action, reason=""):
     db.add(AuditEvent(organization_id=None, actor_user_id=user.id, action=action,
         resource_type="public_site_content", resource_id=str(row.id),
         detail=f"section={(row.payload or {}).get('section')};reason={reason[:400]}"))
+
+
+@router.get("/api/v1/public-site/profile")
+def public_contact_profile(db: Session = Depends(get_db)):
+    return _public_contact_profile(db)
+
+
+@router.get("/api/v1/admin/public-site/profile")
+def admin_contact_profile(
+    user: User = Depends(require_platform_permission("global_config.read")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(PlatformGlobalConfig).filter_by(
+        config_key=PUBLIC_CONTACT_CONFIG_KEY, is_current=True
+    ).first()
+    return {
+        "profile": _public_contact_profile(db),
+        "version": row.version if row else 0,
+        "updated_at": row.created_at.isoformat() if row else None,
+    }
+
+
+@router.put("/api/v1/admin/public-site/profile")
+def save_admin_contact_profile(
+    payload: PublicContactProfileIn,
+    user: User = Depends(require_platform_permission("global_config.manage")),
+    db: Session = Depends(get_db),
+):
+    latest = db.query(PlatformGlobalConfig).filter_by(
+        config_key=PUBLIC_CONTACT_CONFIG_KEY
+    ).order_by(PlatformGlobalConfig.version.desc()).with_for_update().first()
+    version = (latest.version if latest else 0) + 1
+    db.query(PlatformGlobalConfig).filter_by(
+        config_key=PUBLIC_CONTACT_CONFIG_KEY, is_current=True
+    ).update({"is_current": False})
+    row = PlatformGlobalConfig(
+        config_key=PUBLIC_CONTACT_CONFIG_KEY,
+        version=version,
+        value=payload.model_dump(mode="json", exclude={"reason"}),
+        reason=payload.reason.strip(),
+        is_current=True,
+        created_by_user_id=user.id,
+    )
+    db.add(row)
+    db.add(AuditEvent(
+        organization_id=None,
+        actor_user_id=user.id,
+        action="public_site.contact_profile.updated",
+        resource_type="global_config",
+        resource_id=PUBLIC_CONTACT_CONFIG_KEY,
+        detail=f"version={version};reason={payload.reason.strip()}",
+    ))
+    db.commit()
+    db.refresh(row)
+    return {"profile": _public_contact_profile(db), "version": row.version}
 
 @router.get("/api/v1/admin/public-site/content")
 def list_content(status: str | None = Query(default=None, max_length=24),

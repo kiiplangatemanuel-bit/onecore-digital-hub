@@ -452,8 +452,8 @@ def initiate_school_fee_stk_push(
     db: Session = Depends(get_db),
 ):
     """Initiate a school fee collection; only the token-bound callback confirms payment."""
-    require_permission(membership, "create")
-    runtime = _enabled(db, membership.organization_id)
+    is_guardian = str(getattr(membership, "role", "")).lower() == "guardian"
+    require_permission(membership, "read" if is_guardian else "create")
     payment = db.query(Record).filter_by(
         id=payment_id, organization_id=membership.organization_id,
         module_key="school_advanced", record_type="fee_payment",
@@ -461,6 +461,21 @@ def initiate_school_fee_stk_push(
     if not payment or not can_access_branch(membership, payment.branch_id):
         raise HTTPException(404, "School fee payment not found")
     data = dict(payment.data or {})
+    if is_guardian:
+        links = db.query(Record).filter_by(
+            organization_id=membership.organization_id,
+            module_key="school_advanced",
+            record_type="guardian_link",
+        ).all()
+        learner_id = int(data.get("learner_id") or 0)
+        if (payment.created_by != user.id or not any(
+            (link.data or {}).get("active")
+            and int((link.data or {}).get("guardian_user_id", 0)) == int(user.id)
+            and int((link.data or {}).get("learner_id", 0)) == learner_id
+            and "fees" in set((link.data or {}).get("permissions", []))
+            for link in links
+        )):
+            raise HTTPException(404, "School fee payment not found")
     if data.get("method") != "mpesa" or data.get("status") != "pending_verification":
         raise HTTPException(409, "Only pending M-Pesa school fee receipts can be submitted to Daraja")
     learner = db.query(SchoolLearner).filter_by(
@@ -472,6 +487,7 @@ def initiate_school_fee_stk_push(
         raise HTTPException(409, "M-Pesa school fee collections require a learner assigned to an active branch")
     if not can_access_branch(membership, branch_id):
         raise HTTPException(404, "School fee payment not found")
+    runtime = _enabled(db, membership.organization_id)
     base_currency = db.query(Organization.currency).filter_by(
         id=membership.organization_id
     ).scalar()
@@ -711,6 +727,9 @@ def initiate_sacco_savings_stk_push(
             "checkout_request_id": intent.checkout_request_id,
             "customer_message": response.get("CustomerMessage",
                                                "Check your phone to complete M-Pesa payment")}
+
+
+
 
 
 @router.post("/sacco/loan-applications/{application_id}/stk-push", status_code=202)

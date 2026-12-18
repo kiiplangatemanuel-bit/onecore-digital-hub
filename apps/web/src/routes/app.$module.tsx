@@ -336,19 +336,38 @@ export const modules: Record<string, ModuleConfig> = {
     resource("audit","Platform Audit Log","/admin/platform/audit")
   ]},
   school: { title:"Education Management", description:"Integrated school and higher-education operations: admissions, student information, academic records, examinations, fees and student services.", resources:[
-    resource("students","Students","/school/learners",undefined,{admission_number:"ADM-001",first_name:"Student",last_name:"Name",date_of_birth:"2015-01-01",gender:"unspecified",class_id:1,guardian_name:"Guardian",guardian_phone:"+254700000000"}),
+    resource("students","Students","/school/learners",undefined,{admission_number:"ADM-001",first_name:"Student",last_name:"Name",date_of_birth:"2015-01-01",gender:"unspecified",class_id:1,guardian_name:"Guardian",guardian_phone:"+254700000000"},[
+      {label:"Download role-scoped learner list",method:"GET",path:"/school/learners/export.csv"},
+      {label:"Upload learner CSV",method:"POST",path:"/school/learners/upload.csv"}
+    ]),
     resource("admissions","Admissions","/school/dashboard","/school/admissions",{applicant_name:"Applicant Name",date_of_birth:"2015-01-01",entry_class:"Grade 1",guardian_name:"Guardian",guardian_phone:"+254700000000"},[]),
     resource("classes","Classes & Streams","/school/classes","/school/classes",{name:"Grade 1",stream:"A",academic_year:"2027",capacity:40,teacher_id:1}),
     resource("attendance","Student Attendance","/school/attendance","/school/attendance",{class_id:1,attendance_date:"2026-11-14",entries:[{student_id:1,status:"present",note:""}]}),
     resource("guardian-links","Guardian Links","/school/guardian/portal","/school/guardians/links",{learner_id:1,guardian_user_id:1,relationship:"parent"}),
     resource("assessments","Assessments & Results","/school/assessments","/school/assessments",{name:"End term assessment",class_id:1,subject_id:1,assessment_date:"2026-11-14",maximum_score:100,results:[{student_id:1,score:0,remarks:""}]},[{label:"Publish results",path:"/school/assessments/{id}/publish"}]),
-    resource("fee-reconciliation","Fee Reconciliation","/school/reconciliation"),
+    resource("fee-reconciliation","Fee Reconciliation","/school/reconciliation",undefined,undefined,[
+      {label:"Match provider settlement to bank line",path:"/school/reconciliation/bank/match",body:json({provider_reference:"MPESA-REF",bank_statement_line_id:1})},
+      {label:"Reconcile accounting bank statement",path:"/accounting/bank-statements/{id}/reconcile"},
+      {label:"Post approved school fee refund",path:"/school/fees/refunds/{id}/post",body:json({idempotency_key:"school-refund-001"})},
+      {label:"View notification deliveries",method:"GET",path:"/school/notifications/{id}/deliveries"}
+    ]),
     resource("exam-timetables","Exam Timetables & Seating","/school/exam-timetables","/school/exam-timetables",{name:"Term 1 examinations",academic_year:"2027",starts_on:"2027-03-01",ends_on:"2027-03-12",sessions:[]},[{label:"Publish examination timetable",path:"/school/exam-timetables/{id}/publish"}]),
     resource("report-cards","Report Cards & Approval","/school/dashboard","/school/report-cards",{learner_id:1,academic_year:"2027",term:"Term 1",subjects:[],teacher_comment:""},[{label:"Submit report card",path:"/school/report-cards/{id}/submit"},{label:"Approve or return report card",path:"/school/report-cards/{id}/decision",body:json({decision:"approved",note:"Reviewed by academic office"})}]),
     resource("fee-charges","Fee Charges","/school/reconciliation","/school/fees/charges",{learner_id:1,charge_code:"TUITION",description:"Term tuition",amount:"10000",currency:"KES",due_date:"2027-01-15"}),
-    resource("fee-payments","Fee Payments & Allocation","/school/reconciliation","/school/fees/payments",{learner_id:1,amount:"10000",currency:"KES",method:"mpesa",reference:"MPESA-REF",received_at:"2027-01-10T10:00:00+03:00"},[{label:"Allocate payment",path:"/school/fees/payments/{id}/allocate",body:json({allocations:[{charge_id:1,amount:"10000"}]})}]),
+    resource("fee-payments","Fee Payments & Allocation","/school/reconciliation","/school/fees/payments",{learner_id:1,amount:"10000",currency:"KES",method:"mpesa",reference:"MPESA-REF",received_at:"2027-01-10T10:00:00+03:00"},[
+      {label:"Allocate payment",path:"/school/fees/payments/{id}/allocate",body:json({allocations:[{charge_id:1,amount:"10000"}]})},
+      {label:"Request M-Pesa STK Push",path:"/integrations/mpesa/school/fees/payments/{id}/stk-push",body:json({phone_number:"+254700000000"})},
+      {label:"View student statement",method:"GET",path:"/school/fees/learners/{learner_id}/statement"},
+      {label:"Reconcile Safaricom settlement",path:"/integrations/mpesa/settlements/{id}/reconcile",body:json({provider_reference:"MPESA-REF",settlement_reference:"SETTLEMENT-001"})},
+      {label:"Reconcile provider settlement",path:"/school/fees/payments/{id}/reconcile",body:json({provider_reference:"MPESA-REF",settlement_reference:"SETTLEMENT-001"})}
+    ]),
     resource("guardians","Guardian Links","/school/guardian/portal","/school/guardians/links",{learner_id:1,guardian_user_id:1,relationship:"parent"}),
-    resource("staff","School Staff Profiles","/school/staff/portal","/school/staff/profiles",{user_id:1,staff_number:"TCH-001",role:"teacher",subjects:[],classes:[]}),
+    resource("staff","School Staff Profiles","/school/staff/portal","/school/staff/profiles",{user_id:1,staff_type:"teacher",employee_number:"TCH-001",branch_id:null,department_id:null,staff_role:"Teacher",class_ids:[1],subject_ids:[1]},[
+      {label:"Configure HOD",path:"/school/staff/profiles",body:json({user_id:1,staff_type:"hod",employee_number:"HOD-001",branch_id:null,department_id:1,staff_role:"Head of Department",class_ids:[],subject_ids:[]})},
+      {label:"Configure Dean",path:"/school/staff/profiles",body:json({user_id:1,staff_type:"dean",employee_number:"DEAN-001",branch_id:null,department_id:1,staff_role:"Dean",class_ids:[],subject_ids:[]})},
+      {label:"Configure Lecturer",path:"/school/staff/profiles",body:json({user_id:1,staff_type:"lecturer",employee_number:"LECT-001",branch_id:null,department_id:1,staff_role:"Lecturer",class_ids:[],subject_ids:[1]})},
+      {label:"Configure Registrar",path:"/school/staff/profiles",body:json({user_id:1,staff_type:"registrar",employee_number:"REG-001",branch_id:null,department_id:null,staff_role:"Registrar",class_ids:[],subject_ids:[]})}
+    ]),
     resource("curriculum","Curriculum & Learning Outcomes","/school/curriculum/nodes","/school/curriculum/nodes",{code:"MATH-G1",name:"Number concepts",level:"Grade 1",parent_id:null}),
     resource("competencies","Learner Competencies","/school/dashboard","/school/competencies",{learner_id:1,competency_code:"NUM-01",level:"achieved",assessed_on:"2027-03-10",evidence:"Assessment rubric"}),
     resource("dashboard","School Operations Dashboard","/school/dashboard"),
@@ -370,7 +389,9 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Reject document (enter document ID)",path:"/education/admission-documents/{id}/review",body:json({status:"rejected",reason:"Document is incomplete or invalid"})}
     ]),
     resource("university-students","University Student Profiles","/education/students",undefined,undefined,[
-      {label:"Link existing OneCore student account (enter student record ID)",path:"/education/students/{id}/link-account",body:json({user_id:1})}
+      {label:"Link existing OneCore student account (enter student record ID)",path:"/education/students/{id}/link-account",body:json({user_id:1})},
+      {label:"Download role-scoped student list",method:"GET",path:"/education/students/export.csv"},
+      {label:"Upload student CSV",method:"POST",path:"/education/students/upload.csv"}
     ]),
     resource("university-academic-years","Academic Years","/education/academic-years","/education/academic-years",{code:"AY-2027",name:"2027 Academic Year",start_date:"2027-01-01",end_date:"2027-12-31",status:"active",branch_id:null},[
       {label:"Activate academic year (enter year ID)",method:"PATCH",path:"/education/academic-years/{id}/status",body:json({status:"active"})},
@@ -411,6 +432,8 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Reopen rejected marks for correction (enter assessment ID)",path:"/education/examinations/assessments/{id}/reopen"},
       {label:"Moderate a mark (enter assessment ID, mark ID separated by a comma)",path:"/education/examinations/assessments/{id}/moderation/{mark_id}",body:json({decision:"approve",reason:"Independently checked against the marking scheme"})},
       {label:"Approve fully moderated assessment (enter assessment ID)",path:"/education/examinations/assessments/{id}/approve"},
+      {label:"Upload marks CSV (enter assessment ID)",method:"POST",path:"/education/examinations/assessments/{id}/marks/upload"},
+      {label:"Download role-scoped marks CSV (enter assessment ID)",method:"GET",path:"/education/examinations/assessments/{id}/marks/export.csv"},
       {label:"Publish approved examination results (enter examination ID)",path:"/education/examinations/{id}/publish"}
     ]),
     resource("university-exam-results","Published University Results","/education/examinations/results",undefined,undefined,[
@@ -425,21 +448,19 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Assign or progress request (enter request ID)",method:"PATCH",path:"/education/service-requests/{id}",body:json({status:"in_review",assigned_to:null,resolution:""})},
       {label:"Resolve request (enter request ID)",method:"PATCH",path:"/education/service-requests/{id}",body:json({status:"resolved",resolution:"Request reviewed and completed."})}
     ]),
-    resource("university-departmental-clearance","Departmental & Graduation Clearance","/education/clearances","/education/clearances",{student_id:1,clearance_type:"graduation"},[
-      {label:"Open departmental clearance for a student",path:"/education/clearances",body:json({student_id:1,clearance_type:"departmental"})},
+    resource("university-department-clearances","Departmental & Graduation Clearance","/education/clearances","/education/clearances",{student_id:1,clearance_type:"graduation"},[
       {label:"Approve clearance (enter clearance ID)",path:"/education/clearances/{id}/decision",body:json({decision:"approve",reason:"Department obligations verified."})},
       {label:"Reject clearance (enter clearance ID)",path:"/education/clearances/{id}/decision",body:json({decision:"reject",reason:"Outstanding departmental obligations remain."})},
       {label:"Waive clearance (enter clearance ID)",path:"/education/clearances/{id}/decision",body:json({decision:"waive",reason:"Approved exception recorded by authorised officer."})}
     ]),
-    resource("university-graduation","Graduation Eligibility, Applications & Awards","/education/graduation-applications","/education/students/me/graduation-applications",{academic_year_id:1},[
-      {label:"Check graduation eligibility (enter student ID)",method:"GET",path:"/education/students/{id}/graduation-eligibility"},
-      {label:"Submit my graduation application",path:"/education/students/me/graduation-applications",body:json({academic_year_id:1})},
+    resource("university-graduation-applications","Graduation Eligibility, Applications & Awards","/education/graduation-applications","/education/students/me/graduation-applications",{academic_year_id:1},[
       {label:"Approve or reject application (enter application ID)",path:"/education/graduation-applications/{id}/decision",body:json({decision:"approve",reason:"Academic, finance and departmental requirements verified."})},
       {label:"Approve final award (enter application ID)",path:"/education/graduation-applications/{id}/award-approval"},
       {label:"Issue official transcript (enter application ID)",path:"/education/graduation-applications/{id}/transcripts"}
     ]),
-    resource("university-student-transcripts","My Official Transcripts","/education/students/me/transcripts",undefined,undefined,[
-      {label:"View my issued transcripts",method:"GET",path:"/education/students/me/transcripts"}
+    resource("university-transcripts","My Official Transcripts","/education/students/me/transcripts",undefined,undefined,[
+      {label:"Verify issued transcript integrity",path:"/education/students/me/transcripts/{id}/verify"},
+      {label:"Download authorised transcript",method:"GET",path:"/education/transcripts/{id}/pdf"}
     ]),
     resource("university-student-fee-statements","My Fee Statement & Receipts","/education/finance/students/me/statement","/education/finance/students/me/payments",{invoice_id:1,amount:"10000.00",idempotency_key:"STU-FEE-"+Date.now(),payment_date:new Date().toISOString().slice(0,10)},[
       {label:"View my fee statement",method:"GET",path:"/education/finance/students/me/statement"},

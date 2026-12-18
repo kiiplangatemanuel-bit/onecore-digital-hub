@@ -548,7 +548,11 @@ async def platform_security_middleware(request, call_next):
         request_id = str(uuid.uuid4())
 
     client_ip = request.client.host if request.client else "unknown"
-    login_request = request.url.path in {"/api/v1/auth/login", "/api/v1/auth/supabase-session"} and request.method == "POST"
+    login_request = request.url.path in {
+        "/api/v1/auth/login",
+        "/api/v1/auth/supabase-session",
+        "/api/v1/auth/student/password-change",
+    } and request.method == "POST"
     session_refresh_request = request.method == "POST" and request.url.path == "/api/v1/auth/refresh"
     public_write_request = request.method == "POST" and (
         request.url.path in {
@@ -594,7 +598,7 @@ async def platform_security_middleware(request, call_next):
         response.headers["Cache-Control"] = "no-store, private"
         response.headers["Pragma"] = "no-cache"
         response.headers["Vary"] = "Authorization"
-    if request.url.path == "/api/v1/auth/login" and response.status_code < 400:
+    if login_request and response.status_code < 400:
         client_ip = request.client.host if request.client else "unknown"
         request.app.state.login_rate_limiter.reset(client_ip)
     return response

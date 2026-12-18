@@ -15,6 +15,7 @@ class User(Base):
     phone: Mapped[str] = mapped_column(String(32), default="")
     password_hash: Mapped[str] = mapped_column(String(255))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    must_change_password: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     platform_role: Mapped[str] = mapped_column(String(40), default="customer")
     auth_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     supabase_auth_user_id: Mapped[str | None] = mapped_column(String(36), unique=True, index=True, nullable=True)
@@ -134,6 +135,9 @@ class OrganizationInvitation(Base):
     __tablename__ = "organization_invitations"
     id: Mapped[int] = mapped_column(primary_key=True)
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    learner_id: Mapped[int | None] = mapped_column(
+        ForeignKey("school_learners.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     email: Mapped[str] = mapped_column(String(320), index=True)
     role: Mapped[str] = mapped_column(String(50))
     branch_scope: Mapped[str] = mapped_column(String(500), default="*")
@@ -516,6 +520,9 @@ class SchoolLearner(Base):
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
     branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id"), nullable=True, index=True)
     class_id: Mapped[int | None] = mapped_column(ForeignKey("school_classes.id"), nullable=True, index=True)
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     admission_number: Mapped[str] = mapped_column(String(40))
     first_name: Mapped[str] = mapped_column(String(100))
     last_name: Mapped[str] = mapped_column(String(100))
@@ -526,7 +533,10 @@ class SchoolLearner(Base):
     admitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-    __table_args__ = (Index("ix_school_learner_org_admission", "organization_id", "admission_number", unique=True),)
+    __table_args__ = (
+        Index("ix_school_learner_org_admission", "organization_id", "admission_number", unique=True),
+        Index("ix_school_learner_org_user", "organization_id", "user_id", unique=True),
+    )
 
 
 class SchoolSubject(Base):

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field, EmailStr
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.core.models import CustomDomain, SystemNotice, NoticeDismissal, Organization, Membership, OrganizationInvitation, User, AuditEvent, Branch
+from app.core.models import CustomDomain, SystemNotice, NoticeDismissal, Organization, Membership, OrganizationInvitation, User, AuditEvent, Branch, SchoolLearner
 from app.core.security import current_user, require_platform_admin, require_platform_roles, require_root_superadmin, require_platform_permission, set_verified_user_context
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, ROLE_PERMISSIONS
@@ -427,6 +427,27 @@ def accept_invitation(payload:AcceptInvitationIn,user:User=Depends(current_user)
     org=db.get(Organization,row.organization_id)
     if not org or not org.is_active:
         raise HTTPException(404,"Organization not found")
+    learner = None
+    if row.role == "school_student":
+        if row.learner_id is None:
+            raise HTTPException(409, "Student invitation has no learner link")
+        learner = db.query(SchoolLearner).filter_by(
+            id=row.learner_id,
+            organization_id=row.organization_id,
+        ).with_for_update().first()
+        if not learner or learner.status not in {"active", "enrolled"}:
+            raise HTTPException(409, "The invited learner is no longer active")
+        if learner.user_id not in {None, user.id}:
+            raise HTTPException(409, "The learner is already linked to another student account")
+        another_learner = db.query(SchoolLearner).filter(
+            SchoolLearner.organization_id == row.organization_id,
+            SchoolLearner.user_id == user.id,
+            SchoolLearner.id != learner.id,
+        ).first()
+        if another_learner:
+            raise HTTPException(409, "This account is already linked to another learner in this school")
+    elif row.learner_id is not None:
+        raise HTTPException(409, "Only student invitations may include a learner link")
     # Invited self-registration provisions the tenant membership before email
     # verification but leaves the invitation pending. The verified user confirms
     # the matching membership here, which atomically consumes the invitation.
@@ -434,6 +455,10 @@ def accept_invitation(payload:AcceptInvitationIn,user:User=Depends(current_user)
         existing=db.query(Membership).filter_by(user_id=user.id,organization_id=row.organization_id,is_active=True).first()
         if not existing:
             raise HTTPException(404,"Invitation is no longer active")
+        if learner is not None and existing.role != "school_student":
+            raise HTTPException(409, "This account does not have the invited student role")
+        if learner is not None and learner.user_id != user.id:
+            raise HTTPException(409, "The accepted invitation does not match this student account")
         return {"organization_id":row.organization_id,"organization_name":org.name,"role":existing.role}
     expiry=row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
     if expiry<=datetime.now(timezone.utc):
@@ -449,6 +474,8 @@ def accept_invitation(payload:AcceptInvitationIn,user:User=Depends(current_user)
         existing.role=row.role;existing.branch_scope=validated_scope;existing.is_active=True
     else:
         db.add(Membership(user_id=user.id,organization_id=row.organization_id,role=row.role,branch_scope=validated_scope,is_active=True))
+    if learner is not None:
+        learner.user_id = user.id
     row.accepted_at=datetime.now(timezone.utc)
     db.flush()
     set_verified_user_context(db,user.id)

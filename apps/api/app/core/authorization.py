@@ -3,6 +3,8 @@
 Membership.branch_scope is either "*" (all branches) or a comma-separated
 list of branch identifiers. Empty scopes intentionally grant no branch access.
 """
+import re
+
 from fastapi import HTTPException
 from app.core.module_registry import TENANT_MODULE_KEYS
 
@@ -17,6 +19,7 @@ ROLE_PERMISSIONS = {
     "teacher": {"read", "create", "update"},
     "guardian": {"read"},
     "school_admin": {"read", "create", "update", "delete", "manage"},
+    "school_student": {"read"},
     # Higher-education roles reuse the existing Education Management entitlement.
     "student": {"read"},
     "department_head": {"read", "update", "manage"},
@@ -111,6 +114,7 @@ ROLE_MODULES = {
     "teacher": {"school", "documents", "workflows"},
     "guardian": {"school"},
     "school_admin": {"school", "billing", "reports", "documents", "workflows"},
+    "school_student": {"school"},
     "student": {"school", "documents", "workflows"},
     "department_head": {"school", "documents", "workflows"},
     "hod": {"school", "documents", "workflows"},
@@ -228,6 +232,18 @@ def module_for_request_path(path: str) -> str | None:
     return None
 
 
+def school_student_path_allowed(path: str, method: str) -> bool:
+    """Keep K-12 student memberships on self-owned portal and published reports."""
+    if method.upper() not in {"GET", "HEAD", "OPTIONS"}:
+        return False
+    return (
+        path.rstrip("/") == "/api/v1/school/student/portal"
+        or path.rstrip("/") == "/api/v1/workspace/access"
+        or path.rstrip("/") == "/api/v1/workspace/modules/catalog"
+        or re.fullmatch(r"/api/v1/school/report-cards/\d+/pdf", path) is not None
+    )
+
+
 def request_module_action(path: str, method: str) -> tuple[str, str] | None:
     """Resolve the module and coarse action required by an HTTP operation."""
     module = module_for_request_path(path)
@@ -247,7 +263,10 @@ def request_module_action(path: str, method: str) -> tuple[str, str] | None:
             action = "manage" if path.startswith("/api/v1/workflows/definitions/") else "update"
     elif verb == "POST":
         tail = path.rstrip("/").rsplit("/", 1)[-1].lower()
-        if path.rstrip("/") in {"/api/v1/education/students/me/service-requests", "/api/v1/education/students/me/graduation-applications"}:
+        normalized_path = path.rstrip("/")
+        if re.fullmatch(r"/api/v1/school/guardian/learners/\d+/payments", normalized_path):
+            action = "read"  # Guardian payment routes enforce linked-learner permissions themselves.
+        elif normalized_path in {"/api/v1/education/students/me/service-requests", "/api/v1/education/students/me/graduation-applications"}:
             action = "read"  # Self-owned student requests are route-guarded and do not grant tenant-wide create.
         elif path.rstrip("/") == "/api/v1/workspace/documents/bulk-export":
             action = "read"

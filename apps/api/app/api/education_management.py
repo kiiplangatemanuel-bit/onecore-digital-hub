@@ -7,12 +7,17 @@ scope, permissions, audit and the existing shared identity.
 from __future__ import annotations
 
 import uuid
+import secrets
 from datetime import date, datetime, timezone
+from io import StringIO
+import csv
 from decimal import Decimal
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -20,8 +25,14 @@ from app.core.database import get_db
 from app.core.education_models import (
     EducationApplicant, EducationApplicantDocument, EducationDepartment, EducationProgramme, EducationStudent,
 )
-from app.core.education_academic_models import EducationCurriculum
-from app.core.models import AuditEvent, Branch, Membership, User
+from app.core.education_academic_models import (
+    EducationCurriculum,
+    EducationLecturerAssignment,
+    EducationCourseRegistration,
+)
+from app.core.models import AuditEvent, Branch, Membership, Organization, User
+from app.core.identity_models import UserSession
+from app.core.security import hash_password
 from app.core.platform_commerce_models import ManagedFile
 from app.api.platform_commerce import _classification_allowed, _require_file_access
 from app.core.security import current_user
@@ -637,6 +648,180 @@ def list_students(
             if can_access_branch(membership, x.branch_id)]
 
 
+@router.get("/students/export.csv")
+def export_students_csv(
+    programme_id: int | None = Query(default=None, gt=0),
+    status: str | None = Query(default=None, max_length=24),
+    membership=Depends(active_membership),
+    user: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    require_permission(membership, "read")
+    role = (membership.role or "").lower()
+    if role not in {"org_admin", "branch_admin", "school_admin", "university_admin", "registrar", "department_head", "hod", "dean", "faculty_dean", "lecturer"}:
+        raise HTTPException(403, "Student list downloads are restricted to authorised academic staff")
+    query = db.query(EducationStudent).filter_by(organization_id=membership.organization_id)
+    if programme_id:
+        _programme(db, membership, programme_id, active=False)
+        query = query.filter(EducationStudent.programme_id == programme_id)
+    if status:
+        query = query.filter(EducationStudent.status == status)
+    rows = [
+        row for row in query.order_by(EducationStudent.student_number).all()
+        if can_access_branch(membership, row.branch_id)
+    ]
+    if role in {"department_head", "hod", "dean", "faculty_dean"}:
+        department_ids = {
+            department.id for department in db.query(EducationDepartment).filter_by(
+                organization_id=membership.organization_id,
+                head_user_id=user.id,
+            ).all()
+        }
+        rows = [row for row in rows if row.department_id in department_ids]
+    if role == "lecturer":
+        unit_assignments = db.query(EducationLecturerAssignment).filter_by(
+            organization_id=membership.organization_id,
+            lecturer_user_id=user.id,
+        ).all()
+        unit_ids = {assignment.unit_id for assignment in unit_assignments}
+        student_ids = set()
+        if unit_ids:
+            for course in db.query(EducationCourseRegistration).filter(
+                EducationCourseRegistration.organization_id == membership.organization_id,
+                EducationCourseRegistration.unit_id.in_(unit_ids),
+            ).all():
+                student_ids.add(course.student_id)
+        rows = [row for row in rows if row.id in student_ids]
+
+    output = StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "student_number", "first_name", "middle_name", "last_name",
+        "email", "phone", "current_level", "status", "branch_id",
+    ])
+    for row in rows:
+        writer.writerow([
+            row.student_number, row.first_name, row.middle_name, row.last_name,
+            row.email, row.phone, row.current_level, row.status, row.branch_id or "",
+        ])
+    _audit(db, membership, user, "education.students.exported", "education_student", 0,
+           f"rows={len(rows)};role={role}")
+    _commit(db)
+    return StreamingResponse(
+        iter([output.getvalue().encode("utf-8")]),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": 'attachment; filename="education-students.csv"',
+            "Cache-Control": "no-store, private",
+        },
+    )
+
+
+@router.post("/students/upload.csv", status_code=200)
+async def upload_students_csv(
+    file: UploadFile = File(...),
+    membership=Depends(active_membership),
+    user: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    require_permission(membership, "create")
+    role = (membership.role or "").lower()
+    if role not in {"org_admin", "branch_admin", "school_admin", "university_admin", "registrar"}:
+        raise HTTPException(403, "Student detail uploads are restricted to authorised registry staff")
+    if (file.content_type or "").lower() not in {"text/csv", "application/vnd.ms-excel", "application/csv"}:
+        raise HTTPException(422, "Upload must be a CSV file")
+    content = await file.read(10 * 1024 * 1024)
+    if len(content) >= 10 * 1024 * 1024:
+        raise HTTPException(413, "Student CSV exceeds the 10 MB upload limit")
+    try:
+        reader = csv.DictReader(StringIO(content.decode("utf-8-sig")))
+    except UnicodeDecodeError as exc:
+        raise HTTPException(422, "Student CSV must be UTF-8 encoded") from exc
+    reader.fieldnames = [name.strip() if name else "" for name in reader.fieldnames or []]
+    if len(set(reader.fieldnames)) != len(reader.fieldnames):
+        raise HTTPException(422, "CSV headers must be unique")
+    required = {"student_number", "first_name", "last_name", "email", "programme_id", "department_id"}
+    if not reader.fieldnames or not required.issubset(reader.fieldnames):
+        raise HTTPException(422, "CSV headers must include student_number, first_name, last_name, email, programme_id and department_id")
+
+    created = 0
+    updated = 0
+    seen = set()
+    for line, row in enumerate(reader, start=2):
+        student_number = str(row.get("student_number", "")).strip()
+        if not student_number:
+            raise HTTPException(422, f"Missing student_number at CSV row {line}")
+        if student_number in seen:
+            raise HTTPException(422, f"Duplicate student_number at CSV row {line}")
+        seen.add(student_number)
+        try:
+            programme_id = int(str(row.get("programme_id", "")).strip())
+            department_id = int(str(row.get("department_id", "")).strip())
+            current_level = int(str(row.get("current_level", "1")).strip() or "1")
+        except Exception as exc:
+            raise HTTPException(422, f"Invalid numeric student detail at CSV row {line}") from exc
+        programme = _programme(db, membership, programme_id)
+        department = _department(db, membership, department_id)
+        if programme.department_id != department.id:
+            raise HTTPException(422, f"Programme and department do not match at CSV row {line}")
+        branch_id = str(row.get("branch_id", "")).strip() or programme.branch_id or department.branch_id
+        if branch_id and not can_access_branch(membership, branch_id):
+            raise HTTPException(403, f"Branch access denied at CSV row {line}")
+        if (
+            (programme.branch_id and branch_id != programme.branch_id)
+            or (department.branch_id and branch_id != department.branch_id)
+        ):
+            raise HTTPException(422, f"Programme, department and branch do not match at CSV row {line}")
+        _branch(db, membership, branch_id)
+        status = str(row.get("status", "active")).strip().lower()
+        if status not in {"active", "deferred", "suspended", "withdrawn"}:
+            raise HTTPException(422, f"Invalid student status at CSV row {line}")
+        existing = db.query(EducationStudent).filter_by(
+            organization_id=membership.organization_id,
+            student_number=student_number,
+        ).with_for_update().first()
+        if existing:
+            if not can_access_branch(membership, existing.branch_id):
+                raise HTTPException(404, f"Student not found at CSV row {line}")
+            existing.first_name = str(row.get("first_name", "")).strip()
+            existing.middle_name = str(row.get("middle_name", "")).strip()
+            existing.last_name = str(row.get("last_name", "")).strip()
+            existing.email = str(row.get("email", "")).strip().lower()
+            existing.phone = str(row.get("phone", "")).strip()
+            existing.programme_id = programme_id
+            existing.department_id = department_id
+            existing.branch_id = branch_id
+            existing.current_level = current_level
+            existing.status = status
+            updated += 1
+        else:
+            existing = EducationStudent(
+                organization_id=membership.organization_id,
+                branch_id=branch_id,
+                programme_id=programme_id,
+                department_id=department_id,
+                student_number=student_number,
+                first_name=str(row.get("first_name", "")).strip(),
+                middle_name=str(row.get("middle_name", "")).strip(),
+                last_name=str(row.get("last_name", "")).strip(),
+                email=str(row.get("email", "")).strip().lower(),
+                phone=str(row.get("phone", "")).strip(),
+                intake_code=str(row.get("intake_code", "UPLOAD")).strip()[:40] or "UPLOAD",
+                admission_year=int(str(row.get("admission_year", datetime.now(timezone.utc).year)).strip()),
+                current_level=current_level,
+                status=status,
+                profile_data={},
+                created_by=user.id,
+            )
+            db.add(existing)
+            created += 1
+    _flush(db)
+    _audit(db, membership, user, "education.students.uploaded", "education_student", 0,
+           f"created={created};updated={updated}")
+    _commit(db)
+    return {"created": created, "updated": updated, "rows_processed": created + updated}
+
+
 @router.get("/students/me")
 def get_my_student_profile(
     membership=Depends(active_membership), user: User=Depends(current_user),
@@ -730,6 +915,105 @@ def link_student_account(
            student.id, f"user_id={account.id}")
     _commit(db)
     return _student_out(student)
+
+
+@router.post("/students/{student_id}/login-credentials", status_code=201)
+def issue_student_login_credentials(
+    student_id: int, membership=Depends(active_membership),
+    user: User=Depends(current_user), db: Session=Depends(get_db),
+):
+    require_permission(membership, "manage")
+    if (membership.role or "").lower() not in {
+        "org_admin", "registrar", "university_admin",
+    }:
+        raise HTTPException(403, "Only authorised university registry staff can issue student credentials")
+    student = db.query(EducationStudent).filter_by(
+        id=student_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not student or not can_access_branch(membership, student.branch_id):
+        raise HTTPException(404, "Student not found")
+    if student.status != "active":
+        raise HTTPException(409, "Only active students can receive portal credentials")
+
+    account = None
+    account_membership = None
+    if student.user_id is not None:
+        account = db.query(User).filter_by(id=student.user_id).with_for_update().first()
+        account_membership = db.query(Membership).filter_by(
+            user_id=student.user_id,
+            organization_id=membership.organization_id,
+            is_active=True,
+        ).first()
+        if (
+            not account or not account.is_active
+            or account.email.strip().casefold() != student.email.strip().casefold()
+            or not account_membership
+            or (account_membership.role or "").lower() != "student"
+            or not can_access_branch(account_membership, student.branch_id)
+        ):
+            raise HTTPException(409, "The linked account is not an active student account for this institution")
+    else:
+        existing_account = db.query(User).filter(
+            func.lower(User.email) == student.email.strip().casefold()
+        ).first()
+        if existing_account:
+            raise HTTPException(
+                409,
+                "A OneCore account already uses this email. Link its active student membership before issuing credentials.",
+            )
+        account = User(
+            email=student.email.strip().lower(),
+            full_name=" ".join(
+                item for item in (student.first_name, student.middle_name, student.last_name) if item
+            ),
+            phone=student.phone,
+            password_hash="",
+            is_active=True,
+            platform_role="customer",
+            must_change_password=True,
+        )
+        db.add(account)
+        db.flush()
+        account_membership = Membership(
+            user_id=account.id,
+            organization_id=membership.organization_id,
+            role="student",
+            branch_scope=str(student.branch_id) if student.branch_id else "*",
+            is_active=True,
+        )
+        db.add(account_membership)
+        student.user_id = account.id
+
+    temporary_password = secrets.token_urlsafe(24)
+    account.password_hash = hash_password(temporary_password)
+    account.must_change_password = True
+    account.auth_version = int(account.auth_version or 0) + 1
+    now = datetime.now(timezone.utc)
+    db.query(UserSession).filter(
+        UserSession.user_id == account.id,
+        UserSession.revoked_at.is_(None),
+    ).update(
+        {
+            UserSession.revoked_at: now,
+            UserSession.revoked_reason: "student_temporary_password_issued",
+            UserSession.refresh_token_hash: None,
+            UserSession.previous_refresh_token_hash: None,
+        },
+        synchronize_session=False,
+    )
+    _audit(
+        db, membership, user, "education.student.login_credentials_issued",
+        "education_student", student.id, f"user_id={account.id}",
+    )
+    _commit(db)
+    return {
+        "student_number": student.student_number,
+        "institution_slug": db.query(Organization.slug).filter_by(
+            id=membership.organization_id
+        ).scalar(),
+        "temporary_password": temporary_password,
+        "must_change_password": True,
+    }
 
 
 @router.post("/admissions/{application_id}/documents", status_code=201)

@@ -61,8 +61,9 @@ requires manage permission and locks subsequent mark changes.
 - Finance integration, M-Pesa collections, statutory data exchange, analytics,
   accessible bilingual full UI, PostgreSQL concurrency testing, security review,
   safeguarding review, performance and pilot UAT.
-- The current workspace is a starter administration UI. No guardian portal or
-  production deployment is claimed.
+- Several workflows still need operational hardening and pilot validation. The
+  guardian portal is implemented for linked results and fee payments; this is not
+  a claim of production readiness.
 
 
 ## Attendance increment — 7 November 2026
@@ -133,8 +134,9 @@ Delivered in this increment:
   rules, explicit skip-ineligible behavior and append-only canonical enrollment history.
 - Fee charges, payment receipt with idempotency key, guarded allocation against
   outstanding learner charges, learner statements, arrears and reconciliation totals.
-- Guardian-user links with explicit per-learner academic/fees/attendance/communications
-  permissions; guardian portal responses include only linked learners and permitted data.
+- Guardian-user links with per-learner academic-results and fee permissions only.
+  Guardian views expose published results, a fee balance and linked-learner M-Pesa
+  payment; attendance, communications and staff/learner records remain unavailable.
 - Teacher and staff portals based on linked staff profiles and assigned classes.
 - Report-card draft, submit, approve/reject and publish states.
 - Downloadable JSON transcripts with SHA-256 digest in the response header.
@@ -155,6 +157,8 @@ New endpoints include:
   `POST /api/v1/school/fees/payments/{id}/allocate`;
   `GET /api/v1/school/fees/learners/{id}/statement`
 - `POST /api/v1/school/guardians/links`; `GET /api/v1/school/guardian/portal`
+- `POST /api/v1/school/guardian/learners/{id}/payments` for a linked guardian's
+  M-Pesa payment against the learner's outstanding balance
 - `POST /api/v1/school/staff/profiles`; `GET /api/v1/school/teacher/portal`;
   `GET /api/v1/school/staff/portal`
 - `POST /api/v1/school/report-cards`; submit and decision endpoints;
@@ -168,11 +172,11 @@ latest PR-head checks pass and the review closes any security findings.
 
 Known follow-up integration work: notification records are queued in-app; external
 SMS/WhatsApp/email delivery requires configured adapters. The transcript is a
-downloadable JSON export with integrity digest, not a digitally signed PDF. Fees are
-tracked and reconciled inside the School ledger; automated posting to the general
-ledger, M-Pesa provider callbacks/refunds, bursaries and bank reconciliation are
-separate integrations. Full browser workflows, safeguarding review, PostgreSQL
-concurrency tests and school pilot UAT remain required before production use.
+downloadable JSON export with integrity digest, not a digitally signed PDF. Guardian
+M-Pesa payments require the organisation's configured provider; successful callbacks
+remain pending independent settlement reconciliation and staff posting/allocation.
+Provider certification, safeguarding review, PostgreSQL concurrency tests and school
+pilot UAT remain required before production use.
 
 ## Enrolment, verified fee receipts and moderated examination publication
 
@@ -182,7 +186,7 @@ concurrency tests and school pilot UAT remain required before production use.
 - `POST /api/v1/school/fees/payments/{payment_id}/post` posts the verified receipt once as debit cash/bank and credit student receivables. It is idempotent and rejects changed account mappings on retries.
 - Mark moderation rejects a reviewer who entered any marks being moderated. Assessment publication requires an independent approved moderation decision covering every mark in the assessment.
 - Workspace actions expose learner enrolment, admission approval, verified receipt workflows, fee-charge posting, sales-order invoicing, examination moderation and publication.
-- Limitations: M-Pesa/card-specific callbacks are not wired directly into school fee receipts in this change. Imported bank settlement evidence and dual-controlled cash verification are supported; provider callback certification, full safeguarding UAT and disposable-PostgreSQL concurrency/tenant-isolation acceptance remain required.
+- Limitations: M-Pesa STK initiation and token-bound callbacks are wired to school fee receipts, but the guardian payment experience still requires configured provider credentials and independent settlement reconciliation before staff can verify and post a receipt. Provider callback certification, full safeguarding UAT and disposable-PostgreSQL concurrency/tenant-isolation acceptance remain required.
 
 
 
@@ -320,3 +324,43 @@ The repository's generic live API smoke test is not a school browser-to-database
 acceptance test. Until the above evidence exists, do not mark Stage 21 accepted,
 merge the completion PR or promote a deployment. Never use production database
 records or live payment transactions for acceptance.
+
+
+## Verified K–12 student accounts
+
+School admins and registrars can invite an active or enrolled learner's own email
+from the learner registry. The invitation expires after seven days and must be
+accepted by an account using that same verified email address. The learner record
+is linked only when the invitation is accepted; admission numbers and names are
+never used as login credentials or for automatic identity matching.
+
+The resulting `school_student` membership can access only its own student portal
+and published report-card PDF downloads. The portal returns that learner's class,
+published report cards, competency records and attendance. Parent/guardian access
+remains separate: guardians can access published results and fee payment only for
+learners explicitly linked to their account. Guardian login credentials are separate
+from the student's credentials, and personal identifiers or phone numbers are not
+used as passwords.
+
+`POST /api/v1/school/learners/{learner_id}/student-invitation` creates the
+verified-email invitation. `GET /api/v1/school/student/portal` returns the
+self-owned K–12 dashboard. Migration `0181_school_student_identity` adds the
+nullable tenant-scoped user link and invitation learner reference. Email delivery
+must be configured; invitation creation fails explicitly if it is unavailable.
+
+## Tertiary student portal credentials
+
+Authorised registrars can issue or reset a temporary password for an active
+tertiary student with `POST /api/v1/education/students/{student_id}/login-credentials`.
+The response contains the temporary password once. Students select the
+university/college sign-in option and enter the institution slug, registration
+number and temporary password. Registration numbers are resolved only within
+that institution; personal identifiers and phone numbers are never used as
+passwords.
+
+The first successful sign-in does not create a session. It requires the student
+to set a private password through `POST /api/v1/auth/student/password-change`;
+the student then signs in again. Existing institution MFA policy applies to that
+subsequent login. Migration `0182_tertiary_student_temporary_passwords` adds the
+first-login password-change flag. Issuing or rotating credentials increments the
+account authentication version and revokes existing sessions.

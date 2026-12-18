@@ -165,6 +165,16 @@ class OrganizationFirstLoginSetupIn(BaseModel):
     financial_year_start_day: int = Field(ge=1, le=31)
     departments: list[str] = Field(default_factory=list, max_length=30)
     mfa_required: bool = False
+    institution_type: str = Field(default="", max_length=40)
+    academic_year_label: str = Field(default="2026", min_length=2, max_length=64)
+    calendar_cycle_type: str = Field(default="terms", max_length=40)
+    period_names: list[str] = Field(default_factory=list, max_length=30)
+    grading_system: str = Field(default="cbc", max_length=32)
+    academic_structure_config: dict[str, object] = Field(default_factory=dict)
+    logo_url: str = Field(default="", max_length=1000)
+    primary_color: str = Field(default="#b91c2b", pattern=r"^#[0-9a-fA-F]{6}$")
+    secondary_color: str = Field(default="#0f172a", pattern=r"^#[0-9a-fA-F]{6}$")
+    website_url: str = Field(default="", max_length=300)
 
 
 @router.get("/setup")
@@ -184,15 +194,34 @@ def get_organization_first_login_setup(
         record_type="department",
     ).order_by(Record.id.asc()).all()
     organization = db.get(Organization, membership.organization_id)
+    profile = db.query(TenantProductProfile).filter_by(
+        organization_id=membership.organization_id
+    ).first()
     return {
         "completed": bool((setup.data or {}).get("completed")) if setup else False,
         "settings": (setup.data or {}) if setup else {},
         "organization": {
+            "name": organization.name, "industry": organization.industry,
             "currency": organization.currency, "timezone": organization.timezone,
             "mfa_required": bool(organization.mfa_required),
         },
         "branches": [{"id": item.id, "code": item.code, "name": item.name, "address": item.address} for item in branches],
         "departments": [{"id": item.id, "name": (item.data or {}).get("name"), "code": (item.data or {}).get("code")} for item in departments],
+        "product_profile": (
+            {
+                "institution_type": profile.institution_type,
+                "academic_year_label": profile.academic_year_label,
+                "calendar_cycle_type": (profile.academic_structure_config or {}).get("calendar_cycle_type", "terms"),
+                "period_names": (profile.academic_structure_config or {}).get("period_names", []),
+                "grading_system": profile.grading_system,
+                "academic_structure_config": profile.academic_structure_config or {},
+                "logo_url": profile.logo_url,
+                "primary_color": profile.primary_color,
+                "secondary_color": profile.secondary_color,
+                "website_url": profile.website_url,
+            }
+            if profile else None
+        ),
     }
 
 
@@ -277,6 +306,109 @@ def save_organization_first_login_setup(
         db.add(setup)
     else:
         setup.data = setup_data
+
+    if organization.industry and organization.industry.lower() in {
+        "education", "school", "university", "college", "tvet", "higher education"
+    }:
+        from app.core.product_registry import (
+            EDUCATION_INSTITUTION_TYPES,
+            MANDATORY_EDUCATION_MODULES,
+        )
+        institution_types = {item["key"]: item for item in EDUCATION_INSTITUTION_TYPES}
+        institution_type = payload.institution_type.strip() if payload.institution_type.strip() else "combined_school"
+        if institution_type not in institution_types:
+            raise HTTPException(422, f"Unsupported education institution type '{institution_type}'")
+        institution = institution_types[institution_type]
+        period_names = [
+            name.strip() for name in payload.period_names
+            if isinstance(name, str) and name.strip()
+        ] or institution["default_period_names"]
+        academic_config = {
+            **payload.academic_structure_config,
+            "calendar_cycle_type": payload.calendar_cycle_type or institution["default_calendar_type"],
+            "period_names": period_names,
+        }
+        enabled_modules = sorted(set(
+            list(MANDATORY_EDUCATION_MODULES) + institution.get("default_modules", [])
+        ))
+        profile = db.query(TenantProductProfile).filter_by(
+            organization_id=organization.id
+        ).with_for_update().first()
+        profile_was_missing = profile is None
+        if profile is None:
+            profile = TenantProductProfile(
+                organization_id=organization.id,
+                product_key="onecore-education",
+                institution_type=institution_type,
+                legal_name=organization.name,
+                display_name=organization.name,
+                package_code="standard",
+                status="active",
+                provisioned_by_user_id=user.id,
+                provisioned_at=datetime.now(timezone.utc),
+            )
+            db.add(profile)
+            db.flush()
+        profile.institution_type = institution_type
+        profile.display_name = organization.name
+        profile.legal_name = organization.name
+        profile.academic_year_label = payload.academic_year_label
+        profile.grading_system = payload.grading_system or institution["default_grading_system"]
+        profile.academic_structure_config = academic_config
+        profile.logo_url = payload.logo_url.strip()
+        profile.primary_color = payload.primary_color
+        profile.secondary_color = payload.secondary_color
+        profile.website_url = payload.website_url.strip()
+        profile.contact_email = ""
+        profile.enabled_education_modules = enabled_modules
+        profile.status = "active"
+
+        if profile_was_missing:
+            from app.api.product_centre import _seed_initial_education_structure
+            _seed_initial_education_structure(
+                db,
+                organization=organization,
+                branch=branch,
+                institution_type=institution_type,
+                academic_year_label=payload.academic_year_label,
+                calendar_cycle_type=payload.calendar_cycle_type or institution["default_calendar_type"],
+                period_names=period_names,
+                academic_config=payload.academic_structure_config,
+                actor_user_id=user.id,
+            )
+
+        website_settings = db.query(Record).filter_by(
+            organization_id=organization.id,
+            module_key="website",
+            record_type="site_settings",
+            branch_id=None,
+        ).with_for_update().first()
+        website_data = {
+            "site_name": organization.name,
+            "tagline": f"{institution['name']} management portal",
+            "logo_url": payload.logo_url.strip(),
+            "favicon_url": "",
+            "primary_color": payload.primary_color,
+            "accent_color": payload.secondary_color,
+            "font_family": "system",
+            "contact_email": "",
+            "contact_phone": "",
+            "address": payload.branch_address.strip(),
+            "about": f"{organization.name} is managed through OneCore.",
+            "social_links": {},
+            "published": True,
+        }
+        if website_settings is None:
+            db.add(Record(
+                organization_id=organization.id,
+                module_key="website",
+                record_type="site_settings",
+                branch_id=None,
+                created_by=user.id,
+                data=website_data,
+            ))
+        else:
+            website_settings.data = website_data
     db.add(AuditEvent(
         actor_user_id=user.id, organization_id=organization.id,
         action="workspace.organization_first_login_setup_completed",
@@ -527,6 +659,8 @@ def workspace_access(
     }
     allowed_modules.update(_role_administration_modules(role))
     allowed = sorted(allowed_modules | {"support"})
+    if role == "school_student":
+        allowed = sorted(allowed_modules)
 
     if user.platform_role in PLATFORM_ROLES:
         allowed = sorted(set(allowed) | {"platform-admin"})
@@ -535,7 +669,10 @@ def workspace_access(
     branch_query = db.query(Branch).filter_by(
         organization_id=membership.organization_id, is_active=True
     )
-    if branch_ids is not None:
+    if role == "school_student":
+        branch_ids = []
+        branch_query = branch_query.filter(False)
+    elif branch_ids is not None:
         branch_query = branch_query.filter(Branch.id.in_(branch_ids)) if branch_ids else branch_query.filter(False)
     branches = branch_query.order_by(Branch.name).all()
 
@@ -587,7 +724,7 @@ def workspace_access(
         },
         "modules": allowed,
         "module_count": len(allowed),
-        "branch_scope": "*" if branch_ids is None else branch_ids,
+        "branch_scope": "*" if branch_ids is None and role != "school_student" else (branch_ids or []),
         "branches": [{"id": item.id, "code": item.code, "name": item.name} for item in branches],
         "actions": sorted(ROLE_PERMISSIONS.get(role, set())),
         "workflow_actions": sorted(action for action in ("read", "create", "update", "manage") if "workflows" in allowed and has_effective_permission(db, membership, "workflows", action)),

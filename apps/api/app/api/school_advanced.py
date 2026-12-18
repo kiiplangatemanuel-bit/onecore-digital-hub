@@ -8,25 +8,27 @@ from __future__ import annotations
 
 import hashlib
 import json
+import secrets
 import uuid
 from io import BytesIO
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, EmailStr, Field, model_validator
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import Record, AuditEvent, User, SchoolClass, SchoolLearner, SchoolAssessment, SchoolMark, SchoolEnrollmentHistory, AccountingJournal, AccountingJournalLine, AccountingBankStatement, AccountingBankStatementLine, Membership
+from app.core.models import Record, AuditEvent, User, SchoolClass, SchoolLearner, SchoolAssessment, SchoolMark, SchoolAttendance, SchoolEnrollmentHistory, AccountingJournal, AccountingJournalLine, AccountingBankStatement, AccountingBankStatementLine, Membership, OrganizationInvitation, Organization
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
 from app.api.routes import _accounting_get_accounts, _accounting_make_journal
 from app.core.platform_commerce_models import ManagedFile
+from app.core.education_models import EducationDepartment
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 
@@ -37,12 +39,14 @@ MODULE = "school_advanced"
 def _guardian_has_learner_permission(db,m,learner_id:int,permission:str="any")->bool:
     if str(getattr(m,"role","")).lower()!="guardian":
         return True
+    if permission not in {"academic", "fees"}:
+        return False
     links=db.query(Record).filter_by(
         organization_id=m.organization_id,module_key=MODULE,record_type="guardian_link").all()
     return any((x.data or {}).get("active")
         and int((x.data or {}).get("guardian_user_id",0))==int(m.user_id)
         and int((x.data or {}).get("learner_id",0))==int(learner_id)
-        and (permission=="any" or permission in set((x.data or {}).get("permissions",[])))
+        and permission in set((x.data or {}).get("permissions",[]))
         for x in links)
 
 
@@ -51,10 +55,6 @@ def _guardian_permission_for_record(kind:str)->str|None:
         return "fees"
     if kind in {"report_card","assessment","mark","competency","ranking","transcript"}:
         return "academic"
-    if kind in {"attendance","guardian_attendance"}:
-        return "attendance"
-    if kind=="guardian_notification":
-        return "communications"
     return None
 
 
@@ -287,22 +287,35 @@ class GuardianLinkIn(BaseModel):
     guardian_user_id: int = Field(gt=0)
     learner_id: int = Field(gt=0)
     relationship: str = Field(min_length=2, max_length=40)
-    permissions: list[str] = Field(default_factory=lambda: ["academic", "fees", "attendance"],
+    permissions: list[str] = Field(default_factory=lambda: ["academic", "fees"],
                                     max_length=10)
+
+
+class GuardianFeePaymentIn(BaseModel):
+    amount: Decimal = Field(gt=0, le=Decimal("999999999999"), decimal_places=2)
+    phone_number: str = Field(min_length=9, max_length=20)
+    idempotency_key: str = Field(min_length=8, max_length=100)
+
+
+class SchoolStudentInvitationIn(BaseModel):
+    email: EmailStr
 
 
 class StaffProfileIn(BaseModel):
     user_id: int = Field(gt=0)
-    staff_type: str = Field(pattern=r"^(teacher|administrator|support|other)$")
+    staff_type: str = Field(pattern=r"^(teacher|lecturer|department_head|hod|dean|faculty_dean|registrar|administrator|bursar|support|other)$")
     employee_number: str = Field(min_length=2, max_length=40)
     branch_id: str | None = Field(default=None, max_length=36)
+    department_id: int | None = Field(default=None, gt=0)
+    staff_role: str = Field(default="", max_length=120)
     class_ids: list[int] = Field(default_factory=list, max_length=100)
     subject_ids: list[int] = Field(default_factory=list, max_length=100)
 
 
 def _learner(db, m, learner_id, *, for_update: bool = False, guardian_permission: str = "any"):
-    if str(getattr(m,"role","")).lower()=="guardian" and not _guardian_has_learner_permission(
-        db,m,int(learner_id),guardian_permission
+    role = str(getattr(m, "role", "")).lower()
+    if role == "guardian" and not _guardian_has_learner_permission(
+        db, m, int(learner_id), guardian_permission
     ):
         raise HTTPException(404,"Learner not found")
     query = db.query(SchoolLearner).filter_by(
@@ -312,6 +325,10 @@ def _learner(db, m, learner_id, *, for_update: bool = False, guardian_permission
         query = query.with_for_update()
     learner = query.first()
     if not learner:
+        raise HTTPException(404, "Learner not found")
+    if role == "school_student" and (
+        learner.user_id != m.user_id or guardian_permission != "academic"
+    ):
         raise HTTPException(404, "Learner not found")
     if learner.branch_id and not can_access_branch(m, learner.branch_id):
         raise HTTPException(404, "Learner not found")
@@ -1130,6 +1147,36 @@ def learner_fee_statement(learner_id:int,m=Depends(active_membership),u:User=Dep
     received=gross_received-refunded
     pending=sum((Decimal(x.data["amount"]) for x in payments if x.data.get("status") in {"pending_verification","pending_provider"}),Decimal("0"))
     allocated=sum((sum((Decimal(a["amount"]) for a in x.data.get("allocations",[])),Decimal("0")) for x in verified_payments),Decimal("0"))
+    if str(getattr(m, "role", "")).lower() == "guardian":
+        return {
+            "learner_id": learner_id,
+            "currency": "KES",
+            "total_charged": str(total_charged),
+            "received": str(received),
+            "pending_verification": str(pending),
+            "outstanding": str(outstanding),
+            "charges": [
+                {
+                    "id": row.id,
+                    "description": row.data.get("description", ""),
+                    "due_date": row.data.get("due_date"),
+                    "balance": row.data.get("balance", "0"),
+                    "status": row.data.get("status"),
+                }
+                for row in charges
+            ],
+            "payments": [
+                {
+                    "id": row.id,
+                    "amount": row.data.get("amount"),
+                    "method": row.data.get("method"),
+                    "status": row.data.get("status"),
+                    "payment_date": row.data.get("payment_date"),
+                    "provider_status": row.data.get("provider_status"),
+                }
+                for row in payments
+            ],
+        }
     return {"learner_id":learner_id,"currency":"KES","charges":[_data(x) for x in charges],
             "payments":[_data(x) for x in payments],"adjustments":[_data(x) for x in adjustments],
             "refunds":[_data(x) for x in refunds],"total_charged":str(total_charged),
@@ -1147,7 +1194,7 @@ def link_guardian(payload:GuardianLinkIn,m=Depends(active_membership),
     guardian=db.query(User).filter_by(id=payload.guardian_user_id,is_active=True).first()
     if not guardian: raise HTTPException(404,"Guardian user account not found")
     if payload.guardian_user_id==u.id: raise HTTPException(422,"Staff cannot link themselves as a guardian")
-    if not set(payload.permissions).issubset({"academic","fees","attendance","communications"}):
+    if not set(payload.permissions).issubset({"academic","fees"}):
         raise HTTPException(422,"Unsupported guardian permission")
     duplicate=next((x for x in _rows(db,m,"guardian_link") if x.data.get("guardian_user_id")==payload.guardian_user_id
                     and x.data.get("learner_id")==payload.learner_id and x.data.get("active")),None)
@@ -1158,6 +1205,155 @@ def link_guardian(payload:GuardianLinkIn,m=Depends(active_membership),
     return _data(row)
 
 
+@router.post("/school/guardian/learners/{learner_id}/payments", status_code=202)
+def create_guardian_fee_payment(learner_id: int, payload: GuardianFeePaymentIn,
+                                m=Depends(active_membership), u:User=Depends(current_user),
+                                db:Session=Depends(get_db)):
+    require_permission(m, "read")
+    if str(getattr(m, "role", "")).lower() != "guardian":
+        raise HTTPException(403, "This payment route is reserved for linked guardians")
+    learner = _learner(db, m, learner_id, guardian_permission="fees")
+    if not learner.branch_id or not can_access_branch(m, learner.branch_id):
+        raise HTTPException(404, "Learner not found")
+    if payload.amount != payload.amount.quantize(Decimal("1")):
+        raise HTTPException(422, "M-Pesa school fee payments must be whole KES amounts")
+    if db.query(Organization.currency).filter_by(id=m.organization_id).scalar() != "KES":
+        raise HTTPException(422, "M-Pesa school fee payments require KES organization currency")
+    from app.api.mpesa import STKPushIn, _enabled, initiate_school_fee_stk_push, normalize_phone
+    try:
+        normalize_phone(payload.phone_number)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    _enabled(db, m.organization_id)
+
+    _lock_fee_payment_key(db, m.organization_id, payload.idempotency_key, "idempotency")
+    existing = next(
+        (row for row in _rows(db, m, "fee_payment")
+         if row.data.get("idempotency_key") == payload.idempotency_key),
+        None,
+    )
+    if existing:
+        if (int(existing.data.get("learner_id", 0)) != learner.id
+                or Decimal(str(existing.data.get("amount", "0"))) != payload.amount
+                or existing.data.get("method") != "mpesa"
+                or existing.created_by != u.id):
+            raise HTTPException(409, "Payment idempotency key was already used for a different payment")
+        result = initiate_school_fee_stk_push(
+            existing.id, STKPushIn(phone_number=payload.phone_number), m, u, db
+        )
+        return {"payment_id": existing.id, **result}
+
+    _lock_fee_payment_key(
+        db, m.organization_id, str(learner.id), "guardian-learner-limit"
+    )
+    charges = [
+        row for row in _rows(db, m, "fee_charge")
+        if int(row.data.get("learner_id", 0)) == learner.id
+        and can_access_branch(m, row.branch_id)
+        and Decimal(str(row.data.get("balance", "0"))) > 0
+    ]
+    outstanding = sum((Decimal(str(row.data["balance"])) for row in charges), Decimal("0"))
+    pending = sum((
+        Decimal(str(row.data.get("amount", "0")))
+        for row in _rows(db, m, "fee_payment")
+        if int(row.data.get("learner_id", 0)) == learner.id
+        and row.data.get("status") in {"pending_verification", "pending_provider", "verified"}
+        and can_access_branch(m, row.branch_id)
+    ), Decimal("0"))
+    available = outstanding - pending
+    if available <= 0:
+        raise HTTPException(409, "There are no outstanding fees for this learner")
+    if payload.amount > available:
+        raise HTTPException(422, "Payment amount exceeds the outstanding learner fee balance")
+    reference = "GDN-" + uuid.uuid4().hex[:24].upper()
+    fingerprint = hashlib.sha256(
+        f"{learner.id}:{payload.amount.quantize(Decimal('0.01'))}:mpesa".encode()
+    ).hexdigest()
+    data = {
+        "learner_id": learner.id,
+        "amount": str(payload.amount.quantize(Decimal("0.01"))),
+        "payment_date": date.today().isoformat(),
+        "method": "mpesa",
+        "reference": reference,
+        "idempotency_key": payload.idempotency_key,
+        "request_fingerprint": fingerprint,
+        "unallocated": str(payload.amount.quantize(Decimal("0.01"))),
+        "allocations": [],
+        "status": "pending_verification",
+    }
+    payment = _create(db, m, u, "fee_payment", data)
+    _audit(db, m, u, "school.guardian_fee_payment.created", "fee_payment", payment.id,
+           f"learner_id={learner.id};amount={payload.amount}")
+    _commit(db)
+    result = initiate_school_fee_stk_push(
+        payment.id, STKPushIn(phone_number=payload.phone_number), m, u, db
+    )
+    return {"payment_id": payment.id, **result}
+
+
+@router.post("/school/learners/{learner_id}/student-invitation", status_code=201)
+def invite_school_student(
+    learner_id: int,
+    payload: SchoolStudentInvitationIn,
+    m=Depends(active_membership),
+    u: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    require_permission(m, "manage")
+    if (m.role or "").lower() not in {"org_admin", "school_admin", "registrar"}:
+        raise HTTPException(403, "Only authorised school administration staff can invite student accounts")
+    learner = _learner(db, m, learner_id, for_update=True)
+    if learner.status not in {"active", "enrolled"}:
+        raise HTTPException(409, "Only active or enrolled learners can receive a student account")
+    if learner.user_id is not None:
+        raise HTTPException(409, "A student account is already linked to this learner")
+
+    email = str(payload.email).strip().lower()
+    pending = db.query(OrganizationInvitation).filter_by(
+        organization_id=m.organization_id,
+        learner_id=learner.id,
+        accepted_at=None,
+        revoked_at=None,
+    ).first()
+    if pending:
+        raise HTTPException(409, "A student invitation is already pending for this learner")
+
+    token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+    invitation = OrganizationInvitation(
+        organization_id=m.organization_id,
+        learner_id=learner.id,
+        email=email,
+        role="school_student",
+        branch_scope="*",
+        token_hash=token_hash,
+        expires_at=expires_at,
+        created_by=u.id,
+    )
+    try:
+        db.add(invitation)
+        db.flush()
+        from app.services.identity_email import queue_organization_invitation_email
+        organization = db.get(Organization, m.organization_id)
+        queue_organization_invitation_email(
+            db,
+            user_id=u.id,
+            email=email,
+            full_name=f"{learner.first_name} {learner.last_name}",
+            organization_name=organization.name if organization else "your school",
+            token=token,
+            token_hash=token_hash,
+            expires_at=expires_at,
+        )
+        _audit(db, m, u, "school.student.invitation_created", "school_learner", learner.id, email)
+        _commit(db)
+    except RuntimeError as exc:
+        db.rollback()
+        raise HTTPException(503, "Student invitation email delivery is not configured. Configure email delivery and retry.") from exc
+    return {"email": email, "expires_at": expires_at.isoformat(), "delivery": "queued"}
+
+
 @router.get("/school/guardian/portal")
 def guardian_portal(m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(m,"read")
@@ -1165,23 +1361,90 @@ def guardian_portal(m=Depends(active_membership),u:User=Depends(current_user),db
     if not links: raise HTTPException(403,"No active guardian-to-learner link")
     output=[]
     for link in links:
-        learner=_learner(db,m,int(link.data["learner_id"]))
         permissions=set(link.data.get("permissions",[]))
+        permitted = permissions.intersection({"academic", "fees"})
+        if not permitted:
+            continue
+        learner=_learner(
+            db, m, int(link.data["learner_id"]),
+            guardian_permission="academic" if "academic" in permitted else "fees",
+        )
         item={"learner":{"id":learner.id,"admission_number":learner.admission_number,
                          "first_name":learner.first_name,"last_name":learner.last_name}}
         if "fees" in permissions:
             charges=[x for x in _rows(db,m,"fee_charge") if x.data.get("learner_id")==learner.id and can_access_branch(m,x.branch_id)]
-            item["fee_balance"]=str(sum((Decimal(x.data["balance"]) for x in charges),Decimal("0")))
+            payments=[x for x in _rows(db,m,"fee_payment")
+                      if x.data.get("learner_id")==learner.id and can_access_branch(m,x.branch_id)]
+            balance=sum((Decimal(x.data["balance"]) for x in charges),Decimal("0"))
+            pending=sum((Decimal(x.data.get("amount","0")) for x in payments
+                         if x.data.get("status") in {"pending_provider","pending_verification","verified"}),
+                        Decimal("0"))
+            item["fee_balance"]=str(max(Decimal("0"),balance-pending))
         if "academic" in permissions:
-            item["competencies"]=[_data(x) for x in _rows(db,m,"competency") if x.data.get("learner_id")==learner.id and can_access_branch(m,x.branch_id)]
             item["report_cards"]=[_data(x) for x in _rows(db,m,"report_card") if x.data.get("learner_id")==learner.id and x.data.get("status")=="published" and can_access_branch(m,x.branch_id)]
-        if "attendance" in permissions:
-            item["attendance"]=[_data(x) for x in _rows(db,m,"guardian_notification") if x.data.get("learner_id")==learner.id and x.data.get("category")=="attendance" and can_access_branch(m,x.branch_id)]
-        if "communications" in permissions:
-            item["notifications"]=[_data(x) for x in _rows(db,m,"guardian_notification")
-                if x.data.get("learner_id")==learner.id and u.id in x.data.get("guardian_user_ids",[]) and can_access_branch(m,x.branch_id)]
         output.append(item)
     return {"learners":output}
+
+
+@router.get("/school/student/portal")
+def school_student_portal(m=Depends(active_membership), u:User=Depends(current_user), db:Session=Depends(get_db)):
+    require_permission(m, "read")
+    if (m.role or "").lower() != "school_student":
+        raise HTTPException(403, "This portal is for linked school student accounts")
+    learner = db.query(SchoolLearner).filter_by(
+        organization_id=m.organization_id,
+        user_id=u.id,
+    ).first()
+    if not learner or learner.status not in {"active", "enrolled"}:
+        raise HTTPException(404, "No active learner profile is linked to this account")
+    if learner.branch_id and not can_access_branch(m, learner.branch_id):
+        raise HTTPException(404, "Learner not found")
+
+    school_class = db.query(SchoolClass).filter_by(
+        id=learner.class_id,
+        organization_id=m.organization_id,
+    ).first() if learner.class_id else None
+    report_cards = [
+        _data(row)
+        for row in db.query(Record).filter_by(
+            organization_id=m.organization_id,
+            module_key=MODULE,
+            record_type="report_card",
+        ).order_by(Record.id.desc()).all()
+        if (row.data or {}).get("learner_id") == learner.id
+        and (row.data or {}).get("status") == "published"
+        and can_access_branch(m, row.branch_id)
+    ][:20]
+    competencies = [
+        _data(row)
+        for row in db.query(Record).filter_by(
+            organization_id=m.organization_id,
+            module_key=MODULE,
+            record_type="competency",
+        ).order_by(Record.id.desc()).all()
+        if (row.data or {}).get("learner_id") == learner.id and can_access_branch(m, row.branch_id)
+    ][:30]
+    attendance = db.query(SchoolAttendance).filter_by(
+        organization_id=m.organization_id,
+        learner_id=learner.id,
+    ).order_by(SchoolAttendance.attendance_date.desc()).limit(30).all()
+    return {
+        "learner": {
+            "id": learner.id,
+            "admission_number": learner.admission_number,
+            "first_name": learner.first_name,
+            "last_name": learner.last_name,
+            "status": learner.status,
+            "class_name": school_class.name if school_class else None,
+            "stream": school_class.stream if school_class else None,
+        },
+        "report_cards": report_cards,
+        "competencies": competencies,
+        "attendance": [
+            {"id": row.id, "attendance_date": row.attendance_date.isoformat(), "status": row.status}
+            for row in attendance
+        ],
+    }
 
 
 @router.post("/school/staff/profiles",status_code=201)
@@ -1190,6 +1453,17 @@ def create_staff_profile(payload:StaffProfileIn,m=Depends(active_membership),
     require_permission(m,"manage")
     if payload.branch_id and not can_access_branch(m,payload.branch_id):
         raise HTTPException(403,"Branch is outside your access scope")
+    member=db.query(Membership).filter_by(
+        organization_id=m.organization_id,user_id=payload.user_id,is_active=True
+    ).first()
+    if not member:
+        raise HTTPException(422,"Staff user must have an active organization membership")
+    if payload.department_id is not None:
+        department=db.query(EducationDepartment).filter_by(
+            id=payload.department_id,organization_id=m.organization_id,is_active=True
+        ).first()
+        if not department or not can_access_branch(m,department.branch_id):
+            raise HTTPException(404,"Department not found")
     if payload.staff_type=="teacher":
         for cid in payload.class_ids: _class(db,m,cid)
     row=_create(db,m,u,"staff_profile",payload.model_dump(mode="json"))

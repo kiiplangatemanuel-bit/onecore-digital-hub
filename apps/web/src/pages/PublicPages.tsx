@@ -29,6 +29,7 @@ import { TestimonialsSection } from "@/components/site/TestimonialsSection";
 import { WebsiteReviewsSection } from "@/components/site/WebsiteReviewsSection";
 import { PublicLegalDocumentPage } from "@/components/site/PublicLegalDocumentPage";
 import { PublicAiLauncher } from "@/components/site/PublicAiLauncher";
+import { PublicContactDetails } from "@/components/site/PublicContactDetails";
 import {
   describeApiError,
   getApiBaseUrl,
@@ -705,6 +706,10 @@ export function SupportPage() {
               </Button>
             </form>
           )}
+          <div className="mt-7 border-t pt-5">
+            <h3 className="mb-3 text-sm font-semibold">OneCore contact details</h3>
+            <PublicContactDetails />
+          </div>
         </div>
       </Section>
     </SiteLayout>

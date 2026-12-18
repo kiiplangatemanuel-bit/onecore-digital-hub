@@ -1,7 +1,13 @@
 """University examination registration, eligibility, marking, moderation and publication."""
 from datetime import datetime, timezone
+from io import BytesIO, StringIO
+import csv
+import hashlib
 from decimal import Decimal
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
+from fastapi.responses import StreamingResponse
+from reportlab.lib.pagesizes import A4
+from reportlab.pdfgen import canvas
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -238,6 +244,115 @@ def save_assessment_marks(assessment_id:int,p:MarksBatch,m=Depends(active_member
     _audit(db,m,u,"education.assessment.marks_saved","education_assessment",assessment.id,f"count={saved}");_commit(db)
     return {"assessment_id":assessment.id,"marks_saved":saved}
 
+
+@router.post("/assessments/{assessment_id}/marks/upload", status_code=200)
+async def upload_assessment_marks_csv(
+    assessment_id: int,
+    file: UploadFile = File(...),
+    m=Depends(active_membership),
+    u: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    require_permission(m, "create")
+    assessment = _row(db, EducationAssessment, m, assessment_id, "Assessment")
+    exam = _row(db, EducationExam, m, assessment.exam_id, "Examination")
+    role = _role(m)
+    if role == "lecturer":
+        if not _assigned(db, m, u.id, exam):
+            raise HTTPException(403, "Lecturers can upload marks only for units assigned to them")
+    elif role not in REGISTRY:
+        raise HTTPException(403, "Only assigned lecturers and authorised registry staff can upload marks")
+    if assessment.status != "open" or exam.status not in {"in_progress", "marking"}:
+        raise HTTPException(409, "Assessment marking is not open")
+    if (file.content_type or "").lower() not in {"text/csv", "application/vnd.ms-excel", "application/csv"}:
+        raise HTTPException(422, "Upload must be a CSV file")
+    content = await file.read(5 * 1024 * 1024)
+    if len(content) == 5 * 1024 * 1024:
+        raise HTTPException(413, "Marks CSV exceeds the 5 MB upload limit")
+    try:
+        text = content.decode("utf-8-sig")
+        reader = csv.DictReader(StringIO(text))
+    except UnicodeDecodeError as exc:
+        raise HTTPException(422, "Marks CSV must be UTF-8 encoded") from exc
+    reader.fieldnames = [name.strip() if name else "" for name in reader.fieldnames or []]
+    if len(set(reader.fieldnames)) != len(reader.fieldnames):
+        raise HTTPException(422, "Marks CSV headers must be unique")
+    required = {"student_id", "score"}
+    if not reader.fieldnames or not required.issubset(reader.fieldnames):
+        raise HTTPException(422, "Marks CSV headers must include student_id and score")
+    marks = []
+    seen = set()
+    for line, row in enumerate(reader, start=2):
+        try:
+            student_id = int(str(row.get("student_id", "")).strip())
+            score = Decimal(str(row.get("score", "")).strip())
+            feedback = str(row.get("feedback", "")).strip()[:1200]
+        except Exception as exc:
+            raise HTTPException(422, f"Invalid marks CSV row {line}") from exc
+        if student_id in seen:
+            raise HTTPException(422, f"Duplicate student_id at CSV row {line}")
+        seen.add(student_id)
+        if score < 0 or score > Decimal(str(assessment.maximum_score)):
+            raise HTTPException(422, f"Invalid score at CSV row {line}")
+        marks.append(MarksBatch(
+            marks=[MarkInput(student_id=student_id, score=score, feedback=feedback)]
+        ).marks[0])
+    if not marks:
+        raise HTTPException(422, "Marks CSV contains no student rows")
+    payload = MarksBatch(marks=marks)
+    return save_assessment_marks(assessment_id, payload, m, u, db)
+
+
+@router.get("/assessments/{assessment_id}/marks/export.csv")
+def export_assessment_marks_csv(
+    assessment_id: int,
+    m=Depends(active_membership),
+    u: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    require_permission(m, "read")
+    assessment = _row(db, EducationAssessment, m, assessment_id, "Assessment")
+    exam = _row(db, EducationExam, m, assessment.exam_id, "Examination")
+    role = _role(m)
+    if role == "lecturer" and not _assigned(db, m, u.id, exam):
+        raise HTTPException(403, "Lecturers can export marks only for units assigned to them")
+    if role not in REGISTRY | {"lecturer", "exam_moderator"}:
+        raise HTTPException(403, "Marks export is restricted to assigned lecturers and authorised academic staff")
+    marks = db.query(EducationAssessmentMark).filter_by(
+        organization_id=m.organization_id,
+        assessment_id=assessment.id,
+    ).order_by(EducationAssessmentMark.student_id).all()
+    output = StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["student_id", "student_number", "score", "maximum_score", "feedback", "moderation_status"])
+    for mark in marks:
+        if not _branch_ok(m, mark.branch_id):
+            continue
+        student = db.query(EducationStudent).filter_by(
+            id=mark.student_id,
+            organization_id=m.organization_id,
+        ).first()
+        writer.writerow([
+            mark.student_id,
+            student.student_number if student else "",
+            str(mark.score),
+            str(assessment.maximum_score),
+            mark.feedback,
+            mark.moderation_status,
+        ])
+    content = output.getvalue()
+    _audit(db, m, u, "education.assessment.marks_exported", "education_assessment", assessment.id,
+           f"rows={len(marks)}")
+    _commit(db)
+    return StreamingResponse(
+        iter([content.encode("utf-8")]),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": f'attachment; filename="assessment-{assessment.id}-marks.csv"',
+            "Cache-Control": "no-store, private",
+        },
+    )
+
 @router.post("/assessments/{assessment_id}/close-marking")
 def close_assessment_marking(assessment_id:int,m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(m,"manage");assessment=_row(db,EducationAssessment,m,assessment_id,"Assessment")
@@ -338,3 +453,132 @@ def list_published_results(exam_id:int|None=Query(default=None,gt=0),student_id:
         allowed={x.id for x in db.query(EducationExam).filter_by(organization_id=m.organization_id).all() if _assigned(db,m,u.id,x)}
         rows=[x for x in rows if x.exam_id in allowed]
     return [_out(x) for x in rows if _branch_ok(m,x.branch_id)]
+
+
+@router.get("/{exam_id}/exam-card.pdf")
+def download_exam_card(exam_id: int, m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
+    if _role(m) != "student":
+        raise HTTPException(403, "Only students can download their own examination card")
+    require_permission(m, "read")
+    student = _student_for_user(db, m, u)
+    if not student:
+        raise HTTPException(404, "Student record not found")
+    exam = _row(db, EducationExam, m, exam_id, "Examination")
+    candidate = db.query(EducationExamRegistration).filter_by(
+        organization_id=m.organization_id,
+        exam_id=exam.id,
+        student_id=student.id,
+    ).filter(EducationExamRegistration.status.in_(["eligible", "approved_override"])).first()
+    if not candidate:
+        raise HTTPException(409, "The student is not an eligible examination candidate")
+    semester = _row(db, EducationSemester, m, exam.semester_id, "Semester")
+    unit = _row(db, EducationUnit, m, exam.unit_id, "Unit")
+
+    output = BytesIO()
+    pdf = canvas.Canvas(output, pagesize=A4)
+    width, height = A4
+    pdf.setTitle(f"Examination Card - {student.student_number}")
+    pdf.setFont("Helvetica-Bold", 18)
+    pdf.drawCentredString(width / 2, height - 60, "OFFICIAL EXAMINATION CARD")
+    pdf.setFont("Helvetica", 11)
+    lines = [
+        f"Student: {student.first_name} {student.middle_name or ''} {student.last_name}".replace("  ", " "),
+        f"Student Number: {student.student_number}",
+        f"Examination: {exam.code} - {exam.name}",
+        f"Unit: {unit.code} - {unit.name}",
+        f"Semester: {semester.name}",
+        f"Exam Date: {exam.exam_date.strftime('%d %B %Y %H:%M') if exam.exam_date else 'To be announced'}",
+        f"Attendance Requirement: {exam.minimum_attendance_percent}%",
+        f"Eligibility Status: {candidate.status}",
+    ]
+    y = height - 110
+    for line in lines:
+        pdf.drawString(72, y, line)
+        y -= 26
+    pdf.setStrokeColorRGB(0.2, 0.2, 0.2)
+    pdf.rect(72, 120, width - 144, 100)
+    pdf.setFont("Helvetica-Bold", 10)
+    pdf.drawString(82, 198, "REGISTRAR'S AUTHENTICATION")
+    pdf.setFont("Helvetica", 9)
+    pdf.drawString(82, 175, "Document generated by OneCore. Verify candidate eligibility in the institutional registry.")
+    pdf.drawString(82, 150, f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}")
+    pdf.showPage()
+    pdf.save()
+    content = output.getvalue()
+    digest = hashlib.sha256(content).hexdigest()
+    return StreamingResponse(
+        iter([content]),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="exam-card-{student.student_number}-{exam.code}.pdf"',
+            "X-Exam-Card-Algorithm": "SHA-256",
+            "X-Exam-Card-Digest": digest,
+            "Cache-Control": "no-store, private",
+        },
+    )
+
+
+@router.get("/{exam_id}/students/{student_id}/exam-card.pdf")
+def download_student_exam_card(
+    exam_id: int,
+    student_id: int,
+    m=Depends(active_membership),
+    u: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    require_permission(m, "read")
+    if _role(m) not in REGISTRY:
+        raise HTTPException(403, "Exam cards are restricted to the student or authorised registry staff")
+    exam = _row(db, EducationExam, m, exam_id, "Examination")
+    student = _row(db, EducationStudent, m, student_id, "Student")
+    candidate = db.query(EducationExamRegistration).filter_by(
+        organization_id=m.organization_id,
+        exam_id=exam.id,
+        student_id=student.id,
+    ).filter(EducationExamRegistration.status.in_(["eligible", "approved_override"])).first()
+    if not candidate:
+        raise HTTPException(409, "The student is not an eligible examination candidate")
+    semester = _row(db, EducationSemester, m, exam.semester_id, "Semester")
+    unit = _row(db, EducationUnit, m, exam.unit_id, "Unit")
+
+    output = BytesIO()
+    pdf = canvas.Canvas(output, pagesize=A4)
+    width, height = A4
+    pdf.setTitle(f"Examination Card - {student.student_number}")
+    pdf.setFont("Helvetica-Bold", 18)
+    pdf.drawCentredString(width / 2, height - 60, "OFFICIAL EXAMINATION CARD")
+    pdf.setFont("Helvetica", 11)
+    lines = [
+        f"Student: {student.first_name} {student.middle_name or ''} {student.last_name}".replace("  ", " "),
+        f"Student Number: {student.student_number}",
+        f"Examination: {exam.code} - {exam.name}",
+        f"Unit: {unit.code} - {unit.name}",
+        f"Semester: {semester.name}",
+        f"Exam Date: {exam.exam_date.strftime('%d %B %Y %H:%M') if exam.exam_date else 'To be announced'}",
+        f"Eligibility Status: {candidate.status}",
+    ]
+    y = height - 110
+    for line in lines:
+        pdf.drawString(72, y, line)
+        y -= 26
+    pdf.setStrokeColorRGB(0.2, 0.2, 0.2)
+    pdf.rect(72, 120, width - 144, 100)
+    pdf.setFont("Helvetica-Bold", 10)
+    pdf.drawString(82, 198, "REGISTRAR'S AUTHENTICATION")
+    pdf.setFont("Helvetica", 9)
+    pdf.drawString(82, 175, "Document generated for authorised registry use.")
+    pdf.drawString(82, 150, f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} | User: {u.id}")
+    pdf.showPage()
+    pdf.save()
+    content = output.getvalue()
+    digest = hashlib.sha256(content).hexdigest()
+    return StreamingResponse(
+        iter([content]),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="exam-card-{student.student_number}-{exam.code}.pdf"',
+            "X-Exam-Card-Algorithm": "SHA-256",
+            "X-Exam-Card-Digest": digest,
+            "Cache-Control": "no-store, private",
+        },
+    )

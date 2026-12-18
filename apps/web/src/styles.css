@@ -108,6 +108,31 @@
   color: var(--ink-foreground);
 }
 
+.public-animation-fade { animation: onecore-fade 700ms ease-out both; }
+.public-animation-rise { animation: onecore-rise 700ms ease-out both; }
+.public-animation-slide { animation: onecore-slide 700ms ease-out both; }
+.public-animation-float { animation: onecore-float 4s ease-in-out infinite; }
+
+@keyframes onecore-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes onecore-rise {
+  from { opacity: 0; transform: translateY(24px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes onecore-slide {
+  from { opacity: 0; transform: translateX(-24px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes onecore-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+
 .container-page {
   margin-inline: auto;
   width: 100%;

@@ -12,6 +12,7 @@ import {
   describeApiError,
   isApiConfigured,
   setActiveOrganizationId,
+  type LoginAudience,
 } from "@/lib/api";
 import { loginSchema } from "@/lib/validation";
 import { pageHead } from "@/lib/site";
@@ -43,6 +44,12 @@ export function LoginForm({
   const [errors, setErrors] = useState<FieldErrors>({});
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [studentMode, setStudentMode] = useState(false);
+  const [institutionSlug, setInstitutionSlug] = useState("");
+  const [studentNumber, setStudentNumber] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [passwordChangeMessage, setPasswordChangeMessage] = useState("");
   const [code, setCode] = useState("");
   const [accessMessage, setAccessMessage] = useState("");
   const [loginStatus, setLoginStatus] = useState("");
@@ -66,7 +73,12 @@ export function LoginForm({
     }
   }, []);
   const login = useMutation({
-    mutationFn: (credentials) => api.login(credentials),
+    mutationFn: (credentials: {
+      email: string;
+      password: string;
+      audience?: LoginAudience;
+      onStatus?: (message: string) => void;
+    }) => api.login(credentials),
     onSuccess: () => {
       setLoginStatus("");
       queryClient.removeQueries({ queryKey: ["login-account-profile"] });
@@ -76,6 +88,16 @@ export function LoginForm({
       queryClient.removeQueries({ queryKey: ["workspace-dashboard"] });
       queryClient.removeQueries({ queryKey: ["developer-login-organizations"] });
       queryClient.removeQueries({ queryKey: ["developer-login-access"] });
+    },
+  });
+  const passwordChange = useMutation({
+    mutationFn: api.changeStudentTemporaryPassword,
+    onSuccess: () => {
+      login.reset();
+      setPassword("");
+      setNewPassword("");
+      setConfirmNewPassword("");
+      setPasswordChangeMessage("Password updated. Sign in with your institution and registration number.");
     },
   });
   const challenge = useMutation({
@@ -102,6 +124,29 @@ export function LoginForm({
   // discarding the in-flight login. Explicit button and Enter handlers keep
   // password and MFA submission inside this React flow only.
   const submitCredentials = () => {
+    if (studentMode) {
+      if (!institutionSlug.trim() || !studentNumber.trim() || !password) {
+        setErrors({
+          institutionSlug: !institutionSlug.trim() ? "Enter your institution slug." : "",
+          studentNumber: !studentNumber.trim() ? "Enter your registration number." : "",
+          password: !password ? "Enter your password." : "",
+        });
+        return;
+      }
+      setErrors({});
+      setAccessMessage("");
+      setPasswordChangeMessage("");
+      setLoginStatus("Connecting to your institution…");
+      challengeSubmitted.current = false;
+      challenge.reset();
+      login.mutate({
+        email: `student:${institutionSlug.trim()}:${studentNumber.trim()}`,
+        password,
+        audience: "customer",
+        onStatus: setLoginStatus,
+      });
+      return;
+    }
     const parsed = loginSchema.safeParse({ email, password });
     if (!parsed.success) {
       setErrors(fieldErrors(parsed.error.issues));
@@ -116,6 +161,26 @@ export function LoginForm({
       ...parsed.data,
       audience: adminMode ? "admin" : developerMode ? "developer" : "customer",
       onStatus: setLoginStatus,
+    });
+  };
+  const submitPasswordChange = () => {
+    const newPasswordHasLetter = /[A-Za-z]/.test(newPassword);
+    const newPasswordHasNumber = /\d/.test(newPassword);
+    if (newPassword.length < 12 || !newPasswordHasLetter || !newPasswordHasNumber) {
+      setAccessMessage("Choose a password with at least 12 characters, including a letter and a number.");
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setAccessMessage("The new passwords do not match.");
+      return;
+    }
+    setAccessMessage("");
+    setPasswordChangeMessage("");
+    passwordChange.mutate({
+      institution_slug: institutionSlug.trim(),
+      student_number: studentNumber.trim(),
+      temporary_password: password,
+      new_password: newPassword,
     });
   };
   const handleCredentialKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -317,16 +382,63 @@ export function LoginForm({
           {accessMessage}
         </div>
       )}
-      {(login.isError || challenge.isError) && (
+      {(login.isError || challenge.isError || passwordChange.isError) && (
         <div
           role="alert"
           className="mb-4 flex gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
         >
           <AlertCircle className="mt-0.5 size-4 shrink-0" />
-          {describeApiError(login.error ?? challenge.error)}
+          {describeApiError(login.error ?? challenge.error ?? passwordChange.error)}
         </div>
       )}
-      {login.data?.mfa_required && !signedIn && typeof login.data.challenge_token === "string" ? (
+      {passwordChangeMessage && (
+        <div role="status" className="mb-4 rounded-lg border border-success/40 bg-success/10 p-3 text-sm">
+          {passwordChangeMessage}
+        </div>
+      )}
+      {login.data?.password_change_required ? (
+        <div role="form" aria-label="Change temporary student password" className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            Your institution issued a temporary password. Set a private password before continuing.
+          </p>
+          <Field
+            id="student-new-password"
+            label="New password"
+            type="password"
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(event) => setNewPassword(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                submitPasswordChange();
+              }
+            }}
+          />
+          <Field
+            id="student-confirm-password"
+            label="Confirm new password"
+            type="password"
+            autoComplete="new-password"
+            value={confirmNewPassword}
+            onChange={(event) => setConfirmNewPassword(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                submitPasswordChange();
+              }
+            }}
+          />
+          <Button
+            type="button"
+            className="w-full"
+            onClick={submitPasswordChange}
+            disabled={passwordChange.isPending}
+          >
+            {passwordChange.isPending ? "Updating password…" : "Change password"}
+          </Button>
+        </div>
+      ) : login.data?.mfa_required && !signedIn && typeof login.data.challenge_token === "string" ? (
         <div role="form" aria-label="Multi-factor authentication" className="space-y-4">
           <p className="text-sm text-muted-foreground">
             Enter the six-digit code from your authenticator app, or use a recovery code.
@@ -404,23 +516,62 @@ export function LoginForm({
       ) : (
         <div
           role="form"
-          aria-label={adminMode ? "Administrator sign in" : "Customer sign in"}
+          aria-label={adminMode ? "Administrator sign in" : studentMode ? "Student sign in" : "Customer sign in"}
           aria-busy={login.isPending}
           className="space-y-4"
         >
-          <Field
-            id="email"
-            label="Work email"
-            type="email"
-            autoComplete="username"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            onKeyDown={handleCredentialKeyDown}
-            error={errors["email"]}
-          />
+          {!adminMode && !developerMode && !applicantMode && !partnerMode && (
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full"
+              aria-pressed={studentMode}
+              onClick={() => {
+                setStudentMode((current) => !current);
+                setErrors({});
+                setAccessMessage("");
+                login.reset();
+              }}
+            >
+              {studentMode ? "Use work email instead" : "University or college student sign in"}
+            </Button>
+          )}
+          {studentMode ? (
+            <>
+              <Field
+                id="institution-slug"
+                label="Institution slug"
+                autoComplete="organization"
+                value={institutionSlug}
+                onChange={(event) => setInstitutionSlug(event.target.value)}
+                onKeyDown={handleCredentialKeyDown}
+                error={errors["institutionSlug"]}
+              />
+              <Field
+                id="student-number"
+                label="Registration number"
+                autoComplete="username"
+                value={studentNumber}
+                onChange={(event) => setStudentNumber(event.target.value)}
+                onKeyDown={handleCredentialKeyDown}
+                error={errors["studentNumber"]}
+              />
+            </>
+          ) : (
+            <Field
+              id="email"
+              label="Work email"
+              type="email"
+              autoComplete="username"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              onKeyDown={handleCredentialKeyDown}
+              error={errors["email"]}
+            />
+          )}
           <Field
             id="password"
-            label="Password"
+            label={studentMode ? "Password or temporary password" : "Password"}
             type="password"
             autoComplete="current-password"
             value={password}
@@ -428,11 +579,17 @@ export function LoginForm({
             onKeyDown={handleCredentialKeyDown}
             error={errors["password"]}
           />
-          <p className="text-right text-sm">
-            <a href="/forgot-password" className="text-primary hover:underline">
-              Forgot password?
-            </a>
-          </p>
+          {studentMode ? (
+            <p className="text-right text-sm text-muted-foreground">
+              Forgot your password? Contact your institution registrar.
+            </p>
+          ) : (
+            <p className="text-right text-sm">
+              <a href="/forgot-password" className="text-primary hover:underline">
+                Forgot password?
+              </a>
+            </p>
+          )}
           <Button
             type="button"
             variant="hero"

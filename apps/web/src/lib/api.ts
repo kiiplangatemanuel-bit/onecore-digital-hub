@@ -38,6 +38,8 @@ export type LoginResponse = {
   csrf_token?: string;
   mfa_required?: boolean;
   mfa_enrollment_required?: boolean;
+  password_change_required?: boolean;
+  organization_id?: number;
   challenge_token?: string;
   expires_in?: number;
   methods?: string[];
@@ -962,11 +964,25 @@ export const api = {
       body: form,
     });
     if (result.csrf_token) csrfToken = result.csrf_token;
+    if (result.organization_id !== undefined) {
+      setActiveOrganizationId(String(result.organization_id));
+    }
     if (result.access_token && !result.mfa_required) {
       setAuthToken(result.access_token);
     }
     return result;
   },
+  changeStudentTemporaryPassword: async (payload: {
+    institution_slug: string;
+    student_number: string;
+    temporary_password: string;
+    new_password: string;
+  }): Promise<{ status: string }> =>
+    publicApiRequest("/auth/student/password-change", {
+      method: "POST",
+      body: payload,
+      credentials: "omit",
+    }),
   mfaChallenge: async (challengeToken: string, code: string): Promise<LoginResponse> => {
     const result = await publicApiRequest<LoginResponse>("/auth/mfa/challenge", {
       method: "POST",

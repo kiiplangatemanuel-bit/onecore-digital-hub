@@ -26,6 +26,7 @@ from app.services.registration_plans import bos_category_for_key
 from app.core.authorization import (
     ROLE_MODULES, branch_scope_ids, can_access_branch, module_for_request_path,
     request_module_action, has_effective_permission, ALL_TENANT_MODULES,
+    school_student_path_allowed,
 )
 
 
@@ -256,6 +257,10 @@ def active_membership(
     # Operational API paths are checked here so direct HTTP calls cannot bypass
     # the frontend module filter. Unknown/shared routes are intentionally not
     # guessed into a module; they remain subject to their own route permissions.
+    if (membership.role or "").lower() == "school_student" and not school_student_path_allowed(
+        request.url.path, request.method
+    ):
+        raise HTTPException(403, "School student accounts can only access their linked student portal.")
     resolved = request_module_action(request.url.path, request.method)
     module = resolved[0] if resolved else module_for_request_path(request.url.path)
     if module:

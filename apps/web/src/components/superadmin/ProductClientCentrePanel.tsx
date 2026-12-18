@@ -306,6 +306,58 @@ export function ProductClientCentrePanel({ canManage }: Props) {
         )}
       </div>
 
+      {subTab === "clients" && (
+        <section className="rounded-xl border border-primary/20 bg-primary/[0.03] p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-primary">
+                Client delivery reference
+              </p>
+              <h3 className="mt-1 text-lg font-bold">OneCore implementation playbook</h3>
+            </div>
+            <a
+              href="https://appkings.co.ke"
+              target="_blank"
+              rel="noreferrer"
+              className="text-sm font-medium text-primary underline"
+            >
+              AppKings public reference
+            </a>
+          </div>
+          <p className="mt-2 text-sm text-muted-foreground">
+            AppKings’ public site highlights sector-specific products, client references and a
+            contact/quote path. It does not publish its first-client setup records, so OneCore uses
+            this transparent delivery sequence rather than claiming private AppKings procedures.
+          </p>
+          <ol className="mt-4 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+            {[
+              [
+                "Discover",
+                "Record sector, organization structure, needs, users and success criteria.",
+              ],
+              ["Scope", "Agree products, modules, branches, integrations and subscription limits."],
+              [
+                "Provision",
+                "Create the isolated tenant, administrator, roles, permissions and branding.",
+              ],
+              ["Configure", "Set up workflows and import validated client-owned data."],
+              [
+                "Accept",
+                "Run client-led user acceptance, correct issues and train administrators.",
+              ],
+              ["Launch", "Record go-live approval, support contacts and the follow-up owner."],
+            ].map(([title, detail], index) => (
+              <li key={title} className="rounded-lg border bg-card p-3">
+                <span className="font-semibold">
+                  {index + 1}. {title}
+                </span>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{detail}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
       {/* Sub-navigation */}
       <div
         className="flex flex-wrap gap-2 border-b pb-3"

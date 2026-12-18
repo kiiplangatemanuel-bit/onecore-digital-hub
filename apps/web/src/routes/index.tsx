@@ -2,12 +2,25 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest, getAccessToken } from "@/lib/api";
-import { ArrowRight, ArrowUpRight, Check } from "lucide-react";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  BarChart3,
+  Building2,
+  Check,
+  GraduationCap,
+  HeartPulse,
+  Landmark,
+  Server,
+  ShieldCheck,
+  Smartphone,
+  Workflow,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
 import { CtaBand, Section } from "@/components/site/blocks";
-import { getOffering, offerings, pageHead } from "@/lib/site";
+import { getOffering, pageHead } from "@/lib/site";
 import { applyTenantBrand, isPlatformHostname } from "@/lib/tenant-branding";
 import hero from "@/assets/hero-infrastructure.jpg";
 
@@ -38,6 +51,84 @@ const steps = [
   },
 ];
 
+const sectors = [
+  {
+    title: "Education",
+    detail: "Admissions, student records, programmes, examinations, academic operations and fee management.",
+    slug: "education-management",
+    icon: GraduationCap,
+  },
+  {
+    title: "Healthcare",
+    detail: "Patient administration, appointments, clinical workflows, pharmacy, laboratory and billing.",
+    slug: "healthcare-management",
+    icon: HeartPulse,
+  },
+  {
+    title: "SACCOs & microfinance",
+    detail: "Member onboarding, KYC, savings, lending, repayments, statements and portfolio oversight.",
+    slug: "financial-institutions",
+    icon: Landmark,
+  },
+  {
+    title: "Corporate & enterprise",
+    detail: "Finance, HR, procurement, CRM, projects, contracts, approvals and executive reporting.",
+    slug: "corporate-management",
+    icon: Building2,
+  },
+  {
+    title: "Property & hospitality",
+    detail: "Leases, rent, reservations, rooms, housekeeping, restaurant operations and guest settlement.",
+    slug: "hospitality-property",
+    icon: Workflow,
+  },
+  {
+    title: "Government & institutions",
+    detail: "Secure identity, controlled workflows, records, reporting and accountable service delivery.",
+    slug: "platform-intelligence",
+    icon: ShieldCheck,
+  },
+];
+
+const coreServices = [
+  {
+    title: "Custom software development",
+    detail: "Web applications, mobile apps and enterprise portals tailored to your workflows.",
+    slug: "platform-intelligence",
+    icon: Smartphone,
+  },
+  {
+    title: "Cloud & infrastructure",
+    detail: "Managed hosting, deployment, monitoring, backups and recovery planning.",
+    slug: "infrastructure",
+    icon: Server,
+  },
+  {
+    title: "Cybersecurity",
+    detail: "Security assessments, access controls, infrastructure hardening and remediation.",
+    slug: "security",
+    icon: ShieldCheck,
+  },
+  {
+    title: "Data & analytics",
+    detail: "Database design, reporting pipelines and dashboards that support decisions.",
+    slug: "data",
+    icon: BarChart3,
+  },
+  {
+    title: "Payments & integrations",
+    detail: "M-Pesa, banks, accounting, tax, payroll and statutory system integrations.",
+    slug: "fintech",
+    icon: Landmark,
+  },
+  {
+    title: "Managed operations",
+    detail: "Reliable implementation, maintenance, monitoring and ongoing improvement.",
+    slug: "corporate-management",
+    icon: Workflow,
+  },
+];
+
 type PublicTenantWebsite = {
   footer_attribution: string;
   brand: {
@@ -47,6 +138,7 @@ type PublicTenantWebsite = {
     favicon_url?: string;
     primary_color: string;
     accent_color: string;
+    animation_style: "none" | "fade" | "rise" | "slide" | "float";
     font_family: string;
     contact_email: string;
     contact_phone: string;
@@ -65,6 +157,7 @@ type PublicTenantWebsite = {
     page_type: string;
     published: boolean;
     sort_order: number;
+    animation_style: "none" | "fade" | "rise" | "slide" | "float";
   }>;
 };
 
@@ -159,7 +252,12 @@ function Home() {
             </nav>
           </div>
         </header>
-        <section className="mx-auto max-w-6xl px-5 py-16 md:py-24">
+        <section
+          className={
+            "mx-auto max-w-6xl px-5 py-16 md:py-24 " +
+            ("public-animation-" + (selectedPage?.animation_style || brand.animation_style || "none"))
+          }
+        >
           <p
             className="text-xs font-semibold uppercase tracking-[.2em]"
             style={{ color: brand.accent_color }}
@@ -231,7 +329,7 @@ function Home() {
       <section className="surface-ink relative overflow-hidden">
         <img
           src={hero}
-          alt=""
+          alt="OneCore enterprise technology solutions"
           width={1600}
           height={1104}
           className="absolute inset-y-0 right-0 hidden h-full w-3/5 object-cover opacity-80 lg:block"
@@ -239,33 +337,40 @@ function Home() {
         <div className="bg-fade-ink absolute inset-0 hidden lg:block" />
         <div className="grid-lines pointer-events-none absolute inset-0 opacity-30 lg:hidden" />
         <div className="container-page relative py-20 md:py-32">
-          <p className="eyebrow animate-rise text-primary">OneCore Solutions Ltd · Industry technology partner</p>
+          <p className="eyebrow animate-rise text-primary">
+            OneCore Solutions Ltd · Technology, software & digital services
+          </p>
           <h1 className="animate-rise mt-5 max-w-2xl text-4xl font-semibold leading-[1.05] md:text-6xl lg:text-7xl">
-            Business systems that connect every part of your organisation.
+            Technology solutions for every stage of growth.
           </h1>
           <p className="animate-rise mt-6 max-w-xl text-base text-ink-muted md:text-lg">
-            We bring strategy, software, integrations and operational workflows together—from
-            finance and people to university, healthcare and financial services—on one secure,
-            extensible platform.
+            We design, build and support enterprise software, digital platforms, infrastructure,
+            integrations and data solutions for universities, schools, colleges, companies and
+            public institutions.
           </p>
           <div className="animate-rise mt-9 flex flex-wrap gap-3">
             <Button variant="hero" size="lg" asChild>
               <Link to="/register">
-                Get Started <ArrowRight />
+                Request a solution <ArrowRight />
               </Link>
             </Button>
             <Button variant="ink" size="lg" asChild>
-              <Link to="/products">Explore products</Link>
+              <Link to="/solutions">Explore our solutions</Link>
             </Button>
           </div>
-          <ul className="animate-rise mt-14 flex flex-wrap gap-x-6 gap-y-2 text-sm text-ink-muted">
-            {offerings.map((o) => (
-              <li key={o.slug} className="flex items-center gap-2">
-                <span className="size-1.5 rounded-full bg-primary" />
-                {o.name}
-              </li>
+          <div className="animate-rise mt-14 grid max-w-2xl grid-cols-2 gap-px overflow-hidden rounded-xl border border-ink-border bg-ink-border sm:grid-cols-4">
+            {[
+              ["Education", "Universities, colleges & schools"],
+              ["Enterprise", "Companies & corporations"],
+              ["Finance", "SACCOs & microfinance"],
+              ["Healthcare", "Hospitals & clinics"],
+            ].map(([title, detail]) => (
+              <div key={title} className="bg-ink-raised px-4 py-4">
+                <p className="text-sm font-semibold text-ink-foreground">{title}</p>
+                <p className="mt-1 text-xs leading-5 text-ink-muted">{detail}</p>
+              </div>
             ))}
-          </ul>
+          </div>
         </div>
       </section>
 
@@ -274,22 +379,61 @@ function Home() {
         title="Technology built around the work your sector does."
         intro="Start with a sector-specific operating system, then connect finance, people, inventory, reporting and integrations as your organisation grows."
       >
-        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-          {[
-            { title: "Universities & education", detail: "Admissions, student records, programmes, academic operations, examinations and fee management.", slug: "education-management", icon: "🎓" },
-            { title: "Healthcare", detail: "Patient administration, clinical workflows, pharmacy, laboratory and billing.", slug: "healthcare-management", icon: "🏥" },
-            { title: "SACCOs & microfinance", detail: "Member onboarding, KYC, savings, lending, repayments and statements.", slug: "financial-institutions", icon: "🤝" },
-            { title: "Enterprise", detail: "Finance, HR, procurement, CRM, projects, approvals and executive insight.", slug: "corporate-management", icon: "🏢" },
-          ].map((sector) => (
-            <Link key={sector.slug} to="/products/$slug" params={{ slug: sector.slug }} className="group rounded-xl border bg-card p-6 transition hover:-translate-y-1 hover:border-primary/50 hover:shadow-elevated">
-              <span className="text-3xl" aria-hidden="true">{sector.icon}</span>
-              <h3 className="mt-4 text-lg font-semibold">{sector.title}</h3>
-              <p className="mt-2 min-h-16 text-sm text-muted-foreground">{sector.detail}</p>
-              <span className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-primary">Explore solution <ArrowUpRight className="size-4 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" /></span>
-            </Link>
-          ))}
+        <div className="grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-3">
+          {sectors.map((sector) => {
+            const Icon = sector.icon;
+            return (
+              <Link
+                key={sector.slug}
+                to="/products/$slug"
+                params={{ slug: sector.slug }}
+                className="group bg-card p-6 transition hover:bg-accent/40 md:p-7"
+              >
+                <span className="inline-flex rounded-lg bg-primary/10 p-2.5 text-primary">
+                  <Icon className="size-5" />
+                </span>
+                <h3 className="mt-5 text-lg font-semibold">{sector.title}</h3>
+                <p className="mt-2 min-h-16 text-sm leading-6 text-muted-foreground">
+                  {sector.detail}
+                </p>
+                <span className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-primary">
+                  Explore solution
+                  <ArrowUpRight className="size-4 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+                </span>
+              </Link>
+            );
+          })}
         </div>
       </Section>
+
+      <section className="border-y bg-secondary/50">
+        <div className="container-page grid gap-10 py-16 md:py-20 lg:grid-cols-[1.1fr_1fr] lg:items-center">
+          <div>
+            <p className="eyebrow text-primary">About OneCore</p>
+            <h2 className="mt-3 text-3xl font-semibold md:text-4xl">
+              One technology partner, from strategy to support.
+            </h2>
+            <p className="mt-4 max-w-2xl text-muted-foreground">
+              OneCore bridges modern technology and real organisational needs. We combine software
+              engineering, infrastructure, security, integrations and managed operations so clients
+              do not have to manage disconnected vendors or platforms.
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {[
+              ["01", "Craftsmanship", "Built for reliability and maintainability."],
+              ["02", "Excellence", "Practical delivery with clear accountability."],
+              ["03", "Partnership", "We work closely from planning to operations."],
+            ].map(([number, title, detail]) => (
+              <article key={title} className="rounded-xl border bg-card p-5">
+                <span className="font-mono text-xs text-primary">{number}</span>
+                <h3 className="mt-3 font-semibold">{title}</h3>
+                <p className="mt-2 text-sm leading-6 text-muted-foreground">{detail}</p>
+              </article>
+            ))}
+          </div>
+        </div>
+      </section>
 
       <section className="border-y bg-secondary/50">
         <div className="container-page grid gap-10 py-16 md:py-24 lg:grid-cols-[1.1fr_1fr] lg:items-center">
@@ -324,37 +468,34 @@ function Home() {
       </section>
 
       <Section
-        eyebrow="One integrated platform"
-        title="Integrated products. Industry-ready solutions. One source of truth."
-        intro="Select the business capabilities you need. OneCore connects shared identity, records, approvals, documents, finance, reporting and integrations while respecting each organisation’s roles, branches and entitlements."
+        eyebrow="Our services"
+        title="End-to-end technology services for modern organisations."
+        intro="Engage OneCore for a complete implementation or one specialist capability. Every service is designed to integrate with your systems, people and operational goals."
       >
         <div className="grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-3">
-          {offerings.map((o) => (
-            <Link
-              key={o.slug}
-              to="/products/$slug"
-              params={{ slug: o.slug }}
-              className="group flex flex-col bg-card p-7 transition-colors hover:bg-accent/40"
-            >
-              <o.icon className="size-6 text-primary" />
-              <h3 className="mt-5 text-lg font-semibold">{o.name}</h3>
-              <p className="mt-2 flex-1 text-sm text-muted-foreground">{o.short}</p>
-              <span className="mt-6 inline-flex items-center gap-1 text-sm font-medium">
-                Learn more{" "}
-                <ArrowUpRight className="size-4 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
-              </span>
-            </Link>
-          ))}
-          <Link
-            to="/solutions"
-            className="flex flex-col justify-between bg-secondary p-7 transition-colors hover:bg-accent/40"
-          >
-            <p className="eyebrow text-muted-foreground">Not sure where to start?</p>
-            <p className="mt-4 font-display text-xl font-semibold">
-              See solutions by business need
-            </p>
-            <ArrowRight className="mt-6 size-5 text-primary" />
-          </Link>
+          {coreServices.map((service) => {
+            const Icon = service.icon;
+            return (
+              <Link
+                key={service.slug}
+                to="/products/$slug"
+                params={{ slug: service.slug }}
+                className="group flex flex-col bg-card p-7 transition-colors hover:bg-accent/40"
+              >
+                <span className="inline-flex rounded-lg bg-primary/10 p-2.5 text-primary">
+                  <Icon className="size-5" />
+                </span>
+                <h3 className="mt-5 text-lg font-semibold">{service.title}</h3>
+                <p className="mt-2 flex-1 text-sm leading-6 text-muted-foreground">
+                  {service.detail}
+                </p>
+                <span className="mt-6 inline-flex items-center gap-1 text-sm font-medium">
+                  Learn more
+                  <ArrowUpRight className="size-4 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+                </span>
+              </Link>
+            );
+          })}
         </div>
       </Section>
 
@@ -403,6 +544,28 @@ function Home() {
           </div>
         </div>
       </section>
+
+      <Section
+        eyebrow="Who we serve"
+        title="Purpose-built for institutions and teams."
+        intro="Choose a secure platform around your organisation’s structure, staff roles and operating requirements."
+      >
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {[
+            ["Universities", "Admissions, academics, finance and student services"],
+            ["Schools & colleges", "Learner records, classes, assessments and guardians"],
+            ["Companies", "CRM, finance, HR, inventory and operations"],
+            ["Corporates", "Governance, projects, contracts and reporting"],
+            ["SACCOs & lenders", "Membership, savings, credit and reconciliation"],
+            ["Public institutions", "Digital services, records and controlled workflows"],
+          ].map(([title, detail]) => (
+            <article key={title} className="rounded-xl border bg-card p-5">
+              <h3 className="font-semibold">{title}</h3>
+              <p className="mt-2 text-sm leading-6 text-muted-foreground">{detail}</p>
+            </article>
+          ))}
+        </div>
+      </Section>
 
       <Section eyebrow="How we work" title="From first conversation to running in production.">
         <ol className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">

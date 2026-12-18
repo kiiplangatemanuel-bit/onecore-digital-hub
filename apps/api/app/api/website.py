@@ -84,6 +84,7 @@ class WebsiteSettingsIn(BaseModel):
     social_links: dict[str, str] = Field(default_factory=dict)
     seo_title: str = Field(default="", max_length=180)
     seo_description: str = Field(default="", max_length=320)
+    animation_style: str = Field(default="none", pattern=r"^(none|fade|rise|slide|float)$")
     published: bool = False
 
 
@@ -95,6 +96,7 @@ class WebsitePageIn(BaseModel):
     page_type: str = Field(default="content", pattern=r"^(home|content|contact|landing|blog)$")
     published: bool = False
     sort_order: int = Field(default=0, ge=0, le=10000)
+    animation_style: str = Field(default="none", pattern=r"^(none|fade|rise|slide|float)$")
 
 
 class DomainIn(BaseModel):
@@ -113,6 +115,7 @@ def _page_payload(row: Record):
         "summary": data.get("summary", ""), "body": data.get("body", ""),
         "page_type": data.get("page_type", "content"), "published": bool(data.get("published")),
         "sort_order": int(data.get("sort_order") or 0),
+        "animation_style": data.get("animation_style", "none"),
     }
 
 
@@ -256,6 +259,7 @@ def get_public_website(
             "social_links": settings.get("social_links") if isinstance(settings.get("social_links"), dict) else {},
             "seo_title": str(settings.get("seo_title") or settings.get("site_name") or org.name)[:180],
             "seo_description": str(settings.get("seo_description") or settings.get("tagline") or "")[:320],
+            "animation_style": str(settings.get("animation_style") or "none"),
         },
         "pages": public_pages,
         "footer_attribution": "Powered by OneCore",

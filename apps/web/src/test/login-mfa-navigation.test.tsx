@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api } from "@/lib/api";
+import { ApiError, api, getAuthToken, resetClientSessionStateForTest } from "@/lib/api";
 import { LoginForm } from "@/routes/login";
 
 const { navigateMock } = vi.hoisted(() => ({ navigateMock: vi.fn() }));
@@ -37,13 +37,14 @@ async function completeMfaLogin(adminMode = false) {
 describe("MFA login navigation", () => {
   beforeEach(() => {
     vi.stubEnv("VITE_ONECORE_API_URL", "https://api.onecore.test");
+    resetClientSessionStateForTest();
     navigateMock.mockReset();
     window.sessionStorage.clear();
     vi.spyOn(api, "login").mockResolvedValue({
       mfa_required: true,
       challenge_token: "test-challenge-token",
     });
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => new Response(JSON.stringify({
       access_token: "verified-access-token",
       token_type: "bearer",
     }), { status: 200, headers: { "Content-Type": "application/json" } })));
@@ -80,7 +81,46 @@ describe("MFA login navigation", () => {
       "https://api.onecore.test/api/v1/auth/mfa/challenge",
       expect.objectContaining({ method: "POST" }),
     );
-    expect(window.sessionStorage.getItem("onecore_access_token")).toBe("verified-access-token");
+    expect(getAuthToken()).toBe("verified-access-token");
+  });
+
+  it("requires a student to change an institution-issued temporary password", async () => {
+    vi.spyOn(api, "login").mockResolvedValueOnce({ password_change_required: true });
+    const changePassword = vi.spyOn(api, "changeStudentTemporaryPassword").mockResolvedValueOnce({
+      status: "password_updated",
+    });
+    renderLogin();
+    fireEvent.click(screen.getByRole("button", { name: "University or college student sign in" }));
+    fireEvent.change(screen.getByLabelText("Institution slug"), { target: { value: "north-university" } });
+    fireEvent.change(screen.getByLabelText("Registration number"), { target: { value: "REG-1001" } });
+    fireEvent.change(screen.getByLabelText("Password or temporary password"), {
+      target: { value: "institution-temporary-password" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+
+    await screen.findByLabelText("New password");
+    fireEvent.change(screen.getByLabelText("New password"), {
+      target: { value: "secure-new-student-pass-1" },
+    });
+    fireEvent.change(screen.getByLabelText("Confirm new password"), {
+      target: { value: "secure-new-student-pass-1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+
+    await waitFor(() => {
+      expect(changePassword).toHaveBeenCalledWith(
+        expect.objectContaining({
+          institution_slug: "north-university",
+          student_number: "REG-1001",
+          temporary_password: "institution-temporary-password",
+          new_password: "secure-new-student-pass-1",
+        }),
+        expect.any(Object),
+      );
+    });
+    await screen.findByText(/Password updated/);
+    expect(screen.getByLabelText("Institution slug")).toBeInTheDocument();
+    expect(window.sessionStorage.getItem("onecore_access_token")).toBeNull();
   });
 
   it("submits a one-time MFA challenge only once while verification is pending", async () => {
@@ -97,13 +137,12 @@ describe("MFA login navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Log in" }));
     await screen.findByText(/Enter the six-digit code/i);
     fireEvent.change(screen.getByLabelText("Authenticator or recovery code"), { target: { value: "123456" } });
-    const verifyForm = screen.getByRole("button", { name: "Verify and continue" }).closest("form");
-    if (!verifyForm) throw new Error("MFA verification form was not rendered");
-    fireEvent.submit(verifyForm);
-    fireEvent.submit(verifyForm);
-    expect(completeChallenge).toHaveBeenCalledTimes(1);
+    const verifyButton = screen.getByRole("button", { name: "Verify and continue" });
+    fireEvent.click(verifyButton);
+    fireEvent.click(verifyButton);
+    await waitFor(() => expect(completeChallenge).toHaveBeenCalledTimes(1));
     resolveChallenge?.({ access_token: "verified-admin-access-token", token_type: "bearer" });
-    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/admin" }));
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/superadmin" }));
   });
 
   it("discards an already-consumed challenge and returns to password sign-in", async () => {

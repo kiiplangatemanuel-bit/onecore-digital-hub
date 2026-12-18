@@ -202,6 +202,7 @@ export function WorkspaceModulePage() {
                 profile={profile}
                 sectionKey={sectionKey}
                 branchId={access.data?.branch_id}
+                role={access.data?.role}
               />
             ) : (
               <KnowledgeBasePanel audience="organization" />

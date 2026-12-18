@@ -451,7 +451,8 @@ def test_school_guardian_access_is_limited_to_linked_learner_permissions():
     from app.api.school_advanced import _guardian_permission_for_record
     assert _guardian_permission_for_record("fee_charge")=="fees"
     assert _guardian_permission_for_record("report_card")=="academic"
-    assert _guardian_permission_for_record("guardian_notification")=="communications"
+    assert _guardian_permission_for_record("guardian_notification") is None
+    assert _guardian_permission_for_record("attendance") is None
     assert _guardian_permission_for_record("admission_application") is None
     source=(Path(__file__).resolve().parents[1]/"app"/"api"/"school_advanced.py").read_text(encoding="utf-8")
     assert "def _guardian_has_learner_permission" in source
