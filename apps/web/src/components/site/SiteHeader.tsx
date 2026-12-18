@@ -22,6 +22,7 @@ import {
   api,
   apiRequest,
   getActiveOrganizationId,
+  getApiBaseUrl,
   setActiveOrganizationId,
   useAuthSession,
 } from "@/lib/api";
@@ -99,6 +100,16 @@ export function SiteHeader() {
   );
   const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
   const tenantHost = !!hostname && !isPlatformHostname(hostname);
+  const publicAppearance = useQuery({
+    queryKey: ["public-site-appearance"],
+    queryFn: () => apiRequest<{ logo_url?: string | null }>("/public-site/appearance"),
+    enabled: ready && !tenantHost,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+  const publicLogoUrl = publicAppearance.data?.logo_url && getApiBaseUrl()
+    ? getApiBaseUrl() + publicAppearance.data.logo_url
+    : null;
   const tenantBrandQuery = useQuery({
     queryKey: ["tenant-public-brand", hostname],
     queryFn: () =>
@@ -137,7 +148,7 @@ export function SiteHeader() {
       <span className="truncate">{tenantBrand?.name || "Workspace"}</span>
     </a>
   ) : (
-    <Logo />
+    publicLogoUrl ? <a href="/" aria-label="OneCore home" className="inline-flex max-w-44 items-center justify-end"><img src={publicLogoUrl} alt="OneCore" className="max-h-11 max-w-40 object-contain" /></a> : <Logo />
   );
 
   useEffect(() => {
@@ -451,7 +462,6 @@ export function SiteHeader() {
   return (
     <header className="sticky top-0 z-40 border-b border-border/80 bg-background/95 shadow-sm backdrop-blur-xl">
       <div className="container-page flex h-[5rem] items-center gap-4">
-        {brandIdentity}
         {!tenantHost && !authenticated && !token && (
           <nav aria-label="Main" className="ml-4 hidden items-center 2xl:flex">
             {primaryNav.map((item) => (
