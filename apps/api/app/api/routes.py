@@ -3603,6 +3603,7 @@ def _accounting_make_journal(db, membership, user, entry_date, reference, memo, 
             organization_id=membership.organization_id,journal_id=journal.id,
             account_id=line["account_id"],branch_id=line.get("branch_id",branch_id),
             description=line["description"],debit=line["debit"],credit=line["credit"]))
+    db.flush()
     return journal
 
 
