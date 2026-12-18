@@ -54,6 +54,8 @@ const emptyForm = {
   slug: "terms",
   summary: "",
   body: "",
+  content_font: "Helvetica",
+  content_font_size: "9.5",
   effective_at: "",
 };
 
@@ -108,6 +110,8 @@ export function LegalDocumentsPanel() {
         slug: form.slug.trim(),
         summary: form.summary.trim(),
         body: form.body,
+        content_font: form.content_font,
+        content_font_size: Number(form.content_font_size),
         effective_at: form.effective_at ? new Date(form.effective_at).toISOString() : null,
       };
       return editing
@@ -126,6 +130,8 @@ export function LegalDocumentsPanel() {
         slug: saved.slug,
         summary: saved.summary ?? "",
         body: saved.body,
+        content_font: saved.content_font ?? "Helvetica",
+        content_font_size: String(saved.content_font_size ?? 9.5),
         effective_at: saved.effective_at ? saved.effective_at.slice(0, 16) : "",
       });
       setPreview(false);
@@ -191,6 +197,8 @@ export function LegalDocumentsPanel() {
       slug: document.slug,
       summary: document.summary ?? "",
       body: document.body,
+      content_font: document.content_font ?? "Helvetica",
+      content_font_size: String(document.content_font_size ?? 9.5),
       effective_at: document.effective_at ? document.effective_at.slice(0, 16) : "",
     });
     setPreview(false);
@@ -452,6 +460,20 @@ export function LegalDocumentsPanel() {
               }
             />
           </label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="text-sm font-medium">
+              Content font
+              <select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={form.content_font} onChange={(event) => setForm((current) => ({ ...current, content_font: event.target.value }))}>
+                <option value="Helvetica">Helvetica</option>
+                <option value="Times-Roman">Times New Roman style</option>
+                <option value="Courier">Courier</option>
+              </select>
+            </label>
+            <label className="text-sm font-medium">
+              Content font size (8–16 pt)
+              <input type="number" min="8" max="16" step="0.5" className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={form.content_font_size} onChange={(event) => setForm((current) => ({ ...current, content_font_size: event.target.value }))} />
+            </label>
+          </div>
           <label className="block text-sm font-medium">
             Document content (Markdown supported)
             <textarea
@@ -459,7 +481,7 @@ export function LegalDocumentsPanel() {
               minLength={1}
               maxLength={200000}
               rows={18}
-              className="mt-1 w-full rounded-md border bg-background p-3 font-mono text-xs leading-6"
+              className="mt-1 w-full rounded-md border bg-background p-3 leading-6" style={{ fontFamily: form.content_font === "Times-Roman" ? "Georgia, serif" : form.content_font === "Courier" ? "monospace" : "Arial, sans-serif", fontSize: `${Math.min(16, Math.max(8, Number(form.content_font_size) || 9.5))}pt` }}
               value={form.body}
               onChange={(event) => setForm((current) => ({ ...current, body: event.target.value }))}
               placeholder="# OneCore Terms & Conditions&#10;&#10;Enter the complete approved legal text here…"
@@ -488,9 +510,9 @@ export function LegalDocumentsPanel() {
               <h2 className="mt-1 text-2xl font-semibold">{form.title || "Untitled document"}</h2>
               <p className="mt-1 text-sm text-muted-foreground">{form.summary}</p>
             </div>
-            <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-7">
+            <div className="whitespace-pre-wrap break-words leading-relaxed" style={{ fontFamily: form.content_font === "Times-Roman" ? "Georgia, serif" : form.content_font === "Courier" ? "monospace" : "Arial, sans-serif", fontSize: `${Math.min(16, Math.max(8, Number(form.content_font_size) || 9.5))}pt` }}>
               {form.body}
-            </pre>
+            </div>
           </div>
         )}
       </section>
