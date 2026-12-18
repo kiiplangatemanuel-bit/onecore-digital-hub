@@ -1748,8 +1748,7 @@ function StudentPortalSection() {
             </span>
           </div>
         </header>
-        {me.data && (
-          <section className="flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-4 shadow-sm sm:flex-row sm:items-center sm:p-5" aria-label="Student profile">
+        <section className="flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-4 shadow-sm sm:flex-row sm:items-center sm:p-5" aria-label="Student profile">
             <div className="flex size-16 shrink-0 items-center justify-center rounded-full border-4 border-emerald-100 bg-emerald-50 text-xl font-bold text-emerald-800" aria-hidden="true">
               {me.data.full_name.split(/\s+/).map((part) => part[0]).filter(Boolean).slice(0, 2).join("").toUpperCase()}
             </div>
@@ -1764,7 +1763,6 @@ function StudentPortalSection() {
               {me.data.status}
             </span>
           </section>
-        )}
       )}
       <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <article className="min-w-0 overflow-hidden rounded-lg border border-amber-700/20 bg-[#e99a12] text-white shadow-sm">
