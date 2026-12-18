@@ -12,6 +12,7 @@ import {
   setCsrfToken,
 } from "@/lib/api";
 import { AccountSecurityPage, LoginPage, WorkspacePage } from "@/pages/AuthAndWorkspacePages";
+import { AuthSessionBootstrap } from "@/routes/__root";
 
 const navigateMock = vi.fn().mockResolvedValue(undefined);
 
@@ -161,7 +162,7 @@ describe("Phase 2 session persistence (in-memory bearer + HttpOnly cookie refres
     resetClientSessionStateForTest();
     expect(getAccessToken()).toBeNull();
 
-    renderWithQuery(<WorkspacePage />);
+    renderWithQuery(<><AuthSessionBootstrap /><WorkspacePage /></>);
 
     await waitFor(() => {
       expect(screen.getByText("Alice Admin")).toBeInTheDocument();
