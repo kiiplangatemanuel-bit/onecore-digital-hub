@@ -65,7 +65,7 @@ function FooterLinks({ links }: { links: { label: string; to: string; slug?: str
 export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
   if (minimal) {
     return (
-      <footer className="border-t border-white/10 bg-[#1b2d3b]">
+      <footer data-onecore-public-footer="true" className="border-t border-white/10 bg-[#1b2d3b]">
         <div className="container-page flex flex-col items-center gap-1 py-5 text-center text-xs text-slate-300">
           <span>© {new Date().getFullYear()} {COMPANY}</span>
           <span className="font-semibold tracking-wide">Powered by OneCore</span>
@@ -75,7 +75,7 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
   }
 
   return (
-    <footer className="w-full bg-[#1b2d3b] text-white">
+    <footer data-onecore-public-footer="true" className="w-full bg-[#1b2d3b] text-white">
       <div className="mx-auto flex w-full max-w-5xl flex-col items-center justify-center gap-12 px-5 py-14 text-center">
         <section className="flex w-full flex-col items-center justify-center text-center">
           <div className="text-2xl font-bold tracking-tight text-white">
