@@ -763,9 +763,11 @@ async function executeRequest<T>(
 
   const response = await fetch(url, {
     ...options,
+    method: options.method ?? "GET",
     headers,
     body,
     credentials: options.credentials ?? "include",
+    cache: options.cache ?? "no-store",
   });
 
   if (
