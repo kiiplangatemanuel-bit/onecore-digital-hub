@@ -41,7 +41,7 @@ export function PageHero({ eyebrow, title, intro, children }: {
       <img src={background} alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover opacity-55" />
       <div className="pointer-events-none absolute inset-0 z-10 bg-slate-950/65" />
       <div className="container-page relative z-20 py-12 md:py-16 lg:py-20">
-        <div className="max-w-4xl rounded-2xl border border-white/15 bg-slate-950/45 p-6 shadow-2xl backdrop-blur-md md:p-10">
+        <div className="max-w-4xl rounded-2xl border border-white/15 bg-slate-950 p-6 shadow-2xl md:p-10">
           <p className="eyebrow animate-rise text-primary">{eyebrow}</p>
           <h1 className="animate-rise mt-4 text-4xl font-semibold leading-[1.08] tracking-tight text-white md:text-5xl lg:text-6xl">{title}</h1>
           {intro && <p className="animate-rise mt-5 max-w-2xl text-base text-white/85 md:text-lg">{intro}</p>}
@@ -61,7 +61,7 @@ export function Section({ eyebrow, title, intro, children, className }: {
       <img src={background} alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover opacity-45" />
       <div className="pointer-events-none absolute inset-0 z-10 bg-background/75" />
       <div className="container-page relative z-20">
-        <div className="rounded-2xl border border-border/70 bg-background/80 p-5 shadow-elevated backdrop-blur-md md:p-8">
+        <div className="rounded-2xl border border-border/70 bg-background p-5 shadow-elevated md:p-8">
           {(eyebrow || title) && <div className="mb-8 max-w-2xl">
             {eyebrow && <p className="eyebrow text-primary">{eyebrow}</p>}
             {title && <h2 className="mt-3 text-3xl font-semibold md:text-4xl">{title}</h2>}
@@ -81,7 +81,7 @@ export function CtaBand({ title, body }: { title: string; body: string }) {
       <img src={background} alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover" />
       <div className="absolute inset-0 z-10 bg-slate-950/65" />
       <div className="container-page relative z-20">
-        <div className="relative overflow-hidden rounded-2xl border border-white/15 bg-slate-950/45 px-6 py-12 text-white shadow-2xl backdrop-blur-md md:px-12 md:py-16">
+        <div className="relative overflow-hidden rounded-2xl border border-white/15 bg-slate-950 px-6 py-12 text-white shadow-2xl md:px-12 md:py-16">
           <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
             <div className="max-w-xl"><h2 className="text-2xl font-semibold md:text-3xl">{title}</h2><p className="mt-3 text-white/80">{body}</p></div>
             <div className="flex flex-wrap gap-3">
