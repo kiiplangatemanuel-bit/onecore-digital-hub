@@ -357,6 +357,7 @@ export function LoginForm({
 
   return (
     <AuthShell
+      showPoweredBy={!staffMode && !superadminMode && !adminMode}
       title={
         superadminMode
           ? "OneCore Superadmin sign in"
