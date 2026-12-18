@@ -19,12 +19,13 @@ const slots = [
   ["trust", "Trust & Security"],
 ] as const;
 type Slot = typeof slots[number][0];
-type Appearance = { logo_media_id: string | null; logo_url: string | null; section_backgrounds: Record<string, string>; version: number };
+type Appearance = { logo_media_id: string | null; logo_url: string | null; auth_background_media_id?: string | null; auth_background_url?: string | null; auth_background_content_type?: string | null; section_backgrounds: Record<string, string>; version: number };
 type Uploaded = { media_id: string; filename: string; content_type: string };
 
 export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
   const qc = useQueryClient();
   const [logoFile, setLogoFile] = useState<File | null>(null);
+  const [authBackgroundFile, setAuthBackgroundFile] = useState<File | null>(null);
   const [files, setFiles] = useState<Partial<Record<Slot, File>>>({});
   const appearance = useQuery({
     queryKey: ["public-site-appearance-admin"],
@@ -37,6 +38,8 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
       const current = appearance.data;
       if (!current) throw new Error("Current appearance settings are not available");
       let logoId = current.logo_media_id;
+      let authBackgroundId = current.auth_background_media_id ?? null;
+      if (authBackgroundFile) authBackgroundId = (await apiUpload<Uploaded>("/admin/public-site/media", authBackgroundFile)).media_id;
       if (logoFile) logoId = (await apiUpload<Uploaded>("/admin/public-site/media", logoFile)).media_id;
       const backgrounds: Record<string, string> = {};
       for (const [key, value] of Object.entries(current.section_backgrounds ?? {})) {
@@ -48,12 +51,13 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
       }
       return apiRequest<Appearance>("/admin/public-site/appearance", {
         method: "PUT",
-        body: { logo_media_id: logoId, section_backgrounds: backgrounds, reason: "Updated public brand logo and section background images" },
+        body: { logo_media_id: logoId, auth_background_media_id: authBackgroundId, section_backgrounds: backgrounds, reason: "Updated public brand logo and section background images" },
       });
     },
     onSuccess: async () => {
       toast.success("Public website branding published");
       setLogoFile(null);
+      setAuthBackgroundFile(null);
       setFiles({});
       await qc.invalidateQueries({ queryKey: ["public-site-appearance-admin"] });
       await qc.invalidateQueries({ queryKey: ["public-site-appearance"] });
@@ -74,7 +78,7 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
     return () => Object.values(urls).forEach((url) => URL.revokeObjectURL(url));
   }, [files]);
   const imageUrl = (path?: string | null) => path && mediaBase ? mediaBase + path : null;
-  const canSave = !!logoFile || Object.keys(files).length > 0;
+  const canSave = !!logoFile || !!authBackgroundFile || Object.keys(files).length > 0;
   return (
     <section className="space-y-5 rounded-xl border bg-card p-5">
       <header className="flex items-start gap-3">
@@ -93,6 +97,14 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
             </div>
             {(previewLogo || imageUrl(appearance.data?.logo_url)) && <img src={previewLogo || imageUrl(appearance.data?.logo_url) || ""} alt="OneCore logo preview" className="max-h-20 max-w-64 rounded bg-muted p-2 object-contain" />}
             {canManage && <input aria-label="Upload OneCore public logo" type="file" accept="image/png,image/webp,image/jpeg" onChange={(event) => setLogoFile(event.target.files?.[0] ?? null)} className="block w-full text-sm" />}
+          </div>
+          <div className="space-y-3 rounded-lg border p-4">
+            <h3 className="font-medium">Sign-in page background</h3>
+            <p className="text-xs text-muted-foreground">Upload a static image or a short MP4/WebM video. It appears behind the Superadmin, admin and staff sign-in panels without covering the forms.</p>
+            {appearance.data.auth_background_url && !authBackgroundFile && (appearance.data.auth_background_content_type?.startsWith("video/") ? <video src={imageUrl(appearance.data.auth_background_url) || ""} controls muted className="max-h-52 w-full rounded-lg object-cover" /> : <img src={imageUrl(appearance.data.auth_background_url) || ""} alt="Sign-in background preview" className="max-h-52 w-full rounded-lg object-cover" />)}
+            {authBackgroundFile && (authBackgroundFile.type.startsWith("video/") ? <video src={URL.createObjectURL(authBackgroundFile)} controls muted className="max-h-52 w-full rounded-lg object-cover" /> : <img src={URL.createObjectURL(authBackgroundFile)} alt="New sign-in background preview" className="max-h-52 w-full rounded-lg object-cover" />)}
+            {canManage && <input aria-label="Upload sign-in background image or video" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" onChange={(event) => setAuthBackgroundFile(event.target.files?.[0] ?? null)} className="block w-full text-sm" />}
+            <p className="text-xs text-muted-foreground">Images: up to 12 MB. Videos: MP4/WebM, up to 50 MB.</p>
           </div>
           <div className="grid gap-4 md:grid-cols-2">
             {slots.map(([key, label]) => {
