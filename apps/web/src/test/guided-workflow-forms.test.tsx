@@ -26,10 +26,12 @@ describe("guided multi-line workflow forms", () => {
 
   it("keeps UUID branch identifiers as text while treating employee manager IDs as optional numbers", () => {
     const onChange = vi.fn();
-    render(<GuidedPayloadForm value={JSON.stringify({
+    render(<Harness initial={JSON.stringify({
       branch_id: "branch-uuid-001",
       manager_employee_id: null,
-    })} onChange={onChange} />);
+    })} />);
+    // Observe the serialized controlled value through the same stateful harness
+    // used by the other form tests; a bare mock leaves the input value frozen.
 
     const branch = screen.getByLabelText("Branch Id");
     const manager = screen.getByLabelText("Manager Employee Id");
