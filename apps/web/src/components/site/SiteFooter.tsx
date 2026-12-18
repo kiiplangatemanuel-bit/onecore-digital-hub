@@ -68,7 +68,7 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
         <div className="container-page py-5 text-center text-xs text-ink-muted">
           {platformHost
             ? `© ${new Date().getFullYear()} All Rights Reserved ${COMPANY}`
-            : "Powered by OneCore"}
+            : "Powered by OneCore Solutions Ltd"}
         </div>
       </footer>
     );
