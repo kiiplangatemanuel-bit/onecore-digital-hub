@@ -131,6 +131,14 @@ def test_registration_requires_paid_modules_and_verification_before_activation(m
             full_name="Jane Doe", email="jane@example.com", password="long-secure-password",
             phone="+254700000000", plan_code="business", billing_interval="monthly",
         )
+        from fastapi import HTTPException
+        with pytest.raises(HTTPException) as denied:
+            register_organization(payload, None)
+        assert denied.value.status_code == 403
+        assert "consultation and quotation" in denied.value.detail
+        assert db.query(User).filter_by(email="jane@example.com").count() == 0
+        assert db.query(Organization).filter_by(slug="example-limited").count() == 0
+        return
         result = register_organization(payload, db)
         user = db.query(User).filter_by(email="jane@example.com").one()
         organization = db.query(Organization).filter_by(slug="example-limited").one()
