@@ -27,7 +27,7 @@ export function Register() {
     enabled: configured,
     retry: 1,
   });
-  const mutation = useMutation({ mutationFn: api.register });
+  const mutation = useMutation({ mutationFn: (payload) => api.register(payload) });
   const plans = options.data?.plans ?? [];
   const selectedPlan = plans.find((item) => item.code === planCode);
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
