@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import {
-  ChevronDown,
   LogOut,
   Menu,
   Settings,
@@ -26,7 +25,7 @@ import {
   setActiveOrganizationId,
   useAuthSession,
 } from "@/lib/api";
-import { companyNav, primaryNav } from "@/lib/site";
+import { primaryNav } from "@/lib/site";
 import { Logo } from "./Logo";
 import {
   applyTenantBrand,
@@ -466,25 +465,6 @@ export function SiteHeader() {
                 {item.label}
               </Link>
             ))}
-            <DropdownMenu>
-              <DropdownMenuTrigger className={`${linkBase} inline-flex items-center gap-1`}>
-                Company <ChevronDown className="size-3.5" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-72 p-1.5">
-                {companyNav.map((item) => (
-                  <DropdownMenuItem
-                    key={item.to}
-                    asChild
-                    className="cursor-pointer flex-col items-start gap-0.5 px-3 py-2"
-                  >
-                    <Link to={item.to}>
-                      <span className="text-sm font-medium text-foreground">{item.label}</span>
-                      <span className="text-xs text-muted-foreground">{item.description}</span>
-                    </Link>
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
           </nav>
         )}
         <div className="ml-auto flex items-center gap-2">
@@ -735,17 +715,6 @@ export function SiteHeader() {
                 ) : (
                   <>
                     {primaryNav.map((item) => (
-                      <Link
-                        key={item.to}
-                        to={item.to}
-                        onClick={() => setOpen(false)}
-                        className="rounded-md px-3 py-2.5 text-base font-medium hover:bg-muted"
-                      >
-                        {item.label}
-                      </Link>
-                    ))}
-                    <p className="eyebrow mt-5 px-3 pb-1 text-muted-foreground">Company</p>
-                    {companyNav.map((item) => (
                       <Link
                         key={item.to}
                         to={item.to}
