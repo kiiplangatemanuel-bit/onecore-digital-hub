@@ -327,7 +327,7 @@ export function SiteHeader() {
           <Link
             key={key}
             to="/app/$module"
-            params={{ module: key }} search={{}}
+            params={{ module: key }} search={{ section: undefined }}
             onClick={() => setOpen(false)}
             className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"
           >
@@ -675,7 +675,7 @@ export function SiteHeader() {
                                 {key === "support" ? (
                                   <Link to="/app/support">{moduleLabels[key]}</Link>
                                 ) : (
-                                  <Link to="/app/$module" params={{ module: key }} search={{}}>
+                                  <Link to="/app/$module" params={{ module: key }} search={{ section: undefined }}>
                                     {moduleLabels[key]}
                                   </Link>
                                 )}
@@ -701,7 +701,7 @@ export function SiteHeader() {
                   }
                   {modules.includes("customer-admin") && (
                     <Button variant="ghost" asChild>
-                      <Link to="/app/$module" params={{ module: "customer-admin" }} search={{}}>
+                      <Link to="/app/$module" params={{ module: "customer-admin" }} search={{ section: undefined }}>
                         <Settings className="mr-2 size-4" />
                         Settings
                       </Link>
@@ -709,7 +709,7 @@ export function SiteHeader() {
                   )}
                   {modules.includes("permissions") && (
                     <Button variant="ghost" asChild>
-                      <Link to="/app/$module" params={{ module: "permissions" }} search={{}}>
+                      <Link to="/app/$module" params={{ module: "permissions" }} search={{ section: undefined }}>
                         <ShieldCheck className="mr-2 size-4" />
                         Permissions
                       </Link>
