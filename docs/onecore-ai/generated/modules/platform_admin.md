@@ -351,6 +351,7 @@
 - `apps/web/src/components/superadmin/SuperadminWorkspaceShell.tsx`
 - `apps/web/src/components/superadmin/SupportInbox.tsx`
 - `apps/web/src/components/workspace/OneCoreAiPlatformPanel.tsx`
+- `apps/web/src/components/workspace/OrganizationDomainPanel.tsx`
 - `apps/web/src/lib/organization-context.test.ts`
 - `apps/web/src/routes/app.organization-admin.tsx`
 - `apps/web/src/routes/superadmin-ai-usage.tsx`
