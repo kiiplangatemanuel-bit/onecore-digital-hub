@@ -351,11 +351,27 @@ main#main section:not(.surface-ink) select,
 }
 
 
-:root[data-onecore-public-theme="true"] body { font-family: var(--public-font), sans-serif; font-size: var(--public-body-size); }
-:root[data-onecore-public-theme="true"] h1, :root[data-onecore-public-theme="true"] h2, :root[data-onecore-public-theme="true"] h3, :root[data-onecore-public-theme="true"] h4 { font-family: var(--public-heading-font), sans-serif; }
-:root[data-onecore-public-theme="true"] header.sticky { background-color: var(--header-background); }
-:root[data-onecore-public-theme="true"] footer:not(.tenant-footer) { background-color: var(--footer-background); }
-:root[data-onecore-public-theme="true"] .text-primary { color: var(--primary); }
-:root[data-onecore-public-theme="true"] .bg-primary { background-color: var(--primary); }
-:root[data-onecore-public-theme="true"] .border-border { border-color: var(--border); }
-:root[data-onecore-public-theme="true"] .public-theme-surface { background-color: var(--card); color: var(--foreground); }
+
+/* Superadmin-managed OneCore public website theme */
+:root[data-onecore-public-theme="true"] body { font-family: var(--public-font), sans-serif !important; font-size: var(--public-body-size) !important; background-color: var(--background) !important; color: var(--foreground) !important; }
+:root[data-onecore-public-theme="true"] h1 { font-family: var(--public-heading-font), sans-serif !important; font-size: calc(2.25rem * var(--public-heading-scale)) !important; color: var(--foreground); }
+:root[data-onecore-public-theme="true"] h2 { font-family: var(--public-heading-font), sans-serif !important; font-size: calc(1.875rem * var(--public-heading-scale)) !important; color: var(--foreground); }
+:root[data-onecore-public-theme="true"] h3 { font-family: var(--public-heading-font), sans-serif !important; font-size: calc(1.25rem * var(--public-heading-scale)) !important; color: var(--foreground); }
+:root[data-onecore-public-theme="true"] h4 { font-family: var(--public-heading-font), sans-serif !important; color: var(--foreground); }
+:root[data-onecore-public-theme="true"] main#main { background-color: var(--background); color: var(--foreground); }
+:root[data-onecore-public-theme="true"] main#main .bg-background { background-color: var(--background) !important; }
+:root[data-onecore-public-theme="true"] main#main .bg-card { background-color: var(--card) !important; }
+:root[data-onecore-public-theme="true"] main#main .text-foreground { color: var(--foreground) !important; }
+:root[data-onecore-public-theme="true"] main#main .text-muted-foreground { color: var(--muted-foreground) !important; }
+:root[data-onecore-public-theme="true"] main#main .text-primary { color: var(--primary) !important; }
+:root[data-onecore-public-theme="true"] main#main .bg-primary { background-color: var(--primary) !important; }
+:root[data-onecore-public-theme="true"] main#main .border-border,
+:root[data-onecore-public-theme="true"] main#main .border-input { border-color: var(--border) !important; }
+:root[data-onecore-public-theme="true"] header[data-onecore-public-header="true"] { background-color: var(--header-background) !important; color: var(--foreground); }
+:root[data-onecore-public-theme="true"] header[data-onecore-public-header="true"] a,
+:root[data-onecore-public-theme="true"] header[data-onecore-public-header="true"] button { color: var(--foreground); }
+:root[data-onecore-public-theme="true"] header[data-onecore-public-header="true"] [data-radix-popper-content-wrapper] { color: var(--foreground); }
+:root[data-onecore-public-theme="true"] footer[data-onecore-public-footer="true"] { background-color: var(--footer-background) !important; }
+:root[data-onecore-public-theme="true"] footer[data-onecore-public-footer="true"] .text-orange-400 { color: var(--accent) !important; }
+:root[data-onecore-public-theme="true"] footer[data-onecore-public-footer="true"] .text-slate-300 { color: rgba(255,255,255,.82) !important; }
+:root[data-onecore-public-theme="true"] .public-theme-surface { background-color: var(--card) !important; color: var(--foreground) !important; }
