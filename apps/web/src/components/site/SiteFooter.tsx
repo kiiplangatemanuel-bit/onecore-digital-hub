@@ -23,7 +23,7 @@ function Column({
   links: { label: string; to: string; slug?: string }[];
 }) {
   return (
-    <div>
+    <div className="w-full text-center md:text-left">
       <h3 className="eyebrow text-ink-muted">{title}</h3>
       <ul className="mt-4 space-y-2.5">
         {links.map((l) => (
@@ -53,7 +53,6 @@ function Column({
 
 const companyLinks: NavLink[] = [
   { label: "About OneCore", to: "/about" },
-  { label: "Insights", to: "/news" },
   { label: "Careers", to: "/careers" },
   { label: "Trust & Security", to: "/trust" },
 ];
@@ -88,8 +87,8 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
 
   return (
     <footer className="surface-ink">
-      <div className="container-page grid gap-10 py-16 md:grid-cols-2 lg:grid-cols-6">
-        <div className="lg:col-span-2">
+      <div className="container-page grid justify-items-center gap-10 py-16 text-center md:grid-cols-2 md:justify-items-start md:text-left lg:grid-cols-6">
+        <div className="flex w-full flex-col items-center text-center md:items-start md:text-left lg:col-span-2">
           <Logo tone="ink" />
           <p className="mt-4 max-w-xs text-sm text-ink-muted">
             Enterprise software, industry solutions and ICT services that help organisations
@@ -102,7 +101,7 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
         />
         <Column title="Explore OneCore" links={platform} />
         <Column title="Company" links={companyLinks} />
-        <div>
+        <div className="w-full text-center md:text-left">
           <h3 className="eyebrow text-ink-muted">Contact</h3>
           <div className="mt-4">
             <PublicContactDetails compact />
