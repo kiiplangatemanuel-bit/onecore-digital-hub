@@ -39,7 +39,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: onecore-ai-knowledge-index-${{ github.ref }}
+  group: onecore-ai-knowledge-index-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -107,4 +107,8 @@ jobs:
             exit 0
           fi
           git commit -m "chore(ai): refresh repository knowledge index"
+          # Push and pull_request events can both refresh the same branch. Rebase
+          # the generated artifact commit on the latest remote tip before pushing.
+          git fetch origin "$TARGET_BRANCH"
+          git rebase "origin/$TARGET_BRANCH"
           git push origin "HEAD:${TARGET_BRANCH}"
