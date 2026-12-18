@@ -358,14 +358,12 @@ def test_postgresql_17_five_institution_provisioning_rls_and_security_isolation(
 
             u_file = ManagedFile(
                 organization_id=uni_org_id,
-                branch_id=u_branch.id if u_branch else None,
-                module_key="school",
-                storage_key=f"edu/{uni_org_id}/transcript-{suffix}.pdf",
-                original_filename="transcript.pdf",
+                uploaded_by=uni_admin.id,
+                name="transcript.pdf",
+                object_key=f"edu/{uni_org_id}/transcript-{suffix}.pdf",
                 content_type="application/pdf",
                 size_bytes=1024,
-                sha256_hex="a" * 64,
-                created_by=uni_admin.id,
+                sha256="a" * 64,
             )
             db.add(u_file)
             db.flush()
