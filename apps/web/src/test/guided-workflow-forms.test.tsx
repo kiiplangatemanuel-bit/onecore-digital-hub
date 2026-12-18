@@ -43,7 +43,7 @@ describe("guided multi-line workflow forms", () => {
       manager_employee_id: 17,
     });
 
-    fireEvent.input(screen.getByLabelText("Manager Employee Id"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Manager Employee Id"), { target: { value: "" } });
     expect(JSON.parse(onChange.mock.calls.at(-1)![0])).toEqual({
       branch_id: "branch-uuid-001",
       manager_employee_id: null,
