@@ -320,13 +320,13 @@ export function SiteHeader() {
           <Link to="/app/permissions" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
             Permissions matrix
           </Link>
-          <Link to="/app/customer-admin#branches" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
+          <Link to="/app/customer-admin" hash="branches" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
             Branches & departments
           </Link>
           <Link to="/app/reports" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
             Reports & analytics
           </Link>
-          <Link to="/app/customer-admin#settings" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
+          <Link to="/app/customer-admin" hash="settings" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
             Organisation settings
           </Link>
           <Link to="/app/support" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
