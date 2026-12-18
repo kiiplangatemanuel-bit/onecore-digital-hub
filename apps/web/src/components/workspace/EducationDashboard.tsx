@@ -16,21 +16,32 @@ type Props = {
   role?: string;
 };
 
-export function educationHomePortalSection(role?: string): string | null {
+export function educationHomePortalSection(
+  role: string | undefined,
+  enabledModules: string[],
+  visibleModuleKeys: string[],
+): string | null {
   const normalized = (role ?? "").trim().toLowerCase();
-  if (["student", "school_student"].includes(normalized)) return "edu.student_portal";
-  if (["parent", "guardian", "school_guardian"].includes(normalized)) return "edu.parent_portal";
-  if (["teacher", "school_teacher"].includes(normalized)) return "edu.teacher_portal";
-  return null;
+  const candidate = ["student", "school_student"].includes(normalized)
+    ? "edu.student_portal"
+    : ["parent", "guardian", "school_guardian"].includes(normalized)
+      ? "edu.parent_portal"
+      : ["teacher", "school_teacher"].includes(normalized)
+        ? "edu.teacher_portal"
+        : null;
+  return candidate && enabledModules.includes(candidate) && visibleModuleKeys.includes(candidate)
+    ? candidate
+    : null;
 }
 
 export function EducationDashboard({ profile, role }: Props) {
   const terminology = profile.terminology;
-  const personalPortalSection = educationHomePortalSection(role);
-  const roleCanOpenPersonalPortal =
-    personalPortalSection !== null &&
-    profile.visible_modules.some((module) => module.key === personalPortalSection) &&
-    profile.enabled_education_modules.includes(personalPortalSection);
+  const personalPortalSection = educationHomePortalSection(
+    role,
+    profile.enabled_education_modules,
+    profile.visible_modules.map((module) => module.key),
+  );
+  const roleCanOpenPersonalPortal = personalPortalSection !== null;
 
   if (roleCanOpenPersonalPortal && personalPortalSection) {
     return (
