@@ -82,8 +82,16 @@ def request_domain(payload: DomainIn, membership=Depends(active_membership), use
 def list_domains(membership=Depends(active_membership), db:Session=Depends(get_db)):
     require_permission(membership,"read")
     rows=db.query(CustomDomain).filter_by(organization_id=membership.organization_id).order_by(CustomDomain.id.desc()).all()
-    return [{"id":x.id,"hostname":x.hostname,"status":x.status,"tls_status":x.tls_status,"is_primary":x.is_primary,
-             "verified_at":x.verified_at.isoformat() if x.verified_at else None} for x in rows]
+    return [{
+        "id": x.id, "hostname": x.hostname, "status": x.status,
+        "tls_status": x.tls_status, "is_primary": x.is_primary,
+        "verified_at": x.verified_at.isoformat() if x.verified_at else None,
+        "dns_record": {
+            "type": "TXT",
+            "name": f"_onecore-verification.{x.hostname}",
+            "value": x.verification_token,
+        },
+    } for x in rows]
 
 @router.post("/domains/{domain_id}/verify")
 def verify_domain(domain_id:int,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
