@@ -50,9 +50,14 @@ export const primaryNav: NavLink[] = [
 
 export const companyNav: NavLink[] = [
   {
-    label: "Trust and Security",
+    label: "Careers",
+    to: "/careers",
+    description: "Explore opportunities to work with OneCore",
+  },
+  {
+    label: "Trust & Security",
     to: "/trust",
-    description: "How we protect your systems and data",
+    description: "Our approach to protecting systems and data",
   },
 ];
 
