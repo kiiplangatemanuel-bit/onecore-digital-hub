@@ -473,7 +473,7 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
               Tenant environment provisioned
             </p>
             <h3 className="text-xl font-bold">
-              {completed.name} is live on{" "}
+              {completed.name} has been provisioned on{" "}
               {catalog.products.find((product) => product.product_key === productKey)?.name ??
                 "OneCore"}
             </h3>
