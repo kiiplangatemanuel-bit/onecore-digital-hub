@@ -156,6 +156,9 @@ def test_dependency_engine_blocks_missing_dependencies_and_mandatory_removal():
 
 
 def test_end_to_end_provisioning_isolation_deactivation_and_security(monkeypatch):
+    from app.api import product_centre
+    delivered_emails = []
+    monkeypatch.setattr(product_centre, "queue_organization_invitation_email", lambda db, **data: delivered_emails.append(data["email"]))
     engine, TestingSession, client = _make_test_env()
     try:
         with TestingSession() as db:
