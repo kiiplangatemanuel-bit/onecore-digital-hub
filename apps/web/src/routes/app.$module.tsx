@@ -12,7 +12,7 @@ import { toast } from "sonner";
 
 type Action = { label: string; method?: string; path: string; body?: string };
 type Resource = { id: string; label: string; endpoint: string | ((org: string) => string); createPath?: string; payload?: string; actions?: Action[] };
-type ModuleConfig = { title: string; description: string; resources: Resource[] };
+type ModuleConfig = { title: string; description: string; resources: Resource[]; entitlementKey?: string };
 
 const json = (value: unknown) => JSON.stringify(value, null, 2);
 
@@ -539,7 +539,66 @@ export const modules: Record<string, ModuleConfig> = {
     resource("stock","Recipe Stock & Waste","/industry/restaurant/waste","/industry/restaurant/waste",{product_id:1,quantity:"1.000",unit:"kg",reason:"spoilage",recorded_at:"2026-11-14",notes:"Waste recorded during shift"},[{label:"Record approved waste",path:"/industry/restaurant/waste/{id}/transition",body:json({status:"recorded",reason:"Waste quantity and reason independently checked"})},{label:"Post waste stock issue and ledger expense",path:"/restaurant/waste/{id}/accounting-posting",body:json({warehouse_id:1,waste_expense_account_id:1,inventory_account_id:2})}, {label:"Reconcile waste quantity, stock movement and ledger",method:"GET",path:"/restaurant/waste/{id}/accounting-reconciliation"}]),
     resource("shifts","Restaurant Shifts","/industry/restaurant/shifts","/industry/restaurant/shifts",{branch_id:null,opening_float:"0"},[{label:"Open shift",path:"/industry/restaurant/shifts/{id}/transition",body:json({status:"open",reason:"Opening float counted and shift opened"})},{label:"Start shift closing",path:"/industry/restaurant/shifts/{id}/transition",body:json({status:"closing",reason:"Cash count and settlement review started"})},{label:"Reconcile POS shift cash and movements",method:"GET",path:"/pos/shifts/{id}/reconciliation"},{label:"Close cashier POS shift",path:"/pos/shifts/{id}/close",body:json({closing_cash:"0.00",cash_count:{"1000":0},note:"Cash count completed; variance reviewed"})},{label:"Review POS shift variance",path:"/pos/shifts/{id}/review",body:json({decision:"approve",note:"Independent supervisor review completed"})}])
   ]},
-  industry: { title:"Other Industry Operations", description:"Configurable work orders, service jobs, asset maintenance, field activities, quality checks and operational reporting.", resources:[
+  services: {
+    title: "Services & Field Operations",
+    description: "Manage service catalogues, customer bookings, technician assignments, job cards, quotations, contracts and recurring billing.",
+    entitlementKey: "industry_operations",
+    resources: [
+      resource("service-catalog", "Service Catalogue", "/industry/services/service_catalog", "/industry/services/service_catalog", {
+        code: "SERV-001", name: "Consultation", category: "professional_service", description: "Scheduled customer service", duration_minutes: 60, base_price: "2500.00", currency: "KES",
+      }, [
+        { label: "Activate service", path: "/industry/services/service_catalog/{id}/transition", body: json({ status: "active", reason: "Service scope and price approved" }) },
+        { label: "Deactivate service", path: "/industry/services/service_catalog/{id}/transition", body: json({ status: "inactive", reason: "Service temporarily unavailable" }) },
+      ]),
+      resource("bookings", "Customer Bookings & Appointments", "/industry/services/bookings", "/industry/services/bookings", {
+        booking_number: "BOOK-001", customer_id: 1, service_id: 1, scheduled_at: "2026-12-22T09:00:00+03:00", duration_minutes: 60, notes: "Customer appointment",
+      }, [
+        { label: "Confirm booking", path: "/industry/services/bookings/{id}/transition", body: json({ status: "confirmed", reason: "Customer and technician availability confirmed" }) },
+        { label: "Start booking", path: "/industry/services/bookings/{id}/transition", body: json({ status: "in_progress", reason: "Service appointment started" }) },
+        { label: "Complete booking", path: "/industry/services/bookings/{id}/transition", body: json({ status: "completed", reason: "Service delivered and customer updated" }) },
+        { label: "Cancel booking", path: "/industry/services/bookings/{id}/transition", body: json({ status: "cancelled", reason: "Cancellation reviewed with customer" }) },
+      ]),
+      resource("job-cards", "Service Job Cards", "/industry/services/job_cards", "/industry/services/job_cards", {
+        job_card_number: "JC-001", booking_id: 1, technician_id: 1, description: "Service inspection and repair", tasks: [{ description: "Initial inspection", status: "pending" }], materials: [],
+      }, [
+        { label: "Assign technician", path: "/industry/services/job_cards/{id}/transition", body: json({ status: "assigned", reason: "Qualified technician assigned" }) },
+        { label: "Start job", path: "/industry/services/job_cards/{id}/transition", body: json({ status: "in_progress", reason: "Work started" }) },
+        { label: "Submit for review", path: "/industry/services/job_cards/{id}/transition", body: json({ status: "awaiting_review", reason: "Technician completed the work" }) },
+        { label: "Complete job", path: "/industry/services/job_cards/{id}/transition", body: json({ status: "completed", reason: "Supervisor reviewed work and customer acceptance" }) },
+        { label: "Create invoice from job card", path: "/services/job-cards/{id}/invoice", body: json({ invoice_number: "INV-SERVICE-001", issue_date: "2026-12-22", due_date: "2027-01-21", currency: "KES" }) },
+      ]),
+      resource("technicians", "Technicians & Skills", "/industry/services/technicians", "/industry/services/technicians", {
+        employee_id: 1, technician_code: "TECH-001", name: "Service Technician", skills: ["inspection", "repair"], status: "draft",
+      }, [
+        { label: "Activate technician", path: "/industry/services/technicians/{id}/transition", body: json({ status: "active", reason: "Qualifications and availability verified" }) },
+        { label: "Deactivate technician", path: "/industry/services/technicians/{id}/transition", body: json({ status: "inactive", reason: "Technician no longer available for assignment" }) },
+      ]),
+      resource("quotations", "Service Quotations", "/industry/services/quotations", "/industry/services/quotations", {
+        quotation_number: "QT-001", customer_id: 1, valid_until: "2027-01-21", currency: "KES", lines: [{ description: "Service work", quantity: "1", unit_price: "2500.00" }],
+      }, [
+        { label: "Send quotation", path: "/industry/services/quotations/{id}/transition", body: json({ status: "sent", reason: "Quotation issued to customer" }) },
+        { label: "Accept quotation", path: "/industry/services/quotations/{id}/transition", body: json({ status: "accepted", reason: "Customer accepted quotation" }) },
+        { label: "Convert accepted quotation to contract", path: "/services/quotations/{id}/convert-to-contract", body: json({ contract_number: "SC-001", start_date: "2026-12-22", end_date: "2027-12-21" }) },
+      ]),
+      resource("contracts", "Service Contracts", "/industry/services/contracts", "/industry/services/contracts", {
+        contract_number: "SC-001", customer_id: 1, start_date: "2026-12-22", end_date: "2027-12-21", currency: "KES", terms: "Service scope and response times",
+      }, [
+        { label: "Activate contract", path: "/industry/services/contracts/{id}/transition", body: json({ status: "active", reason: "Contract approved and signed" }) },
+        { label: "Create recurring billing schedule", path: "/services/contracts/{id}/recurring-billing", body: json({ billing_interval: "monthly", amount: "2500.00", currency: "KES", next_invoice_date: "2027-01-22" }) },
+        { label: "Create contract amendment", path: "/services/contracts/{id}/amendments", body: json({ amendment_number: "AMD-001", reason: "Approved service scope change", changes: {} }) },
+        { label: "Terminate contract", path: "/industry/services/contracts/{id}/transition", body: json({ status: "terminated", reason: "Contract termination approved" }) },
+      ]),
+      resource("recurring-billing", "Recurring Billing & Renewals", "/industry/services/recurring_billing", "/industry/services/recurring_billing", {
+        contract_id: 1, billing_interval: "monthly", amount: "2500.00", currency: "KES", next_invoice_date: "2027-01-22",
+      }, [
+        { label: "Activate recurring billing", path: "/industry/services/recurring_billing/{id}/transition", body: json({ status: "active", reason: "Billing schedule approved" }) },
+        { label: "Pause recurring billing", path: "/industry/services/recurring_billing/{id}/transition", body: json({ status: "paused", reason: "Billing paused pending customer review" }) },
+        { label: "Generate due invoice", path: "/services/recurring-billing/{id}/generate-due-invoice", body: json({ idempotency_key: "service-invoice-2027-01" }) },
+        { label: "Reconcile recurring billing", method: "GET", path: "/services/recurring-billing/{id}/reconciliation" },
+      ]),
+    ],
+  },
+  industry: { title:"Other Industry Operations", description:"Configurable work orders, service jobs, asset maintenance, field activities, quality checks and operational reporting.", entitlementKey: "industry_operations", resources:[
     resource("work-orders","Work Orders","/industry/industry/work_orders","/industry/industry/work_orders",{work_order_number:"WO-001",work_type:"service",customer_id:1,site_id:1,priority:"normal",scheduled_at:"2026-11-20T09:00:00+03:00",tasks:[{description:"Inspection",assigned_to:1,status:"pending"}]},[{label:"Assign work order",path:"/industry/industry/work_orders/{id}/transition",body:json({status:"assigned",reason:"Technician assigned and schedule confirmed"})},{label:"Start work",path:"/industry/industry/work_orders/{id}/transition",body:json({status:"in_progress",reason:"Work commenced on site"})},{label:"Complete work",path:"/industry/industry/work_orders/{id}/transition",body:json({status:"completed",reason:"Work completed; record materials and labor in job notes"})}]),
     resource("assets","Assets & Maintenance","/industry/industry/assets","/industry/industry/assets",{asset_code:"AST-001",name:"Equipment",asset_type:"equipment",location:"Main site",commissioned_on:"2026-01-01",maintenance_interval_days:90},[{label:"Activate asset",path:"/industry/industry/assets/{id}/transition",body:json({status:"active",reason:"Asset commissioning completed"})},{label:"Mark asset under maintenance",path:"/industry/industry/assets/{id}/transition",body:json({status:"maintenance",reason:"Preventive maintenance scheduled"})}]),
     resource("quality","Quality Inspections","/industry/industry/quality_inspections","/industry/industry/quality_inspections",{reference:"QC-001",subject_type:"work_order",subject_id:1,inspected_at:"2026-11-14T10:00:00+03:00",checklist:[{criterion:"Specification",result:"pass",notes:""}]},[{label:"Submit for review",path:"/industry/industry/quality_inspections/{id}/transition",body:json({status:"in_review",reason:"Inspection checklist completed"})},{label:"Approve inspection",path:"/industry/industry/quality_inspections/{id}/transition",body:json({status:"approved",reason:"Inspection passed review"})}]),
@@ -983,7 +1042,7 @@ function ModulePage() {
       !org ? <EmptyNotice title="Select an organization" body="Choose an active organization in your workspace before using tenant-scoped services." action={<Link to="/app" className="text-primary underline">Open workspace</Link>} /> :
       access.isPending ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Verifying your module access…</div> :
       access.isError ? <EmptyNotice title="Access could not be verified" body={describeApiError(access.error)} action={<Link to="/app" className="text-primary underline">Return to workspace</Link>} /> :
-      !accessibleModules.includes(module) ? <EmptyNotice title="Module access is not enabled" body="This module is not included in your organization's active subscription or your assigned role. Contact your organization administrator if you need access." action={<Link to="/app" className="text-primary underline">Return to workspace</Link>} /> :
+      !accessibleModules.includes(config?.entitlementKey ?? module) ? <EmptyNotice title="Module access is not enabled" body="This module is not included in your organization's active subscription or your assigned role. Contact your organization administrator if you need access." action={<Link to="/app" className="text-primary underline">Return to workspace</Link>} /> :
       <div className="min-w-0 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
           <div className="flex items-center gap-2 text-sm text-muted-foreground"><Database className="size-4" /> Live OneCore API · selected organization</div>
@@ -999,7 +1058,7 @@ function ModulePage() {
         {module==="finance" && current?.id==="bank-statements" && <BankStatementCsvImport onComplete={refresh}/> }
         {module==="hr" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Payroll controls:</strong> Activate a statutory rule set only after independent review of current official KRA, NSSF and SHA evidence. Payment batches record externally confirmed payment references; they do not initiate transfers. Statutory return schedules are not proof of filing with an authority.</div>}
         <div className="grid gap-5 lg:grid-cols-[220px_240px_minmax(0,1fr)]">
-          <aside aria-label="Workspace sidebar" className="rounded-xl border bg-card p-3"><p className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Workspace modules</p><nav className="space-y-1">{Object.entries(modules).filter(([key])=>access.data.modules.includes(key)).map(([key,item])=><a key={key} href={"/app/"+key} aria-current={module===key?"page":undefined} className={"block rounded-lg px-3 py-2 text-sm "+(module===key?"bg-primary text-primary-foreground font-semibold":"hover:bg-muted")}>{item.title}</a>)}</nav><a href="/app" className="mt-3 block rounded-lg px-3 py-2 text-sm font-semibold text-primary hover:bg-muted">Workspace home</a></aside>
+          <aside aria-label="Workspace sidebar" className="rounded-xl border bg-card p-3"><p className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Workspace modules</p><nav className="space-y-1">{Object.entries(modules).filter(([key,item])=>access.data.modules.includes(item.entitlementKey ?? key)).map(([key,item])=><a key={key} href={"/app/"+key} aria-current={module===key?"page":undefined} className={"block rounded-lg px-3 py-2 text-sm "+(module===key?"bg-primary text-primary-foreground font-semibold":"hover:bg-muted")}>{item.title}</a>)}</nav><a href="/app" className="mt-3 block rounded-lg px-3 py-2 text-sm font-semibold text-primary hover:bg-muted">Workspace home</a></aside>
           <nav aria-label="Module resources" className="space-y-1 rounded-xl border bg-card p-3">
             {config.resources.map(item=><button key={item.id} onClick={()=>{setSelected(item.id);setPayload(item.payload ?? "{}");setSelectedAction(item.actions?.[0]?.label ?? "");setActionPayload(item.actions?.[0]?.body ?? "{}");setResultText("");if(item.id==="cash-flow")setCashFlowRequested(false);if(item.id==="tax-summary")setTaxRequested(false);if(item.id==="statements")setStatementRequested(false);if(item.id==="tax-summary")setTaxRequested(false);if(item.id==="statements")setStatementRequested(false);}} className={"w-full rounded-lg px-3 py-2 text-left text-sm "+((current?.id===item.id)?"bg-primary text-primary-foreground":"hover:bg-muted")}>{item.label}</button>)}
           </nav>
