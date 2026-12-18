@@ -37,7 +37,7 @@ import {
 import { ThemeToggle } from "./ThemeToggle";
 
 const linkBase =
-  "rounded-lg px-3 py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
+  "rounded-md px-3 py-2 text-sm font-semibold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
 const moduleLabels: Record<string, string> = {
   crm: "CRM & Sales",
   billing: "Billing & Invoices",
@@ -450,11 +450,11 @@ export function SiteHeader() {
   );
 
   return (
-    <header className="sticky top-0 z-40 border-b border-border/80 bg-background/90 shadow-[0_8px_30px_-24px_rgba(15,23,42,0.45)] backdrop-blur-xl">
-      <div className="container-page flex h-[4.5rem] items-center gap-4">
+    <header className="sticky top-0 z-40 border-b border-border/80 bg-background/95 shadow-sm backdrop-blur-xl">
+      <div className="container-page flex h-[5rem] items-center gap-4">
         {brandIdentity}
         {!tenantHost && !authenticated && !token && (
-          <nav aria-label="Main" className="ml-4 hidden items-center xl:flex">
+          <nav aria-label="Main" className="ml-4 hidden items-center 2xl:flex">
             {primaryNav.map((item) => (
               <Link
                 key={item.to}
@@ -708,7 +708,7 @@ export function SiteHeader() {
           )}
           <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger asChild>
-              <Button variant="ghost" size="icon" className="xl:hidden" aria-label="Open menu">
+              <Button variant="ghost" size="icon" className="2xl:hidden" aria-label="Open menu">
                 <Menu />
               </Button>
             </SheetTrigger>
