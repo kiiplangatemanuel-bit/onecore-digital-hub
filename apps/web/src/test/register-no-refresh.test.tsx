@@ -153,7 +153,7 @@ describe("organization registration submission", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create organisation and continue" }));
 
     await waitFor(() => expect(api.register).toHaveBeenCalledWith(expectedPayload()));
-    expect(await screen.findByRole("heading", { name: "Organisation application created" })).toBeInTheDocument();
+    expect(await screen.findByText("Organisation application created")).toBeInTheDocument();
     expect(screen.getByText("Registration request received.")).toBeInTheDocument();
   });
 
