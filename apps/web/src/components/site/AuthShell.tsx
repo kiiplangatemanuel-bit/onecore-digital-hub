@@ -87,7 +87,7 @@ export function AuthShell({
         </main>
         <div className="flex flex-col items-center gap-1 text-xs text-muted-foreground">
           <span>© {new Date().getFullYear()} {tenantHost ? brand?.name || "Client" : "OneCore Solutions Ltd"}</span>
-          {showPoweredBy && <span className="font-semibold tracking-wide">Powered by OneCore</span>}
+          {tenantHost && showPoweredBy && <span className="font-semibold tracking-wide">Powered by OneCore</span>}
           {tenantHost ? (
             <a href="/" className="mt-1 hover:text-foreground">
               ← Back to {brand?.name || "home"}
