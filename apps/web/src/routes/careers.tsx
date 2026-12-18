@@ -1,4 +1,4 @@
-import { createFileRoute, Link, Outlet, useRouterState } from "@tanstack/react-router";
+import { createFileRoute, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { BriefcaseBusiness, MapPin, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -21,7 +21,7 @@ function Careers() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const configured = isApiConfigured();
   const contact = useQuery({ queryKey: ["public-site-contact-profile"], queryFn: () => apiRequest<{ email?: string | null }>("/public-site/profile"), retry: false, staleTime: 5 * 60 * 1000 });
-  const recruitmentEmail = contact.data?.email || "careers@onecore.co.ke";
+  const recruitmentEmail = contact.data?.email || "";
   const vacancies = useQuery({
     queryKey: ["careers-public-vacancies"],
     queryFn: api.listPublicVacancies,
