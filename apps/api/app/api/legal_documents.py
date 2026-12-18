@@ -578,8 +578,8 @@ def publish_legal_document(
     row = _query(db).filter_by(id=document_id).with_for_update().first()
     if not row:
         raise HTTPException(404, "Legal document version not found")
-    if row.status != "approved":
-        raise HTTPException(409, "Only approved versions can be published")
+    if row.status not in {"draft", "approved"}:
+        raise HTTPException(409, "Only draft documents can be published by Superadmin")
     p = _payload(row)
     stamp = _stamp_snapshot(db)
     document_key = str(p.get("document_key"))
@@ -601,7 +601,7 @@ def publish_legal_document(
         "published_at": datetime.now(timezone.utc).isoformat(),
         "corporate_stamp": stamp,
     }
-    _audit(db, user, row, "legal_document.published", data.reason)
+    _audit(db, user, row, "legal_document.published_directly", data.reason)
     db.commit()
     db.refresh(row)
     return _out(row)
