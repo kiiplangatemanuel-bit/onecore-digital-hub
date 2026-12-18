@@ -268,3 +268,84 @@ body:has(.home-hero) .home-hero ~ section a:hover {
     opacity: .55;
   }
 }
+
+
+/* Cross-site product, solution, pricing, authentication and workspace system. */
+.surface-ink {
+  background:
+    radial-gradient(ellipse at 82% 35%, rgba(241,138,62,.16), transparent 34%),
+    linear-gradient(118deg, #101010 0%, #171717 66%, #24201c 100%);
+}
+.surface-ink h1 {
+  letter-spacing: -.055em;
+  line-height: 1.04;
+}
+.surface-ink .eyebrow { color: #f18a3e; }
+.surface-ink p:not(.eyebrow) { line-height: 1.8; }
+.container-page { max-width: 84rem; }
+main#main section:not(.surface-ink) article,
+main#main section:not(.surface-ink) [class*="rounded-xl border bg-card"],
+main#main section:not(.surface-ink) [class*="rounded-2xl border bg-card"] {
+  border-radius: 1rem;
+  border-color: #e9e1d9;
+  box-shadow: 0 12px 34px -28px rgba(22,18,14,.3);
+  transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease;
+}
+main#main section:not(.surface-ink) article:hover {
+  transform: translateY(-3px);
+  border-color: rgba(237,118,40,.5);
+  box-shadow: 0 18px 42px -28px rgba(22,18,14,.36);
+}
+main#main section:not(.surface-ink) h2,
+main#main section:not(.surface-ink) h3 {
+  letter-spacing: -.03em;
+}
+main#main section:not(.surface-ink) input,
+main#main section:not(.surface-ink) textarea,
+main#main section:not(.surface-ink) select,
+.auth-shell input,
+.auth-shell textarea,
+.auth-shell select {
+  border-radius: .65rem;
+}
+.auth-shell {
+  background:
+    radial-gradient(ellipse at 10% 80%, rgba(237,118,40,.09), transparent 34%),
+    #fbfaf8;
+}
+.auth-shell > div:first-child main#main > div {
+  border-radius: 1.25rem;
+  border-color: #e9e1d9;
+  box-shadow: 0 24px 70px -42px rgba(22,18,14,.35);
+}
+.auth-shell > div:last-child {
+  background:
+    radial-gradient(ellipse at 78% 22%, rgba(241,138,62,.3), transparent 32%),
+    linear-gradient(140deg, #111 0%, #1c1b19 100%);
+}
+.auth-shell > div:last-child img { mix-blend-mode: screen; opacity: .48; }
+.workspace-sidebar {
+  border-radius: 1rem;
+  border-color: #e5dbd1;
+  background: #fff;
+  box-shadow: 0 18px 48px -38px rgba(22,18,14,.34);
+}
+.workspace-sidebar details {
+  border-color: #eee5dd;
+  background: #fcfaf8;
+}
+.workspace-sidebar details[open] > summary {
+  color: #b95718;
+  background: #fff2e8;
+}
+.workspace-sidebar a:hover { color: #bd5b1e; }
+@media (prefers-reduced-motion: reduce) {
+  main#main section:not(.surface-ink) article,
+  main#main section:not(.surface-ink) [class*="rounded-xl border bg-card"] {
+    transition: none;
+  }
+}
+@media (max-width: 767px) {
+  .surface-ink h1 { font-size: clamp(2.35rem, 10vw, 3.5rem); }
+  .container-page { padding-inline: 1.1rem; }
+}
