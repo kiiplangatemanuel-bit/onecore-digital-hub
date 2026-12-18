@@ -17,11 +17,13 @@ export function AuthShell({
   subtitle,
   children,
   footer,
+  showPoweredBy = true,
 }: {
   title: string;
   subtitle: string;
   children: ReactNode;
   footer: ReactNode;
+  showPoweredBy?: boolean;
 }) {
   const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
   const tenantHost = !!hostname && !isPlatformHostname(hostname);
@@ -85,7 +87,7 @@ export function AuthShell({
         </main>
         <div className="flex flex-col items-center gap-1 text-xs text-muted-foreground">
           <span>© {new Date().getFullYear()} {tenantHost ? brand?.name || "Client" : "OneCore Solutions Ltd"}</span>
-          <span className="font-semibold tracking-wide">Powered by OneCore</span>
+          {showPoweredBy && <span className="font-semibold tracking-wide">Powered by OneCore</span>}
           {tenantHost ? (
             <a href="/" className="mt-1 hover:text-foreground">
               ← Back to {brand?.name || "home"}
