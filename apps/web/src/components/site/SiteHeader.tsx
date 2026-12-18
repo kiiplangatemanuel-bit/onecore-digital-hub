@@ -745,6 +745,7 @@ export function SiteHeader() {
             </SheetContent>
           </Sheet>
         </div>
+        <div className="ml-2 shrink-0">{brandIdentity}</div>
       </div>
     </header>
   );
