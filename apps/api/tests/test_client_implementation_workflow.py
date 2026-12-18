@@ -29,8 +29,8 @@ def test_task_model_is_client_scoped_and_has_approval_metadata():
             "approved_by_user_id", "approved_at"}.issubset(table.c.keys())
     assert any(fk.target_fullname == "organizations.id"
                for fk in table.c.organization_id.foreign_keys)
-    assert any("uq_client_impl_org_task" in str(item) for item in table.constraints)
-    assert any("ck_client_impl_task_status" in str(item) for item in table.constraints)
+    assert any(item.name == "uq_client_impl_org_task" for item in table.constraints)
+    assert any(item.name == "ck_client_impl_task_status" for item in table.constraints)
 
 
 def test_task_payload_limits_notes_and_evidence_reference():
