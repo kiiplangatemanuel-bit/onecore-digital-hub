@@ -92,6 +92,12 @@ describe("browser session persistence (in-memory token + HttpOnly refresh + CSRF
   it("clears memory and forwards X-OneCore-CSRF on logout", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url.endsWith("/ready")) {
+        return new Response(JSON.stringify({ status: "ready" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       if (url.endsWith("/api/v1/auth/login")) {
         return new Response(
           JSON.stringify({
