@@ -538,7 +538,7 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
         {completed.domain ? (
           <div className="rounded-lg border p-4 text-sm">
             <p className="font-semibold">Organisation domain setup · {completed.domain.hostname}</p>
-            <p className="mt-1 text-muted-foreground">Status: {completed.domain.status}. Add this DNS TXT record at the organisation DNS provider, then verify ownership. Attach the hostname to the OneCore Vercel project and wait for HTTPS before activation.</p>
+            <p className="mt-1 text-muted-foreground">Status: {completed.domain.status}. This hostname is not live yet. Add the DNS TXT record below, verify ownership, then OneCore attaches the hostname to production hosting and activates it after HTTPS is ready.</p>
             <dl className="mt-3 grid gap-2 sm:grid-cols-2">
               <div><dt className="text-xs text-muted-foreground">Record type</dt><dd className="font-mono">{completed.domain.dns_record.type}</dd></div>
               <div><dt className="text-xs text-muted-foreground">Record name</dt><dd className="break-all font-mono">{completed.domain.dns_record.name}</dd></div>
@@ -547,9 +547,10 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
           </div>
         ) : null}
         <div className="rounded-lg border p-4 text-sm">
-          <p className="font-semibold">Administrator portal</p>
+          <p className="font-semibold">Initial administrator portal</p>
           <a className="mt-1 block break-all text-primary underline" href={completed.portal.organization_admin}>{completed.portal.organization_admin}</a>
-          <p className="mt-1 text-xs text-muted-foreground">The portal is tenant-scoped. The administrator can manage users, roles, branches, organisation settings and the branded public website.</p>
+          <p className="mt-1 text-xs text-muted-foreground">The administrator invitation is accepted securely on the OneCore host. After the custom domain is verified, attached to hosting and activated with HTTPS, users can sign in through the organisation's own branded domain.</p>
+          {completed.portal.custom_domain_admin ? <p className="mt-2 text-xs">Organisation portal after activation: <span className="break-all font-mono">{completed.portal.custom_domain_admin}</span></p> : null}
         </div>
 
         <div className="flex justify-end gap-2">
