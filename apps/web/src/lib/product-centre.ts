@@ -232,6 +232,8 @@ export type ClientProvisionResult = {
   portal: {
     customer_sign_in: string;
     organization_admin: string;
+    custom_domain_sign_in?: string | null;
+    custom_domain_admin?: string | null;
     status: string;
   };
 };
