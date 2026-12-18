@@ -958,6 +958,7 @@ export const api = {
       email: string;
       password: string;
       audience?: LoginAudience;
+      scope?: LoginAudience;
       onStatus?: (message: string) => void;
     },
     passwordArg?: string,
@@ -967,7 +968,7 @@ export const api = {
     const password = typeof emailOrPayload === "string" ? (passwordArg ?? "") : emailOrPayload.password;
     const requestedScope = typeof emailOrPayload === "string"
       ? scopeOrOptions
-      : (emailOrPayload.audience ?? "customer");
+      : (emailOrPayload.audience ?? emailOrPayload.scope ?? "customer");
     const scope =
       typeof requestedScope === "string"
         ? requestedScope
