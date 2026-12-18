@@ -105,7 +105,7 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
           </p>
         </div>
         <Column
-          title="Services"
+          title="Products & platforms"
           links={offerings.map((o) => ({ label: o.name, to: `/products/${o.slug}`, slug: o.slug }))}
         />
         <Column title="Explore OneCore" links={platform} />
