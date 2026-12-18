@@ -563,10 +563,10 @@ def public_site_media(media_id: str, db: Session = Depends(get_db)):
         raise HTTPException(404, "Website media is not published")
     try:
         remote = _s3().get_object(Bucket=settings.s3_bucket, Key=row.value["object_key"])
-        data = remote["Body"].read(MAX_SITE_IMAGE_BYTES + 1)
+        limit = MAX_SITE_VIDEO_BYTES if row.value.get("content_type") in SITE_VIDEOS else MAX_SITE_IMAGE_BYTES
+        data = remote["Body"].read(limit + 1)
     except Exception as exc:
         raise HTTPException(503, "Published website media is temporarily unavailable") from exc
-    limit = MAX_SITE_VIDEO_BYTES if row.value.get("content_type") in SITE_VIDEOS else MAX_SITE_IMAGE_BYTES
     if not data or len(data) > limit:
         raise HTTPException(502, "Published website media could not be read safely")
     content_type = row.value.get("content_type", "")
