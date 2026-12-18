@@ -15,5 +15,5 @@ export const Route = createFileRoute("/admin/login")({
 function AdministratorLogin() {
   // Reuses the canonical password + MFA challenge flow. Platform APIs still
   // enforce the administrator role and verified MFA on the server.
-  return <LoginForm adminMode />;
+  return <LoginForm superadminMode />;
 }
