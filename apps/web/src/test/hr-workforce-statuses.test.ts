@@ -4,7 +4,7 @@ import { HR_WORKFLOW_STATUSES } from "@/routes/app.hr-workforce";
 describe("HR workflow status options", () => {
   it("exposes the full initial and operational lifecycle for every workflow", () => {
     expect(HR_WORKFLOW_STATUSES).toEqual({
-      candidates: ["draft", "applied", "screening", "shortlisted", "interview", "offered", "hired", "rejected", "withdrawn"],
+      candidates: ["draft", "applied", "screening", "shortlisted", "interview", "offered", "offer_accepted", "offer_declined", "offer_withdrawn", "hired", "rejected", "withdrawn"],
       contracts: ["draft", "pending_signature", "active", "renewal_due", "expired", "terminated"],
       onboarding: ["not_started", "in_progress", "awaiting_documents", "ready_for_work", "completed", "cancelled"],
       shifts: ["draft", "published", "assigned", "completed", "cancelled"],
