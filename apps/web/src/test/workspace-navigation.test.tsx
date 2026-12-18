@@ -9,6 +9,9 @@ import { WorkspaceSidebar, groupWorkspaceModules } from "@/components/workspace/
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) =>
     <a href={to} className={className}>{children}</a>,
+  useLocation: ({ select }: { select?: (location: { pathname: string }) => unknown } = {}) =>
+    select ? select({ pathname: "/" }) : { pathname: "/" },
+  useNavigate: () => () => Promise.resolve(),
 }));
 
 function renderHeader() {
