@@ -18,7 +18,7 @@ export const Route = createFileRoute("/news")({
   head: () =>
     pageHead({
       title: "News and insights",
-      description: "OneCore company news, product updates and insights.",
+      description: "OneCore enterprise technology insights, industry perspectives, company news and product updates.",
       path: "/news",
     }),
   component: NewsPage,
@@ -35,8 +35,8 @@ function NewsPage() {
     <SiteLayout>
       <PageHero
         eyebrow="News & insights"
-        title="Ideas, updates and stories from OneCore."
-        intro="Read product updates, company news and practical insights from our team."
+        title="Perspectives on enterprise technology and digital transformation."
+        intro="Explore practical thinking on enterprise software, industry systems, cybersecurity, cloud, data, integrations and the technology decisions shaping modern organisations."
       />
       <Section>
         {query.isPending ? (
