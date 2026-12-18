@@ -72,6 +72,20 @@ function Product() {
           ))}
         </div>
       </section>
+      <Section eyebrow="Implementation" title="Configured for your organisation, not forced into a template." intro="The exact modules, workflows, integrations and deployment model are confirmed during discovery. OneCore agrees the scope and acceptance criteria with your team before implementation begins.">
+        <div className="grid gap-4 md:grid-cols-3">
+          {[
+            ["Discover & design", "Map your users, processes, data, existing systems, controls and success measures."],
+            ["Configure & integrate", "Agree the required capabilities, branding, data migration, interfaces and rollout plan."],
+            ["Launch & support", "Test the agreed workflows, prepare users, hand over documentation and define ongoing support."],
+          ].map(([title, detail]) => (
+            <article key={title} className="rounded-xl border bg-card p-5">
+              <h3 className="font-semibold">{title}</h3>
+              <p className="mt-2 text-sm leading-6 text-muted-foreground">{detail}</p>
+            </article>
+          ))}
+        </div>
+      </Section>
       {related.length > 0 && (
         <Section eyebrow="Used in" title="Related solutions">
           <div className="grid gap-4 md:grid-cols-2">

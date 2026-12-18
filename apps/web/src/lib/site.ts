@@ -20,6 +20,11 @@ import {
   BrainCircuit,
   HandCoins,
   BriefcaseBusiness,
+  Truck,
+  LibraryBig,
+  Sprout,
+  Factory,
+  FileText,
 } from "lucide-react";
 
 /** Static (non-parameterised) public paths known to the router. */
@@ -35,20 +40,24 @@ export type NavLink = { label: string; to: StaticPath; description?: string };
 
 export const primaryNav: NavLink[] = [
   { label: "Home", to: "/" },
-  { label: "About us", to: "/about" },
-  { label: "Products", to: "/products" },
   { label: "Solutions", to: "/solutions" },
-  { label: "Careers", to: "/careers" },
-  { label: "News", to: "/news" },
-  { label: "FAQs", to: "/faqs" },
-  { label: "Support", to: "/support" },
+  { label: "Services", to: "/services" as StaticPath },
+  { label: "Products", to: "/products" },
+  { label: "About", to: "/about" },
+  { label: "Insights", to: "/news" },
+  { label: "Contact", to: "/support" },
 ];
 
 export const companyNav: NavLink[] = [
   {
-    label: "Trust and Security",
+    label: "Careers",
+    to: "/careers",
+    description: "Explore opportunities to work with OneCore",
+  },
+  {
+    label: "Trust & Security",
     to: "/trust",
-    description: "How we protect your systems and data",
+    description: "Our approach to protecting systems and data",
   },
 ];
 
@@ -365,6 +374,51 @@ export const offerings: Offering[] = [
       "Executive operational control",
     ],
   },
+  {
+    slug: "library-management",
+    name: "Library Management",
+    short: "Physical and digital library operations",
+    summary: "Manage catalogues, members, circulation, acquisitions, serials, digital resources and library reporting for schools, colleges and universities.",
+    icon: LibraryBig,
+    capabilities: ["Cataloguing and classification", "Member and borrower management", "Loans, returns, reservations and fines", "Acquisitions and serials", "Digital resource access and reporting"],
+    outcomes: ["Accurate collections", "Faster circulation", "Clear library usage reporting"],
+  },
+  {
+    slug: "fleet-management",
+    name: "Fleet & Transport Management",
+    short: "Vehicles, drivers, fuel, maintenance and logistics",
+    summary: "Coordinate fleet assets, drivers, trips, fuel, maintenance schedules, inspections, costs and delivery operations with optional third-party tracking integrations.",
+    icon: Truck,
+    capabilities: ["Vehicle and driver registers", "Trip and dispatch management", "Fuel and expense controls", "Maintenance and inspection schedules", "Fleet performance and cost reporting"],
+    outcomes: ["Improved fleet visibility", "Controlled operating costs", "Better maintenance planning"],
+  },
+  {
+    slug: "agriculture-dairy",
+    name: "Agriculture & Dairy Management",
+    short: "Farm production, farmer services and cooperative operations",
+    summary: "Connect farm records, inputs, production, milk collection, quality checks, farmer accounts, deliveries, payments and agribusiness reporting.",
+    icon: Sprout,
+    capabilities: ["Farm and farmer registration", "Input and production records", "Milk collection and quality workflows", "Farmer statements and payment processing", "Traceability and production reporting"],
+    outcomes: ["Traceable production", "Accurate farmer accounts", "Connected collection and payments"],
+  },
+  {
+    slug: "manufacturing-management",
+    name: "Manufacturing Management",
+    short: "Production planning, materials, quality and finished goods",
+    summary: "Plan production, manage bills of materials, issue raw materials, track work orders, record quality checks and reconcile finished goods with inventory and finance.",
+    icon: Factory,
+    capabilities: ["Production planning and work orders", "Bills of materials and material issues", "Batch and quality control", "Finished goods and warehouse integration", "Production costing and reporting"],
+    outcomes: ["Better production visibility", "Controlled material usage", "Reliable costing and stock records"],
+  },
+  {
+    slug: "document-management",
+    name: "Document & Records Management",
+    short: "Digital records, approvals, retention and secure retrieval",
+    summary: "Digitise document intake, indexing, review, approval, retention and retrieval with role-based access and audit history.",
+    icon: FileText,
+    capabilities: ["Document capture and indexing", "Versioning and access permissions", "Review and approval workflows", "Retention and expiry controls", "Search, audit and retrieval"],
+    outcomes: ["Less paper handling", "Traceable approvals", "Faster secure retrieval"],
+  },
 ];
 
 export function getOffering(slug: string) {
@@ -446,6 +500,30 @@ export const solutions: Solution[] = [
     body: "Connect lead generation, sales pipeline, customer contracts, project delivery, service requests and executive reporting.",
     uses: ["corporate-management", "sales-customer-operations", "platform-intelligence"],
   },
+  {
+    title: "Digitise libraries and learning resources",
+    audience: "Schools, colleges, universities and public libraries",
+    body: "Manage catalogues, circulation, memberships, acquisitions and digital collections with accurate usage records.",
+    uses: ["library-management", "education-management", "document-management"],
+  },
+  {
+    title: "Manage fleet and transport operations",
+    audience: "Logistics companies, institutions and public agencies",
+    body: "Coordinate vehicles, drivers, trips, fuel, maintenance and fleet costs, with optional third-party tracking integrations.",
+    uses: ["fleet-management", "inventory-supply-chain", "finance-accounting"],
+  },
+  {
+    title: "Digitise public services and records",
+    audience: "County governments and public institutions",
+    body: "Support revenue, permits, citizen requests, inspections, document workflows and accountable service delivery.",
+    uses: ["platform-intelligence", "document-management", "finance-accounting"],
+  },
+  {
+    title: "Manage manufacturing operations",
+    audience: "Manufacturers, processors and distributors",
+    body: "Connect production plans, work orders, raw materials, quality checks, inventory and production costing.",
+    uses: ["manufacturing-management", "inventory-supply-chain", "finance-accounting"],
+  },
 ];
 
 /** Public pages indexed by on-site search. Private areas are never included. */
@@ -467,8 +545,14 @@ export const searchIndex: SearchEntry[] = [
   {
     title: "Products",
     to: "/products",
-    description: "All OneCore services",
-    keywords: "services products offerings",
+    description: "OneCore enterprise software products and platforms",
+    keywords: "products software platforms enterprise systems",
+  },
+  {
+    title: "Services",
+    to: "/services" as StaticPath,
+    description: "Professional technology and ICT services",
+    keywords: "software development web mobile cloud cybersecurity consultancy integration data analytics support",
   },
   {
     title: "Solutions",
@@ -541,18 +625,6 @@ export const searchIndex: SearchEntry[] = [
     to: "/status",
     description: "Platform availability",
     keywords: "status uptime incidents outage",
-  },
-  {
-    title: "Log in",
-    to: "/login",
-    description: "Sign in to your workspace",
-    keywords: "login sign in account",
-  },
-  {
-    title: "Create an account",
-    to: "/register",
-    description: "Register your organisation",
-    keywords: "register sign up get started",
   },
   ...offerings.map((o) => ({
     title: o.name,

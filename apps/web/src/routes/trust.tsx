@@ -6,15 +6,15 @@ import { PageHero, Section } from "@/components/site/blocks";
 import { pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/trust")({
-  head: () => pageHead({ title: "Trust and security", description: "How OneCore protects customer systems and data: access control, encryption, audit logging, tenant isolation and vulnerability reporting.", path: "/trust" }),
+  head: () => pageHead({ title: "Trust and security", description: "OneCore security principles for enterprise software, customer data, access governance, system operations and responsible vulnerability reporting.", path: "/trust" }),
   component: Trust,
 });
 
 const pillars = [
-  { icon: KeyRound, t: "Access control", b: "Role-based permissions enforced on the server, with multi-factor authentication for privileged accounts." },
-  { icon: Building, t: "Tenant isolation", b: "Each organisation's data is separated and only reachable by its authorised users." },
-  { icon: Lock, t: "Encryption", b: "Traffic to onecore.co.ke is encrypted in transit." },
-  { icon: ScrollText, t: "Audit trails", b: "Privileged actions are recorded so changes can always be traced." },
+  { icon: KeyRound, t: "Access control", b: "Design access around job responsibilities and enforce permissions at the appropriate application and service boundaries." },
+  { icon: Building, t: "Tenant isolation", b: "Multi-organisation systems are designed to keep customer records scoped to the correct organisation and authorised roles." },
+  { icon: Lock, t: "Encryption", b: "Use encrypted connections for public-facing services and secure transport between supported system components." },
+  { icon: ScrollText, t: "Audit trails", b: "Where supported by the application, important administrative and operational actions are recorded for review and accountability." },
   { icon: Eye, t: "Least privilege", b: "Staff and systems get only the access they need, for as long as they need it." },
   { icon: Bug, t: "Responsible disclosure", b: "We welcome reports of vulnerabilities and investigate every one." },
 ];
@@ -22,8 +22,8 @@ const pillars = [
 function Trust() {
   return (
     <SiteLayout>
-      <PageHero eyebrow="Trust and security" title="Your systems and data, protected." intro="Security is designed into how OneCore builds and operates every service." />
-      <Section eyebrow="Our approach" title="Security principles">
+      <PageHero eyebrow="Trust, security & resilience" title="Responsible technology starts with trust." intro="Security, privacy and operational resilience are essential to enterprise technology. OneCore considers access, data handling, system boundaries, monitoring and recovery as part of solution discovery and delivery." />
+      <Section eyebrow="Our approach" title="Security principles" intro="Controls are selected and confirmed for each product, deployment and customer environment. Specific certifications or service guarantees are only represented where independently verified and contractually agreed.">
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {pillars.map((p) => (
             <div key={p.t} className="rounded-xl border bg-card p-6">

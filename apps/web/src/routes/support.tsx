@@ -28,7 +28,28 @@ const helpCards: { icon: typeof LifeBuoy; t: string; b: string; to: StaticPath; 
   { icon: ShieldAlert, t: "Security and trust", b: "Learn how OneCore approaches security, privacy and responsible vulnerability reporting.", to: "/trust", cta: "Trust and security" },
 ];
 
-const topics = ["General enquiry", "New project or quote", "Technical issue", "Billing", "Integrations", "Security report", "Partnerships", "Careers"];
+const topics = [
+  "General enquiry",
+  "New project or quote",
+  "Enterprise software",
+  "Education solutions",
+  "Healthcare solutions",
+  "SACCO and financial services",
+  "Government and public sector",
+  "Agriculture and dairy",
+  "Manufacturing and logistics",
+  "Library management",
+  "Website or mobile application",
+  "Cloud and infrastructure",
+  "Cybersecurity",
+  "System integration",
+  "Data and analytics",
+  "Managed support and maintenance",
+  "Billing",
+  "Security report",
+  "Partnerships",
+  "Careers",
+];
 
 function Support() {
   const token = getAccessToken();
@@ -62,7 +83,7 @@ function Support() {
 
   return (
     <SiteLayout>
-      <PageHero eyebrow="Start a OneCore engagement" title="Tell us what your organisation needs." intro="OneCore works directly with schools, companies and institutions. Request a consultation or quotation; our team will assess your requirements, agree the scope and onboard your organisation. We do not offer public self-service customer registration." />
+      <PageHero eyebrow="Talk to OneCore" title="Start a technology conversation." intro="Tell us about your organisation, sector and goals. Whether you need enterprise software, a custom digital product, ICT consultancy or ongoing technology support, our team will review your requirements and help define the next step. Customer access is provisioned through an approved engagement rather than public self-service registration." />
       <Section className="grid gap-12 lg:grid-cols-[1fr_1.3fr]">
         <div className="space-y-4">
           {helpCards.map((c) => (
@@ -78,8 +99,8 @@ function Support() {
         </div>
 
         <div className="rounded-xl border bg-card p-6 shadow-elevated md:p-8">
-          <h2 className="text-2xl font-semibold">Request a consultation or quotation</h2>
-          <p className="mt-2 text-sm text-muted-foreground">Share your organisation details, required systems and preferred domain. Our team will contact you to discuss requirements, pricing and implementation.</p>
+          <h2 className="text-2xl font-semibold">Tell us about your project</h2>
+          <p className="mt-2 text-sm text-muted-foreground">Share your organisation details, the services or solutions you are interested in and your preferred timeline. Our team will contact you to discuss scope, pricing and implementation.</p>
           {mutation.isSuccess ? (
             <div role="status" className="mt-6 flex flex-col items-center py-10 text-center">
               <CheckCircle2 className="size-10 text-success" />
