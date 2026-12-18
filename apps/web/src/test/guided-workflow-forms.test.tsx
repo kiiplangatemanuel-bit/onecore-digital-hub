@@ -74,8 +74,10 @@ describe("OneCore API path routing", () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.onecore.test/api/v1/accounting/fx/rates",
-      expect.objectContaining({ headers: expect.objectContaining({ "X-Organization-ID": "42" }) }),
+      expect.anything(),
     );
+    const [, request] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(new Headers(request.headers).get("X-Organization-ID")).toBe("42");
     setActiveOrganizationId(null);
   });
 
