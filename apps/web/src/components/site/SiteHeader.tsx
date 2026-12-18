@@ -501,11 +501,8 @@ export function SiteHeader() {
             ) : (
               <>
                 <ThemeToggle />
-                <Button variant="ghost" asChild className="hidden sm:inline-flex">
-                  <Link to="/login">Customer login</Link>
-                </Button>
                 <Button variant="hero" asChild className="hidden sm:inline-flex">
-                  <Link to="/register">Get Started</Link>
+                  <Link to="/support">Request a quotation</Link>
                 </Button>
               </>
             ))}
@@ -758,18 +755,11 @@ export function SiteHeader() {
                         {item.label}
                       </Link>
                     ))}
-                    <div className="mt-6 grid grid-cols-2 gap-2">
-                      <Button variant="outline" asChild>
-                        <Link to="/login" onClick={() => setOpen(false)}>
-                          Customer login
-                        </Link>
-                      </Button>
-                      <Button variant="hero" asChild>
-                        <Link to="/register" onClick={() => setOpen(false)}>
-                          Get Started
-                        </Link>
-                      </Button>
-                    </div>
+                    <Button className="mt-6 w-full" variant="hero" asChild>
+                      <Link to="/support" onClick={() => setOpen(false)}>
+                        Request a quotation
+                      </Link>
+                    </Button>
                   </>
                 )}
               </nav>
