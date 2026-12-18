@@ -9,7 +9,6 @@ import {
   Building2,
   Check,
   GraduationCap,
-  HeartPulse,
   Landmark,
   Server,
   ShieldCheck,
