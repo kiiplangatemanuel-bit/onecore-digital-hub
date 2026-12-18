@@ -614,6 +614,7 @@ export interface FileRoutesById {
   '/account/security': typeof AccountSecurityRoute
   '/admin/corporate': typeof AdminCorporateRoute
   '/admin/login': typeof AdminLoginRoute
+  '/staffs/login': typeof StaffsLoginRoute
   '/app/$module': typeof AppModuleRoute
   '/app/ai': typeof AppAiRoute
   '/app/billing': typeof AppBillingRoute
