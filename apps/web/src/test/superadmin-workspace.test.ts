@@ -44,11 +44,11 @@ describe("canonical Superadmin workspace authorization model", () => {
 
   it("keeps audit inspection read-only and uses only the existing backend route families", () => {
     const byId = Object.fromEntries(SUPERADMIN_TABS.map((tab) => [tab.id, tab]));
-    expect(byId.organizations.endpoint).toBe("/admin/platform/organizations");
-    expect(byId.users.endpoint).toBe("/admin/platform/users");
-    expect(byId.roles.endpoint).toBe("/admin/platform/roles");
-    expect(byId.audit.endpoint).toBe("/admin/platform/audit");
-    expect(byId.support.endpoint).toBe("/support/admin/tickets");
+    expect(byId.organizations!.endpoint).toBe("/admin/platform/organizations");
+    expect(byId.users!.endpoint).toBe("/admin/platform/users");
+    expect(byId.roles!.endpoint).toBe("/admin/platform/roles");
+    expect(byId.audit!.endpoint).toBe("/admin/platform/audit");
+    expect(byId.support!.endpoint).toBe("/support/admin/tickets");
   });
 
 });

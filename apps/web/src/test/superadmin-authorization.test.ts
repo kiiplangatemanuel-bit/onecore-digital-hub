@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { isPlatformAdministratorRole, isRootSuperadminRole, ORGANIZATION_INVITATION_ROLES, SUPERADMIN_SIDEBAR_GROUPS } from "@/routes/superadmin";
+import {
+  isPlatformAdministratorRole,
+  isRootSuperadminRole,
+  SUPERADMIN_TABS,
+  visibleSuperadminTabs,
+} from "@/components/superadmin/SuperadminWorkspace";
 import { INVITABLE_MEMBER_ROLE_OPTIONS, MEMBER_ROLE_OPTIONS } from "@/routes/app.customer-admin";
 
-describe("Superadmin route role gating", () => {
-  it("recognizes only explicitly assigned platform administrator roles", () => {
+describe("Superadmin workspace authorization", () => {
+  it("recognizes only explicit platform administrator roles", () => {
     expect(isPlatformAdministratorRole("root_superadmin")).toBe(true);
     expect(isPlatformAdministratorRole("platform_admin")).toBe(true);
     expect(isPlatformAdministratorRole("org_admin")).toBe(false);
@@ -12,28 +17,33 @@ describe("Superadmin route role gating", () => {
     expect(isPlatformAdministratorRole(null)).toBe(false);
   });
 
-  it("reserves root-only routing for the root_superadmin role", () => {
+  it("reserves root-only access for the root_superadmin role", () => {
     expect(isRootSuperadminRole("root_superadmin")).toBe(true);
     expect(isRootSuperadminRole("platform_admin")).toBe(false);
     expect(isRootSuperadminRole("org_admin")).toBe(false);
   });
-});
 
-describe("Organization industry and specialist invitation roles", () => {
-  it("matches the platform invitation role contract", () => {
-    expect(ORGANIZATION_INVITATION_ROLES).toEqual([
-      "org_admin", "branch_admin", "manager", "accountant", "staff", "viewer",
-      "hr_admin", "hr_manager", "payroll_manager", "payroll_approver",
-      "payroll_payment", "payroll_accounting", "sacco_officer", "sacco_manager",
-      "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
-      "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier",
-      "hospital_clinician", "hospital_nurse", "hospital_receptionist", "pharmacist",
-      "laboratory_technician", "hotel_receptionist", "hotel_manager", "property_officer",
-      "property_manager", "finance_controller", "finance_approver",
-    ]);
+  it("binds each visible administration tab to one existing API route", () => {
+    const ids = SUPERADMIN_TABS.map((tab) => tab.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toEqual(expect.arrayContaining([
+      "overview", "organizations", "users", "roles", "security",
+      "subscriptions", "integrations", "audit", "operations", "support", "website",
+    ]));
+    expect(SUPERADMIN_TABS.every((tab) => tab.endpoint.startsWith("/admin/platform/") || tab.endpoint.startsWith("/support/"))).toBe(true);
   });
 
-  it("keeps organization membership options aligned with supported roles", () => {
+  it("shows only tabs granted by the effective permission response", () => {
+    expect(visibleSuperadminTabs(["dashboard.read", "organizations.read"]).map((tab) => tab.id))
+      .toEqual(["overview", "organizations"]);
+    expect(visibleSuperadminTabs(["support.read"]).map((tab) => tab.id)).toEqual(["support"]);
+    expect(visibleSuperadminTabs(["*"])).toEqual(SUPERADMIN_TABS);
+    expect(visibleSuperadminTabs([])).toEqual([]);
+  });
+});
+
+describe("organization and staff invitation role catalogues", () => {
+  it("retains the existing organization membership roles, including Education roles", () => {
     expect(MEMBER_ROLE_OPTIONS).toEqual([
       "org_admin", "branch_admin", "manager", "accountant", "staff", "viewer",
       "teacher", "guardian", "school_admin", "hr_admin", "hr_manager",
@@ -46,7 +56,7 @@ describe("Organization industry and specialist invitation roles", () => {
     ]);
   });
 
-  it("keeps staff invitation options aligned with the invitation API", () => {
+  it("keeps staff invitation roles narrower than protected administrator roles", () => {
     expect(INVITABLE_MEMBER_ROLE_OPTIONS).toEqual([
       "branch_admin", "manager", "accountant", "staff", "viewer", "hr_admin", "hr_manager",
       "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting",
@@ -56,17 +66,6 @@ describe("Organization industry and specialist invitation roles", () => {
       "laboratory_technician", "hotel_receptionist", "hotel_manager", "property_officer",
       "property_manager", "finance_controller", "finance_approver",
     ]);
-  });
-});
-
-describe("Superadmin sidebar information architecture", () => {
-  it("groups every existing administration tab exactly once without inventing routes", () => {
-    const ids = SUPERADMIN_SIDEBAR_GROUPS.flatMap(group => group.items.map(item => item.id));
-    expect(new Set(ids).size).toBe(ids.length);
-    expect(ids).toEqual(expect.arrayContaining([
-      "organizations", "modules", "entitlements", "subscriptions", "payments", "plans", "products",
-      "users", "roles", "access", "security", "integrations", "operations", "featureFlags",
-      "globalConfig", "partners", "audit", "incidents", "support", "knowledge", "notices", "maintenance",
-    ]));
+    expect(INVITABLE_MEMBER_ROLE_OPTIONS).not.toContain("org_admin");
   });
 });

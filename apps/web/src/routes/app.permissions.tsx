@@ -63,6 +63,7 @@ function PermissionsWorkspace() {
   useEffect(() => {
     if (roles.data?.length) {
       const selected = roles.data.find(item => item.role === selectedRole) ?? roles.data[0];
+      if (!selected) return;
       if (!roles.data.some(item => item.role === selectedRole)) setSelectedRole(selected.role);
       setMatrix(selected.permissions);
     }

@@ -25,8 +25,8 @@ export function resolveWorkflowActionPath(template: string, targetId: string): s
   if (template.includes("{mark_id}") && !ids[1]) throw new Error("Enter assessment ID and mark ID separated by a comma");
   return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? "")).replace("{mark_id}", encodeURIComponent(ids[1] ?? "")).replace("{payment_id}", encodeURIComponent(ids[1] ?? ids[0] ?? ""));
 }
-const resource = (id: string, label: string, endpoint: string, createPath?: string, payload?: unknown, actions: Action[] = []): Resource =>
-  ({ id, label, endpoint, createPath, payload: payload ? json(payload) : "{}", actions });
+const resource = (id: string, label: string, endpoint: string | ((org: string) => string), createPath?: string, payload?: unknown, actions: Action[] = []): Resource =>
+  ({ id, label, endpoint, ...(createPath ? { createPath } : {}), payload: payload ? json(payload) : "{}", actions });
 export const modules: Record<string, ModuleConfig> = {
   website: { title: "Website & Digital Presence", description: "Manage your branded public website, pages, SEO and customer-owned public and staff domains. Existing OneCore staff, roles, permissions, branches and subscriptions remain unchanged.", resources: [
     resource("settings", "Website identity, branding & SEO", "/website/settings", undefined, undefined, [
@@ -681,7 +681,7 @@ function RolePermissionEditor({ org, role }: { org: string; role: string }) {
   const editableRoles = (matrix.data ?? []).filter(item => item.role !== "org_admin");
   const selected = editableRoles.find(item => item.role === selectedRole);
   useEffect(() => {
-    if (!selectedRole && editableRoles.length) setSelectedRole(editableRoles[0].role);
+    if (!selectedRole) { const firstRole = editableRoles[0]; if (firstRole) setSelectedRole(firstRole.role); }
   }, [editableRoles, selectedRole]);
   useEffect(() => {
     if (selected) setPermissions(selected.permissions);
@@ -801,7 +801,7 @@ function ModulePage() {
     retry: false,
   });
   const rows = useMemo(() => rowsFrom(query.data), [query.data]);
-  const columns = useMemo(() => rows.length ? Object.keys(rows[0]).filter(k => !["data","metadata"].includes(k)).slice(0,10) : [], [rows]);
+  const columns = useMemo(() => { const firstRow = rows[0]; return firstRow ? Object.keys(firstRow).filter(k => !["data","metadata"].includes(k)).slice(0,10) : []; }, [rows]);
   const actions = current?.actions ?? [];
   const action = actions.find(x => x.label === selectedAction) ?? actions[0];
 

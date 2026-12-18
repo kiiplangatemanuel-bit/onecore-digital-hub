@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { LoginForm } from "./login";
+import { LoginForm } from "../login";
 import { pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/careers/login")({

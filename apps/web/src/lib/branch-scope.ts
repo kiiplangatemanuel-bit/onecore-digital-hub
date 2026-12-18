@@ -17,5 +17,5 @@ export function toggleAllMemberBranches(checked: boolean, activeBranchIds: strin
   // Without active branches, retain organization-wide access rather than
   // producing an empty scope that the API must reject.
   if (checked || activeBranchIds.length === 0) return "*";
-  return activeBranchIds[0];
+  return activeBranchIds[0] ?? "*";
 }
