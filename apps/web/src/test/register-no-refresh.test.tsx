@@ -162,6 +162,9 @@ describe("organization registration submission", () => {
     await completeDetails();
     fireEvent.click(screen.getByRole("button", { name: /Custom/ }));
     fireEvent.click(await screen.findByRole("checkbox", { name: /Finance/ }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Create organisation and continue" })).toBeEnabled(),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Create organisation and continue" }));
 
     await waitFor(() => expect(api.register).toHaveBeenCalledWith(expectedPayload({
