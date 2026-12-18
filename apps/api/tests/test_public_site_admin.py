@@ -485,3 +485,78 @@ def test_removed_developers_and_status_cms_sections_are_rejected():
         assert maintenance_item["section"] == "maintenance"
     engine.dispose()
 
+def test_public_appearance_is_global_versioned_and_does_not_modify_site_content():
+    engine = _db()
+    with Session(engine) as db:
+        root = User(
+            email="appearance-root@example.test",
+            full_name="Root Superadmin",
+            password_hash="unused",
+            platform_role="root_superadmin",
+        )
+        db.add(root)
+        db.commit()
+        app = FastAPI()
+        app.include_router(cms.router)
+        app.dependency_overrides[cms.get_db] = lambda: db
+        app.dependency_overrides[current_user] = lambda: root
+        client = TestClient(app)
+        try:
+            before = client.get("/api/v1/public-site/appearance")
+            assert before.status_code == 200
+            assert before.json()["logo_url"] is None
+            assert before.json()["section_backgrounds"] == {}
+
+            media_ids = ["a1" * 16, "b2" * 16]
+            for media_id in media_ids:
+                db.add(PlatformGlobalConfig(
+                    config_key="public_site_media:" + media_id,
+                    version=1,
+                    value={
+                        "media_id": media_id,
+                        "object_key": "platform/public-site/media/" + media_id,
+                        "content_type": "image/png",
+                        "sha256": "test",
+                    },
+                    reason="test media",
+                    is_current=True,
+                    created_by_user_id=root.id,
+                ))
+            db.commit()
+
+            published = client.put("/api/v1/admin/public-site/appearance", json={
+                "logo_media_id": media_ids[0],
+                "section_backgrounds": {"hero": media_ids[1], "trust": media_ids[1]},
+                "reason": "Publish company brand assets",
+            })
+            assert published.status_code == 200
+            assert published.json()["version"] == 1
+            assert published.json()["logo_url"] == "/api/v1/public-site/media/" + media_ids[0]
+            assert published.json()["section_backgrounds"]["hero"] == "/api/v1/public-site/media/" + media_ids[1]
+
+            public_after = client.get("/api/v1/public-site/appearance")
+            assert public_after.json() == published.json()
+
+            invalid = client.put("/api/v1/admin/public-site/appearance", json={
+                "section_backgrounds": {"unknown-section": media_ids[1]},
+                "reason": "Reject unknown section slot",
+            })
+            assert invalid.status_code == 422
+
+            saved = db.query(PlatformGlobalConfig).filter_by(
+                config_key=cms.PUBLIC_APPEARANCE_KEY, is_current=True,
+            ).one()
+            assert saved.value["logo_media_id"] == media_ids[0]
+            assert saved.value["section_backgrounds"] == {"hero": media_ids[1], "trust": media_ids[1]}
+            assert db.query(AuditEvent).filter_by(
+                action="public_site.appearance.updated",
+                resource_id=cms.PUBLIC_APPEARANCE_KEY,
+            ).count() == 1
+            assert db.query(PortalWorkflowRecord).filter_by(
+                portal_key="website", record_type="content",
+            ).count() == 0
+        finally:
+            app.dependency_overrides.clear()
+            client.close()
+    engine.dispose()
+
