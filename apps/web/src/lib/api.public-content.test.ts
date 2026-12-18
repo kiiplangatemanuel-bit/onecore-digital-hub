@@ -76,7 +76,10 @@ describe("public API content client", () => {
   });
 
   it("surfaces backend failures as typed API errors for retry/error UI", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Catalogue unavailable" }), { status: 503 }));
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Catalogue unavailable" }), {
+      status: 503,
+      headers: { "Content-Type": "application/json" },
+    }));
     await expect(api.listPublicProducts()).rejects.toMatchObject<ApiError>({ status: 503, message: "Catalogue unavailable" });
     expect(describeApiError(new ApiError("Catalogue unavailable", 503))).toBe("Catalogue unavailable");
   });
