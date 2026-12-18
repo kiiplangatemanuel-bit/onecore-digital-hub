@@ -65,6 +65,10 @@ def test_alembic_migrations_have_one_merged_head():
     assert product_centre.down_revision == "0178_website_reviews"
     transcript_index = script.get_revision("0180_transcript_composite_index")
     assert transcript_index.down_revision == "0179_product_client_provisioning"
+    student_identity = script.get_revision("0181_school_student_identity")
+    assert student_identity.down_revision == "0180_transcript_composite_index"
+    temporary_passwords = script.get_revision("0182_tertiary_student_temporary_passwords")
+    assert temporary_passwords.down_revision == "0181_school_student_identity"
 
     hr_onboarding = script.get_revision("0160_hr_offer_and_employee_onboarding")
     assert hr_onboarding.down_revision == "0159_bos_category_core_requirements"
