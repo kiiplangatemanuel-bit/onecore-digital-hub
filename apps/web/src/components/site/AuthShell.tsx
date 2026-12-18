@@ -44,7 +44,7 @@ export function AuthShell({
   }, [brand, tenantHost, title]);
 
   return (
-    <div className="grid min-h-screen bg-background lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+    <div className="auth-shell grid min-h-screen bg-background lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <div className="relative flex flex-col px-5 py-6 md:px-10 lg:px-14">
         <div className="flex items-center justify-between">
           {tenantHost ? (
