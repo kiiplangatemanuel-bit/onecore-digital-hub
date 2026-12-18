@@ -1154,7 +1154,7 @@ export const api = {
       },
     }),
   myCareerApplications: () =>
-    apiRequest<Array<{ id: number; payload: Record<string, unknown>; status: string }>>(
+    apiRequest<Array<{ id: number; payload: Record<string, unknown>; status: string; created_at?: string }>>(
       "/portals/careers/records?record_type=application",
     ),
   applyForCareer: (body: { vacancy_id: number; cover_letter: string }) =>

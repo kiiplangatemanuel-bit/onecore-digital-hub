@@ -93,7 +93,7 @@ export function WebsiteBrandingPanel() {
   const [lastDns, setLastDns] = useState<{ type: string; name: string; value: string } | null>(
     null,
   );
-  const [pageForm, setPageForm] = useState(emptyPage);
+  const [pageForm, setPageForm] = useState<WebsitePage>(emptyPage);
   useEffect(() => {
     if (admin.data?.settings) setSettings({ ...defaults, ...admin.data.settings });
   }, [admin.data]);
