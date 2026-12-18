@@ -692,24 +692,6 @@ export function SiteHeader() {
                       {workspaceLinks}
                     </DropdownMenuContent>
                   </DropdownMenu>
-                  {modules.includes("customer-admin") && (
-                    <Button variant="ghost" asChild>
-                      <Link to="/app/$module" params={{ module: "customer-admin" }} search={{ section: undefined }}>
-                        <Settings className="mr-2 size-4" />
-                        Settings
-                      </Link>
-                    </Button>
-                  )}
-                  {modules.includes("permissions") && (
-                    <Button variant="ghost" asChild>
-                      <Link to="/app/$module" params={{ module: "permissions" }} search={{ section: undefined }}>
-                        <ShieldCheck className="mr-2 size-4" />
-                        Permissions
-                      </Link>
-                    </Button>
-                  )}
-                </>
-              )}
               <Button variant="ghost" onClick={() => void signOut()}>
                 <LogOut className="mr-2 size-4" />
                 Log out
