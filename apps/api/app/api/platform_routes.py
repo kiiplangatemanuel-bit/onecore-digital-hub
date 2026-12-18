@@ -127,6 +127,12 @@ def activate_domain(domain_id:int,user:User=Depends(require_root_superadmin),db:
     except Exception:
         raise HTTPException(409,"A valid HTTPS certificate for this hostname is not available")
     row.status="active";row.tls_status="active"
+    if not db.query(CustomDomain).filter(
+        CustomDomain.organization_id == row.organization_id,
+        CustomDomain.is_primary.is_(True),
+        CustomDomain.id != row.id,
+    ).first():
+        row.is_primary = True
     _audit(db,user.id,row.organization_id,"domain.activated","custom_domain",row.id,row.hostname)
     return {"id":row.id,"hostname":row.hostname,"status":row.status,"tls_status":row.tls_status}
 
