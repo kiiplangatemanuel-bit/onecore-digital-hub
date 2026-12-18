@@ -40,12 +40,12 @@ export function PageHero({ eyebrow, title, intro, children }: {
     <section className="relative isolate overflow-hidden border-b border-ink-border bg-slate-950">
       <img src={background} alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover opacity-55" />
       <div className="pointer-events-none absolute inset-0 z-10 bg-slate-950/65" />
-      <div className="container-page relative z-20 py-12 md:py-16 lg:py-20">
-        <div className="max-w-4xl rounded-2xl border border-white/15 bg-slate-950 p-6 shadow-2xl md:p-10">
+      <div className="container-page relative z-20 flex min-h-[22rem] items-center justify-center py-14 text-center md:min-h-[30rem] md:py-20">
+        <div className="w-full max-w-4xl rounded-2xl border border-white/20 bg-slate-950/75 p-6 shadow-2xl backdrop-blur-sm md:p-10">
           <p className="eyebrow animate-rise text-primary">{eyebrow}</p>
           <h1 className="animate-rise mt-4 text-4xl font-semibold leading-[1.08] tracking-tight text-white md:text-5xl lg:text-6xl">{title}</h1>
-          {intro && <p className="animate-rise mt-5 max-w-2xl text-base text-white/85 md:text-lg">{intro}</p>}
-          {children && <div className="animate-rise mt-8">{children}</div>}
+          {intro && <p className="animate-rise mx-auto mt-5 max-w-2xl text-base text-white/90 md:text-lg">{intro}</p>}
+          {children && <div className="animate-rise mt-8 flex flex-wrap justify-center gap-3">{children}</div>}
         </div>
       </div>
     </section>
