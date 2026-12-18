@@ -24,6 +24,7 @@ import { ReviewModerationPanel } from "@/components/superadmin/ReviewModerationP
 import { ProductClientCentrePanel } from "@/components/superadmin/ProductClientCentrePanel";
 import { PlatformContactProfilePanel } from "@/components/superadmin/PlatformContactProfilePanel";
 import { ClientImplementationPanel } from "@/components/superadmin/ClientImplementationPanel";
+import { SuperadminDocumentsPanel } from "@/components/superadmin/SuperadminDocumentsPanel";
 
 type PermissionSnapshot = { platform_role: string; permissions: string[]; root: boolean };
 type MfaSnapshot = {
@@ -71,6 +72,12 @@ export const SUPERADMIN_TABS: Tab[] = [
     label: "Client Implementation",
     permission: "organizations.read",
     endpoint: "/admin/platform/product-centre/clients",
+  },
+  {
+    id: "documents",
+    label: "Documents & Master Plans",
+    permission: "organizations.read",
+    endpoint: "",
   },
   {
     id: "organizations",
@@ -285,6 +292,7 @@ export function SuperadminWorkspace() {
   }, [ready, token, navigate]);
 
   const loadTab = useCallback(async (tab: Tab) => {
+    if (!tab.endpoint) { setData(null); setDataError(null); setDataLoading(false); return; }
     setDataLoading(true);
     setDataError(null);
     try {
