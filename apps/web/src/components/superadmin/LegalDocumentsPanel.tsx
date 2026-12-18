@@ -5,7 +5,6 @@ import {
   FilePlus2,
   Eye,
   Pencil,
-  CheckCircle2,
   Globe,
   GlobeLock,
   History,
