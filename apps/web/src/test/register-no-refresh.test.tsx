@@ -112,6 +112,9 @@ describe("organization registration submission", () => {
     fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "jane@example.test" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "strong-password-123" } });
     fireEvent.change(screen.getByLabelText("Mobile number (used for M-Pesa)"), { target: { value: "+254712345678" } });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Create organisation and continue" })).not.toBeDisabled(),
+    );
   }
 
   const expectedPayload = (overrides: Record<string, unknown> = {}) => ({
@@ -157,7 +160,7 @@ describe("organization registration submission", () => {
   it("submits selected Custom solution categories rather than client-invented module keys", async () => {
     renderRegistration();
     await completeDetails();
-    fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+    fireEvent.click(screen.getByRole("button", { name: /Custom/ }));
     fireEvent.click(await screen.findByRole("checkbox", { name: /Finance/ }));
     fireEvent.click(screen.getByRole("button", { name: "Create organisation and continue" }));
 
