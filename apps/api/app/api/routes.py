@@ -3690,7 +3690,12 @@ def create_accounting_invoice(payload:AccountingInvoiceIn,membership=Depends(act
         due_date=datetime.combine(payload.due_date,time.min,tzinfo=timezone.utc),
         currency=payload.currency,control_account_id=control.id,subtotal=subtotal,
         tax_total=tax_total,total=total,amount_paid=Decimal("0"),status="draft",created_by=user.id)
-    db.add(invoice);db.flush()
+    db.add(invoice)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Invoice number already exists in this organization")
     for item,line_sub,line_tax,line_total in computed:
         db.add(AccountingInvoiceLine(
             organization_id=membership.organization_id,invoice_id=invoice.id,
