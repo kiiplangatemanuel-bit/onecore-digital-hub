@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, getApiBaseUrl } from "@/lib/api";
 import {
   applyTenantBrand,
   isPlatformHostname,
@@ -27,6 +27,15 @@ export function AuthShell({
 }) {
   const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
   const tenantHost = !!hostname && !isPlatformHostname(hostname);
+  const publicAppearance = useQuery({
+    queryKey: ["public-site-appearance"],
+    queryFn: () => apiRequest<{ auth_background_url?: string | null; auth_background_content_type?: string | null }>("/public-site/appearance"),
+    enabled: !tenantHost,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+  const authBackgroundUrl = publicAppearance.data?.auth_background_url && getApiBaseUrl() ? getApiBaseUrl() + publicAppearance.data.auth_background_url : null;
+  const authBackgroundIsVideo = publicAppearance.data?.auth_background_content_type?.startsWith("video/");
   const tenantBrandQuery = useQuery({
     queryKey: ["tenant-public-brand", hostname],
     queryFn: () =>
