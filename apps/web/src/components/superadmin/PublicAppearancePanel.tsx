@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ImagePlus, UploadCloud, Save, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -60,8 +60,19 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
     },
     onError: (error) => toast.error(describeApiError(error)),
   });
-  const previewLogo = useMemo(() => logoFile ? URL.createObjectURL(logoFile) : null, [logoFile]);
-  const previewImages = useMemo(() => Object.fromEntries(Object.entries(files).map(([key, file]) => [key, URL.createObjectURL(file)])), [files]);
+  const [previewLogo, setPreviewLogo] = useState<string | null>(null);
+  const [previewImages, setPreviewImages] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!logoFile) { setPreviewLogo(null); return; }
+    const url = URL.createObjectURL(logoFile);
+    setPreviewLogo(url);
+    return () => URL.revokeObjectURL(url);
+  }, [logoFile]);
+  useEffect(() => {
+    const urls = Object.fromEntries(Object.entries(files).map(([key, file]) => [key, URL.createObjectURL(file)]));
+    setPreviewImages(urls);
+    return () => Object.values(urls).forEach((url) => URL.revokeObjectURL(url));
+  }, [files]);
   const imageUrl = (path?: string | null) => path && mediaBase ? mediaBase + path : null;
   const canSave = !!logoFile || Object.keys(files).length > 0;
   return (
