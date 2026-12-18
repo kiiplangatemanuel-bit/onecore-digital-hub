@@ -62,7 +62,7 @@ export function Section({ eyebrow, title, intro, children, className }: {
       <div className="pointer-events-none absolute inset-0 z-10 bg-background/75" />
       <div className="container-page relative z-20">
         <div className="rounded-2xl border border-border/70 bg-background p-5 shadow-elevated md:p-8">
-          {(eyebrow || title) && <div className="mb-8 max-w-2xl">
+          {(eyebrow || title) && <div className="mx-auto mb-8 max-w-3xl text-center">
             {eyebrow && <p className="eyebrow text-primary">{eyebrow}</p>}
             {title && <h2 className="mt-3 text-3xl font-semibold md:text-4xl">{title}</h2>}
             {intro && <p className="mt-4 text-muted-foreground">{intro}</p>}
