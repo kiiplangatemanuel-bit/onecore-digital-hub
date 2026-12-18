@@ -72,10 +72,34 @@ const sectors = [
     icon: Workflow,
   },
   {
-    title: "Government & institutions",
-    detail: "Secure identity, controlled workflows, records, reporting and accountable service delivery.",
+    title: "Government & public sector",
+    detail: "County revenue, licensing, citizen services, digital records and accountable public service delivery.",
     slug: "platform-intelligence",
     icon: ShieldCheck,
+  },
+  {
+    title: "Healthcare",
+    detail: "Hospital, clinic, pharmacy and laboratory workflows, patient administration and billing.",
+    slug: "healthcare-management",
+    icon: HeartPulse,
+  },
+  {
+    title: "Financial cooperatives",
+    detail: "SACCO, microfinance, savings, lending, member services and financial reporting.",
+    slug: "financial-institutions",
+    icon: Landmark,
+  },
+  {
+    title: "Agriculture & dairy",
+    detail: "Farm production, farmer accounts, milk collection, cooperative operations and payments.",
+    slug: "agriculture-dairy",
+    icon: Workflow,
+  },
+  {
+    title: "Manufacturing & logistics",
+    detail: "Production planning, inventory, fleet, dispatch and supply chain management.",
+    slug: "manufacturing-management",
+    icon: Server,
   },
 ];
 
@@ -327,32 +351,30 @@ function Home() {
         <div className="grid-lines pointer-events-none absolute inset-0 opacity-30 lg:hidden" />
         <div className="container-page relative py-20 md:py-32">
           <p className="eyebrow animate-rise text-primary">
-            OneCore Solutions Ltd · Enterprise software & digital transformation
+            OneCore Solutions Ltd · Enterprise technology, software & ICT services
           </p>
           <h1 className="animate-rise mt-5 max-w-2xl text-4xl font-semibold leading-[1.05] md:text-6xl lg:text-7xl">
-            Enterprise systems that move your organisation forward.
+            Technology solutions for organisations building what comes next.
           </h1>
           <p className="animate-rise mt-6 max-w-xl text-base text-ink-muted md:text-lg">
-            OneCore designs, implements and supports integrated business systems, digital platforms
-            and data solutions for universities, schools, growing companies and public institutions.
-            One accountable technology partner — from planning to long-term support.
+            We deliver enterprise software, industry-specific management systems, custom web and mobile applications, cloud infrastructure, cybersecurity, data intelligence and ICT consultancy. From strategy and implementation to support, OneCore is your technology partner.
           </p>
           <div className="animate-rise mt-9 flex flex-wrap gap-3">
             <Button variant="hero" size="lg" asChild>
               <Link to="/support">
-                Talk to our team <ArrowRight />
+                Book a consultation <ArrowRight />
               </Link>
             </Button>
             <Button variant="ink" size="lg" asChild>
-              <Link to="/products">Explore our products</Link>
+              <Link to="/solutions">Explore our solutions</Link>
             </Button>
           </div>
           <div className="animate-rise mt-14 grid max-w-2xl grid-cols-2 gap-px overflow-hidden rounded-xl border border-ink-border bg-ink-border sm:grid-cols-4">
             {[
-              ["Education", "Universities, colleges & schools"],
-              ["Enterprise", "Finance, people & operations"],
-              ["Public sector", "Institutions & service delivery"],
-              ["Digital services", "Cloud, data & integrations"],
+              ["Education", "Schools, colleges & universities"],
+              ["Financial services", "SACCOs, lenders & insurers"],
+              ["Healthcare", "Hospitals, clinics & pharmacies"],
+              ["Enterprise & public sector", "Business and government operations"],
             ].map(([title, detail]) => (
               <div key={title} className="bg-ink-raised px-4 py-4">
                 <p className="text-sm font-semibold text-ink-foreground">{title}</p>
