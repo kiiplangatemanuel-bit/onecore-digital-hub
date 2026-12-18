@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   Smartphone,
   Wrench,
+  Workflow,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
@@ -44,6 +45,7 @@ const serviceGroups = [
       { title: "Cloud, hosting & DevOps", detail: "Cloud architecture, application deployment, managed hosting, monitoring, backups and recovery planning.", icon: Cloud, product: "infrastructure" },
       { title: "System integration & APIs", detail: "Connect business applications, M-Pesa, banks, accounting, statutory platforms and external services.", icon: Network, product: "fintech" },
       { title: "ICT infrastructure & networking", detail: "Infrastructure planning, server and network configuration, deployment and technical support.", icon: Wrench, product: "infrastructure" },
+      { title: "Managed IT support & maintenance", detail: "Ongoing application maintenance, user support, system monitoring, technical documentation and service improvement.", icon: Wrench, product: "infrastructure" },
     ],
   },
   {
@@ -53,6 +55,7 @@ const serviceGroups = [
       { title: "Cybersecurity services", detail: "Security reviews, access governance, hardening, vulnerability remediation and security awareness.", icon: ShieldCheck, product: "security" },
       { title: "Data engineering & business intelligence", detail: "Database design, data migration, reporting pipelines, executive dashboards and analytics.", icon: Database, product: "data" },
       { title: "ICT consultancy & digital transformation", detail: "Technology assessments, solution architecture, process digitisation, implementation planning and change support.", icon: GraduationCap, product: "corporate-management" },
+      { title: "Business process automation", detail: "Map and streamline approvals, document routing, task hand-offs and repeatable business workflows.", icon: Workflow, product: "platform-intelligence" },
     ],
   },
 ];
