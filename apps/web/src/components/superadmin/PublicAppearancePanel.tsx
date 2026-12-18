@@ -1,0 +1,106 @@
+import { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ImagePlus, UploadCloud, Save, RefreshCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { apiRequest, apiUpload, describeApiError, getApiBaseUrl } from "@/lib/api";
+import { toast } from "sonner";
+
+const slots = [
+  ["hero", "Homepage hero"],
+  ["platform", "Platform architecture"],
+  ["products", "Products & platforms"],
+  ["solutions", "Industry solutions"],
+  ["services", "Technology services"],
+  ["sectors", "Who we serve"],
+  ["testimonials", "Testimonials"],
+  ["cta", "Call to action"],
+  ["about", "About OneCore"],
+  ["careers", "Careers"],
+  ["trust", "Trust & Security"],
+] as const;
+type Slot = typeof slots[number][0];
+type Appearance = { logo_media_id: string | null; logo_url: string | null; section_backgrounds: Record<string, string>; version: number };
+type Uploaded = { media_id: string; filename: string; content_type: string };
+
+export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
+  const qc = useQueryClient();
+  const [logoFile, setLogoFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<Partial<Record<Slot, File>>>({});
+  const appearance = useQuery({
+    queryKey: ["public-site-appearance-admin"],
+    queryFn: () => apiRequest<Appearance>("/admin/public-site/appearance"),
+    retry: false,
+  });
+  const mediaBase = getApiBaseUrl();
+  const save = useMutation({
+    mutationFn: async () => {
+      const current = appearance.data;
+      if (!current) throw new Error("Current appearance settings are not available");
+      let logoId = current.logo_media_id;
+      if (logoFile) logoId = (await apiUpload<Uploaded>("/admin/public-site/media", logoFile)).media_id;
+      const backgrounds: Record<string, string> = {};
+      for (const [key, value] of Object.entries(current.section_backgrounds ?? {})) {
+        const match = value.match(/\/media\/([a-f0-9]+)$/i);
+        if (match) backgrounds[key] = match[1];
+      }
+      for (const [key, file] of Object.entries(files)) {
+        if (file) backgrounds[key] = (await apiUpload<Uploaded>("/admin/public-site/media", file)).media_id;
+      }
+      return apiRequest<Appearance>("/admin/public-site/appearance", {
+        method: "PUT",
+        body: { logo_media_id: logoId, section_backgrounds: backgrounds, reason: "Updated public brand logo and section background images" },
+      });
+    },
+    onSuccess: async () => {
+      toast.success("Public website branding published");
+      setLogoFile(null);
+      setFiles({});
+      await qc.invalidateQueries({ queryKey: ["public-site-appearance-admin"] });
+      await qc.invalidateQueries({ queryKey: ["public-site-appearance"] });
+    },
+    onError: (error) => toast.error(describeApiError(error)),
+  });
+  const previewLogo = useMemo(() => logoFile ? URL.createObjectURL(logoFile) : null, [logoFile]);
+  const previewImages = useMemo(() => Object.fromEntries(Object.entries(files).map(([key, file]) => [key, URL.createObjectURL(file)])), [files]);
+  const imageUrl = (path?: string | null) => path && mediaBase ? mediaBase + path : null;
+  const canSave = !!logoFile || Object.keys(files).length > 0;
+  return (
+    <section className="space-y-5 rounded-xl border bg-card p-5">
+      <header className="flex items-start gap-3">
+        <span className="rounded-lg bg-primary/10 p-2 text-primary"><ImagePlus className="size-5" /></span>
+        <div>
+          <h2 className="font-semibold">Public Website Branding & Media Centre</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Manage the global OneCore logo and image backgrounds for public website sections. Changes apply to OneCore public pages only; client portal branding remains separate.</p>
+        </div>
+      </header>
+      {appearance.isPending ? <p className="text-sm text-muted-foreground">Loading published appearance…</p> : appearance.isError ? <p role="alert" className="text-sm text-destructive">{describeApiError(appearance.error)}</p> : (
+        <>
+          <div className="space-y-3 rounded-lg border p-4">
+            <div>
+              <h3 className="font-medium">OneCore logo · upper-right header position</h3>
+              <p className="text-xs text-muted-foreground">Upload a transparent PNG or WebP logo for the public company website.</p>
+            </div>
+            {(previewLogo || imageUrl(appearance.data?.logo_url)) && <img src={previewLogo || imageUrl(appearance.data?.logo_url) || ""} alt="OneCore logo preview" className="max-h-20 max-w-64 rounded bg-muted p-2 object-contain" />}
+            {canManage && <input aria-label="Upload OneCore public logo" type="file" accept="image/png,image/webp,image/jpeg" onChange={(event) => setLogoFile(event.target.files?.[0] ?? null)} className="block w-full text-sm" />}
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            {slots.map(([key, label]) => {
+              const existing = appearance.data?.section_backgrounds?.[key];
+              const preview = previewImages[key];
+              return <div key={key} className="space-y-2 rounded-lg border p-3">
+                <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold">{label}</h3><span className="text-[10px] text-muted-foreground">{files[key] ? "New image selected" : existing ? "Published" : "Not configured"}</span></div>
+                {(preview || imageUrl(existing)) && <img src={preview || imageUrl(existing) || ""} alt={label + " background preview"} className="h-28 w-full rounded-md object-cover" />}
+                {canManage && <input aria-label={"Upload " + label + " background"} type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={(event) => setFiles((old) => ({ ...old, [key]: event.target.files?.[0] ?? undefined }))} className="block w-full text-xs" />}
+              </div>;
+            })}
+          </div>
+          {canManage ? <div className="flex flex-wrap items-center gap-3 border-t pt-4">
+            <Button disabled={!canSave || save.isPending} onClick={() => save.mutate()}><UploadCloud className="mr-2 size-4" />{save.isPending ? "Uploading & publishing…" : "Publish branding & images"}</Button>
+            <Button variant="outline" onClick={() => void appearance.refetch()} disabled={appearance.isFetching}><RefreshCw className="mr-2 size-4" />Refresh</Button>
+            <span className="text-xs text-muted-foreground">Version {appearance.data.version}. Images are scanned and stored in managed object storage.</span>
+          </div> : <p className="text-sm text-muted-foreground">Read-only. Global configuration management permission is required to publish branding.</p>}
+        </>
+      )}
+    </section>
+  );
+}
