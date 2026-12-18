@@ -32,6 +32,7 @@ function Register() {
   const selectedPlan = plans.find((item) => item.code === planCode);
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (mutation.isPending) return;
     const fd = new FormData(e.currentTarget);
     const parsed = registerSchema.safeParse({ name: fd.get("name"), organization: fd.get("organization"), email: fd.get("email"), password: fd.get("password") });
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
