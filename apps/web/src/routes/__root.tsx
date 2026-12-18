@@ -16,7 +16,8 @@ import { Toaster } from "@/components/ui/sonner";
 import { themeInitScript } from "@/components/site/ThemeToggle";
 import { OneCoreAIFloatingAssistant } from "@/components/workspace/OneCoreAIFloatingAssistant";
 import { isPlatformHostname, isTenantRouteAllowed } from "@/lib/tenant-branding";
-import { api, restoreSession, setActiveBranchId, setActiveOrganizationId, useAuthSession } from "@/lib/api";
+import { api, setActiveBranchId, setActiveOrganizationId, useAuthSession } from "@/lib/api";
+import { AuthSessionBootstrap } from "@/components/auth/AuthSessionBootstrap";
 
 function NotFoundComponent() {
   return (
@@ -128,13 +129,6 @@ function RootShell({ children }: { children: ReactNode }) {
       </body>
     </html>
   );
-}
-
-export function AuthSessionBootstrap() {
-  useEffect(() => {
-    void restoreSession();
-  }, []);
-  return null;
 }
 
 function TenantHostGate({ children }: { children: ReactNode }) {
