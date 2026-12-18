@@ -102,6 +102,18 @@ const sectors = [
     slug: "manufacturing-management",
     icon: Server,
   },
+  {
+    title: "Libraries & knowledge services",
+    detail: "Catalogues, circulation, digital resources, memberships and learning collections.",
+    slug: "library-management",
+    icon: GraduationCap,
+  },
+  {
+    title: "Fleet & transport",
+    detail: "Vehicles, drivers, dispatch, maintenance, fuel and fleet cost controls.",
+    slug: "fleet-management",
+    icon: Truck,
+  },
 ];
 
 const coreServices = [
@@ -490,8 +502,7 @@ function Home() {
             return (
               <Link
                 key={service.slug}
-                to="/products/$slug"
-                params={{ slug: service.slug }}
+                to="/services"
                 className="group flex flex-col bg-card p-7 transition-colors hover:bg-accent/40"
               >
                 <span className="inline-flex rounded-lg bg-primary/10 p-2.5 text-primary">
@@ -508,6 +519,9 @@ function Home() {
               </Link>
             );
           })}
+        </div>
+        <div className="mt-7">
+          <Button variant="outline" asChild><Link to="/services">Explore all technology services <ArrowRight /></Link></Button>
         </div>
       </Section>
 
