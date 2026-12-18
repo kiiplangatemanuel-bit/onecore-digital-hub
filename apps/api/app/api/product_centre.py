@@ -1167,6 +1167,30 @@ def provision_product_client(
         f"Provisioned {canonical_product} ({pkg.package_code})",
         product_key=canonical_product,
     )
+    # Tenant branding is part of managed onboarding, not an optional public
+    # signup feature. Grant it at provisioning; custom-domain access is granted
+    # only when OneCore has recorded an organisation-owned hostname.
+    for entitlement_key, enabled, reason in (
+        ("white-label-branding", True, "Included in managed organisation onboarding"),
+        ("custom-domain", bool(custom_domain), "Custom domain supplied during managed onboarding"),
+    ):
+        entitlement = db.query(TenantEntitlement).filter_by(
+            organization_id=org.id, entitlement_key=entitlement_key
+        ).with_for_update().first()
+        if entitlement is None:
+            db.add(TenantEntitlement(
+                organization_id=org.id,
+                entitlement_key=entitlement_key,
+                enabled=enabled,
+                source="contract",
+                reason=reason,
+                created_by_user_id=user.id,
+            ))
+        else:
+            entitlement.enabled = enabled
+            entitlement.source = "contract"
+            entitlement.reason = reason
+            entitlement.created_by_user_id = user.id
     _upsert_module_activation_record(db, org.id, user.id, runtime_modules)
 
     if canonical_product == "onecore-education":
