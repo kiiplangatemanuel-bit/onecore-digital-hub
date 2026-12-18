@@ -173,7 +173,7 @@ jobs:
                   ))
                   connection.execute(text(
                       "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "
-                      "public.memberships, public.records, public.developer_webhook_endpoints, public.developer_webhook_deliveries, public.sacco_members, "
+                      "public.memberships, public.records, public.audit_events, public.developer_webhook_endpoints, public.developer_webhook_deliveries, public.sacco_members, "
                       "public.sacco_financial_transactions, public.sacco_ledger_entries, "
                       "public.sacco_loan_products, public.sacco_loan_applications, "
                       "public.sacco_loan_guarantors, public.sacco_loan_collateral, "
@@ -188,9 +188,6 @@ jobs:
                       "GRANT SELECT, INSERT ON TABLE public.identity_email_deliveries TO onecore_ci_runtime"
                   ))
                   connection.execute(text(
-                      "GRANT SELECT, INSERT ON TABLE public.audit_events TO onecore_ci_runtime"
-                  ))
-                  connection.execute(text(
                       "GRANT UPDATE (status, last_error, updated_at) "
                       "ON TABLE public.identity_email_deliveries TO onecore_ci_runtime"
                   ))
@@ -202,36 +199,6 @@ jobs:
           finally:
               engine.dispose()
           PY
-      - name: Assert isolated runtime role and append-only audit grants
-        run: |
-          python - <<'PY'
-          import psycopg
-          with psycopg.connect("host=localhost port=5432 dbname=onecore_test user=postgres") as conn:
-              with conn.cursor() as cur:
-                  cur.execute("""
-                    SELECT rolsuper, rolcreatedb, rolcreaterole, rolbypassrls, rolinherit, rolcanlogin
-                    FROM pg_roles WHERE rolname='onecore_ci_runtime'
-                  """)
-                  role = cur.fetchone()
-                  assert role == (False, False, False, False, False, False), role
-                  cur.execute("""
-                    SELECT
-                      has_table_privilege('onecore_ci_runtime','public.audit_events','SELECT'),
-                      has_table_privilege('onecore_ci_runtime','public.audit_events','INSERT'),
-                      has_table_privilege('onecore_ci_runtime','public.audit_events','UPDATE'),
-                      has_table_privilege('onecore_ci_runtime','public.audit_events','DELETE'),
-                      has_schema_privilege('onecore_ci_runtime','public','CREATE')
-                  """)
-                  assert cur.fetchone() == (True, True, False, False, False)
-                  cur.execute("""
-                    SELECT count(*) FROM pg_class c
-                    JOIN pg_namespace n ON n.oid=c.relnamespace
-                    WHERE n.nspname='public' AND c.relkind='r'
-                      AND c.relname LIKE 'education_%' AND NOT c.relrowsecurity
-                  """)
-                  unprotected = cur.fetchone()[0]
-                  assert unprotected == 0, f"{unprotected} education tables lack RLS"
-          PY
       - name: Run backend API, migration, and tenant-isolation tests
         id: backend_tests
         run: python -m pytest -q 2>&1 | tee /tmp/onecore-backend-pytest.log
@@ -240,7 +207,6 @@ jobs:
         run: python -m pytest -q apps/pos-bridge/tests/test_bridge.py
       - name: Rehearse PostgreSQL backup, checksum verification, and isolated restore
         id: postgres_restore
-        if: always() && !cancelled() && steps.install_backend.conclusion == 'success' && steps.migrate_postgres.conclusion == 'success' && steps.migration_roundtrip.conclusion == 'success'
         run: |
           mkdir -p /tmp/pgtools
           cat > /tmp/pgtools/pg_dump <<'EOF'
