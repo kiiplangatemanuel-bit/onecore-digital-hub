@@ -1,9 +1,8 @@
 import { useEffect } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, Building2, Layers, ShieldCheck, Workflow } from "lucide-react";
-import heroImage from "@/assets/hero-infrastructure.jpg";
 import { Button } from "@/components/ui/button";
-import { CtaBand, Section } from "@/components/site/blocks";
+import { CtaBand, PageHero, Section } from "@/components/site/blocks";
 import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { TestimonialsSection } from "@/components/site/TestimonialsSection";
@@ -45,40 +44,23 @@ export function HomePage() {
 
   return (
     <SiteLayout>
-      <section className="surface-ink relative overflow-hidden border-b border-ink-border">
-        <img
-          src={heroImage}
-          alt=""
-          width={1600}
-          height={1104}
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-25"
-        />
-        <div className="grid-lines pointer-events-none absolute inset-0 opacity-35 [mask-image:linear-gradient(to_bottom,black,transparent)]" />
-        <div className="container-page relative py-16 md:py-24 lg:py-28">
-          <p className="eyebrow animate-rise text-primary">OneCore Digital Hub</p>
-          <h1 className="animate-rise mt-4 max-w-4xl text-4xl font-semibold leading-[1.06] tracking-tight md:text-5xl lg:text-6xl">
-            One platform. Every organization. Anywhere.
-          </h1>
-          <p className="animate-rise mt-6 max-w-2xl text-base text-ink-muted md:text-lg">
-            Enterprise software, ERP, website engineering and ICT solutions built for schools,
-            universities, businesses, corporate organizations and public and private institutions —
-            unified on one identity, authorization model and live API.
-          </p>
-          <div className="animate-rise mt-8 flex flex-wrap gap-3">
-            <Button variant="hero" size="lg" asChild>
-              <Link to="/support">
-                Talk to our team <ArrowRight />
-              </Link>
-            </Button>
-            <Button variant="ink" size="lg" asChild>
-              <Link to="/products">Explore products</Link>
-            </Button>
-            <Button variant="ink" size="lg" asChild>
-              <Link to="/solutions">View solutions</Link>
-            </Button>
-          </div>
+      <PageHero
+        eyebrow="OneCore Digital Hub"
+        title="One platform. Every organization. Anywhere."
+        intro="Enterprise software, ERP, website engineering and ICT solutions built for schools, universities, businesses, corporate organizations and public and private institutions — unified on one identity, authorization model and live API."
+      >
+        <div className="flex flex-wrap gap-3">
+          <Button variant="hero" size="lg" asChild>
+            <Link to="/support">Talk to our team <ArrowRight /></Link>
+          </Button>
+          <Button variant="ink" size="lg" asChild>
+            <Link to="/products">Explore products</Link>
+          </Button>
+          <Button variant="ink" size="lg" asChild>
+            <Link to="/solutions">View solutions</Link>
+          </Button>
         </div>
-      </section>
+      </PageHero>
 
       <Section
         eyebrow="Platform architecture"
