@@ -48,6 +48,7 @@ import { Route as AccountSecurityRouteImport } from './routes/account.security'
 import { Route as AdminIndexRouteImport } from './routes/admin.index'
 import { Route as AdminCorporateRouteImport } from './routes/admin.corporate'
 import { Route as AdminLoginRouteImport } from './routes/admin.login'
+import { Route as StaffsLoginRouteImport } from './routes/staffs.login'
 import { Route as AppModuleRouteImport } from './routes/app.$module'
 import { Route as AppAiRouteImport } from './routes/app.ai'
 import { Route as AppBillingRouteImport } from './routes/app.billing'
@@ -275,6 +276,11 @@ const AdminLoginRoute = AdminLoginRouteImport.update({
   path: '/login',
   getParentRoute: () => AdminRoute,
 } as any)
+const StaffsLoginRoute = StaffsLoginRouteImport.update({
+  id: '/staffs/login',
+  path: '/staffs/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AppModuleRoute = AppModuleRouteImport.update({
   id: '/$module',
   path: '/$module',
@@ -465,6 +471,7 @@ export interface FileRoutesByFullPath {
   '/account/security': typeof AccountSecurityRoute
   '/admin/corporate': typeof AdminCorporateRoute
   '/admin/login': typeof AdminLoginRoute
+  '/staffs/login': typeof StaffsLoginRoute
   '/app/$module': typeof AppModuleRoute
   '/app/ai': typeof AppAiRoute
   '/app/billing': typeof AppBillingRoute
@@ -534,6 +541,7 @@ export interface FileRoutesByTo {
   '/account/security': typeof AccountSecurityRoute
   '/admin/corporate': typeof AdminCorporateRoute
   '/admin/login': typeof AdminLoginRoute
+  '/staffs/login': typeof StaffsLoginRoute
   '/app/$module': typeof AppModuleRoute
   '/app/ai': typeof AppAiRoute
   '/app/billing': typeof AppBillingRoute
@@ -606,6 +614,7 @@ export interface FileRoutesById {
   '/account/security': typeof AccountSecurityRoute
   '/admin/corporate': typeof AdminCorporateRoute
   '/admin/login': typeof AdminLoginRoute
+  '/staffs/login': typeof StaffsLoginRoute
   '/app/$module': typeof AppModuleRoute
   '/app/ai': typeof AppAiRoute
   '/app/billing': typeof AppBillingRoute
@@ -1554,6 +1563,7 @@ const rootRouteChildren: RootRouteChildren = {
   VerifyEmailRoute: VerifyEmailRoute,
   AccountSecurityRoute: AccountSecurityRoute,
   RegistrationRecoverRoute: RegistrationRecoverRoute,
+  StaffsLoginRoute: StaffsLoginRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

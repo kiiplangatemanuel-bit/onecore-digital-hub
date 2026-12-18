@@ -529,7 +529,7 @@ function Home() {
             <ul className="space-y-3 text-sm">
               {["Guided organisation registration and provisioning", "Tenant-specific logo, colours, website and login branding", "Custom-domain ownership verification and HTTPS activation", "Shared identity with tenant, branch, role and module isolation"].map((item) => <li key={item} className="flex gap-3"><Check className="mt-0.5 size-4 shrink-0 text-primary" />{item}</li>)}
             </ul>
-            <Button className="mt-6 w-full" asChild><Link to="/register">Start organisation onboarding <ArrowRight /></Link></Button>
+            <Button className="mt-6 w-full" asChild><Link to="/support">Request a consultation <ArrowRight /></Link></Button>
           </div>
         </div>
       </section>
@@ -575,7 +575,7 @@ function Home() {
       >
         <div className="flex flex-wrap gap-3">
           <Button variant="outline" asChild>
-            <Link to="/login">Log in to your workspace</Link>
+            <Link to="/support">Contact our team</Link>
           </Button>
           <Button variant="ghost" asChild>
             <Link to="/trust">

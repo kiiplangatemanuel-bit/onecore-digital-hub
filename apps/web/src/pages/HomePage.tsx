@@ -66,8 +66,8 @@ export function HomePage() {
           </p>
           <div className="animate-rise mt-8 flex flex-wrap gap-3">
             <Button variant="hero" size="lg" asChild>
-              <Link to="/register">
-                Get Started <ArrowRight />
+              <Link to="/support">
+                Talk to our team <ArrowRight />
               </Link>
             </Button>
             <Button variant="ink" size="lg" asChild>

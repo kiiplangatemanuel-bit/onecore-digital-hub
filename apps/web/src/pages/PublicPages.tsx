@@ -79,8 +79,8 @@ export function HomePage() {
             </p>
             <div className="animate-rise mt-8 flex flex-wrap gap-3">
               <Button variant="hero" size="lg" asChild>
-                <Link to="/register">
-                  Get Started <ArrowRight />
+                <Link to="/support">
+                  Talk to our team <ArrowRight />
                 </Link>
               </Button>
               <Button variant="ink" size="lg" asChild>
@@ -230,8 +230,8 @@ export function ProductDetailPage() {
       >
         <div className="flex flex-wrap gap-3">
           <Button variant="hero" asChild>
-            <Link to="/register">
-              Start onboarding <ArrowRight />
+            <Link to="/support">
+              Request a consultation <ArrowRight />
             </Link>
           </Button>
           <Button variant="ink" asChild>
@@ -454,7 +454,7 @@ export function PricingPage() {
                 </div>
                 <div className="mt-6">
                   <Button asChild className="w-full">
-                    <Link to="/register">Select plan</Link>
+                    <Link to="/support">Request a quotation</Link>
                   </Button>
                 </div>
               </article>
@@ -638,13 +638,6 @@ export function SupportPage() {
       <Section>
         <div className="mx-auto max-w-2xl rounded-xl border bg-card p-6 shadow-elevated">
           <h2 className="text-xl font-semibold">Contact OneCore Support</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Existing customers with an account can{" "}
-            <Link to="/login" className="text-primary underline">
-              sign in
-            </Link>{" "}
-            to track live SLA tickets.
-          </p>
           {!configured ? (
             <div className="mt-6">
               <ApiPendingNotice feature="Public support intake" />

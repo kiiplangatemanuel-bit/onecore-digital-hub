@@ -46,11 +46,15 @@ function Login() {
 
 export function LoginForm({
   adminMode = false,
+  superadminMode = false,
+  staffMode = false,
   developerMode = false,
   applicantMode = false,
   partnerMode = false,
 }: {
   adminMode?: boolean;
+  superadminMode?: boolean;
+  staffMode?: boolean;
   developerMode?: boolean;
   applicantMode?: boolean;
   partnerMode?: boolean;
@@ -176,7 +180,7 @@ export function LoginForm({
     challenge.reset();
     login.mutate({
       ...parsed.data,
-      audience: adminMode ? "admin" : developerMode ? "developer" : "customer",
+      audience: adminMode || superadminMode || staffMode ? "admin" : developerMode ? "developer" : "customer",
       onStatus: setLoginStatus,
     });
   };
@@ -246,7 +250,11 @@ export function LoginForm({
     "recruitment_admin",
   ];
   const privileged = privilegedRoles.includes(role);
-  const canOpenAdmin = privileged;
+  const canOpenAdmin = superadminMode
+    ? role === "root_superadmin"
+    : staffMode
+      ? privileged && role !== "root_superadmin"
+      : privileged;
   const adminDestination = role === "root_superadmin" ? "/superadmin" : "/admin";
   const developerOrganizations = useQuery({
     queryKey: ["developer-login-organizations"],
@@ -269,6 +277,22 @@ export function LoginForm({
   const developerAllowed = developerAccess.data?.modules.includes("developer") === true;
   useEffect(() => {
     if (!signedIn || profile.isPending || profile.isError || !profile.data) return;
+    if (superadminMode) {
+      if (role === "root_superadmin") void navigate({ to: "/superadmin" });
+      else {
+        api.logout();
+        setAccessMessage("This account is not the authorized OneCore root Superadmin account.");
+      }
+      return;
+    }
+    if (staffMode) {
+      if (privileged && role !== "root_superadmin") void navigate({ to: "/admin" });
+      else {
+        api.logout();
+        setAccessMessage("This account does not have an authorized OneCore staff administration role.");
+      }
+      return;
+    }
     if (adminMode) {
       if (canOpenAdmin) void navigate({ to: adminDestination });
       else {
@@ -280,7 +304,9 @@ export function LoginForm({
     if (privileged) {
       api.logout();
       setAccessMessage(
-        "Platform administrator accounts must use the restricted administrator sign-in page. Enter /admin/login directly in your browser.",
+        role === "root_superadmin"
+          ? "OneCore Superadmin accounts must use /admin/login."
+          : "OneCore staff accounts must use /staffs/login.",
       );
       return;
     }
@@ -315,6 +341,8 @@ export function LoginForm({
     profile.isError,
     profile.data,
     adminMode,
+    superadminMode,
+    staffMode,
     developerMode,
     applicantMode,
     partnerMode,
@@ -330,8 +358,12 @@ export function LoginForm({
   return (
     <AuthShell
       title={
-        adminMode
-          ? "Administrator sign in"
+        superadminMode
+          ? "OneCore Superadmin sign in"
+          : staffMode
+            ? "OneCore Staff sign in"
+            : adminMode
+              ? "Administrator sign in"
           : developerMode
             ? "Developer sign in"
             : applicantMode
@@ -341,8 +373,12 @@ export function LoginForm({
                 : "Customer sign in"
       }
       subtitle={
-        adminMode
-          ? "Use your privileged account to access platform administration."
+        superadminMode
+          ? "Restricted access for the OneCore root Superadmin account."
+          : staffMode
+            ? "Authorized OneCore staff can access internal operations and support tools."
+            : adminMode
+              ? "Use your privileged account to access platform administration."
           : developerMode
             ? "Sign in to the developer console. Your organization must have Developer API access enabled."
             : applicantMode
@@ -352,13 +388,8 @@ export function LoginForm({
                 : "Access your organisation workspace."
       }
       footer={
-        adminMode ? (
-          <>
-            Customer account?{" "}
-            <Link to="/login" className="font-medium text-primary hover:underline">
-              Customer sign in
-            </Link>
-          </>
+        superadminMode || staffMode || adminMode ? (
+          <>OneCore internal access · Authorized accounts only.</>
         ) : developerMode ? (
           <>
             New developer?{" "}
@@ -502,8 +533,8 @@ export function LoginForm({
                 {profile.isFetching ? "Retrying account check…" : "Retry account check"}
               </Button>
             </div>
-          ) : adminMode || developerMode ? (
-            adminMode && canOpenAdmin ? (
+          ) : adminMode || superadminMode || staffMode || developerMode ? (
+            (adminMode || superadminMode || staffMode) && canOpenAdmin ? (
               <a
                 href={adminDestination}
                 className="mt-3 block font-semibold text-primary underline"
@@ -528,11 +559,11 @@ export function LoginForm({
       ) : (
         <div
           role="form"
-          aria-label={adminMode ? "Administrator sign in" : studentMode ? "Student sign in" : "Customer sign in"}
+          aria-label={superadminMode ? "OneCore Superadmin sign in" : staffMode ? "OneCore Staff sign in" : adminMode ? "Administrator sign in" : studentMode ? "Student sign in" : "Customer sign in"}
           aria-busy={login.isPending}
           className="space-y-4"
         >
-          {!adminMode && !developerMode && !applicantMode && !partnerMode && (
+          {!adminMode && !superadminMode && !staffMode && !developerMode && !applicantMode && !partnerMode && (
             <Button
               type="button"
               variant="outline"
@@ -617,7 +648,7 @@ export function LoginForm({
               Trouble signing in? Contact support
             </Link>
           </p>
-          {!adminMode && !developerMode && !applicantMode && !partnerMode && (
+          {!adminMode && !superadminMode && !staffMode && !developerMode && !applicantMode && !partnerMode && (
             <p className="text-center text-xs text-muted-foreground">
               <a href="/developers/login" className="underline">
                 Developer sign in

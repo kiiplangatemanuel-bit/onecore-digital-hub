@@ -4,8 +4,8 @@ import { pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/admin/login")({
   head: () => pageHead({
-    title: "Administrator sign in",
-    description: "Secure OneCore platform administrator sign in.",
+    title: "OneCore Superadmin sign in",
+    description: "Secure OneCore root Superadmin sign in.",
     path: "/admin/login",
     noindex: true,
   }),
@@ -15,5 +15,5 @@ export const Route = createFileRoute("/admin/login")({
 function AdministratorLogin() {
   // Reuses the canonical password + MFA challenge flow. Platform APIs still
   // enforce the administrator role and verified MFA on the server.
-  return <LoginForm adminMode />;
+  return <LoginForm superadminMode />;
 }
