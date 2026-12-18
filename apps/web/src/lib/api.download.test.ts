@@ -49,10 +49,10 @@ describe("authenticated file downloads", () => {
 describe("authenticated CSV downloads", () => {
   beforeEach(() => {
     vi.stubEnv("VITE_ONECORE_API_URL", "https://api.onecore.test");
-    window.sessionStorage.clear();
-    window.sessionStorage.setItem("onecore_access_token", "employee-session-token");
-    window.sessionStorage.setItem("onecore_active_organization_id", "51");
-    window.sessionStorage.setItem("onecore_active_branch_id", "branch-7");
+    resetAuthSessionForTest(true);
+    setAuthToken("employee-session-token");
+    setActiveOrganizationId("51");
+    setActiveBranchId("branch-7");
   });
 
   afterEach(() => {
@@ -60,6 +60,7 @@ describe("authenticated CSV downloads", () => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     window.sessionStorage.clear();
+    resetAuthSessionForTest(true);
   });
 
   it("sends authenticated tenant and branch context and returns a CSV blob", async () => {
