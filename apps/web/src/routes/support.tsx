@@ -54,7 +54,7 @@ function Support() {
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     setErrors({});
     setSubmittedEmail(parsed.data.email);
-    const domainNote = organisationDomain.trim() ? "\\n\\nOrganisation domain: " + organisationDomain.trim() : "";
+    const domainNote = organisationDomain.trim() ? "\n\nOrganisation domain: " + organisationDomain.trim() : "";
     mutation.mutate({...parsed.data,message: parsed.data.message + domainNote,module_key:moduleKey});
   };
 
