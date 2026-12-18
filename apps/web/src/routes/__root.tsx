@@ -16,7 +16,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { themeInitScript } from "@/components/site/ThemeToggle";
 import { OneCoreAIFloatingAssistant } from "@/components/workspace/OneCoreAIFloatingAssistant";
 import { isPlatformHostname, isTenantRouteAllowed } from "@/lib/tenant-branding";
-import { api, getAccessToken, setActiveBranchId, setActiveOrganizationId } from "@/lib/api";
+import { api, restoreSession, setActiveBranchId, setActiveOrganizationId, useAuthSession } from "@/lib/api";
 
 function NotFoundComponent() {
   return (
@@ -130,6 +130,13 @@ function RootShell({ children }: { children: ReactNode }) {
   );
 }
 
+export function AuthSessionBootstrap() {
+  useEffect(() => {
+    void restoreSession();
+  }, []);
+  return null;
+}
+
 function TenantHostGate({ children }: { children: ReactNode }) {
   const pathname = useLocation({ select: (location) => location.pathname });
   const [hostname, setHostname] = useState("");
@@ -138,7 +145,7 @@ function TenantHostGate({ children }: { children: ReactNode }) {
   }, []);
   const tenantHost = !!hostname && !isPlatformHostname(hostname);
   const allowed = isTenantRouteAllowed(pathname);
-  const token = getAccessToken();
+  const { token } = useAuthSession();
   const tenantWorkspacePath =
     pathname === "/app" ||
     pathname.startsWith("/app/") ||
@@ -199,6 +206,7 @@ function RootComponent() {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <AuthSessionBootstrap />
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <TenantHostGate><Outlet /></TenantHostGate>
       <OneCoreAIFloatingAssistant />
