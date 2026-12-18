@@ -170,8 +170,8 @@ describe("workspace navigation", () => {
   });
 
   it("exposes the same organization workspace destinations in the desktop Workspace menu", async () => {
-    window.sessionStorage.setItem("onecore_access_token", "tenant-token");
-    window.sessionStorage.setItem("onecore_active_organization_id", "42");
+    setAuthToken("tenant-token");
+    setActiveOrganizationId("42");
     vi.spyOn(api, "me").mockResolvedValue({
       id: 42, email: "owner@example.test", full_name: "Owner", platform_role: "customer",
     });
