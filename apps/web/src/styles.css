@@ -349,3 +349,13 @@ main#main section:not(.surface-ink) select,
   .surface-ink h1 { font-size: clamp(2.35rem, 10vw, 3.5rem); }
   .container-page { padding-inline: 1.1rem; }
 }
+
+
+:root[data-onecore-public-theme="true"] body { font-family: var(--public-font), sans-serif; font-size: var(--public-body-size); }
+:root[data-onecore-public-theme="true"] h1, :root[data-onecore-public-theme="true"] h2, :root[data-onecore-public-theme="true"] h3, :root[data-onecore-public-theme="true"] h4 { font-family: var(--public-heading-font), sans-serif; }
+:root[data-onecore-public-theme="true"] header.sticky { background-color: var(--header-background); }
+:root[data-onecore-public-theme="true"] footer:not(.tenant-footer) { background-color: var(--footer-background); }
+:root[data-onecore-public-theme="true"] .text-primary { color: var(--primary); }
+:root[data-onecore-public-theme="true"] .bg-primary { background-color: var(--primary); }
+:root[data-onecore-public-theme="true"] .border-border { border-color: var(--border); }
+:root[data-onecore-public-theme="true"] .public-theme-surface { background-color: var(--card); color: var(--foreground); }
