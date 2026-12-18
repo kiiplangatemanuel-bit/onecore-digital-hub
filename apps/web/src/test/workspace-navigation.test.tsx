@@ -155,7 +155,7 @@ describe("workspace navigation", () => {
     renderHeader();
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
 
-    await screen.findByRole("link", { name: "Dashboard" });
+    await screen.findByRole("link", { name: "Tasks & approvals" });
     expect(screen.getAllByRole("link", { name: "Dashboard" }).some(link => link.getAttribute("href") === "/app")).toBe(true);
     expect(screen.getByRole("link", { name: "Tasks & approvals" })).toHaveAttribute("href", "/app/workflows");
     expect(screen.getByRole("link", { name: "Users, roles & permissions" })).toHaveAttribute("href", "/app/customer-admin");
