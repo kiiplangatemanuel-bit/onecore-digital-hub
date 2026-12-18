@@ -207,7 +207,6 @@ function TestimonialCard({ item }: { item: TestimonialEntry }) {
 export function TestimonialsSection() {
   const configured = isApiConfigured();
   const isDevPreview = import.meta.env.DEV;
-  const [viewMode, setViewMode] = useState<"grid" | "carousel">("grid");
   const [activeIndex, setActiveIndex] = useState(0);
 
   const query = useQuery({
@@ -245,38 +244,7 @@ export function TestimonialsSection() {
               : "Only verified, organization-approved testimonials published through governance appear here."}
         </p>
 
-        {items.length > 1 && (
-          <div
-            className="inline-flex items-center gap-1 rounded-lg border bg-muted/50 p-1"
-            role="group"
-            aria-label="Testimonial layout controls"
-          >
-            <button
-              type="button"
-              onClick={() => setViewMode("grid")}
-              aria-pressed={viewMode === "grid"}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                viewMode === "grid"
-                  ? "bg-card text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              Grid view
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("carousel")}
-              aria-pressed={viewMode === "carousel"}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                viewMode === "carousel"
-                  ? "bg-card text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              Carousel view
-            </button>
-          </div>
-        )}
+
       </div>
 
       {query.isPending && configured ? (
@@ -300,55 +268,16 @@ export function TestimonialsSection() {
           title="No approved testimonials published yet"
           body="Customer stories and institution endorsements are published here only after explicit organization permission and administrator approval."
         />
-      ) : viewMode === "grid" ? (
-        <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-          {items.map((item) => (
-            <TestimonialCard key={item.id} item={item} />
-          ))}
-        </div>
       ) : (
-        <div className="space-y-4" aria-roledescription="carousel" aria-label="Client testimonials">
-          <div aria-live="polite" className="mx-auto max-w-3xl">
-            <TestimonialCard item={items[safeIndex]} />
+        <div className="relative" aria-roledescription="carousel" aria-label="Client testimonials">
+          <div className="-mx-4 flex snap-x snap-mandatory gap-5 overflow-x-auto px-4 pb-4 scroll-smooth md:-mx-6 md:px-6" role="list">
+            {items.map((item) => (
+              <div key={item.id} role="listitem" className="w-[min(86vw,24rem)] shrink-0 snap-start md:w-[min(48%,26rem)] xl:w-[min(32%,26rem)]">
+                <TestimonialCard item={item} />
+              </div>
+            ))}
           </div>
-          <div className="flex items-center justify-center gap-3">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              aria-label="Previous testimonial"
-              onClick={() => setActiveIndex((idx) => (idx - 1 + items.length) % items.length)}
-            >
-              <ChevronLeft className="size-4" />
-              Previous
-            </Button>
-            <div className="flex items-center gap-1.5">
-              {items.map((item, index) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-label={`Show testimonial ${index + 1} of ${items.length}`}
-                  aria-current={index === safeIndex ? "true" : undefined}
-                  onClick={() => setActiveIndex(index)}
-                  className={`h-2.5 rounded-full transition-all ${
-                    index === safeIndex
-                      ? "w-6 bg-primary"
-                      : "w-2.5 bg-muted-foreground/30 hover:bg-muted-foreground/50"
-                  }`}
-                />
-              ))}
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              aria-label="Next testimonial"
-              onClick={() => setActiveIndex((idx) => (idx + 1) % items.length)}
-            >
-              Next
-              <ChevronRight className="size-4" />
-            </Button>
-          </div>
+          <p className="mt-2 text-center text-xs text-muted-foreground">Swipe or scroll horizontally to read more testimonials.</p>
         </div>
       )}
     </Section>
