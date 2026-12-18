@@ -148,7 +148,7 @@ def resolve_website_host(
             "primary_color": str(settings.get("primary_color") or "#173b67"),
             "accent_color": str(settings.get("accent_color") or "#e6a23c"),
         },
-        "footer_attribution": "Powered by OneCore",
+        "footer_attribution": "Powered by OneCore Solutions Ltd",
     }
 
 
@@ -262,7 +262,7 @@ def get_public_website(
             "animation_style": str(settings.get("animation_style") or "none"),
         },
         "pages": public_pages,
-        "footer_attribution": "Powered by OneCore",
+        "footer_attribution": "Powered by OneCore Solutions Ltd",
     }
 
 
@@ -311,7 +311,7 @@ def get_website_admin(membership=Depends(active_membership), db: Session = Depen
             "verification_txt_value": f"onecore-verification={row.verification_token}",
             "created_at": row.created_at.isoformat() if row.created_at else None,
         } for row in domains],
-        "powered_by": "Powered by OneCore",
+        "powered_by": "Powered by OneCore Solutions Ltd",
         "features": {
             "white_label_branding": bool(_feature_state(db, membership.organization_id, "white-label-branding").get("enabled")),
             "custom_domain": bool(_feature_state(db, membership.organization_id, "custom-domain").get("enabled")),
