@@ -6,16 +6,19 @@ import { Logo } from "./Logo";
 import { PublicContactDetails } from "./PublicContactDetails";
 import { isPlatformHostname, type TenantHostBrandResponse } from "@/lib/tenant-branding";
 
-const platform: NavLink[] = [
-  { label: "Solutions", to: "/solutions" },
-  { label: "Pricing", to: "/pricing" },
-  { label: "Documentation", to: "/docs" },
-  { label: "Products", to: "/products" },
+const companyLinks: NavLink[] = [
+  { label: "About OneCore", to: "/about" },
+  { label: "Insights", to: "/news" },
+  { label: "Careers", to: "/careers" },
+  { label: "Trust & Security", to: "/trust" },
 ];
 
-const account: NavLink[] = [
-  { label: "Log in", to: "/login" },
-  { label: "Create an account", to: "/register" },
+const platform: NavLink[] = [
+  { label: "Industry solutions", to: "/solutions" },
+  { label: "Technology services", to: "/services" as NavLink["to"] },
+  { label: "Products & platforms", to: "/products" },
+  { label: "Pricing", to: "/pricing" },
+  { label: "Documentation", to: "/docs" },
   { label: "Support centre", to: "/support" },
 ];
 
@@ -93,21 +96,20 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
 
   return (
     <footer className="surface-ink">
-      <div className="container-page grid gap-10 py-16 md:grid-cols-2 lg:grid-cols-6">
+      <div className="container-page grid gap-10 py-16 md:grid-cols-2 lg:grid-cols-5">
         <div className="lg:col-span-2">
           <Logo tone="ink" />
           <p className="mt-4 max-w-xs text-sm text-ink-muted">
-            Infrastructure, security, mobile, data and financial integrations — delivered by one
-            accountable team.
+            Enterprise software, industry solutions and ICT services that help organisations
+            modernise operations, connect systems and make better decisions.
           </p>
         </div>
         <Column
           title="Services"
           links={offerings.map((o) => ({ label: o.name, to: `/products/${o.slug}`, slug: o.slug }))}
         />
-        <Column title="Platform" links={platform} />
+        <Column title="Explore OneCore" links={platform} />
         <Column title="Company" links={companyLinks} />
-        <Column title="Account" links={account} />
         <div>
           <h3 className="eyebrow text-ink-muted">Contact</h3>
           <div className="mt-4">
