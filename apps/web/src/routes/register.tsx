@@ -81,7 +81,7 @@ function Register() {
           <Button asChild className="w-full"><a href={mutation.data.payment_url}>Continue to secure payment <ArrowRight className="ml-2 size-4" /></a></Button>
         </div>
       ) : (
-        <form onSubmit={onSubmit} noValidate className="space-y-5">
+        <form onSubmit={onSubmit} noValidate aria-label="Create organisation account" className="space-y-5">
           {!configured && <ApiPendingNotice feature="Organisation registration" />}
           {mutation.isError && <div role="alert" className="flex gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"><AlertCircle className="mt-0.5 size-4 shrink-0" />{describeApiError(mutation.error)}</div>}
           <section className="space-y-3">
