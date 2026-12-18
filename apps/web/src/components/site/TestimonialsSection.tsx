@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Building2, ChevronLeft, ChevronRight, Quote, Star } from "lucide-react";
+import { Building2, Quote, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ApiPendingNotice, EmptyNotice, Section } from "@/components/site/blocks";
 import { describeApiError, getApiBaseUrl, isApiConfigured, publicApiRequest } from "@/lib/api";
@@ -207,7 +207,6 @@ function TestimonialCard({ item }: { item: TestimonialEntry }) {
 export function TestimonialsSection() {
   const configured = isApiConfigured();
   const isDevPreview = import.meta.env.DEV;
-  const [activeIndex, setActiveIndex] = useState(0);
 
   const query = useQuery({
     queryKey: ["public-site-content", "testimonials"],
@@ -225,8 +224,6 @@ export function TestimonialsSection() {
       : usingDemoPreview
         ? DEMONSTRATION_TESTIMONIALS
         : [];
-
-  const safeIndex = items.length > 0 ? activeIndex % items.length : 0;
 
   return (
     <Section
