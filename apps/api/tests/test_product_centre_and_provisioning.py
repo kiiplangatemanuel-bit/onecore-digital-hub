@@ -231,6 +231,7 @@ def test_end_to_end_provisioning_isolation_deactivation_and_security(monkeypatch
             "package_code": "standard",
             "name": "Greenfield Junior School",
             "slug": "greenfield-junior",
+            "custom_domain": "portal.greenfield.school.test",
             "country": "KE",
             "currency": "KES",
             "timezone": "Africa/Nairobi",
@@ -252,6 +253,13 @@ def test_end_to_end_provisioning_isolation_deactivation_and_security(monkeypatch
         junior_org_id = junior_data["organization_id"]
         assert junior_data["seeded_structure"]["classes_created"] == 4
         assert junior_data["seeded_structure"]["periods_created"] == 3
+        assert junior_data["domain"]["hostname"] == "portal.greenfield.school.test"
+        assert junior_data["domain"]["status"] == "pending_verification"
+        assert junior_data["domain"]["dns_record"]["type"] == "TXT"
+        with TestingSession() as db:
+            domain = db.query(CustomDomain).filter_by(hostname="portal.greenfield.school.test").one()
+            assert domain.organization_id == junior_org_id
+            assert domain.status == "pending_verification"
 
         # Idempotent retry does not create duplicate client
         retry_resp = client.post(
@@ -299,7 +307,9 @@ def test_end_to_end_provisioning_isolation_deactivation_and_security(monkeypatch
         college_data = college_resp.json()
         assert college_data["seeded_structure"]["departments_created"] == 2
         assert college_data["seeded_structure"]["programmes_created"] == 1
-        assert "invitation_token" in college_data
+        assert "invitation_token" not in college_data
+        assert college_data["administrator"]["status"] == "invitation_email_queued"
+        assert "dean.rift@example.org" in delivered_emails
 
         # Test 3: Provision University
         uni_resp = client.post(
@@ -651,38 +661,18 @@ def test_healthcare_provisioning_is_product_scoped_and_requires_phi_key(monkeypa
         )
         assert invited_tenant.status_code == 201, invited_tenant.text
 
-        from app.api import auth_workflows
-
-        monkeypatch.setattr(
-            auth_workflows,
-            "queue_verification_email",
-            lambda *args, **kwargs: None,
-        )
-        registration = client.post(
-            "/api/v1/auth/register-invited",
-            json={
-                "token": invited_tenant.json()["invitation_token"],
-                "full_name": "North Clinic Admin",
-                "password": "SecureClinicPass#2026",
-            },
-        )
-        assert registration.status_code == 202, registration.text
         invited_organization_id = invited_tenant.json()["organization_id"]
+        assert invited_tenant.json()["administrator"]["status"] == "invitation_email_queued"
+        assert "north-admin@example.org" in delivered_emails
         with TestingSession() as db:
-            invited_admin = db.query(User).filter_by(email="north-admin@example.org").one()
-            invitation_membership = db.query(Membership).filter_by(
+            invitation = db.query(OrganizationInvitation).filter_by(
                 organization_id=invited_organization_id,
-                user_id=invited_admin.id,
+                email="north-admin@example.org",
                 role="org_admin",
             ).one()
-            clinical_role = db.query(HealthcareRoleAssignment).filter_by(
-                organization_id=invited_organization_id,
-                user_id=invited_admin.id,
-                role="healthcare_admin",
-                is_active=True,
-            ).one()
-            assert invitation_membership.is_active is True
-            assert clinical_role.assigned_by == superadmin.id
+            assert invitation.accepted_at is None
+            assert invitation.revoked_at is None
+            assert len(invitation.token_hash) == 64
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
