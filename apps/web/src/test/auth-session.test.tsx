@@ -12,7 +12,7 @@ import {
   setCsrfToken,
 } from "@/lib/api";
 import { AccountSecurityPage, LoginPage, WorkspacePage } from "@/pages/AuthAndWorkspacePages";
-import { AuthSessionBootstrap } from "@/routes/__root";
+import { AuthSessionBootstrap } from "@/components/auth/AuthSessionBootstrap";
 
 const navigateMock = vi.fn().mockResolvedValue(undefined);
 
