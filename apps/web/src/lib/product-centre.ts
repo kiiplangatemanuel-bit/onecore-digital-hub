@@ -180,6 +180,7 @@ export type ClientProvisionRequest = {
   contact_email?: string;
   contact_phone?: string;
   website_url?: string;
+  custom_domain?: string;
   logo_url?: string;
   primary_color: string;
   secondary_color: string;
@@ -221,7 +222,18 @@ export type ClientProvisionResult = {
   };
   status: string;
   provisioned_at: string;
-  invitation_token?: string;
+  domain: null | {
+    id: number;
+    hostname: string;
+    status: string;
+    tls_status: string;
+    dns_record: { type: "TXT"; name: string; value: string };
+  };
+  portal: {
+    customer_sign_in: string;
+    organization_admin: string;
+    status: string;
+  };
 };
 
 export type ProvisionedClientSummary = {
