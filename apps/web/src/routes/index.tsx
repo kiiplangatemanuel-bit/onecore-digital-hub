@@ -14,6 +14,7 @@ import {
   Server,
   ShieldCheck,
   Smartphone,
+  Truck,
   Workflow,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
