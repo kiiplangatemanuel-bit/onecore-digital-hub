@@ -1016,7 +1016,7 @@ def provision_product_client(
     custom_domain = payload.custom_domain.strip().lower().rstrip(".")
     if custom_domain:
         if (len(custom_domain) > 253 or not re.fullmatch(
-            r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}",
+            r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}",
             custom_domain,
         )):
             raise HTTPException(422, "Enter a valid fully-qualified organisation domain")
@@ -1273,8 +1273,8 @@ def provision_product_client(
             },
         } if provisioned_domain else None),
         "portal": {
-            "customer_sign_in": (f"https://{custom_domain}/login" if custom_domain else f"https://{org.slug}.onecore.co.ke/login"),
-            "organization_admin": (f"https://{custom_domain}/app/organization-admin" if custom_domain else f"https://{org.slug}.onecore.co.ke/app/organization-admin"),
+            "customer_sign_in": (f"https://{custom_domain}/login" if custom_domain else "https://onecore.co.ke/login"),
+            "organization_admin": (f"https://{custom_domain}/app/organization-admin" if custom_domain else "https://onecore.co.ke/app/organization-admin"),
             "status": "awaiting_domain_verification" if custom_domain else "platform_subdomain_pending_configuration",
         },
         "status": "active",
