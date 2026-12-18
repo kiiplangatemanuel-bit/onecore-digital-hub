@@ -23,7 +23,8 @@ function NotFoundComponent() {
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
         <p className="eyebrow text-primary">Error 404</p>
-        <h1 className="mt-2 text-6xl font-bold text-foreground">Not found</h1>
+        <h1 className="mt-2 text-4xl font-bold text-foreground">Page not found</h1>
+        <p className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground">404 · Not Found</p>
         <p className="mt-2 text-sm text-muted-foreground">
           The page you're looking for doesn't exist or has been moved.
         </p>
