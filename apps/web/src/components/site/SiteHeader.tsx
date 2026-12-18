@@ -28,7 +28,7 @@ import {
   setActiveOrganizationId,
   useAuthSession,
 } from "@/lib/api";
-import { primaryNav } from "@/lib/site";
+import { offerings, primaryNav } from "@/lib/site";
 import { Logo } from "./Logo";
 import {
   applyTenantBrand,
