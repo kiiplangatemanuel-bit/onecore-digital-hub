@@ -24,8 +24,8 @@ describe("frontend authentication API contract", () => {
     "checks the existing Render API and sends the correct %s login scope",
     async (audience) => {
       vi.mocked(fetch)
-        .mockResolvedValueOnce(new Response(JSON.stringify({ status: "ready" }), { status: 200 }))
-        .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "session-token" }), { status: 200 }));
+        .mockResolvedValueOnce(new Response(JSON.stringify({ status: "ready" }), { status: 200, headers: { "Content-Type": "application/json" } }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "session-token" }), { status: 200, headers: { "Content-Type": "application/json" } }));
       const onStatus = vi.fn();
 
       await expect(api.login({
@@ -45,7 +45,7 @@ describe("frontend authentication API contract", () => {
       expect(parsedUrl.pathname).toBe("/api/v1/auth/login");
       expect(parsedUrl.searchParams.get("audience")).toBe(audience);
       expect(loginInit?.method).toBe("POST");
-      expect(loginInit?.headers).toMatchObject({ "Content-Type": "application/x-www-form-urlencoded" });
+      expect(new Headers(loginInit?.headers).get("Content-Type")).toContain("application/x-www-form-urlencoded");
       expect(String(loginInit?.body)).toContain(`scope=${audience}`);
       expect(String(loginInit?.body)).toContain("username=operator%40example.test");
       expect(onStatus).toHaveBeenCalledWith(expect.stringContaining("Waking up"));
