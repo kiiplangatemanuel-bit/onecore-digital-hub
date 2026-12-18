@@ -9,7 +9,6 @@ import {
   Building2,
   Check,
   GraduationCap,
-  HeartPulse,
   Landmark,
   Server,
   ShieldCheck,
@@ -59,18 +58,6 @@ const sectors = [
     detail: "Admissions, student records, programmes, examinations, academic operations and fee management.",
     slug: "education-management",
     icon: GraduationCap,
-  },
-  {
-    title: "Healthcare",
-    detail: "Patient administration, appointments, clinical workflows, pharmacy, laboratory and billing.",
-    slug: "healthcare-management",
-    icon: HeartPulse,
-  },
-  {
-    title: "SACCOs & microfinance",
-    detail: "Member onboarding, KYC, savings, lending, repayments, statements and portfolio oversight.",
-    slug: "financial-institutions",
-    icon: Landmark,
   },
   {
     title: "Corporate & enterprise",
@@ -319,7 +306,7 @@ function Home() {
             </div>
           </div>
           <div className="border-t px-5 py-4 text-center text-xs text-slate-500">
-            Powered by OneCore
+            © {new Date().getFullYear()} {brand.name}. All rights reserved. · Powered by OneCore Solutions Ltd
           </div>
         </footer>
       </main>
@@ -340,32 +327,32 @@ function Home() {
         <div className="grid-lines pointer-events-none absolute inset-0 opacity-30 lg:hidden" />
         <div className="container-page relative py-20 md:py-32">
           <p className="eyebrow animate-rise text-primary">
-            OneCore Solutions Ltd · Technology, software & digital services
+            OneCore Solutions Ltd · Enterprise software & digital transformation
           </p>
           <h1 className="animate-rise mt-5 max-w-2xl text-4xl font-semibold leading-[1.05] md:text-6xl lg:text-7xl">
-            Technology solutions for every stage of growth.
+            Enterprise systems that move your organisation forward.
           </h1>
           <p className="animate-rise mt-6 max-w-xl text-base text-ink-muted md:text-lg">
-            We design, build and support enterprise software, digital platforms, infrastructure,
-            integrations and data solutions for universities, schools, colleges, companies and
-            public institutions.
+            OneCore designs, implements and supports integrated business systems, digital platforms
+            and data solutions for universities, schools, growing companies and public institutions.
+            One accountable technology partner — from planning to long-term support.
           </p>
           <div className="animate-rise mt-9 flex flex-wrap gap-3">
             <Button variant="hero" size="lg" asChild>
-              <Link to="/register">
-                Request a solution <ArrowRight />
+              <Link to="/support">
+                Talk to our team <ArrowRight />
               </Link>
             </Button>
             <Button variant="ink" size="lg" asChild>
-              <Link to="/solutions">Explore our solutions</Link>
+              <Link to="/products">Explore our products</Link>
             </Button>
           </div>
           <div className="animate-rise mt-14 grid max-w-2xl grid-cols-2 gap-px overflow-hidden rounded-xl border border-ink-border bg-ink-border sm:grid-cols-4">
             {[
               ["Education", "Universities, colleges & schools"],
-              ["Enterprise", "Companies & corporations"],
-              ["Finance", "SACCOs & microfinance"],
-              ["Healthcare", "Hospitals & clinics"],
+              ["Enterprise", "Finance, people & operations"],
+              ["Public sector", "Institutions & service delivery"],
+              ["Digital services", "Cloud, data & integrations"],
             ].map(([title, detail]) => (
               <div key={title} className="bg-ink-raised px-4 py-4">
                 <p className="text-sm font-semibold text-ink-foreground">{title}</p>
@@ -379,7 +366,7 @@ function Home() {
       <Section
         eyebrow="Solutions by industry"
         title="Technology built around the work your sector does."
-        intro="Start with a sector-specific operating system, then connect finance, people, inventory, reporting and integrations as your organisation grows."
+        intro="Explore our enterprise applications and sector solutions. Start with the capabilities you need, then connect finance, people, reporting and integrations as your organisation grows."
       >
         <div className="grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-3">
           {sectors.map((sector) => {

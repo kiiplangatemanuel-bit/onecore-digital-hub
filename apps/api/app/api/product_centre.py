@@ -33,6 +33,7 @@ from app.core.education_models import (
 from app.core.models import (
     AuditEvent,
     Branch,
+    CustomDomain,
     HealthcareRoleAssignment,
     Membership,
     Organization,
@@ -49,6 +50,7 @@ from app.core.platform_product_models import (
     TenantProductProfile,
     TenantProvisioningJob,
 )
+from app.services.identity_email import queue_organization_invitation_email
 from app.core.product_registry import (
     EDUCATION_MODULE_BY_KEY,
     EDUCATION_MODULE_GROUPS,
@@ -330,7 +332,9 @@ def _sync_runtime_entitlements(
 ) -> None:
     canonical_product = resolve_product_key(product_key) or "onecore-education"
     product = PRODUCT_BY_KEY[canonical_product]
-    desired_enabled = set(runtime_modules) | {"customer-admin"}
+    # Provision every customer tenant with organisation-specific branding and
+    # the custom-domain capability required for its own branded portal.
+    desired_enabled = set(runtime_modules) | {"customer-admin", "white-label-branding", "custom-domain"}
     desired_products = {canonical_product, *product.get("legacy_product_keys", [])}
     existing = {
         row.entitlement_key: row
@@ -343,7 +347,7 @@ def _sync_runtime_entitlements(
         for item in PRODUCT_CATALOG
         for key in [item["product_key"], *item.get("legacy_product_keys", [])]
     }
-    keys_to_sync = sorted(set(ALL_TENANT_MODULES) | product_entitlements)
+    keys_to_sync = sorted(set(ALL_TENANT_MODULES) | product_entitlements | desired_enabled)
     for key in keys_to_sync:
         if key in product_entitlements:
             target_enabled = key in desired_products
@@ -713,6 +717,7 @@ class ProvisionClientIn(BaseModel):
     contact_email: str = Field(default="", max_length=320)
     contact_phone: str = Field(default="", max_length=40)
     website_url: str = Field(default="", max_length=300)
+    custom_domain: str = Field(default="", max_length=253)
     logo_url: str = Field(default="", max_length=500)
     primary_color: str = Field(default="#b91c2b", max_length=20)
     secondary_color: str = Field(default="#0f172a", max_length=20)
@@ -1008,6 +1013,18 @@ def provision_product_client(
     except (ZoneInfoNotFoundError, ValueError) as exc:
         raise HTTPException(422, "Timezone must be a valid IANA timezone") from exc
 
+    custom_domain = payload.custom_domain.strip().lower().rstrip(".")
+    if custom_domain:
+        if (len(custom_domain) > 253 or not re.fullmatch(
+            r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}",
+            custom_domain,
+        )):
+            raise HTTPException(422, "Enter a valid fully-qualified organisation domain")
+        if custom_domain in {"localhost", "onecore.co.ke", "www.onecore.co.ke"} or custom_domain.endswith(".onecore.co.ke"):
+            raise HTTPException(409, "This hostname is reserved by OneCore")
+        if db.query(CustomDomain).filter_by(hostname=custom_domain).first():
+            raise HTTPException(409, "This hostname is already assigned to an organisation")
+
     primary_color = _validate_hex_color(payload.primary_color, "#b91c2b")
     secondary_color = _validate_hex_color(payload.secondary_color, "#0f172a")
 
@@ -1077,6 +1094,20 @@ def provision_product_client(
     db.flush()
     set_verified_organization_context(db, org.id)
 
+    provisioned_domain = None
+    if custom_domain:
+        verification_token = secrets.token_urlsafe(24)
+        provisioned_domain = CustomDomain(
+            organization_id=org.id,
+            hostname=custom_domain,
+            verification_token=verification_token,
+            status="pending_verification",
+            tls_status="not_provisioned",
+            is_primary=False,
+        )
+        db.add(provisioned_domain)
+        db.flush()
+
     main_branch = Branch(
         id=str(uuid4()),
         organization_id=org.id,
@@ -1136,6 +1167,30 @@ def provision_product_client(
         f"Provisioned {canonical_product} ({pkg.package_code})",
         product_key=canonical_product,
     )
+    # Tenant branding is part of managed onboarding, not an optional public
+    # signup feature. Grant it at provisioning; custom-domain access is granted
+    # only when OneCore has recorded an organisation-owned hostname.
+    for entitlement_key, enabled, reason in (
+        ("white-label-branding", True, "Included in managed organisation onboarding"),
+        ("custom-domain", bool(custom_domain), "Custom domain supplied during managed onboarding"),
+    ):
+        entitlement = db.query(TenantEntitlement).filter_by(
+            organization_id=org.id, entitlement_key=entitlement_key
+        ).with_for_update().first()
+        if entitlement is None:
+            db.add(TenantEntitlement(
+                organization_id=org.id,
+                entitlement_key=entitlement_key,
+                enabled=enabled,
+                source="contract",
+                reason=reason,
+                created_by_user_id=user.id,
+            ))
+        else:
+            entitlement.enabled = enabled
+            entitlement.source = "contract"
+            entitlement.reason = reason
+            entitlement.created_by_user_id = user.id
     _upsert_module_activation_record(db, org.id, user.id, runtime_modules)
 
     if canonical_product == "onecore-education":
@@ -1186,18 +1241,32 @@ def provision_product_client(
     else:
         raw_invitation_token = secrets.token_urlsafe(24)
         token_hash = hashlib.sha256(raw_invitation_token.encode()).hexdigest()
-        db.add(
-            OrganizationInvitation(
-                organization_id=org.id,
-                email=admin_email_lower,
-                role="org_admin",
-                branch_scope="*",
-                token_hash=token_hash,
-                expires_at=now_dt + timedelta(days=7),
-                created_by=user.id,
-            )
+        invitation = OrganizationInvitation(
+            organization_id=org.id,
+            email=admin_email_lower,
+            role="org_admin",
+            branch_scope="*",
+            token_hash=token_hash,
+            expires_at=now_dt + timedelta(days=7),
+            created_by=user.id,
         )
-        admin_status = "invitation_issued"
+        db.add(invitation)
+        db.flush()
+        try:
+            queue_organization_invitation_email(
+                db,
+                user_id=user.id,
+                email=admin_email_lower,
+                full_name=payload.admin_full_name.strip(),
+                organization_name=org.name,
+                token=raw_invitation_token,
+                token_hash=token_hash,
+                expires_at=invitation.expires_at,
+            )
+        except RuntimeError as exc:
+            db.rollback()
+            raise HTTPException(503, "Secure administrator invitation email could not be queued. Configure identity email delivery and retry provisioning.") from exc
+        admin_status = "invitation_email_queued"
 
     persisted_snapshot = {
         "organization_id": org.id,
@@ -1215,6 +1284,31 @@ def provision_product_client(
             "email": admin_email_lower,
             "full_name": payload.admin_full_name.strip(),
             "status": admin_status,
+        },
+        "domain": ({
+            "id": provisioned_domain.id,
+            "hostname": provisioned_domain.hostname,
+            "status": provisioned_domain.status,
+            "tls_status": provisioned_domain.tls_status,
+            "dns_record": {
+                "type": "TXT",
+                "name": f"_onecore-verification.{provisioned_domain.hostname}",
+                "value": provisioned_domain.verification_token,
+            },
+        } if provisioned_domain else None),
+        "portal": {
+            # Do not send administrators to a custom hostname before DNS and TLS
+            # activation. The invitation is accepted on the configured OneCore host.
+            "customer_sign_in": (
+                f"{settings.public_site_url.rstrip('/')}/login"
+                if custom_domain else f"{settings.public_site_url.rstrip('/')}/login"
+            ),
+            "organization_admin": (
+                f"{settings.public_site_url.rstrip('/')}/app/organization-admin"
+            ),
+            "custom_domain_sign_in": f"https://{custom_domain}/login" if custom_domain else None,
+            "custom_domain_admin": f"https://{custom_domain}/app/organization-admin" if custom_domain else None,
+            "status": "awaiting_domain_verification" if custom_domain else "platform_domain",
         },
         "status": "active",
         "provisioned_at": now_dt.isoformat(),
@@ -1248,10 +1342,9 @@ def provision_product_client(
     )
     db.commit()
 
-    response_payload = dict(persisted_snapshot)
-    if raw_invitation_token is not None:
-        response_payload["invitation_token"] = raw_invitation_token
-    return response_payload
+    # The raw invitation secret is delivered only in the encrypted email outbox;
+    # never return it in API responses or persist it in provisioning snapshots.
+    return dict(persisted_snapshot)
 
 
 @router.get("/clients")

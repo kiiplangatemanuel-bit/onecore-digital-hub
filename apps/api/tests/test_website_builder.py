@@ -37,7 +37,7 @@ def test_website_admin_returns_pages_and_feature_entitlements():
     source = (Path(__file__).parents[1] / "app" / "api" / "website.py").read_text()
     admin = source.split('def get_website_admin', 1)[1].split('@router.put("/settings")', 1)[0]
     assert '"pages":' in admin
-    assert '"powered_by": "Powered by OneCore"' in admin
+    assert '"powered_by": "Powered by OneCore Solutions Ltd"' in admin
     assert '"white_label_branding"' in admin
     assert '"custom_domain"' in admin
 
@@ -92,7 +92,7 @@ def test_public_custom_domain_resolver_never_returns_tenant_identifier():
     source = (Path(__file__).parents[1] / "app" / "api" / "website.py").read_text()
     resolver = source.split('def resolve_website_host', 1)[1].split('@router.get("/host-context")', 1)[0]
     assert '"organization_id"' not in resolver
-    assert '"footer_attribution": "Powered by OneCore"' in resolver
+    assert '"footer_attribution": "Powered by OneCore Solutions Ltd"' in resolver
 
 
 

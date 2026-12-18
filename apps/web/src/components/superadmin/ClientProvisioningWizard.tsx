@@ -65,7 +65,6 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
   const [moduleFeedback, setModuleFeedback] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [completed, setCompleted] = useState<ClientProvisionResult | null>(null);
-  const [copiedToken, setCopiedToken] = useState(false);
 
   const defaultInst = catalog.institution_types[0];
   const [productKey, setProductKey] = useState("onecore-education");
@@ -95,6 +94,7 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
   const [contactEmail, setContactEmail] = useState("");
   const [contactPhone, setContactPhone] = useState("");
   const [websiteUrl, setWebsiteUrl] = useState("");
+  const [customDomain, setCustomDomain] = useState("");
   const [logoUrl, setLogoUrl] = useState("");
   const [primaryColor, setPrimaryColor] = useState("#b91c2b");
   const [secondaryColor, setSecondaryColor] = useState("#0f172a");
@@ -365,6 +365,8 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
         return "Country must be a 2-letter ISO code (e.g. KE).";
       if (!/^[A-Z]{3}$/.test(currency.trim()))
         return "Currency must be a 3-letter ISO code (e.g. KES).";
+      if (customDomain.trim() && !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(customDomain.trim().replace(/\.$/, "")))
+        return "Enter a valid fully-qualified organisation domain, such as portal.school.ac.ke.";
     }
     if (currentStep === 7) {
       if (adminFullName.trim().length < 2) return "Client administrator full name is required.";
@@ -433,6 +435,7 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
         contact_email: contactEmail.trim(),
         contact_phone: contactPhone.trim(),
         website_url: websiteUrl.trim(),
+        custom_domain: customDomain.trim().toLowerCase().replace(/\.$/, ""),
         logo_url: logoUrl.trim(),
         primary_color: primaryColor,
         secondary_color: secondaryColor,
@@ -470,7 +473,7 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
               Tenant environment provisioned
             </p>
             <h3 className="text-xl font-bold">
-              {completed.name} is live on{" "}
+              {completed.name} has been provisioned on{" "}
               {catalog.products.find((product) => product.product_key === productKey)?.name ??
                 "OneCore"}
             </h3>
@@ -527,40 +530,28 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
         </div>
         )}
 
-        {completed.invitation_token ? (
-          <div className="rounded-lg border border-amber-300 bg-amber-50/70 p-4 text-sm">
-            <p className="font-semibold text-amber-950">
-              One-time Administrator Invitation Token ({completed.administrator.email})
-            </p>
-            <p className="mt-1 text-xs text-amber-900">
-              Share this single-use onboarding token securely with the client administrator. It is
-              not logged or stored in plaintext.
-            </p>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <code className="rounded border bg-white px-2.5 py-1 text-xs font-mono">
-                {completed.invitation_token}
-              </code>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(completed.invitation_token ?? "");
-                  setCopiedToken(true);
-                }}
-              >
-                <Copy className="size-3.5" />
-                {copiedToken ? "Copied" : "Copy token"}
-              </Button>
-            </div>
+        <div className="rounded-lg border bg-muted/30 p-4 text-sm">
+          <p className="font-semibold">Initial organisation administrator</p>
+          <p className="mt-1">{completed.administrator.full_name} · {completed.administrator.email}</p>
+          <p className="mt-1 text-muted-foreground">{completed.administrator.status === "invitation_email_queued" ? "A single-use invitation has been queued to the administrator email. They create their own password and verify their email before access is activated." : "The existing account was assigned as Organisation Administrator. They can sign in using their existing credentials."}</p>
+        </div>
+        {completed.domain ? (
+          <div className="rounded-lg border p-4 text-sm">
+            <p className="font-semibold">Organisation domain setup · {completed.domain.hostname}</p>
+            <p className="mt-1 text-muted-foreground">Status: {completed.domain.status}. This hostname is not live yet. Add the DNS TXT record below, verify ownership, then OneCore attaches the hostname to production hosting and activates it after HTTPS is ready.</p>
+            <dl className="mt-3 grid gap-2 sm:grid-cols-2">
+              <div><dt className="text-xs text-muted-foreground">Record type</dt><dd className="font-mono">{completed.domain.dns_record.type}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Record name</dt><dd className="break-all font-mono">{completed.domain.dns_record.name}</dd></div>
+              <div className="sm:col-span-2"><dt className="text-xs text-muted-foreground">Record value</dt><dd className="break-all font-mono">{completed.domain.dns_record.value}</dd></div>
+            </dl>
           </div>
-        ) : (
-          <div className="rounded-lg border bg-muted/30 p-4 text-sm">
-            Existing user <strong>{completed.administrator.email}</strong> was assigned as
-            Organization Administrator
-            {isHealthcare ? " and Healthcare Administrator" : ""}.
-          </div>
-        )}
+        ) : null}
+        <div className="rounded-lg border p-4 text-sm">
+          <p className="font-semibold">Initial administrator portal</p>
+          <a className="mt-1 block break-all text-primary underline" href={completed.portal.organization_admin}>{completed.portal.organization_admin}</a>
+          <p className="mt-1 text-xs text-muted-foreground">The administrator invitation is accepted securely on the OneCore host. After the custom domain is verified, attached to hosting and activated with HTTPS, users can sign in through the organisation's own branded domain.</p>
+          {completed.portal.custom_domain_admin ? <p className="mt-2 text-xs">Organisation portal after activation: <span className="break-all font-mono">{completed.portal.custom_domain_admin}</span></p> : null}
+        </div>
 
         <div className="flex justify-end gap-2">
           <Button type="button" onClick={onCancel}>
@@ -1124,6 +1115,11 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
                 onChange={(e) => setWebsiteUrl(e.target.value)}
                 className="mt-1 w-full rounded-lg border px-3 py-2 text-sm"
               />
+            </div>
+            <div className="sm:col-span-2 rounded-lg border border-primary/30 bg-primary/5 p-3">
+              <label className="text-xs font-semibold" htmlFor="wiz-custom-domain">Organisation portal domain (optional)</label>
+              <input id="wiz-custom-domain" value={customDomain} onChange={(e) => setCustomDomain(e.target.value.toLowerCase())} placeholder="portal.yourschool.ac.ke" autoComplete="url" className="mt-1 w-full rounded-lg border bg-background px-3 py-2 text-sm font-mono" />
+              <p className="mt-1 text-xs text-muted-foreground">OneCore registers the hostname against this tenant and provides a DNS ownership record. The domain becomes active after DNS verification, Vercel project attachment and HTTPS certificate readiness.</p>
             </div>
             <div>
               <label className="text-xs font-medium" htmlFor="wiz-logo">

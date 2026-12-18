@@ -9,14 +9,66 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { WorkspaceProductProfile } from "@/lib/product-centre";
+import { EducationModuleWorkspace } from "@/components/workspace/EducationModuleWorkspace";
 
 type Props = {
   profile: WorkspaceProductProfile;
   role?: string;
 };
 
+export function educationHomePortalSection(
+  role: string | undefined,
+  enabledModules: string[],
+  visibleModuleKeys: string[],
+): string | null {
+  const normalized = (role ?? "").trim().toLowerCase();
+  const candidate = ["student", "school_student"].includes(normalized)
+    ? "edu.student_portal"
+    : ["parent", "guardian", "school_guardian"].includes(normalized)
+      ? "edu.parent_portal"
+      : ["teacher", "school_teacher"].includes(normalized)
+        ? "edu.teacher_portal"
+        : null;
+  return candidate && enabledModules.includes(candidate) && visibleModuleKeys.includes(candidate)
+    ? candidate
+    : null;
+}
+
 export function EducationDashboard({ profile, role }: Props) {
   const terminology = profile.terminology;
+  const personalPortalSection = educationHomePortalSection(
+    role,
+    profile.enabled_education_modules,
+    profile.visible_modules.map((module) => module.key),
+  );
+  const roleCanOpenPersonalPortal = personalPortalSection !== null;
+
+  if (roleCanOpenPersonalPortal && personalPortalSection) {
+    return (
+      <div className="space-y-4" data-testid="education-role-portal">
+        <header className="rounded-xl border bg-card p-4 sm:p-5">
+          <p className="text-xs font-semibold uppercase tracking-wider text-primary">
+            {profile.display_name || "Organisation portal"}
+          </p>
+          <h2 className="mt-1 text-xl font-semibold">
+            {personalPortalSection === "edu.student_portal"
+              ? "My student dashboard"
+              : personalPortalSection === "edu.parent_portal"
+                ? "Parent and guardian dashboard"
+                : "Teaching workspace"}
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Your information and available services are limited to your organisation membership and assigned role.
+          </p>
+        </header>
+        <EducationModuleWorkspace
+          profile={profile}
+          sectionKey={personalPortalSection}
+          role={role}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6" data-testid="education-workspace-dashboard">

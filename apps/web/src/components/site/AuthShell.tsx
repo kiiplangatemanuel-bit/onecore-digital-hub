@@ -93,7 +93,7 @@ export function AuthShell({
               ← Back to OneCore
             </Link>
           )}
-          {tenantHost ? <span>Powered by OneCore</span> : null}
+          {tenantHost ? <span>Powered by OneCore Solutions Ltd</span> : null}
         </div>
       </div>
       <div className="surface-ink relative hidden min-h-full overflow-hidden lg:block">

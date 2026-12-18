@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CheckCircle2, LifeBuoy, ShieldAlert, Receipt, Activity } from "lucide-react";
+import { CheckCircle2, LifeBuoy, ShieldAlert, Receipt } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -17,17 +17,15 @@ export const Route = createFileRoute("/support")({
   head: () =>
     pageHead({
       title: "Support and help centre",
-      description: "Get help from OneCore: submit a support request, report a security issue, check system status or find billing help.",
+      description: "Contact OneCore for a consultation, implementation proposal, quotation or customer support.",
       path: "/support",
     }),
   component: Support,
 });
 
 const helpCards: { icon: typeof LifeBuoy; t: string; b: string; to: StaticPath; cta: string }[] = [
-  { icon: LifeBuoy, t: "Existing customers", b: "Log in to raise tickets and follow their progress.", to: "/login", cta: "Log in" },
-  { icon: Activity, t: "Service availability", b: "Check current platform status before reporting an outage.", to: "/status", cta: "System status" },
-  { icon: Receipt, t: "Pricing questions", b: "See how our engagements are priced.", to: "/pricing", cta: "Pricing" },
-  { icon: ShieldAlert, t: "Security issues", b: "Read how to report a vulnerability responsibly.", to: "/trust", cta: "Trust and security" },
+  { icon: Receipt, t: "Pricing and quotations", b: "Tell us about your organisation and the systems you need. Our team will assess the scope and prepare a quotation.", to: "/pricing", cta: "View engagement options" },
+  { icon: ShieldAlert, t: "Security and trust", b: "Learn how OneCore approaches security, privacy and responsible vulnerability reporting.", to: "/trust", cta: "Trust and security" },
 ];
 
 const topics = ["General enquiry", "New project or quote", "Technical issue", "Billing", "Integrations", "Security report", "Partnerships", "Careers"];
@@ -43,6 +41,7 @@ function Support() {
   const [topic, setTopic] = useState("");
   const [moduleKey,setModuleKey] = useState("general");
   const [submittedEmail, setSubmittedEmail] = useState("");
+  const [organisationDomain, setOrganisationDomain] = useState("");
   const mutation = useMutation({
     mutationFn: api.createSupportRequest,
     onError: (e) => toast.error(describeApiError(e)),
@@ -55,14 +54,15 @@ function Support() {
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     setErrors({});
     setSubmittedEmail(parsed.data.email);
-    mutation.mutate({...parsed.data,module_key:moduleKey});
+    const domainNote = organisationDomain.trim() ? "\n\nOrganisation domain: " + organisationDomain.trim() : "";
+    mutation.mutate({...parsed.data,message: parsed.data.message + domainNote,module_key:moduleKey});
   };
 
   if (token && session.isPending) return <SiteLayout><div className="container-page py-16 text-sm text-muted-foreground">Opening your organization support centre…</div></SiteLayout>;
 
   return (
     <SiteLayout>
-      <PageHero eyebrow="Support" title="How can we help?" intro="Customers can raise and track tickets in their workspace. Public requests require email verification before private tracking is available." />
+      <PageHero eyebrow="Start a OneCore engagement" title="Tell us what your organisation needs." intro="OneCore works directly with schools, companies and institutions. Request a consultation or quotation; our team will assess your requirements, agree the scope and onboard your organisation. We do not offer public self-service customer registration." />
       <Section className="grid gap-12 lg:grid-cols-[1fr_1.3fr]">
         <div className="space-y-4">
           {helpCards.map((c) => (
@@ -78,8 +78,8 @@ function Support() {
         </div>
 
         <div className="rounded-xl border bg-card p-6 shadow-elevated md:p-8">
-          <h2 className="text-2xl font-semibold">Send us a request</h2>
-          <p className="mt-2 text-sm text-muted-foreground">Already submitted a public request? <a className="font-medium text-primary underline" href="/support/track">Track a ticket with your reference and private access key</a>.</p>
+          <h2 className="text-2xl font-semibold">Request a consultation or quotation</h2>
+          <p className="mt-2 text-sm text-muted-foreground">Share your organisation details, required systems and preferred domain. Our team will contact you to discuss requirements, pricing and implementation.</p>
           {mutation.isSuccess ? (
             <div role="status" className="mt-6 flex flex-col items-center py-10 text-center">
               <CheckCircle2 className="size-10 text-success" />
@@ -100,9 +100,10 @@ function Support() {
                 <Field id="email" label="Email" type="email" autoComplete="email" error={errors["email"]} />
                 <Field id="phone" label="Contact number (optional)" type="tel" autoComplete="tel" error={errors["phone"]} />
               </div>
+              <Field id="organisation-domain" label="Organisation website or preferred domain (optional)" value={organisationDomain} onChange={(event) => setOrganisationDomain(event.target.value)} placeholder="e.g. www.yourschool.ac.ke" />
               <div className="space-y-1.5">
-                <Label htmlFor="affected-module">Affected OneCore module</Label>
-                <select id="affected-module" value={moduleKey} onChange={e=>setModuleKey(e.target.value)} className="h-10 w-full rounded-md border bg-background px-3">{["general","billing","subscriptions","invoices","payments","finance","accounting","payroll","pos","inventory","procurement","school","healthcare","pharmacy","laboratory","sacco","property","hotel","restaurant","services","developer"].map(x=><option key={x} value={x}>{x.replaceAll("-"," ")}</option>)}</select>
+                <Label htmlFor="affected-module">What are you enquiring about?</Label>
+                <select id="affected-module" value={moduleKey} onChange={e=>setModuleKey(e.target.value)} className="h-10 w-full rounded-md border bg-background px-3">{["general","education","enterprise","websites","cloud","integrations","security","support","other"].map(x=><option key={x} value={x}>{x.replaceAll("-"," ")}</option>)}</select>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="topic">Topic</Label>
@@ -112,7 +113,7 @@ function Support() {
                 </Select>
                 {errors["topic"] && <p className="text-xs text-destructive">{errors["topic"]}</p>}
               </div>
-              <TextareaField id="message" label="How can we help?" rows={6} error={errors["message"]} />
+              <TextareaField id="message" label="Describe your organisation and what you need" rows={7} error={errors["message"]} />
                 <p className="text-xs text-muted-foreground">To protect private files, verify your email first, then upload supporting attachments from your ticket tracker.</p>
               <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || mutation.isPending}>
                 {mutation.isPending ? "Sending…" : "Send request"}

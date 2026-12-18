@@ -642,7 +642,7 @@ export function WebsiteBrandingPanel() {
           </div>
           <div className="flex items-center gap-2 border-t pt-4 text-xs text-muted-foreground">
             <ShieldCheck className="size-4" />
-            {admin.data.powered_by || "Powered by OneCore"} — this attribution remains visible on
+            {admin.data.powered_by || "Powered by OneCore Solutions Ltd"} — this attribution remains visible on
             public and authenticated pages.
           </div>
         </>

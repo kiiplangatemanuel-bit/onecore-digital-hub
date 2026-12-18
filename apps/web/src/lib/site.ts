@@ -35,21 +35,16 @@ export type NavLink = { label: string; to: StaticPath; description?: string };
 
 export const primaryNav: NavLink[] = [
   { label: "Home", to: "/" },
+  { label: "About us", to: "/about" },
   { label: "Products", to: "/products" },
   { label: "Solutions", to: "/solutions" },
+  { label: "Careers", to: "/careers" },
   { label: "News", to: "/news" },
   { label: "FAQs", to: "/faqs" },
-  { label: "Pricing", to: "/pricing" },
-  { label: "Documentation", to: "/docs" },
   { label: "Support", to: "/support" },
 ];
 
 export const companyNav: NavLink[] = [
-  { label: "About us", to: "/about", description: "Who we are and how we work" },
-  { label: "Partners", to: "/partners", description: "Work with us on delivery and integrations" },
-  { label: "Careers", to: "/careers", description: "Join the team" },
-  { label: "Community", to: "/community", description: "Builders, clients and contributors" },
-  { label: "Events", to: "/events", description: "Briefings, workshops and launches" },
   {
     label: "Trust and Security",
     to: "/trust",

@@ -37,7 +37,7 @@ import {
 import { ThemeToggle } from "./ThemeToggle";
 
 const linkBase =
-  "rounded-lg px-3 py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
+  "rounded-md px-3 py-2 text-sm font-semibold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
 const moduleLabels: Record<string, string> = {
   crm: "CRM & Sales",
   billing: "Billing & Invoices",
@@ -450,11 +450,11 @@ export function SiteHeader() {
   );
 
   return (
-    <header className="sticky top-0 z-40 border-b border-border/80 bg-background/90 shadow-[0_8px_30px_-24px_rgba(15,23,42,0.45)] backdrop-blur-xl">
-      <div className="container-page flex h-[4.5rem] items-center gap-4">
+    <header className="sticky top-0 z-40 border-b border-border/80 bg-background/95 shadow-sm backdrop-blur-xl">
+      <div className="container-page flex h-[5rem] items-center gap-4">
         {brandIdentity}
         {!tenantHost && !authenticated && !token && (
-          <nav aria-label="Main" className="ml-4 hidden items-center xl:flex">
+          <nav aria-label="Main" className="ml-4 hidden items-center 2xl:flex">
             {primaryNav.map((item) => (
               <Link
                 key={item.to}
@@ -501,11 +501,8 @@ export function SiteHeader() {
             ) : (
               <>
                 <ThemeToggle />
-                <Button variant="ghost" asChild className="hidden sm:inline-flex">
-                  <Link to="/login">Customer login</Link>
-                </Button>
                 <Button variant="hero" asChild className="hidden sm:inline-flex">
-                  <Link to="/register">Get Started</Link>
+                  <Link to="/support">Request a quotation</Link>
                 </Button>
               </>
             ))}
@@ -708,7 +705,7 @@ export function SiteHeader() {
           )}
           <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger asChild>
-              <Button variant="ghost" size="icon" className="xl:hidden" aria-label="Open menu">
+              <Button variant="ghost" size="icon" className="2xl:hidden" aria-label="Open menu">
                 <Menu />
               </Button>
             </SheetTrigger>
@@ -758,18 +755,11 @@ export function SiteHeader() {
                         {item.label}
                       </Link>
                     ))}
-                    <div className="mt-6 grid grid-cols-2 gap-2">
-                      <Button variant="outline" asChild>
-                        <Link to="/login" onClick={() => setOpen(false)}>
-                          Customer login
-                        </Link>
-                      </Button>
-                      <Button variant="hero" asChild>
-                        <Link to="/register" onClick={() => setOpen(false)}>
-                          Get Started
-                        </Link>
-                      </Button>
-                    </div>
+                    <Button className="mt-6 w-full" variant="hero" asChild>
+                      <Link to="/support" onClick={() => setOpen(false)}>
+                        Request a quotation
+                      </Link>
+                    </Button>
                   </>
                 )}
               </nav>

@@ -237,7 +237,8 @@ def me(user: User = Depends(current_user)):
     return {"id": user.id, "email": user.email, "full_name": user.full_name, "platform_role": user.platform_role}
 
 @router.post("/organizations", status_code=201)
-def create_organization(payload: OrganizationIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def create_organization(payload: OrganizationIn, user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+    """Legacy organization creation is restricted to OneCore platform administrators."""
     if db.query(Organization).filter_by(slug=payload.slug).first():
         raise HTTPException(409, "Organization slug already exists")
     org = Organization(**payload.model_dump(), owner_user_id=user.id)

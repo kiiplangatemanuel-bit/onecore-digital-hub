@@ -197,6 +197,12 @@ def activate_verified_domain(
         raise HTTPException(409, "A valid HTTPS certificate is not available yet. Attach the domain to the OneCore Vercel production project and configure its DNS first.")
     row.status = "active"
     row.tls_status = "active"
+    if not db.query(CustomDomain).filter(
+        CustomDomain.organization_id == row.organization_id,
+        CustomDomain.is_primary.is_(True),
+        CustomDomain.id != row.id,
+    ).first():
+        row.is_primary = True
     db.add(AuditEvent(
         actor_user_id=user.id, organization_id=row.organization_id,
         action="platform.white_label_domain_activated",
