@@ -462,8 +462,9 @@ export function SiteHeader() {
   return (
     <header className="sticky top-0 z-40 border-b border-border/80 bg-background/95 shadow-sm backdrop-blur-xl">
       <div className="container-page flex h-[5rem] items-center gap-4">
+        <div className="mr-auto shrink-0">{brandIdentity}</div>
         {!tenantHost && !authenticated && !token && (
-          <nav aria-label="Main" className="ml-4 hidden items-center 2xl:flex">
+          <nav aria-label="Main" className="hidden items-center 2xl:flex">
             {primaryNav.map((item) => (
               <Link
                 key={item.to}
@@ -693,7 +694,7 @@ export function SiteHeader() {
               Verifying account…
             </span>
           )}
-          <Sheet open={open} onOpenChange={setOpen}>
+          {(authenticated || tenantHost) && <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger asChild>
               <Button variant="ghost" size="icon" className="2xl:hidden" aria-label="Open menu">
                 <Menu />
@@ -743,9 +744,8 @@ export function SiteHeader() {
                 )}
               </nav>
             </SheetContent>
-          </Sheet>
+          </Sheet>}
         </div>
-        <div className="ml-2 shrink-0">{brandIdentity}</div>
       </div>
     </header>
   );
