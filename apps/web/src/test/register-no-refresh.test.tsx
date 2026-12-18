@@ -144,7 +144,7 @@ describe("organization registration submission", () => {
     const event = new Event("submit", { bubbles: true, cancelable: true });
     form.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
-    await waitFor(() => expect(api.register).toHaveBeenCalledWith(expectedPayload()));
+    await waitFor(() => expect(api.register).toHaveBeenCalledWith(expectedPayload(), expect.anything()));
   });
 
   it("submits the fixed Starter plan using the server-defined plan code", async () => {
@@ -152,7 +152,7 @@ describe("organization registration submission", () => {
     await completeDetails();
     fireEvent.click(screen.getByRole("button", { name: "Create organisation and continue" }));
 
-    await waitFor(() => expect(api.register).toHaveBeenCalledWith(expectedPayload()));
+    await waitFor(() => expect(api.register).toHaveBeenCalledWith(expectedPayload(), expect.anything()));
     expect(await screen.findByText("Organisation application created")).toBeInTheDocument();
     expect(screen.getByText("Registration request received.")).toBeInTheDocument();
   });
