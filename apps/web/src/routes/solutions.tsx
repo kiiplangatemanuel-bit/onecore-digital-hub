@@ -9,7 +9,7 @@ export const Route = createFileRoute("/solutions")({
     pageHead({
       title: "Business solutions",
       description:
-        "Integrated solutions for education, healthcare, financial institutions, agriculture, hospitality, property, corporate operations and more.",
+        "Enterprise software and industry solutions for education, finance, healthcare, government, agriculture, manufacturing, logistics, property and business operations.",
       path: "/solutions",
     }),
   component: Solutions,
@@ -20,10 +20,10 @@ function Solutions() {
     <SiteLayout>
       <PageHero
         eyebrow="Solutions"
-        title="Industry workflows, connected end to end."
-        intro="OneCore combines the right solution categories around your operating model, with shared records, permissions, approvals and financial controls."
+        title="Purpose-built technology for the industries we serve."
+        intro="From universities and hospitals to SACCOs, manufacturers, county agencies and growing businesses, OneCore connects sector workflows with finance, people, documents, integrations and decision-ready reporting."
       />
-      <Section>
+      <Section eyebrow="Industry portfolio" title="Solutions for complex operations." intro="Start with the workflows that matter in your sector, then configure the supporting capabilities around your organisation.">
         <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
           {solutions.map((s) => (
             <article
@@ -54,8 +54,8 @@ function Solutions() {
       </Section>
       <PublicSiteContentSlot sections={["solutions"]} />
       <CtaBand
-        title="Don't see your situation?"
-        body="Describe it to us — most of our work starts with a problem that doesn't fit a template."
+        title="Need a solution for a specialist industry or workflow?"
+        body="Tell us about your operating model, regulatory context and systems. We can assess the requirements and propose a tailored approach."
       />
     </SiteLayout>
   );
