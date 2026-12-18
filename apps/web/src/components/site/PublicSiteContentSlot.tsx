@@ -15,6 +15,18 @@ type PublicContent = {
   sort_order?: number;
 };
 
+export type PublicSiteRouteTarget = { section: string; slug?: string };
+
+export function routeTarget(pathname: string): PublicSiteRouteTarget {
+  const path = pathname.split("?")[0].split("#")[0].replace(/\/+$/, "") || "/";
+  if (path === "/") return { section: "homepage" };
+  const [first, second] = path.slice(1).split("/");
+  if (first === "products" || first === "solutions" || first === "support" || first === "search") {
+    return { section: "pages", slug: second || first };
+  }
+  return { section: first };
+}
+
 export function PublicSiteContentSlot({ sections, slug }: { sections: string[]; slug?: string }) {
   const queries = useQueries({
     queries: sections.map((section) => ({
