@@ -55,7 +55,7 @@ function Products() {
       <PageHero
         eyebrow="OneCore products & platforms"
         title="Enterprise software built around your operations."
-        intro="Explore management systems and business applications for education, finance, healthcare, government, agriculture, manufacturing and growing enterprises. Each product can be configured to your workflows and integrated with your existing systems."
+        intro="Explore management systems and business applications for education, finance, healthcare, government, agriculture, manufacturing and growing enterprises. Each product can be configured to your workflows and integrated with your existing systems. Scope, integrations and delivery readiness are confirmed during discovery before a proposal is issued."
       >
         <div className="mt-7 flex max-w-2xl flex-col gap-3 sm:flex-row">
           <label className="flex min-h-12 flex-1 items-center gap-3 rounded-lg border bg-card px-4">
