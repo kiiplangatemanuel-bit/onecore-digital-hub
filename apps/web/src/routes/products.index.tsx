@@ -10,7 +10,7 @@ import { offerings, pageHead } from "@/lib/site";
 export const Route = createFileRoute("/products/")({
   head: () =>
     pageHead({
-      title: "Products and industry solutions",
+      title: "Enterprise software products",
       description:
         "Explore OneCore integrated products for universities, healthcare, SACCOs, enterprises, finance, workforce, supply chain, customer operations, cloud, security, mobile and analytics.",
       path: "/products",
@@ -22,16 +22,16 @@ const catalogueGroups = [
   {
     title: "Industry solutions",
     intro: "Purpose-built operating workflows for institutions and sector-specific teams.",
-    slugs: ["education-management", "healthcare-management", "financial-institutions", "hospitality-property", "corporate-management"],
+    slugs: ["education-management", "healthcare-management", "financial-institutions", "hospitality-property", "corporate-management", "library-management", "agriculture-dairy", "manufacturing-management"],
   },
   {
     title: "Business operations",
     intro: "Connected systems for the processes every growing organisation runs.",
-    slugs: ["finance-accounting", "people-workforce", "inventory-supply-chain", "sales-customer-operations", "fintech"],
+    slugs: ["finance-accounting", "people-workforce", "inventory-supply-chain", "sales-customer-operations", "fintech", "fleet-management", "document-management"],
   },
   {
-    title: "Technology services",
-    intro: "The infrastructure, engineering and intelligence that support reliable digital operations.",
+    title: "Digital platforms & technology foundations",
+    intro: "The shared platforms, engineering and intelligence that support secure digital operations.",
     slugs: ["infrastructure", "security", "mobile", "data", "platform-intelligence"],
   },
 ];
@@ -53,9 +53,9 @@ function Products() {
   return (
     <SiteLayout>
       <PageHero
-        eyebrow="Products and services"
-        title="One connected portfolio. Solutions for the work you do."
-        intro="Explore industry systems, business applications and technology services. Each solution shares the same secure identity, finance, workflow, document and reporting foundation."
+        eyebrow="OneCore products & platforms"
+        title="Enterprise software built around your operations."
+        intro="Explore management systems and business applications for education, finance, healthcare, government, agriculture, manufacturing and growing enterprises. Each product can be configured to your workflows and integrated with your existing systems. Scope, integrations and delivery readiness are confirmed during discovery before a proposal is issued."
       >
         <div className="mt-7 flex max-w-2xl flex-col gap-3 sm:flex-row">
           <label className="flex min-h-12 flex-1 items-center gap-3 rounded-lg border bg-card px-4">
@@ -69,7 +69,7 @@ function Products() {
             />
           </label>
           <Button variant="outline" asChild>
-            <Link to="/solutions">Browse by business need <ArrowRight /></Link>
+            <Link to="/services">Explore professional services <ArrowRight /></Link>
           </Button>
         </div>
       </PageHero>
