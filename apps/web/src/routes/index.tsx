@@ -30,9 +30,9 @@ export const Route = createFileRoute("/")({
   head: () =>
     pageHead({
       title:
-        "OneCore Solutions Ltd — Business systems, industry solutions and digital transformation",
+        "OneCore Solutions Ltd — Enterprise technology, software and ICT services",
       description:
-        "OneCore designs, implements and operates integrated business systems for universities, healthcare providers, SACCOs, enterprises and growing organisations.",
+        "OneCore delivers enterprise software, industry management systems, custom applications, ICT consultancy, cloud infrastructure, cybersecurity and data services.",
       path: "/",
     }),
   component: Home,
