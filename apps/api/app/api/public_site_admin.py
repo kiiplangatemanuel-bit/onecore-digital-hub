@@ -364,7 +364,28 @@ class PublicAppearanceIn(BaseModel):
     logo_media_id: str | None = Field(default=None, max_length=64)
     auth_background_media_id: str | None = Field(default=None, max_length=64)
     section_backgrounds: dict[str, str] = Field(default_factory=dict)
+    theme: dict = Field(default_factory=dict)
     reason: str = Field(default="Updated public website appearance", min_length=5, max_length=500)
+
+THEME_DEFAULTS = {"font_family":"IBM Plex Sans","heading_font":"Space Grotesk","body_size":16,"heading_scale":1,"primary":"#ed7628","secondary":"#172b4d","accent":"#f28c28","background":"#fbfaf8","surface":"#ffffff","text":"#0f172a","muted_text":"#475569","header_background":"#ffffff","footer_background":"#1b2d3b","border":"#e2e8f0"}
+
+def _safe_theme(value):
+    import re
+    value = value if isinstance(value, dict) else {}
+    result = dict(THEME_DEFAULTS)
+    allowed_fonts = {"IBM Plex Sans", "Space Grotesk", "Arial", "Georgia", "Inter", "system-ui"}
+    for key in ("font_family", "heading_font"):
+        if value.get(key) in allowed_fonts:
+            result[key] = value[key]
+    try: result["body_size"] = min(22, max(13, int(value.get("body_size", 16))))
+    except (TypeError, ValueError): pass
+    try: result["heading_scale"] = min(1.35, max(0.75, float(value.get("heading_scale", 1))))
+    except (TypeError, ValueError): pass
+    for key in ("primary","secondary","accent","background","surface","text","muted_text","header_background","footer_background","border"):
+        candidate = value.get(key)
+        if isinstance(candidate, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", candidate):
+            result[key] = candidate.lower()
+    return result
 
 def _appearance_value(db: Session) -> dict:
     row = db.query(PlatformGlobalConfig).filter_by(config_key=PUBLIC_APPEARANCE_KEY, is_current=True).first()
@@ -378,6 +399,7 @@ def _appearance_value(db: Session) -> dict:
         "auth_background_media_id": value.get("auth_background_media_id"),
         "auth_background_content_type": (db.query(PlatformGlobalConfig).filter_by(config_key="public_site_media:" + value["auth_background_media_id"], is_current=True).first().value or {}).get("content_type") if value.get("auth_background_media_id") and db.query(PlatformGlobalConfig).filter_by(config_key="public_site_media:" + value["auth_background_media_id"], is_current=True).first() else None,
         "section_backgrounds": {key: "/api/v1/public-site/media/" + media_id for key, media_id in backgrounds.items() if key in APPEARANCE_SLOTS and isinstance(media_id, str)},
+        "theme": _safe_theme(value.get("theme")),
         "version": row.version if row else 0,
         "updated_at": row.created_at.isoformat() if row else None,
     }
@@ -405,7 +427,7 @@ def save_public_site_appearance(payload: PublicAppearanceIn, user: User = Depend
     version = (latest.version if latest else 0) + 1
     db.query(PlatformGlobalConfig).filter_by(config_key=PUBLIC_APPEARANCE_KEY, is_current=True).update({"is_current": False})
     row = PlatformGlobalConfig(config_key=PUBLIC_APPEARANCE_KEY, version=version,
-        value={"logo_media_id": payload.logo_media_id, "auth_background_media_id": payload.auth_background_media_id, "section_backgrounds": payload.section_backgrounds},
+        value={"logo_media_id": payload.logo_media_id, "auth_background_media_id": payload.auth_background_media_id, "section_backgrounds": payload.section_backgrounds, "theme": _safe_theme(payload.theme)},
         reason=payload.reason.strip(), is_current=True, created_by_user_id=user.id)
     db.add(row)
     db.add(AuditEvent(organization_id=None, actor_user_id=user.id, action="public_site.appearance.updated",
