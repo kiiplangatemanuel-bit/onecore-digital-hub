@@ -195,12 +195,31 @@ function TenantHostGate({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+function PublicSiteTheme() {
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const [hostname, setHostname] = useState("");
+  useEffect(() => { setHostname(window.location.hostname.toLowerCase()); }, []);
+  const protectedRoute = ["/superadmin","/admin","/app","/account","/files","/login","/staff-login"].some(path => pathname === path || pathname.startsWith(path + "/"));
+  const enabled = !!hostname && isPlatformHostname(hostname) && !protectedRoute;
+  const themeQuery = useQuery({ queryKey: ["public-site-appearance"], queryFn: () => import("@/lib/api").then(({apiRequest}) => apiRequest<{theme?: Record<string, unknown>}>("/public-site/appearance")), enabled, retry:false, staleTime:300000 });
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!enabled || !themeQuery.data?.theme) return;
+    const t = themeQuery.data.theme as Record<string, string | number>;
+    const vars: Record<string,string> = {"--primary":String(t.primary),"--ring":String(t.primary),"--secondary":String(t.secondary),"--accent":String(t.accent),"--background":String(t.background),"--card":String(t.surface),"--foreground":String(t.text),"--card-foreground":String(t.text),"--muted-foreground":String(t.muted_text),"--header-background":String(t.header_background),"--footer-background":String(t.footer_background),"--border":String(t.border),"--input":String(t.border),"--public-body-size":String(t.body_size)+"px","--public-heading-scale":String(t.heading_scale)};
+    Object.entries(vars).forEach(([k,v])=>root.style.setProperty(k,v)); root.style.setProperty("--public-font",String(t.font_family)); root.style.setProperty("--public-heading-font",String(t.heading_font)); root.dataset.onecorePublicTheme="true";
+    return () => { Object.keys(vars).forEach(k=>root.style.removeProperty(k)); root.style.removeProperty("--public-font"); root.style.removeProperty("--public-heading-font"); delete root.dataset.onecorePublicTheme; };
+  }, [enabled,themeQuery.data]);
+  return null;
+}
+
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
 
   return (
     <QueryClientProvider client={queryClient}>
       <AuthSessionBootstrap />
+      <PublicSiteTheme />
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <TenantHostGate><Outlet /></TenantHostGate>
       <OneCoreAIFloatingAssistant />
