@@ -94,6 +94,7 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
   const [contactEmail, setContactEmail] = useState("");
   const [contactPhone, setContactPhone] = useState("");
   const [websiteUrl, setWebsiteUrl] = useState("");
+  const [customDomain, setCustomDomain] = useState("");
   const [logoUrl, setLogoUrl] = useState("");
   const [primaryColor, setPrimaryColor] = useState("#b91c2b");
   const [secondaryColor, setSecondaryColor] = useState("#0f172a");
@@ -364,6 +365,8 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
         return "Country must be a 2-letter ISO code (e.g. KE).";
       if (!/^[A-Z]{3}$/.test(currency.trim()))
         return "Currency must be a 3-letter ISO code (e.g. KES).";
+      if (customDomain.trim() && !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(customDomain.trim().replace(/\.$/, "")))
+        return "Enter a valid fully-qualified organisation domain, such as portal.school.ac.ke.";
     }
     if (currentStep === 7) {
       if (adminFullName.trim().length < 2) return "Client administrator full name is required.";
@@ -432,6 +435,7 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
         contact_email: contactEmail.trim(),
         contact_phone: contactPhone.trim(),
         website_url: websiteUrl.trim(),
+        custom_domain: customDomain.trim().toLowerCase().replace(/\.$/, ""),
         logo_url: logoUrl.trim(),
         primary_color: primaryColor,
         secondary_color: secondaryColor,
