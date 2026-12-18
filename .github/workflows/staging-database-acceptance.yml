@@ -1,0 +1,189 @@
+name: OneCore Disposable Staging Acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_disposable_database:
+        description: "Type onecore_staging_disposable to authorize migrations and synthetic test data"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: onecore-disposable-staging-acceptance
+  cancel-in-progress: false
+
+jobs:
+  staging-acceptance:
+    if: ${{ github.event.inputs.confirm_disposable_database == 'onecore_staging_disposable' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+      ALEMBIC_DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+      APP_ENV: test
+      DEBUG: "false"
+      SECRET_KEY: "onecore-disposable-acceptance-only-not-production"
+      PYTHONUNBUFFERED: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout selected branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: apps/api/requirements.txt
+
+      - name: Install API dependencies
+        working-directory: apps/api
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Verify disposable database identity before any write
+        working-directory: apps/api
+        env:
+          STAGING_DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+        run: |
+          set +x
+          python - <<'PY'
+          import os
+          import sys
+          from sqlalchemy import create_engine, text
+          from sqlalchemy.engine import make_url
+
+          raw = os.environ.get("STAGING_DATABASE_URL", "").strip()
+          if not raw:
+              raise SystemExit("Blocked: STAGING_DATABASE_URL secret is missing.")
+          try:
+              parsed = make_url(raw)
+              host = (parsed.host or "").lower()
+              database = (parsed.database or "").strip()
+              if parsed.get_backend_name() != "postgresql":
+                  raise ValueError("wrong database engine")
+              if database != "onecore_staging_disposable":
+                  raise ValueError("wrong database name")
+              if not host.endswith(".render.com") or "dpg-dc28to97lnhs73a24iig-a" not in host:
+                  raise ValueError("wrong Render disposable instance")
+              engine = create_engine(parsed, pool_pre_ping=True, connect_args={"connect_timeout": 15})
+              with engine.connect() as conn:
+                  actual = conn.execute(text("SELECT current_database()")).scalar_one()
+                  if actual != "onecore_staging_disposable":
+                      raise ValueError("connected database identity mismatch")
+              engine.dispose()
+          except Exception:
+              print("Blocked: disposable database identity or connectivity check failed; credentials were not displayed.")
+              sys.exit(1)
+          print("Disposable database identity verified. Credentials were not displayed.")
+          PY
+
+      - name: Apply repository Alembic migrations
+        id: migrations
+        working-directory: apps/api
+        run: |
+          set +x
+          alembic upgrade head
+
+      - name: Run existing PostgreSQL tenant-isolation acceptance test
+        id: tenant_security
+        working-directory: apps/api
+        run: |
+          set +x
+          python -m pytest -q tests/test_education_security_acceptance.py --junitxml=../../staging-api-results.xml
+
+      - name: Run education API and role contract tests
+        id: education_contracts
+        working-directory: apps/api
+        run: |
+          set +x
+          python -m pytest -q tests/test_education_management.py tests/test_school_student_portal.py
+
+      - name: Install frontend dependencies
+        id: frontend_install
+        run: |
+          npm install -g bun
+          bun install --frozen-lockfile
+
+      - name: Build frontend
+        id: frontend_build
+        working-directory: apps/web
+        run: bun run build
+
+      - name: Run frontend test suite
+        id: frontend_tests
+        working-directory: apps/web
+        run: bun run test
+
+      - name: Generate acceptance report
+        if: always()
+        env:
+          MIGRATIONS: ${{ steps.migrations.outcome }}
+          TENANT_SECURITY: ${{ steps.tenant_security.outcome }}
+          EDUCATION_CONTRACTS: ${{ steps.education_contracts.outcome }}
+          FRONTEND_INSTALL: ${{ steps.frontend_install.outcome }}
+          FRONTEND_BUILD: ${{ steps.frontend_build.outcome }}
+          FRONTEND_TESTS: ${{ steps.frontend_tests.outcome }}
+        run: |
+          python - <<'PY'
+          import os
+          from datetime import datetime, timezone
+          from reportlab.lib import colors
+          from reportlab.lib.pagesizes import A4
+          from reportlab.lib.styles import getSampleStyleSheet
+          from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+
+          path = "onecore-staging-acceptance-report.pdf"
+          doc = SimpleDocTemplate(path, pagesize=A4, rightMargin=42, leftMargin=42, topMargin=42, bottomMargin=42)
+          styles = getSampleStyleSheet()
+          story = [
+              Paragraph("OneCore Disposable Staging Acceptance Report", styles["Title"]),
+              Paragraph("Target: onecore_staging_disposable (Render disposable PostgreSQL)", styles["BodyText"]),
+              Paragraph("Generated: " + datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), styles["BodyText"]),
+              Spacer(1, 14),
+          ]
+          rows = [["Stage", "Result"]]
+          for label, key in [
+              ("Alembic migrations", "MIGRATIONS"),
+              ("Existing PostgreSQL tenant-isolation acceptance", "TENANT_SECURITY"),
+              ("Education API and role contract tests", "EDUCATION_CONTRACTS"),
+              ("Frontend dependency installation", "FRONTEND_INSTALL"),
+              ("Frontend production build", "FRONTEND_BUILD"),
+              ("Frontend test suite", "FRONTEND_TESTS"),
+          ]:
+              rows.append([label, os.getenv(key, "not_run")])
+          table = Table(rows, colWidths=[350, 130])
+          table.setStyle(TableStyle([
+              ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#243447")),
+              ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+              ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+              ("VALIGN", (0, 0), (-1, -1), "TOP"),
+              ("PADDING", (0, 0), (-1, -1), 7),
+          ]))
+          story.extend([table, Spacer(1, 14)])
+          story.append(Paragraph(
+              "Scope limitation: this baseline workflow runs the repository's existing PostgreSQL tenant-isolation and education/frontend suites. "
+              "It does not claim complete authenticated browser journeys for student, parent, teacher, registrar, staff and lecturer, "
+              "nor complete lecturer assignment, attendance, assessment, moderation and publication acceptance unless dedicated tests for those "
+              "flows are present and explicitly reported by the test suite. A green baseline is not release approval.",
+              styles["BodyText"],
+          ))
+          doc.build(story)
+          PY
+
+      - name: Upload acceptance report and test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: onecore-disposable-staging-acceptance-report
+          path: |
+            onecore-staging-acceptance-report.pdf
+            staging-api-results.xml
+          if-no-files-found: warn
+          retention-days: 14
