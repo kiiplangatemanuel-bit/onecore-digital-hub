@@ -8,11 +8,11 @@ import { api, describeApiError, isApiConfigured } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/careers")({
-  head: () => pageHead({ title: "Careers", description: "Explore published opportunities and build infrastructure, security, mobile, data and fintech systems at OneCore Technologies.", path: "/careers" }),
+  head: () => pageHead({ title: "Careers", description: "Explore opportunities to build enterprise software, digital products and technology services with OneCore Solutions Ltd.", path: "/careers" }),
   component: Careers,
 });
 
-const teams = ["Platform & infrastructure", "Security", "Mobile engineering", "Data & analytics", "Financial integrations", "Client success"];
+const teams = ["Enterprise software & applications", "Cloud & infrastructure", "Cybersecurity", "Web & mobile engineering", "Data & integrations", "Implementation & client success"];
 type Vacancy = { id: number; payload: Record<string, unknown>; status: string };
 const value = (payload: Record<string, unknown>, key: string) => payload[key] == null ? "" : String(payload[key]);
 const titleOf = (vacancy: Vacancy) => value(vacancy.payload, "title") || value(vacancy.payload, "job_title") || value(vacancy.payload, "role") || "Open position";
@@ -31,7 +31,7 @@ function Careers() {
 
   return (
     <SiteLayout>
-      <PageHero eyebrow="Careers" title="Do the most important work of your career." intro="We build systems that move money, protect data and keep businesses running. Explore current opportunities and apply through your own secure applicant account." />
+      <PageHero eyebrow="Careers" title="Build technology that helps organisations move forward." intro="OneCore brings together enterprise software, industry platforms, digital product engineering and professional ICT services. Explore published opportunities and apply through your secure applicant account." />
       <Section eyebrow="Teams" title="Where you could work">
         <div className="flex flex-wrap gap-2">
           {teams.map((team) => <span key={team} className="rounded-full border bg-card px-4 py-2 text-sm">{team}</span>)}
