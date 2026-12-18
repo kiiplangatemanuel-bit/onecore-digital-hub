@@ -24,7 +24,7 @@ export function getWorkspaceDashboardState(organizationId: string, isLoading: bo
   return "ready";
 }
 
-export function WorkspaceRouteError({ reset }: { error: Error; reset: () => void }) {
+export function WorkspaceRouteError({ reset }: { error: unknown; reset: () => void }) {
   return <SiteLayout><Section><div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6">
     <h2 className="font-semibold">Your organization workspace could not be displayed</h2>
     <p className="mt-2 text-sm text-muted-foreground">Your session has not been cleared. You can retry the workspace request.</p>
