@@ -16,6 +16,10 @@ import { AuthSessionBootstrap } from "@/components/auth/AuthSessionBootstrap";
 
 const navigateMock = vi.fn().mockResolvedValue(undefined);
 
+vi.mock("@/components/site/SiteLayout", () => ({
+  SiteLayout: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
+
 vi.mock("@tanstack/react-router", () => ({
   Link: ({
     to,
