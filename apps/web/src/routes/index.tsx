@@ -315,7 +315,7 @@ function Home() {
 
   return (
     <SiteLayout>
-      <section className="surface-ink relative overflow-hidden">
+      <section className="home-hero surface-ink relative overflow-hidden">
         <img
           src={hero}
           alt="OneCore enterprise technology solutions"
