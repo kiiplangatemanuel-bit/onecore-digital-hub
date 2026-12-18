@@ -260,6 +260,18 @@ def test_end_to_end_provisioning_isolation_deactivation_and_security(monkeypatch
             domain = db.query(CustomDomain).filter_by(hostname="portal.greenfield.school.test").one()
             assert domain.organization_id == junior_org_id
             assert domain.status == "pending_verification"
+            # Managed provisioning must unlock organisation branding and the
+            # requested custom domain so the tenant admin can complete DNS verification.
+            assert db.query(TenantEntitlement).filter_by(
+                organization_id=junior_org_id,
+                entitlement_key="white-label-branding",
+                enabled=True,
+            ).one()
+            assert db.query(TenantEntitlement).filter_by(
+                organization_id=junior_org_id,
+                entitlement_key="custom-domain",
+                enabled=True,
+            ).one()
 
         # Idempotent retry does not create duplicate client
         retry_resp = client.post(
