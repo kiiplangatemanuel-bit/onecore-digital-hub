@@ -72,7 +72,7 @@ const catalogue = {
 describe("business registration submission", () => {
   beforeEach(() => {
     vi.stubEnv("VITE_ONECORE_API_URL", "https://api.onecore.test");
-    vi.spyOn(api, "listRegistrationOptions").mockResolvedValue(catalogue);
+    vi.spyOn(api, "registrationOptions").mockResolvedValue(catalogue);
     vi.spyOn(api, "register").mockResolvedValue({
       status: "payment_required",
       message: "Registration request received.",
