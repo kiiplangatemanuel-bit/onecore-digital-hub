@@ -1273,9 +1273,18 @@ def provision_product_client(
             },
         } if provisioned_domain else None),
         "portal": {
-            "customer_sign_in": (f"https://{custom_domain}/login" if custom_domain else "https://onecore.co.ke/login"),
-            "organization_admin": (f"https://{custom_domain}/app/organization-admin" if custom_domain else "https://onecore.co.ke/app/organization-admin"),
-            "status": "awaiting_domain_verification" if custom_domain else "platform_subdomain_pending_configuration",
+            # Do not send administrators to a custom hostname before DNS and TLS
+            # activation. The invitation is accepted on the configured OneCore host.
+            "customer_sign_in": (
+                f"{settings.public_site_url.rstrip('/')}/login"
+                if custom_domain else f"{settings.public_site_url.rstrip('/')}/login"
+            ),
+            "organization_admin": (
+                f"{settings.public_site_url.rstrip('/')}/app/organization-admin"
+            ),
+            "custom_domain_sign_in": f"https://{custom_domain}/login" if custom_domain else None,
+            "custom_domain_admin": f"https://{custom_domain}/app/organization-admin" if custom_domain else None,
+            "status": "awaiting_domain_verification" if custom_domain else "platform_domain",
         },
         "status": "active",
         "provisioned_at": now_dt.isoformat(),
