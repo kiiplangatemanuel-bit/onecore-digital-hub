@@ -229,6 +229,99 @@ jobs:
           ONECORE_RESTORE_DATABASE_URL="postgresql://postgres@localhost:5432/onecore_restore_test" \
             python scripts/postgres_backup.py restore --archive /tmp/onecore-ci-backup.dump \
             --confirm-target onecore_restore_test --allow-restore
+          python - <<'PY'
+          import subprocess
+
+          source = "postgresql://postgres@localhost:5432/onecore_test"
+          target = "postgresql://postgres@localhost:5432/onecore_restore_test"
+
+          def query(url, sql):
+              result = subprocess.run(
+                  ["psql", url, "-X", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", sql],
+                  check=True, capture_output=True, text=True,
+              )
+              return result.stdout.strip()
+
+          def equal(label, sql):
+              left, right = query(source, sql), query(target, sql)
+              assert left == right, f"{label} differs after independent restore: source={left!r}, target={right!r}"
+
+          equal("Alembic revision", "SELECT string_agg(version_num, ',' ORDER BY version_num) FROM alembic_version")
+          source_tables = query(source, "SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename").splitlines()
+          target_tables = query(target, "SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename").splitlines()
+          assert source_tables == target_tables, "Restored public table inventory differs"
+          for table in source_tables:
+              safe = table.replace('"', '""')
+              equal(f"row count for {table}", f'SELECT count(*) FROM public."{safe}"')
+          equal("RLS table flags", """
+            SELECT string_agg(format('%I:%s:%s', c.relname, c.relrowsecurity, c.relforcerowsecurity), E'\\n' ORDER BY c.relname)
+            FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='public' AND c.relkind='r'
+          """)
+          def policy_snapshot(url):
+              sql = """
+                SELECT coalesce(
+                  json_agg(json_build_array(
+                    schemaname, tablename, policyname, permissive, roles, cmd,
+                    coalesce(qual, ''), coalesce(with_check, '')
+                  ) ORDER BY schemaname, tablename, policyname),
+                  '[]'::json
+                )::text
+                FROM pg_policies WHERE schemaname='public'
+              """
+              return json.loads(query(url, sql))
+
+          import json
+          source_policies = policy_snapshot(source)
+          restored_policies = policy_snapshot(target)
+
+          import re
+
+          def normalize_policy_sql(value):
+              value = " ".join(value.split())
+              value = re.sub(r"::text\[\]", "", value)
+              value = re.sub(r"::text\b", "", value)
+              value = re.sub(r"\(('(?:[^']|'')*'::[A-Za-z ]+)\)", r"\1", value)
+              value = re.sub(r"\(\s*\(\s*ARRAY(\[.*?\])\s*\)\s*\)", r"(ARRAY\1)", value)
+              return value
+
+          def normalize_policy(row):
+              normalized = []
+              for index, value in enumerate(row):
+                  if index in (6, 7) and isinstance(value, str):
+                      normalized.append(normalize_policy_sql(value))
+                  elif isinstance(value, str):
+                      normalized.append(" ".join(value.split()))
+                  elif isinstance(value, list):
+                      normalized.append(sorted(value))
+                  else:
+                      normalized.append(value)
+              return normalized
+
+          source_policies = [normalize_policy(row) for row in source_policies]
+          restored_policies = [normalize_policy(row) for row in restored_policies]
+          if source_policies != restored_policies:
+              source_map = {tuple(row[:3]): row for row in source_policies}
+              target_map = {tuple(row[:3]): row for row in restored_policies}
+              differing = sorted(
+                  key for key in set(source_map) | set(target_map)
+                  if source_map.get(key) != target_map.get(key)
+              )
+              first = differing[0] if differing else "policy inventory"
+              raise AssertionError(
+                  f"RLS policy mismatch at {first}: "
+                  f"source={source_map.get(first)!r}; restored={target_map.get(first)!r}; "
+                  f"source_count={len(source_policies)}; restored_count={len(restored_policies)}"
+              )
+          print(f"Verified {len(source_policies)} normalized RLS policy definitions after restore.")
+          equal("constraint inventory", "SELECT count(*) FROM pg_constraint con JOIN pg_class c ON c.oid=con.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public'")
+          equal("index inventory", "SELECT count(*) FROM pg_indexes WHERE schemaname='public'")
+          equal("sequence state", """
+            SELECT string_agg(format('%I:%s:%s:%s:%s:%s:%s:%s', sequencename, last_value, start_value, increment_by, max_value, min_value, cache_size, cycle), E'\\n' ORDER BY sequencename)
+            FROM pg_sequences WHERE schemaname='public'
+          """)
+          print(f"Independent restore assertions passed for {len(source_tables)} public tables.")
+          PY
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest

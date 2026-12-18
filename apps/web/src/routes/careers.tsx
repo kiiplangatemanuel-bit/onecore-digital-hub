@@ -19,7 +19,6 @@ const titleOf = (vacancy: Vacancy) => value(vacancy.payload, "title") || value(v
 
 function Careers() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  if (pathname !== "/careers") return <Outlet />;
   const configured = isApiConfigured();
   const vacancies = useQuery({
     queryKey: ["careers-public-vacancies"],
@@ -28,6 +27,7 @@ function Careers() {
     retry: 1,
     staleTime: 60_000,
   });
+  if (pathname !== "/careers") return <Outlet />;
 
   return (
     <SiteLayout>

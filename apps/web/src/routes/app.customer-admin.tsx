@@ -15,6 +15,10 @@ type Branch = { id: string; code: string; name: string; address?: string; is_act
 type Invitation = { id: number; email: string; role: string; branch_scope: string; expires_at: string; accepted_at?: string | null; revoked_at?: string | null };
 type Member = { id: number; user_id: number; email: string; full_name: string; role: string; branch_scope: string; is_active: boolean; user_is_active: boolean };
 type MemberEdit = { role: string; branch_scope: string };
+type OrganizationPlan = {id:number;code:string;name:string;description:string;amount:string;currency:string;interval:string;entitlements:Record<string,unknown>;is_active:boolean};
+type OrganizationSubscription = {id:number;plan_id:number;plan:OrganizationPlan|null;amount:string;currency:string;billing_interval:string;status:string;starts_at:string|null;ends_at:string|null;auto_renew:boolean;created_at:string};
+type OrganizationSubscriptionPayment = {id:number;subscription_id:number;amount:string;currency:string;method:string;external_reference:string;status:string;review_note:string;created_at:string;verified_at:string|null};
+
 
 export function buildModuleActivationPayload(selectedModules: string[], entitledModules: string[]) {
   const selected = [...new Set(selectedModules.map(module => module.trim().toLowerCase()))].sort();
@@ -113,7 +117,7 @@ function OrganizationAdmin() {
   const navGroups=[{title:"Organization Administration",items:[{label:"Organization Profile",href:"#org-profile",icon:Building2},{label:"Module Management",href:"#org-modules-settings",icon:Boxes},{label:"Users & Roles",href:"#org-members",icon:Users},{label:"Roles & Permissions",href:"#org-permissions",icon:ShieldCheck},{label:"Branches & Departments",href:"#org-branches",icon:GitBranch},{label:"Approval Workflows",href:"/app/workflows",icon:Workflow},{label:"Audit Logs",href:"#org-audit-history",icon:FileText}]},{title:"Business Modules",items:roleAccessibleModules.map(key=>({label:moduleLabels[key]??key.replaceAll("-"," ").replaceAll("_"," "),href:"/app/"+key,icon:moduleIcons[key]??Package}))},{title:"Operations",items:[{label:"Reports & Analytics",href:roleAccessibleModules.includes("reports")?"/app/reports":roleAccessibleModules.includes("finance")?"/app/finance":"/app",icon:ChartNoAxesCombined},{label:"Subscriptions & Billing",href:"#org-billing",icon:ClipboardList},{label:"Integrations",href:"#org-integrations",icon:Plug},{label:"Notifications",href:"#org-notifications",icon:Bell},{label:"System Settings",href:"#org-profile-settings",icon:Settings}]},{title:"Support",items:[{label:"Help & Support",href:"/app/support",icon:Headset},{label:"Knowledge Base",href:"/app/knowledge-base",icon:BookOpen}]}];
   const recentActivity=(auditHistory.data?.items??[]).slice(0,4);
   const unreadNotifications=(notifications.data??[]).filter(item=>!item.is_read).length;
-  const dashboardErrors=[{label:"Employees",error:members.isError?members.error:null},{label:"Branches",error:branches.isError?branches.error:null},{label:"Invitations",error:invitations.isError?invitations.error:null},{label:"Organization profile",error:organization.isError?organization.error:null},{label:"Modules",error:moduleAccess.isError?moduleAccess.error:null},{label:"Audit history",error:auditHistory.isError?auditHistory.error:null},{label:"Notifications",error:notifications.isError?notifications.error:null}].filter((item):item is {label:string;error:unknown}=>item.error!==null);
+  const dashboardErrors=[{label:"Employees",error:members.isError?members.error:null},{label:"Branches",error:branches.isError?branches.error:null},{label:"Invitations",error:invitations.isError?invitations.error:null},{label:"Organization profile",error:organization.isError?organization.error:null},{label:"Modules",error:moduleAccess.isError?moduleAccess.error:null},{label:"Audit history",error:auditHistory.isError?auditHistory.error:null},{label:"Notifications",error:notifications.isError?notifications.error:null}].filter(item=>item.error!==null);
   const navItemVisible=(label:string)=>!navSearch.trim()||label.toLowerCase().includes(navSearch.trim().toLowerCase());
   return <div className="min-h-screen bg-white text-slate-900">
     <div className="flex min-h-screen">
@@ -380,7 +384,7 @@ function OrganizationPermissionControls({members}:{members:Member[]}) {
   const [overrideReason,setOverrideReason]=useState("Approved individual access adjustment");
   const roleRow=roles.data?.find(row=>row.role===selectedRole);
   const permissionKeys=Object.keys(roleRow?.permissions??{});
-  const modules=[...new Set(permissionKeys.map(key=>key.split(".")[0]))].sort();
+  const modules=[...new Set(permissionKeys.map(key=>key.split(".")[0]).filter((value): value is string => Boolean(value)))].sort();
   const memberChoices=members.filter(member=>member.is_active&&member.user_is_active&&member.role!=="org_admin");
   const saveRole=useMutation({
     mutationFn:()=>apiRequest(`/workspace/permissions/roles/${selectedRole}`,{method:"PUT",body:{permissions:permissionKeys.map(permission_key=>({permission_key,allowed:roleEdits[permission_key]??false}))}}),
@@ -397,8 +401,8 @@ function OrganizationPermissionControls({members}:{members:Member[]}) {
     try{await apiRequest(`/workspace/permissions/memberships/${row.membership_id}/overrides/${encodeURIComponent(row.permission_key)}`,{method:"DELETE"});toast.success("Permission override removed");await client.invalidateQueries({queryKey:["org-admin-member-overrides",orgId]});}
     catch(error){toast.error(describeApiError(error));}
   }
-  useEffect(()=>{if(roleRow){setRoleEdits({...roleRow.permissions});const first=Object.keys(roleRow.permissions)[0];if(first)setSelectedModule(first.split(".")[0]);}},[roleRow?.role,roleRow?.permissions]);
-  useEffect(()=>{if(!memberId&&memberChoices.length)setMemberId(String(memberChoices[0].id));},[memberId,memberChoices.length]);
+  useEffect(()=>{if(roleRow){setRoleEdits({...roleRow.permissions});const first=Object.keys(roleRow.permissions)[0];const firstModule=first?.split(".")[0];if(firstModule)setSelectedModule(firstModule);}},[roleRow?.role,roleRow?.permissions]);
+  useEffect(()=>{if(!memberId){const firstMember=memberChoices[0];if(firstMember)setMemberId(String(firstMember.id));}},[memberId,memberChoices]);
   const moduleKeys=permissionKeys.filter(key=>key.startsWith(selectedModule+"."));
   return <section className="mt-6 space-y-5 rounded-xl border bg-card p-5">
     <div><h2 className="text-lg font-semibold">Roles and granular permissions</h2><p className="mt-1 text-sm text-muted-foreground">Configure tenant roles and individual member exceptions. The API enforces organization scope and protects administrator accounts.</p></div>

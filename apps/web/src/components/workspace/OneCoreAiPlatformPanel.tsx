@@ -12,6 +12,17 @@ type FeatureResponse = {
   settings: { default_language: string; monthly_budget_tokens: number | null; require_agent_approval: boolean };
 };
 
+const AGENT_MODULE_OPTIONS: ReadonlyArray<readonly [string, string]> = [
+  ["crm","CRM"],["support","Support tickets"],["workflows","Approval workflows"],["inventory","Inventory"],
+  ["procurement","Procurement"],["pos","POS"],["billing","Billing"],["finance","Finance"],["hr","HR"],
+  ["documents","Documents"],["school","School"],["hospital","Hospital"],["pharmacy","Pharmacy"],
+  ["laboratory","Laboratory"],["sacco","SACCO"],["property","Property"],["hotel","Hotel"],
+  ["restaurant","Restaurant"],["industry","Industry"],["reports","Reports"],
+];
+const BI_MODULE_OPTIONS: ReadonlyArray<readonly [string, string]> = [
+  ["crm","CRM"],["inventory","Inventory"],["pos","POS"],["procurement","Procurement"],["reports","Reports"],["billing","Billing"],
+];
+
 export function OneCoreAiPlatformPanel() {
   const client = useQueryClient();
   const [enabled, setEnabled] = useState<string[]>([]);
@@ -162,7 +173,7 @@ export function OneCoreAiPlatformPanel() {
 
   if (features.isPending) return <div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">Loading OneCore AI product entitlements…</div>;
   if (features.isError) return <div role="alert" className="rounded-xl border border-destructive/30 bg-card p-4 text-sm text-destructive">{describeApiError(features.error)}</div>;
-  const subscribed = features.data.subscribed;
+  const subscribed = features.data.module_access;
   const feature = (key: string) => features.data.features.some((x) => x.key === key && x.enabled);
   const busy = saveSettings.isPending || createAgent.isPending || runAgent.isPending || analyze.isPending || generateDocument.isPending || answerSupport.isPending || createSupportTicket.isPending || draftTicketReply.isPending || publishTicketReply.isPending || resolveTicket.isPending || saveKnowledge.isPending || archiveKnowledge.isPending;
 
@@ -174,9 +185,9 @@ export function OneCoreAiPlatformPanel() {
       </div>
       <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {features.data.features.map((item) => <label key={item.key} className="flex items-start gap-3 rounded-lg border p-3 text-sm">
-          <input type="checkbox" className="mt-1" checked={enabled.includes(item.key)} disabled={!item.subscribed || !subscribed}
+          <input type="checkbox" className="mt-1" checked={enabled.includes(item.key)} disabled={!item.available || !subscribed}
             onChange={(event) => setEnabled((current) => event.target.checked ? [...current, item.key] : current.filter((x) => x !== item.key))} />
-          <span><span className="block font-medium">{item.name}</span><span className="text-xs text-muted-foreground">{!item.subscribed ? "Not in subscription" : item.enabled ? "Enabled" : "Disabled"}</span></span>
+          <span><span className="block font-medium">{item.name}</span><span className="text-xs text-muted-foreground">{!item.available ? "Not included in enabled modules" : item.enabled ? "Enabled" : "Disabled"}</span></span>
         </label>)}
       </div>
       <div className="mt-4 grid gap-3 sm:grid-cols-3">
@@ -205,7 +216,7 @@ export function OneCoreAiPlatformPanel() {
       <div className="mt-3 grid gap-3 md:grid-cols-2">
         <input value={agentName} onChange={(e)=>setAgentName(e.target.value)} placeholder="Agent name" className="h-10 rounded-md border bg-background px-3" />
         <input value={agentInstructions} onChange={(e)=>setAgentInstructions(e.target.value)} placeholder="Agent instructions (at least 10 characters)" className="h-10 rounded-md border bg-background px-3" />
-        <div className="flex flex-wrap gap-3 text-sm md:col-span-2">{[["crm","CRM"],["support","Support tickets"],["workflows","Approval workflows"],["inventory","Inventory"],["procurement","Procurement"],["pos","POS"],["billing","Billing"],["finance","Finance"],["hr","HR"],["documents","Documents"],["school","School"],["hospital","Hospital"],["pharmacy","Pharmacy"],["laboratory","Laboratory"],["sacco","SACCO"],["property","Property"],["hotel","Hotel"],["restaurant","Restaurant"],["industry","Industry"],["reports","Reports"]].map(([key,label])=><label key={key} className="flex items-center gap-2"><input type="checkbox" checked={agentModules.includes(key)} onChange={(e)=>setAgentModules((current)=>e.target.checked?[...current,key]:current.filter((x)=>x!==key))}/>{label}</label>)}</div>
+        <div className="flex flex-wrap gap-3 text-sm md:col-span-2">{AGENT_MODULE_OPTIONS.map(([key,label])=><label key={key} className="flex items-center gap-2"><input type="checkbox" checked={agentModules.includes(key)} onChange={(e)=>setAgentModules((current)=>e.target.checked?[...current,key]:current.filter((x)=>x!==key))}/>{label}</label>)}</div>
       </div>
       <Button className="mt-3" disabled={busy || agentName.length<2 || agentInstructions.length<10 || agentModules.length===0} onClick={()=>createAgent.mutate()}>Create agent</Button>
       <div className="mt-4 grid gap-2 sm:grid-cols-[1fr_2fr_auto]">
@@ -223,7 +234,7 @@ export function OneCoreAiPlatformPanel() {
     {feature("ai_business_intelligence") && <section className="rounded-xl border bg-card p-5">
       <h3 className="font-semibold">Business Intelligence</h3><p className="text-sm text-muted-foreground">Analyse report data you are authorised to access.</p>
       <input value={biQuestion} onChange={(e)=>setBiQuestion(e.target.value)} placeholder="What trends or risks should I identify?" className="mt-3 h-10 w-full rounded-md border bg-background px-3" />
-      <div className="mt-3 flex flex-wrap gap-3 text-sm">{[["crm","CRM"],["inventory","Inventory"],["pos","POS"],["procurement","Procurement"],["reports","Reports"],["billing","Billing"]].map(([key,label])=><label key={key} className="flex items-center gap-2"><input type="checkbox" checked={biModules.includes(key)} onChange={(e)=>setBiModules((current)=>e.target.checked?[...current,key]:current.filter((x)=>x!==key))}/>{label}</label>)}</div>
+      <div className="mt-3 flex flex-wrap gap-3 text-sm">{BI_MODULE_OPTIONS.map(([key,label])=><label key={key} className="flex items-center gap-2"><input type="checkbox" checked={biModules.includes(key)} onChange={(e)=>setBiModules((current)=>e.target.checked?[...current,key]:current.filter((x)=>x!==key))}/>{label}</label>)}</div>
       <p className="mt-1 text-xs text-muted-foreground">Connected module records are read only and checked against your role, branch and active module subscription.</p>
       <textarea value={biData} onChange={(e)=>setBiData(e.target.value)} rows={4} className="mt-3 w-full rounded-md border bg-background p-3 font-mono text-xs" aria-label="Business data in JSON format" />
       <Button className="mt-3" disabled={busy || biQuestion.length<5} onClick={()=>analyze.mutate()}>Analyse data</Button>
@@ -253,7 +264,7 @@ export function OneCoreAiPlatformPanel() {
           <div className="mt-3 flex flex-wrap gap-2">
             <Button size="sm" variant="outline" disabled={busy} onClick={()=>draftTicketReply.mutate(ticket.ticket_number)}>Draft AI reply</Button>
             {ticket.status!=="resolved"&&ticket.status!=="closed"&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>resolveTicket.mutate(ticket.ticket_number)}>Resolve</Button>}
-            {ticketDrafts[ticket.ticket_number]&&<Button size="sm" disabled={busy} onClick={()=>publishTicketReply.mutate({ticketNumber:ticket.ticket_number,answerId:ticketDrafts[ticket.ticket_number]})}>Publish reviewed AI reply</Button>}
+            {ticketDrafts[ticket.ticket_number] !== undefined && <Button size="sm" disabled={busy} onClick={()=>publishTicketReply.mutate({ticketNumber:ticket.ticket_number,answerId:ticketDrafts[ticket.ticket_number]!})}>Publish reviewed AI reply</Button>}
           </div>
         </div>)}
         {supportTickets.data?.length===0&&<p className="text-sm text-muted-foreground">No organisation support tickets yet.</p>}

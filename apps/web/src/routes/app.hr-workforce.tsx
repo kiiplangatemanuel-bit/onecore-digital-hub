@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/app/hr-workforce")({
-  head: () => pageHead("HR Workforce | OneCore", "Guided HR lifecycle and employee self-service."),
+  head: () => pageHead({ title: "HR Workforce | OneCore", description: "Guided HR lifecycle and employee self-service.", path: "/app/hr-workforce", noindex: true }),
   component: HRWorkforcePage,
 });
 const workflows = [
@@ -864,9 +864,7 @@ function HRWorkforcePage() {
   });
   const uploadOnboardingDocument = useMutation({
     mutationFn: ({ documentType, file }: { documentType: string; file: File }) => {
-      const data = new FormData();
-      data.append("file", file);
-      return apiUpload("/api/v1/hr/self-service/onboarding/documents/" + documentType, data);
+      return apiUpload("/hr/self-service/onboarding/documents/" + documentType, file);
     },
     onSuccess: () => {
       toast.success("Document uploaded securely for HR review");
@@ -1112,7 +1110,7 @@ function HRWorkforcePage() {
             intro="Employee records and applicant offers are resolved from the signed-in account email."
           >
             {" "}
-            {myOffers.data?.length > 0 && (
+            {myOffers.data && myOffers.data.length > 0 && (
               <div className="mb-4 space-y-3 rounded-lg border p-3">
                 <h3 className="font-semibold">Employment offers awaiting your response</h3>
                 {myOffers.data.map((offer: any) => (
@@ -1847,7 +1845,7 @@ function HRWorkforcePage() {
                   onChange={(e) => setCandidateStatus(e.target.value)}
                 >
                   <option value="">All statuses</option>
-                  {statuses.candidates.map((value) => (
+                  {["draft", "applied", "screening", "shortlisted", "interview", "hired", "rejected", "withdrawn"].map((value) => (
                     <option key={value} value={value}>
                       {value.replaceAll("_", " ")}
                     </option>
