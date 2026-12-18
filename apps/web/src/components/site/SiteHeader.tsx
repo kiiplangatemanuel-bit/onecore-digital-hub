@@ -233,8 +233,9 @@ export function SiteHeader() {
     staleTime: 30_000,
   });
   const authenticated = !!token && user.isSuccess;
-  const selectedOrganizationRole =
-    organizations.data?.find((item) => String(item.id) === organizationId)?.role ?? "";
+  const selectedOrganizationRole = Array.isArray(organizations.data)
+    ? organizations.data.find((item) => String(item.id) === organizationId)?.role ?? ""
+    : "";
   const isOrganizationAdmin = ["org_admin", "owner"].includes(selectedOrganizationRole);
   const role = user.data?.platform_role ?? "";
   const isPlatformAdmin = privilegedRoles.has(role);
