@@ -31,7 +31,7 @@ function DeveloperRegister() {
           </p>
           <div className="mt-5 flex flex-wrap gap-3">
             <Button asChild>
-              <Link to="/register">Register an organisation</Link>
+              <Link to="/support">Contact OneCore for organisation onboarding</Link>
             </Button>
             <Button variant="outline" asChild>
               <Link to="/developers/login">Sign in as a developer</Link>
