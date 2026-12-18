@@ -16,7 +16,7 @@ def test_alembic_migrations_have_one_merged_head():
     assert len(bases) == 1
     heads = script.get_heads()
     assert len(heads) == 1
-    assert heads == ["0180_transcript_composite_index"]
+    assert heads == ["0182_tertiary_student_temporary_passwords"]
 
     corporate = script.get_revision("0071_corporate_management_suite")
     assert set(corporate.down_revision) == {
