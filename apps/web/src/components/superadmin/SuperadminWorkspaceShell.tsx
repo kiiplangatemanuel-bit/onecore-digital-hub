@@ -5,24 +5,13 @@ import { LogoMark } from "@/components/site/Logo";
 import {
   Activity,
   BookOpen,
-  Boxes,
   Building2,
   ChartNoAxesCombined,
-  Code2,
-  CreditCard,
   ClipboardCheck,
-  Database,
-  Globe2,
-  LifeBuoy,
   LogOut,
-  Megaphone,
   Package,
-  Plug,
-  Settings,
   ShieldCheck,
   Users,
-  Webhook,
-  Gauge,
 } from "lucide-react";
 
 type NavTab = { id: string; label: string };
@@ -42,8 +31,6 @@ const groups = [
       { label: "Organizations", tab: "organizations", icon: Building2 },
       { label: "Client Implementation", tab: "clientImplementation", icon: ClipboardCheck },
       { label: "Documents & Master Plans", tab: "documents", icon: BookOpen },
-      { label: "Module Catalogue", tab: "modules", icon: Boxes },
-      { label: "Module Entitlements", tab: "entitlements", icon: Package },
       { label: "Subscriptions & Billing", tab: "subscriptions", icon: CreditCard },
     ],
   },
@@ -52,7 +39,6 @@ const groups = [
     items: [
       { label: "Users", tab: "users", icon: Users },
       { label: "Roles & Permissions", tab: "roles", icon: ShieldCheck },
-      { label: "Superadmin Roles", tab: "roles", icon: ShieldCheck },
       { label: "Security & MFA", tab: "security", icon: ShieldCheck },
     ],
   },
@@ -60,10 +46,6 @@ const groups = [
     title: "System Management",
     items: [
       { label: "Integrations", tab: "integrations", icon: Plug },
-      { label: "Developer Console", tab: "integrations", icon: Code2 },
-      { label: "API Management", tab: "integrations", icon: Globe2 },
-      { label: "Webhooks", tab: "integrations", icon: Webhook },
-      { label: "Custom Domains", tab: "globalConfig", icon: Globe2 },
     ],
   },
   {
@@ -79,40 +61,9 @@ const groups = [
     title: "Support & Communication",
     items: [
       { label: "Support Tickets", tab: "support", icon: LifeBuoy },
-      { label: "Knowledge Base", tab: "support", icon: BookOpen },
-      { label: "Announcements", tab: "notices", icon: Megaphone },
     ],
   },
   { title: "Settings", items: [{ label: "Settings", tab: "globalConfig", icon: Settings }] },
-];
-
-const highlights = [
-  {
-    title: "Platform Control",
-    detail: "Manage organizations, modules and subscriptions.",
-    icon: ChartNoAxesCombined,
-  },
-  {
-    title: "Advanced Security",
-    detail: "Roles, permissions and MFA protection.",
-    icon: ShieldCheck,
-  },
-  {
-    title: "Real-Time Insights",
-    detail: "Monitor usage, adoption and system health.",
-    icon: Activity,
-  },
-  {
-    title: "Complete Audit",
-    detail: "Track administrative activity and compliance.",
-    icon: BookOpen,
-  },
-  { title: "Developer Tools", detail: "Integrations, APIs and webhook operations.", icon: Code2 },
-  {
-    title: "Reliable Operations",
-    detail: "Monitor services, incidents and maintenance.",
-    icon: Gauge,
-  },
 ];
 
 export function SuperadminWorkspaceShell({ activeTab, onTabChange, visibleTabs, children }: Props) {
@@ -213,33 +164,9 @@ export function SuperadminWorkspaceShell({ activeTab, onTabChange, visibleTabs, 
               </button>
             </div>
           </div>
-          <div className="grid min-w-0 gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_190px] xl:p-5">
+          <div className="grid min-w-0 gap-4 p-4 xl:p-5">
             <main className="min-w-0 space-y-5">{children}</main>
-            <aside className="hidden space-y-3 xl:block" aria-label="Key platform features">
-              <div className="overflow-hidden rounded-xl border bg-white shadow-sm">
-                <div className="bg-[#0b0d10] px-4 py-3 text-sm font-bold text-white">
-                  Key Features at a Glance
-                </div>
-                <div className="divide-y">
-                  {highlights.map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <div key={item.title} className="flex gap-2.5 p-3">
-                        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-rose-50 text-[#d92332]">
-                          <Icon className="size-4" />
-                        </span>
-                        <div>
-                          <p className="text-xs font-bold text-slate-800">{item.title}</p>
-                          <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
-                            {item.detail}
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </aside>
+    </aside>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white px-5 py-3 text-xs text-slate-700">
             <strong>OneCore Digital Hub</strong>
