@@ -41,7 +41,7 @@ function Register() {
       setErrors({ company_registration_number: "Enter a valid company or business registration number." });
       return;
     }
-    if (!/^\\+?[0-9]{9,15}$/.test(phone.replace(/[\\s()-]/g, ""))) {
+    if (!/^\+?[0-9]{9,15}$/.test(phone.replace(/[\s()-]/g, ""))) {
       setErrors({ phone: "Enter a valid mobile number including country code, for example +254712345678." });
       return;
     }
