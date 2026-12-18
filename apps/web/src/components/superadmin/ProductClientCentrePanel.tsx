@@ -10,7 +10,6 @@ import {
   Plus,
   Search,
   ShieldAlert,
-  SlidersHorizontal,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { describeApiError } from "@/lib/api";
@@ -31,7 +30,7 @@ type Props = {
   canManage: boolean;
 };
 
-type CentreTab = "overview" | "clients" | "guide" | "modules" | "packages";
+type CentreTab = "clients" | "guide" | "products" | "packages";
 
 export function ProductClientCentrePanel({ canManage }: Props) {
   const [subTab, setSubTab] = useState<CentreTab>("clients");
@@ -50,7 +49,7 @@ export function ProductClientCentrePanel({ canManage }: Props) {
   // Filters
   const [searchQuery, setSearchQuery] = useState("");
   const [instFilter, setInstFilter] = useState("");
-  const [moduleGroupFilter, setModuleGroupFilter] = useState("all");
+  const [selectedProductKey, setSelectedProductKey] = useState<string | null>(null);
 
   // Editable package limits
   const [editingPackage, setEditingPackage] = useState<ServicePackageItem | null>(null);
@@ -283,9 +282,8 @@ export function ProductClientCentrePanel({ canManage }: Props) {
     }
   }
 
-  const filteredModules = catalog.education_modules.filter(
-    (m) => moduleGroupFilter === "all" || m.group === moduleGroupFilter,
-  );
+  const selectedProduct = catalog.products.find((product) => product.product_key === selectedProductKey) ?? catalog.products[0] ?? null;
+  const productModules = selectedProduct ? [...catalog.education_modules, ...catalog.healthcare_modules].filter((module) => module.product_key === selectedProduct.product_key) : [];
 
   return (
     <div className="space-y-5">
@@ -376,12 +374,7 @@ export function ProductClientCentrePanel({ canManage }: Props) {
           [
             { id: "clients", label: "Clients & Provisioning", icon: Building2 },
             { id: "guide", label: "Client Setup Guide", icon: BookOpen },
-            { id: "overview", label: "Product Catalogue & Priority", icon: Boxes },
-            {
-              id: "modules",
-              label: "Education Module Registry (15 Groups)",
-              icon: SlidersHorizontal,
-            },
+            { id: "products", label: "Products & Modules", icon: Boxes },
             { id: "packages", label: "Service Packages", icon: Package },
           ] as const
         ).map((tab) => {
@@ -425,147 +418,36 @@ export function ProductClientCentrePanel({ canManage }: Props) {
 
       {subTab === "guide" && <ClientSetupGuide catalog={catalog} />}
 
-      {/* SUBTAB 1: Product Catalogue & Priority */}
-      {subTab === "overview" && (
+      {/* Products first; selecting a product reveals its registered modules. */}
+      {subTab === "products" && (
         <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-4">
-            <div className="rounded-xl border bg-card p-4">
-              <p className="text-xs text-muted-foreground">Active Priority Product</p>
-              <p className="mt-1 text-2xl font-bold tabular-nums">
-                {catalog.summary.active_products}
-              </p>
-            </div>
-            <div className="rounded-xl border bg-card p-4">
-              <p className="text-xs text-muted-foreground">Planned / Unavailable Products</p>
-              <p className="mt-1 text-2xl font-bold tabular-nums">
-                {catalog.summary.planned_products}
-              </p>
-            </div>
-            <div className="rounded-xl border bg-card p-4">
-              <p className="text-xs text-muted-foreground">Available Education Modules</p>
-              <p className="mt-1 text-2xl font-bold tabular-nums">
-                {catalog.summary.available_education_modules} /{" "}
-                {catalog.summary.total_education_modules}
-              </p>
-            </div>
-            <div className="rounded-xl border bg-card p-4">
-              <p className="text-xs text-muted-foreground">Provisioned Client Tenants</p>
-              <p className="mt-1 text-2xl font-bold tabular-nums">{clients.length}</p>
-            </div>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {catalog.products.map((prod) => {
+              const active = selectedProduct?.product_key === prod.product_key;
+              const moduleCount = [...catalog.education_modules, ...catalog.healthcare_modules].filter((module) => module.product_key === prod.product_key).length;
+              return (
+                <button key={prod.product_key} type="button" onClick={() => setSelectedProductKey(prod.product_key)} aria-pressed={active} className={`rounded-xl border p-4 text-left transition hover:border-primary ${active ? "border-primary bg-primary/[0.05] ring-1 ring-primary" : "bg-card"}`}>
+                  <div className="flex items-start justify-between gap-2"><span className="font-semibold">{prod.name}</span><span className="text-xs text-muted-foreground">{moduleCount} modules</span></div>
+                  <p className="mt-2 text-xs text-muted-foreground">{prod.description}</p>
+                  <p className="mt-3 text-xs font-medium text-primary">{prod.available_for_provisioning ? "Available for provisioning" : "Planned"}</p>
+                </button>
+              );
+            })}
           </div>
-
-          <div className="grid gap-4 md:grid-cols-2">
-            {catalog.products.map((prod) => (
-              <article
-                key={prod.product_key}
-                className={`rounded-xl border p-5 ${
-                  prod.available_for_provisioning ? "bg-card" : "bg-muted/30"
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground tabular-nums">
-                      Priority {prod.development_priority} · {prod.category.replaceAll("_", " ")}
-                    </p>
-                    <h4 className="mt-1 text-lg font-bold">{prod.name}</h4>
-                  </div>
-                  <span
-                    className={`rounded-md border px-2.5 py-1 text-xs font-semibold ${
-                      prod.available_for_provisioning
-                        ? "border-emerald-300 bg-emerald-50 text-emerald-800"
-                        : "border-slate-300 bg-slate-100 text-slate-600"
-                    }`}
-                  >
-                    {prod.available_for_provisioning ? "Active · Ready" : "Planned · Unavailable"}
-                  </span>
+          {selectedProduct && (
+            <section className="space-y-3 rounded-xl border bg-card p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Selected product</p><h4 className="text-lg font-bold">{selectedProduct.name}</h4></div><span className="text-xs text-muted-foreground">{productModules.length} registered modules</span></div>
+              {productModules.length ? (
+                <div className="divide-y rounded-lg border">
+                  {productModules.map((module) => (
+                    <article key={module.key} className="flex flex-wrap items-start justify-between gap-2 p-3"><div className="min-w-0"><h5 className="text-sm font-semibold">{module.name}</h5><p className="mt-1 text-xs text-muted-foreground">{module.description}</p></div><span className="shrink-0 text-xs text-muted-foreground">{module.availability_status === "available" ? "Available" : "Not yet available"}</span></article>
+                  ))}
                 </div>
-                <p className="mt-2 text-sm text-muted-foreground">{prod.description}</p>
-                <p className="mt-3 text-xs text-slate-600">{prod.notes}</p>
-                <div className="mt-4 flex items-center justify-between border-t pt-3 text-xs text-muted-foreground">
-                  <span>Supported types: {prod.supported_institution_types.length}</span>
-                  {prod.available_for_provisioning && canManage ? (
-                    <Button type="button" size="sm" onClick={() => setShowWizard(true)}>
-                      Provision {prod.short_name} Client
-                    </Button>
-                  ) : (
-                    <span>Provisioning locked until Education release acceptance</span>
-                  )}
-                </div>
-              </article>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* SUBTAB 2: Education Module Registry */}
-      {subTab === "modules" && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm text-muted-foreground">
-              Honest registry of all 15 Education module groups (A–O) reflecting actual
-              implementation and acceptance state.
-            </p>
-            <select
-              aria-label="Filter module group"
-              value={moduleGroupFilter}
-              onChange={(e) => setModuleGroupFilter(e.target.value)}
-              className="rounded-lg border bg-white px-3 py-2 text-sm"
-            >
-              <option value="all">All 15 Module Groups</option>
-              {catalog.education_module_groups.map((g) => (
-                <option key={g.key} value={g.key}>
-                  {g.code}. {g.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="overflow-x-auto rounded-xl border bg-card">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead className="border-b bg-muted/40 text-muted-foreground">
-                <tr>
-                  <th className="p-3 font-semibold">Module</th>
-                  <th className="p-3 font-semibold">Group</th>
-                  <th className="p-3 font-semibold">Implementation</th>
-                  <th className="p-3 font-semibold">Availability</th>
-                  <th className="p-3 font-semibold">Governance &amp; Dependencies</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {filteredModules.map((mod) => (
-                  <tr key={mod.key}>
-                    <td className="p-3">
-                      <p className="font-semibold text-foreground">{mod.name}</p>
-                      <p className="font-mono text-[11px] text-muted-foreground">{mod.key}</p>
-                    </td>
-                    <td className="p-3 text-muted-foreground">
-                      {catalog.education_module_groups.find((g) => g.key === mod.group)?.name ??
-                        mod.group}
-                    </td>
-                    <td className="p-3 capitalize">
-                      {mod.implementation_status.replaceAll("_", " ")}
-                    </td>
-                    <td className="p-3">
-                      <span
-                        className={
-                          mod.availability_status === "available"
-                            ? "font-semibold text-emerald-700"
-                            : "font-medium text-amber-700"
-                        }
-                      >
-                        {mod.availability_status === "available" ? "Available" : "Unavailable"}
-                      </span>
-                    </td>
-                    <td className="p-3 text-muted-foreground">
-                      {mod.mandatory ? "Mandatory · " : "Optional · "}
-                      {mod.dependencies.length > 0
-                        ? `Depends on: ${mod.dependencies.join(", ")}`
-                        : "No prerequisites"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              ) : (
+                <p className="rounded-lg border border-dashed p-5 text-sm text-muted-foreground">No modules are registered for this product yet. Modules will appear here when they are implemented and added to this product.</p>
+              )}
+            </section>
+          )}
         </div>
       )}
 
