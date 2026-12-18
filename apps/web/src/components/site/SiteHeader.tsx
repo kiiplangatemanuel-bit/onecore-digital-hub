@@ -7,6 +7,8 @@ import {
   LayoutDashboard,
   ShieldCheck,
   Bell,
+  Search,
+  ChevronDown,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -92,6 +94,9 @@ const privilegedRoles = new Set([
 
 export function SiteHeader() {
   const [open, setOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [expandedMenu, setExpandedMenu] = useState<string | null>(null);
   const pathname = useLocation({ select: (location) => location.pathname });
   const navigate = useNavigate();
   const { token, ready } = useAuthSession();
@@ -479,6 +484,11 @@ export function SiteHeader() {
           </nav>
         )}
         <div className="ml-auto flex items-center gap-2">
+          {!tenantHost && !authenticated && !token && (
+            <button type="button" aria-label="Search OneCore" onClick={() => setSearchOpen((value) => !value)} className="inline-flex size-11 items-center justify-center rounded-md hover:bg-muted">
+              <Search className="size-5" />
+            </button>
+          )}
           {!authenticated &&
             !token &&
             ready &&
@@ -694,17 +704,15 @@ export function SiteHeader() {
               Verifying account…
             </span>
           )}
-          {(authenticated || tenantHost) && <Sheet open={open} onOpenChange={setOpen}>
+          {((!tenantHost && !authenticated && !token) || authenticated || tenantHost) && <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger asChild>
-              <Button variant="ghost" size="icon" className="2xl:hidden" aria-label="Open menu">
+              <Button variant="ghost" size="icon" className="2xl:hidden" aria-label={open ? "Close menu" : "Open menu"}>
                 <Menu />
               </Button>
             </SheetTrigger>
-            <SheetContent side="right" className="w-full max-w-sm overflow-y-auto">
-              <SheetHeader>
-                <SheetTitle className="text-left">{brandIdentity}</SheetTitle>
-              </SheetHeader>
-              <nav aria-label="Mobile" className="mt-6 flex flex-col gap-1 px-4 pb-8">
+            <SheetContent side="right" className="w-full max-w-none overflow-y-auto bg-background p-0 sm:max-w-none">
+              <div className="border-b px-6 py-5"><SheetHeader><SheetTitle className="text-left">{brandIdentity}</SheetTitle></SheetHeader></div>
+              <nav aria-label="Mobile" className="mx-auto flex w-full max-w-2xl flex-col gap-1 px-6 py-6 pb-10">
                 {authenticated ? (
                   isPlatformAdmin ? (
                     adminLinks
@@ -725,20 +733,26 @@ export function SiteHeader() {
                   </Link>
                 ) : (
                   <>
-                    {primaryNav.map((item) => (
-                      <Link
-                        key={item.to}
-                        to={item.to}
-                        onClick={() => setOpen(false)}
-                        className="rounded-md px-3 py-2.5 text-base font-medium hover:bg-muted"
-                      >
-                        {item.label}
-                      </Link>
+                    <Link to="/" onClick={() => setOpen(false)} className="min-h-12 px-3 py-3 text-lg font-semibold hover:text-primary">Home</Link>
+                    {([
+                      { label: "About", to: "/about" as const, children: [{ label: "About OneCore", to: "/about" as const }, { label: "Careers", to: "/careers" as const }, { label: "Trust & Security", to: "/trust" as const }] },
+                      { label: "Solutions", to: "/solutions" as const, children: [{ label: "Industry solutions", to: "/solutions" as const }, { label: "Technology services", to: "/services" as const }] },
+                      { label: "Products", to: "/products" as const, children: [{ label: "All products & platforms", to: "/products" as const }, ...offerings.slice(0, 8).map((item) => ({ label: item.name, to: ("/products/" + item.slug) as any }))] },
+                    ]).map((group) => (
+                      <div key={group.label} className="border-b border-border/60">
+                        <div className="flex min-h-12 items-center gap-2">
+                          <Link to={group.to} onClick={() => setOpen(false)} className="flex-1 px-3 py-3 text-lg font-semibold hover:text-primary">{group.label}</Link>
+                          <button type="button" aria-label={"Toggle " + group.label + " links"} aria-expanded={expandedMenu === group.label} onClick={() => setExpandedMenu(expandedMenu === group.label ? null : group.label)} className="mr-1 inline-flex size-10 items-center justify-center rounded-md bg-primary/10">
+                            <ChevronDown className={"size-5 transition-transform " + (expandedMenu === group.label ? "rotate-180" : "")} />
+                          </button>
+                        </div>
+                        {expandedMenu === group.label && <div className="grid gap-1 pb-3 pl-5">{group.children.map((child) => <Link key={child.label} to={child.to} onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground">{child.label}</Link>)}</div>}
+                      </div>
                     ))}
-                    <Button className="mt-6 w-full" variant="hero" asChild>
-                      <Link to="/support" onClick={() => setOpen(false)}>
-                        Request a quotation
-                      </Link>
+                    <Link to="/news" onClick={() => setOpen(false)} className="min-h-12 px-3 py-3 text-lg font-semibold hover:text-primary">Blog</Link>
+                    <Link to="/support" onClick={() => setOpen(false)} className="min-h-12 px-3 py-3 text-lg font-semibold hover:text-primary">Let's Talk</Link>
+                    <Button className="mt-7 min-h-14 w-full rounded-xl text-base font-bold" variant="hero" asChild>
+                      <Link to="/support" onClick={() => setOpen(false)}>Request a Quote <span aria-hidden="true">→</span></Link>
                     </Button>
                   </>
                 )}
@@ -747,6 +761,14 @@ export function SiteHeader() {
           </Sheet>}
         </div>
       </div>
+      {searchOpen && !tenantHost && !authenticated && !token && (
+        <form role="search" className="border-t bg-background px-5 py-3" onSubmit={(event) => { event.preventDefault(); const query = searchTerm.trim(); if (query) void navigate({ to: "/products", search: { q: query } as never }); setSearchOpen(false); }}>
+          <div className="mx-auto flex max-w-3xl gap-2">
+            <input autoFocus value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} aria-label="Search OneCore" placeholder="Search products, solutions and services…" className="min-h-11 min-w-0 flex-1 rounded-lg border bg-card px-4 text-sm" />
+            <Button type="submit" variant="hero" disabled={!searchTerm.trim()}>Search</Button>
+          </div>
+        </form>
+      )}
     </header>
   );
 }
