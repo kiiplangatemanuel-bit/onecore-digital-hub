@@ -1,83 +1,93 @@
 import type { ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { apiRequest, getApiBaseUrl } from "@/lib/api";
+import fallbackSectionImage from "@/assets/hero-infrastructure.jpg";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, PlugZap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-export function PageHero({
-  eyebrow,
-  title,
-  intro,
-  children,
-}: {
-  eyebrow: string;
-  title: ReactNode;
-  intro?: ReactNode;
-  children?: ReactNode;
+type PublicAppearance = { section_backgrounds?: Record<string, string> };
+function useSectionBackground(slot: string) {
+  const query = useQuery({
+    queryKey: ["public-site-appearance"],
+    queryFn: () => apiRequest<PublicAppearance>("/public-site/appearance"),
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+  const path = query.data?.section_backgrounds?.[slot];
+  return path && getApiBaseUrl() ? getApiBaseUrl() + path : fallbackSectionImage;
+}
+function sectionSlot(title: ReactNode): string {
+  if (typeof title !== "string") return "platform";
+  const value = title.toLowerCase();
+  if (value.includes("product")) return "products";
+  if (value.includes("solution") || value.includes("industry")) return "solutions";
+  if (value.includes("service")) return "services";
+  if (value.includes("serve") || value.includes("sector")) return "sectors";
+  if (value.includes("testimonial") || value.includes("client")) return "testimonials";
+  if (value.includes("about")) return "about";
+  if (value.includes("career")) return "careers";
+  if (value.includes("trust") || value.includes("security")) return "trust";
+  return "platform";
+}
+
+export function PageHero({ eyebrow, title, intro, children }: {
+  eyebrow: string; title: ReactNode; intro?: ReactNode; children?: ReactNode;
 }) {
+  const background = useSectionBackground("hero");
   return (
-    <section className="surface-ink relative overflow-hidden border-b border-ink-border">
-      <div className="grid-lines pointer-events-none absolute inset-0 opacity-40 [mask-image:linear-gradient(to_bottom,black,transparent)]" />
+    <section className="surface-ink relative isolate overflow-hidden border-b border-ink-border">
+      <img src={background} alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20 h-full w-full object-cover opacity-40" />
+      <div className="pointer-events-none absolute inset-0 -z-10 bg-slate-950/65" />
       <div className="container-page relative py-12 md:py-16 lg:py-20">
-        <p className="eyebrow animate-rise text-primary">{eyebrow}</p>
-        <h1 className="animate-rise mt-4 max-w-4xl text-4xl font-semibold leading-[1.08] tracking-tight md:text-5xl lg:text-6xl">
-          {title}
-        </h1>
-        {intro && (
-          <p className="animate-rise mt-5 max-w-2xl text-base text-ink-muted md:text-lg">{intro}</p>
-        )}
-        {children && <div className="animate-rise mt-8">{children}</div>}
+        <div className="max-w-4xl rounded-2xl border border-white/15 bg-slate-950/45 p-6 shadow-2xl backdrop-blur-md md:p-10">
+          <p className="eyebrow animate-rise text-primary">{eyebrow}</p>
+          <h1 className="animate-rise mt-4 text-4xl font-semibold leading-[1.08] tracking-tight text-white md:text-5xl lg:text-6xl">{title}</h1>
+          {intro && <p className="animate-rise mt-5 max-w-2xl text-base text-white/85 md:text-lg">{intro}</p>}
+          {children && <div className="animate-rise mt-8">{children}</div>}
+        </div>
       </div>
     </section>
   );
 }
 
-export function Section({
-  eyebrow,
-  title,
-  intro,
-  children,
-  className,
-}: {
-  eyebrow?: string;
-  title?: ReactNode;
-  intro?: ReactNode;
-  children: ReactNode;
-  className?: string;
+export function Section({ eyebrow, title, intro, children, className }: {
+  eyebrow?: string; title?: ReactNode; intro?: ReactNode; children: ReactNode; className?: string;
 }) {
+  const background = useSectionBackground(sectionSlot(title));
   return (
-    <section className={cn("container-page py-10 md:py-14 lg:py-16", className)}>
-      {(eyebrow || title) && (
-        <div className="mb-10 max-w-2xl">
-          {eyebrow && <p className="eyebrow text-primary">{eyebrow}</p>}
-          {title && <h2 className="mt-3 text-3xl font-semibold md:text-4xl">{title}</h2>}
-          {intro && <p className="mt-4 text-muted-foreground">{intro}</p>}
+    <section className={cn("relative isolate overflow-hidden py-10 md:py-14 lg:py-16", className)}>
+      <img src={background} alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20 h-full w-full object-cover opacity-30" />
+      <div className="pointer-events-none absolute inset-0 -z-10 bg-background/75" />
+      <div className="container-page relative">
+        <div className="rounded-2xl border border-border/70 bg-background/80 p-5 shadow-elevated backdrop-blur-md md:p-8">
+          {(eyebrow || title) && <div className="mb-8 max-w-2xl">
+            {eyebrow && <p className="eyebrow text-primary">{eyebrow}</p>}
+            {title && <h2 className="mt-3 text-3xl font-semibold md:text-4xl">{title}</h2>}
+            {intro && <p className="mt-4 text-muted-foreground">{intro}</p>}
+          </div>}
+          {children}
         </div>
-      )}
-      {children}
+      </div>
     </section>
   );
 }
 
 export function CtaBand({ title, body }: { title: string; body: string }) {
+  const background = useSectionBackground("cta");
   return (
-    <section className="container-page pb-20">
-      <div className="surface-ink relative overflow-hidden rounded-2xl px-6 py-12 md:px-12 md:py-16">
-        <div className="grid-lines pointer-events-none absolute inset-0 opacity-30" />
-        <div className="relative flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
-          <div className="max-w-xl">
-            <h2 className="text-2xl font-semibold md:text-3xl">{title}</h2>
-            <p className="mt-3 text-ink-muted">{body}</p>
-          </div>
-          <div className="flex flex-wrap gap-3">
-            <Button variant="hero" size="lg" asChild>
-              <Link to="/support">
-                Talk to our team <ArrowRight />
-              </Link>
-            </Button>
-            <Button variant="ink" size="lg" asChild>
-              <Link to="/support">Talk to us</Link>
-            </Button>
+    <section className="relative isolate overflow-hidden py-10 md:py-14">
+      <img src={background} alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20 h-full w-full object-cover" />
+      <div className="absolute inset-0 -z-10 bg-slate-950/65" />
+      <div className="container-page">
+        <div className="relative overflow-hidden rounded-2xl border border-white/15 bg-slate-950/45 px-6 py-12 text-white shadow-2xl backdrop-blur-md md:px-12 md:py-16">
+          <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
+            <div className="max-w-xl"><h2 className="text-2xl font-semibold md:text-3xl">{title}</h2><p className="mt-3 text-white/80">{body}</p></div>
+            <div className="flex flex-wrap gap-3">
+              <Button variant="hero" size="lg" asChild><Link to="/support">Talk to our team <ArrowRight /></Link></Button>
+              <Button variant="ink" size="lg" asChild><Link to="/support">Talk to us</Link></Button>
+            </div>
           </div>
         </div>
       </div>
