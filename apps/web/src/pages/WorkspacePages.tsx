@@ -99,7 +99,7 @@ export function WorkspaceHomePage() {
                 </p>
                 <div className="mt-4">
                   <Button variant="outline" size="sm" asChild>
-                    <Link to="/app/$module" params={{ module: mod }}>
+                    <Link to="/app/$module" params={{ module: mod }} search={{ section: undefined }}>
                       Open module <ArrowRight />
                     </Link>
                   </Button>
