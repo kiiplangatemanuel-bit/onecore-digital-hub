@@ -83,17 +83,18 @@ export function AuthShell({
             </div>
           </div>
         </main>
-        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
+        <div className="flex flex-col items-center gap-1 text-xs text-muted-foreground">
+          <span>© {new Date().getFullYear()} {tenantHost ? brand?.name || "Client" : "OneCore Solutions Ltd"}</span>
+          <span className="font-semibold tracking-wide">Powered by OneCore</span>
           {tenantHost ? (
-            <a href="/" className="hover:text-foreground">
+            <a href="/" className="mt-1 hover:text-foreground">
               ← Back to {brand?.name || "home"}
             </a>
           ) : (
-            <Link to="/" className="hover:text-foreground">
+            <Link to="/" className="mt-1 hover:text-foreground">
               ← Back to OneCore
             </Link>
           )}
-          {tenantHost ? <span>Powered by OneCore Solutions Ltd</span> : null}
         </div>
       </div>
       <div className="surface-ink relative hidden min-h-full overflow-hidden lg:block">

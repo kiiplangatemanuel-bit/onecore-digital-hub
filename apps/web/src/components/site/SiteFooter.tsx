@@ -1,8 +1,10 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/api";
 import { COMPANY, offerings, type NavLink } from "@/lib/site";
 import { Logo } from "./Logo";
 import { PublicContactDetails } from "./PublicContactDetails";
-import { isPlatformHostname } from "@/lib/tenant-branding";
+import { isPlatformHostname, type TenantHostBrandResponse } from "@/lib/tenant-branding";
 
 const platform: NavLink[] = [
   { label: "Solutions", to: "/solutions" },
@@ -60,15 +62,30 @@ const companyLinks: NavLink[] = [
 ];
 
 export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
+  const { pathname } = useLocation();
+  const isHomepage = pathname === "/";
+  const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
+  const platformHost = isPlatformHostname(hostname);
+  const tenantBrandQuery = useQuery({
+    queryKey: ["tenant-public-brand", hostname],
+    queryFn: () =>
+      apiRequest<TenantHostBrandResponse>(
+        "/website/resolve-host?host=" + encodeURIComponent(hostname),
+      ),
+    enabled: minimal && !!hostname && !platformHost,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+  const tenantName = tenantBrandQuery.data?.custom_domain
+    ? tenantBrandQuery.data.brand?.name
+    : undefined;
+
   if (minimal) {
-    const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
-    const platformHost = isPlatformHostname(hostname);
     return (
       <footer className="surface-ink border-t border-ink-border">
-        <div className="container-page py-5 text-center text-xs text-ink-muted">
-          {platformHost
-            ? `© ${new Date().getFullYear()} All Rights Reserved ${COMPANY}`
-            : "Powered by OneCore Solutions Ltd"}
+        <div className="container-page flex flex-col items-center gap-1 py-5 text-center text-xs text-ink-muted">
+          <span>© {new Date().getFullYear()} {platformHost ? COMPANY : tenantName || "Client"}</span>
+          <span className="font-semibold tracking-wide">Powered by OneCore</span>
         </div>
       </footer>
     );
@@ -103,7 +120,7 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
           <p>
             © {new Date().getFullYear()} {COMPANY}. All rights reserved.
           </p>
-          <p>onecore.co.ke</p>
+          {!isHomepage ? <p>onecore.co.ke</p> : null}
         </div>
       </div>
     </footer>
