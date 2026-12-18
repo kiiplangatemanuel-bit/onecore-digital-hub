@@ -405,7 +405,24 @@ function notifySessionListeners() {
   }
 }
 
+// Access tokens are memory-only. Remove tokens written by older client builds
+// before exposing auth state so an upgrade cannot silently reuse a persisted JWT.
+function purgeLegacyAccessTokenStorage() {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem("onecore-access-token");
+  } catch {
+    // Storage can be unavailable in privacy-restricted browser contexts.
+  }
+  try {
+    window.sessionStorage.removeItem("onecore-access-token");
+  } catch {
+    // Storage can be unavailable in privacy-restricted browser contexts.
+  }
+}
+
 export function setAuthToken(token: string | null) {
+  purgeLegacyAccessTokenStorage();
   sessionState = { token, ready: true };
   notifySessionListeners();
 }
@@ -415,10 +432,12 @@ export function setAccessToken(token: string | null) {
 }
 
 export function getAuthToken(): string | null {
+  purgeLegacyAccessTokenStorage();
   return sessionState.token;
 }
 
 export function getAccessToken(): string | null {
+  purgeLegacyAccessTokenStorage();
   return sessionState.token;
 }
 
