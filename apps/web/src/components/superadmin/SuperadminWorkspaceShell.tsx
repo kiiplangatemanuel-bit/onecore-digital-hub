@@ -41,6 +41,7 @@ const groups = [
       { label: "Company Profile & Contacts", tab: "companyProfile", icon: Building2 },
       { label: "Organizations", tab: "organizations", icon: Building2 },
       { label: "Client Implementation", tab: "clientImplementation", icon: ClipboardCheck },
+      { label: "Documents & Master Plans", tab: "documents", icon: BookOpen },
       { label: "Module Catalogue", tab: "modules", icon: Boxes },
       { label: "Module Entitlements", tab: "entitlements", icon: Package },
       { label: "Subscriptions & Billing", tab: "subscriptions", icon: CreditCard },
