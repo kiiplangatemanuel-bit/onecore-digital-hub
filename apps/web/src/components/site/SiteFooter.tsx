@@ -76,7 +76,7 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
 
   return (
     <footer className="surface-ink">
-      <div className="container-page grid gap-10 py-16 md:grid-cols-2 lg:grid-cols-7">
+      <div className="container-page grid gap-10 py-16 md:grid-cols-2 lg:grid-cols-6">
         <div className="lg:col-span-2">
           <Logo tone="ink" />
           <p className="mt-4 max-w-xs text-sm text-ink-muted">
