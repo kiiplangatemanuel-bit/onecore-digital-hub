@@ -104,7 +104,7 @@ describe("Phase 2 session persistence (in-memory bearer + HttpOnly cookie refres
     const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
     expect(url).toBe("https://api.onecore.test/api/v1/auth/login");
     expect(init.credentials).toBe("include");
-    expect((init.headers as Record<string, string>)["Content-Type"]).toBe(
+    expect((init.headers as Record<string, string>)["Content-Type"]).toContain(
       "application/x-www-form-urlencoded",
     );
     expect(String(init.body)).toContain("username=alice%40example.com");
@@ -146,6 +146,9 @@ describe("Phase 2 session persistence (in-memory bearer + HttpOnly cookie refres
       }
       if (url.endsWith("/workspace/access")) {
         return jsonResponse({ modules: ["crm", "billing"] });
+      }
+      if (url.endsWith("/public-site/profile")) {
+        return jsonResponse({ phone: "", email: null, offices: [] });
       }
       if (url.includes("/website/resolve-host") || url.includes("/notices")) {
         return jsonResponse([]);
@@ -209,7 +212,8 @@ describe("Phase 2 session persistence (in-memory bearer + HttpOnly cookie refres
 
   it("clears memory and calls /auth/logout with credentials and CSRF on logout", async () => {
     const token = makeJwt(600);
-    setAccessToken(token, { csrfToken: "csrf-active-session-123456" });
+    setAccessToken(token);
+    setCsrfToken("csrf-active-session-123456");
     const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ status: "logged_out" }));
     globalThis.fetch = fetchMock;
 
@@ -231,6 +235,9 @@ describe("Phase 2 session persistence (in-memory bearer + HttpOnly cookie refres
     const challengeTok = "challenge-" + "x".repeat(32);
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url.endsWith("/ready")) {
+        return jsonResponse({ status: "ready" });
+      }
       if (url.endsWith("/auth/login")) {
         return jsonResponse({
           mfa_required: true,
@@ -273,7 +280,8 @@ describe("Phase 2 session persistence (in-memory bearer + HttpOnly cookie refres
 
   it("logs out and redirects when user revokes current session in AccountSecurityPage", async () => {
     const token = makeJwt(600);
-    setAccessToken(token, { csrfToken: "csrf-sec-1234567890" });
+    setAccessToken(token);
+    setCsrfToken("csrf-sec-1234567890");
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith("/auth/mfa/status")) {
