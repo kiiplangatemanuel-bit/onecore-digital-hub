@@ -411,11 +411,13 @@ function purgeLegacyAccessTokenStorage() {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.removeItem("onecore-access-token");
+    window.localStorage.removeItem("onecore_access_token");
   } catch {
     // Storage can be unavailable in privacy-restricted browser contexts.
   }
   try {
     window.sessionStorage.removeItem("onecore-access-token");
+    window.sessionStorage.removeItem("onecore_access_token");
   } catch {
     // Storage can be unavailable in privacy-restricted browser contexts.
   }
