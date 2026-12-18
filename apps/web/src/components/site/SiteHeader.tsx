@@ -710,8 +710,8 @@ export function SiteHeader() {
                 <Menu />
               </Button>
             </SheetTrigger>
-            <SheetContent side="right" className="w-full max-w-none overflow-y-auto border-0 bg-white p-0 text-slate-900 sm:max-w-none [&>button]:right-5 [&>button]:top-5 [&>button]:z-50 [&>button]:size-10 [&>button]:rounded-none [&>button]:border-l [&>button]:border-slate-200 [&>button]:text-slate-800">
-              <div className="min-h-[5.5rem] border-b border-slate-200 bg-white px-6 py-4 pr-20">
+            <SheetContent side="top" className="inset-x-0 top-0 z-[70] h-auto max-h-[88dvh] w-full max-w-none overflow-y-auto rounded-none border-0 bg-white p-0 text-slate-900 shadow-xl sm:max-w-none [&>button]:right-5 [&>button]:top-5 [&>button]:z-50 [&>button]:size-10 [&>button]:rounded-none [&>button]:border-l [&>button]:border-slate-200 [&>button]:text-slate-800">
+              <div className="min-h-[6.5rem] border-b border-slate-200 bg-white px-6 py-4 pr-20">
                 <SheetHeader className="flex h-full flex-row items-center justify-between">
                   <SheetTitle className="text-left">{brandIdentity}</SheetTitle>
                   <button type="button" aria-label="Open search" onClick={() => { setOpen(false); setSearchOpen(true); }} className="mr-3 inline-flex size-10 items-center justify-center text-slate-800">
