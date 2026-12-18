@@ -30,7 +30,7 @@ describe("canonical workspace sidebar", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}><WorkspaceSidebar /></QueryClientProvider>);
     expect(await screen.findByRole("link", { name: "Finance & Accounting" })).toHaveAttribute("href", "/app/finance");
-    expect(screen.getByRole("link", { name: "HR & Payroll" })).toHaveAttribute("href", "/app/hr");
+    expect(screen.getByRole("link", { name: "HR & Payroll" })).toHaveAttribute("href", "/app/hr-workforce");
     expect(screen.getByRole("link", { name: "School Management" })).toHaveAttribute("href", "/app/school");
     expect(screen.getByRole("link", { name: "Custom Operations" })).toHaveAttribute("href", "/app/custom-operations");
     expect(screen.queryByRole("link", { name: "Inventory" })).not.toBeInTheDocument();
