@@ -2,17 +2,20 @@
 from __future__ import annotations
 
 import pytest
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base, get_db
+from app.core.config import settings
 from app.core.education_academic_models import EducationAcademicYear, EducationSemester
 from app.core.education_models import EducationDepartment, EducationProgramme
 from app.core.models import (
     AuditEvent,
     Branch,
+    HealthcareRoleAssignment,
     Membership,
     Organization,
     OrganizationInvitation,
@@ -95,8 +98,13 @@ def test_product_catalog_priority_and_honest_module_statuses():
     assert PRODUCT_CATALOG[0]["development_priority"] == 1
     assert PRODUCT_CATALOG[0]["available_for_provisioning"] is True
 
-    planned = {p["product_key"]: p for p in PRODUCT_CATALOG[1:]}
-    assert set(planned) == {"onecore-healthcare", "onecore-sacco", "onecore-industry-suite"}
+    healthcare = PRODUCT_CATALOG[1]
+    assert healthcare["product_key"] == "onecore-healthcare"
+    assert healthcare["development_priority"] == 2
+    assert healthcare["available_for_provisioning"] is True
+
+    planned = {p["product_key"]: p for p in PRODUCT_CATALOG[2:]}
+    assert set(planned) == {"onecore-sacco", "onecore-industry-suite"}
     for key, prod in planned.items():
         assert prod["available_for_provisioning"] is False, f"{key} must stay unavailable"
         assert prod["development_status"] == "planned"
@@ -170,8 +178,8 @@ def test_end_to_end_provisioning_isolation_deactivation_and_security():
             )
             assert attempt is not None
 
-        # Planned / future product provisioning rejected cleanly (422)
-        for blocked_product in ("onecore-healthcare", "onecore-sacco"):
+        # Future product provisioning rejected cleanly (422)
+        for blocked_product in ("onecore-sacco",):
             res = client.post(
                 "/api/v1/admin/platform/product-centre/clients/provision",
                 headers=sa_headers,
@@ -449,6 +457,228 @@ def test_end_to_end_provisioning_isolation_deactivation_and_security():
         with TestingSession() as db:
             assert db.query(SchoolLearner).filter_by(organization_id=junior_org_id).count() == 1
             assert db.query(SchoolClass).filter_by(organization_id=junior_org_id).count() == 4
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def test_healthcare_provisioning_is_product_scoped_and_requires_phi_key(monkeypatch):
+    engine, TestingSession, client = _make_test_env()
+    try:
+        with TestingSession() as db:
+            superadmin, customer = _seed_superadmin_and_customer(db)
+        sa_headers = _auth_headers(superadmin, mfa_verified=True)
+        monkeypatch.setattr(settings, "healthcare_phi_encryption_key", "")
+
+        payload = {
+            "idempotency_key": "prov-healthcare-001",
+            "product_key": "onecore-healthcare",
+            "institution_type": "hospital",
+            "selected_modules": ["hospital"],
+            "auto_resolve_dependencies": True,
+            "package_code": "healthcare-standard",
+            "name": "Central Medical Centre",
+            "slug": "central-medical-centre",
+            "country": "KE",
+            "currency": "KES",
+            "timezone": "Africa/Nairobi",
+            "academic_structure_config": {},
+            "admin_full_name": customer.full_name,
+            "admin_email": customer.email,
+        }
+
+        catalog = client.get(
+            "/api/v1/admin/platform/product-centre/catalog",
+            headers=sa_headers,
+        )
+        assert catalog.status_code == 200
+        healthcare_product = next(
+            item for item in catalog.json()["products"]
+            if item["product_key"] == "onecore-healthcare"
+        )
+        assert healthcare_product["available_for_provisioning"] is True
+        assert healthcare_product["configuration_ready"] is False
+
+        blocked = client.post(
+            "/api/v1/admin/platform/product-centre/clients/provision",
+            headers=sa_headers,
+            json=payload,
+        )
+        assert blocked.status_code == 503
+
+        monkeypatch.setattr(
+            settings,
+            "healthcare_phi_encryption_key",
+            Fernet.generate_key().decode("ascii"),
+        )
+        validation = client.post(
+            "/api/v1/admin/platform/product-centre/validate-modules",
+            headers=sa_headers,
+            json={
+                "product_key": "onecore-healthcare",
+                "institution_type": "pharmacy",
+                "package_code": "healthcare-standard",
+                "selected_modules": ["pharmacy"],
+                "auto_resolve_dependencies": True,
+            },
+        )
+        assert validation.status_code == 200, validation.text
+        assert validation.json()["valid"] is True
+        assert {"pharmacy", "billing", "inventory"}.issubset(
+            set(validation.json()["resolved_modules"])
+        )
+
+        provisioned = client.post(
+            "/api/v1/admin/platform/product-centre/clients/provision",
+            headers=sa_headers,
+            json=payload,
+        )
+        assert provisioned.status_code == 201, provisioned.text
+        result = provisioned.json()
+        organization_id = result["organization_id"]
+        assert result["product_key"] == "onecore-healthcare"
+        assert result["seeded_structure"] == {
+            "academic_year_id": None,
+            "periods_created": 0,
+            "classes_created": 0,
+            "departments_created": 0,
+            "programmes_created": 0,
+        }
+        assert {"hospital", "billing", "inventory"}.issubset(
+            set(result["enabled_education_modules"])
+        )
+        assert not any(module.startswith("edu.") for module in result["enabled_education_modules"])
+
+        with TestingSession() as db:
+            organization = db.query(Organization).filter_by(id=organization_id).one()
+            profile = db.query(TenantProductProfile).filter_by(
+                organization_id=organization_id
+            ).one()
+            assert organization.industry == "healthcare"
+            assert profile.institution_type == "hospital"
+            assert db.query(EducationAcademicYear).filter_by(
+                organization_id=organization_id
+            ).count() == 0
+            assert db.query(SchoolClass).filter_by(organization_id=organization_id).count() == 0
+            assignment = db.query(HealthcareRoleAssignment).filter_by(
+                organization_id=organization_id,
+                user_id=customer.id,
+                role="healthcare_admin",
+                is_active=True,
+            ).one()
+            assert assignment.scope_key == "*"
+            entitlements = {
+                row.entitlement_key: row.enabled
+                for row in db.query(TenantEntitlement).filter_by(
+                    organization_id=organization_id
+                ).all()
+            }
+            assert entitlements["onecore-healthcare"] is True
+            assert entitlements["hospital"] is True
+            assert entitlements.get("onecore-education", False) is False
+
+        workspace = client.get(
+            "/api/v1/workspace/access",
+            headers=_auth_headers(customer, organization_id),
+        )
+        assert workspace.status_code == 200, workspace.text
+        profile_payload = workspace.json()["product_profile"]
+        assert profile_payload["product_key"] == "onecore-healthcare"
+        assert profile_payload["institution_type_label"] == "Hospital"
+        assert any(
+            module["runtime_module"] == "hospital"
+            for module in profile_payload["visible_modules"]
+        )
+        patient = client.post(
+            "/api/v1/healthcare/patients",
+            headers=_auth_headers(customer, organization_id),
+            json={
+                "medical_record_number": "TEST-MRN-001",
+                "profile": {"first_name": "Test", "consent": "synthetic"},
+            },
+        )
+        assert patient.status_code == 200, patient.text
+        patient_list = client.get(
+            "/api/v1/healthcare/patients",
+            headers=_auth_headers(customer, organization_id),
+        )
+        assert patient_list.status_code == 200, patient_list.text
+        assert patient_list.json()[0]["medical_record_number"] == "TEST-MRN-001"
+
+        with TestingSession() as db:
+            enabled_modules = db.query(TenantProductProfile).filter_by(
+                organization_id=organization_id
+            ).one().enabled_education_modules
+        blocked_dependency = client.put(
+            f"/api/v1/admin/platform/product-centre/clients/{organization_id}/modules",
+            headers=sa_headers,
+            json={
+                "enabled_modules": [
+                    module for module in enabled_modules if module != "inventory"
+                ],
+                "auto_resolve_dependencies": False,
+                "reason": "Verify required inventory dependency",
+            },
+        )
+        assert blocked_dependency.status_code == 422
+
+        wrong_product_package = client.put(
+            f"/api/v1/admin/platform/product-centre/clients/{organization_id}/package",
+            headers=sa_headers,
+            json={
+                "package_code": "standard",
+                "reason": "Reject Education package on Healthcare tenant",
+            },
+        )
+        assert wrong_product_package.status_code == 422
+
+        invited_payload = {
+            **payload,
+            "idempotency_key": "prov-healthcare-invited-admin-001",
+            "name": "North Clinic",
+            "slug": "north-clinic",
+            "admin_full_name": "North Clinic Admin",
+            "admin_email": "north-admin@example.org",
+        }
+        invited_tenant = client.post(
+            "/api/v1/admin/platform/product-centre/clients/provision",
+            headers=sa_headers,
+            json=invited_payload,
+        )
+        assert invited_tenant.status_code == 201, invited_tenant.text
+
+        from app.api import auth_workflows
+
+        monkeypatch.setattr(
+            auth_workflows,
+            "queue_verification_email",
+            lambda *args, **kwargs: None,
+        )
+        registration = client.post(
+            "/api/v1/auth/register-invited",
+            json={
+                "token": invited_tenant.json()["invitation_token"],
+                "full_name": "North Clinic Admin",
+                "password": "SecureClinicPass#2026",
+            },
+        )
+        assert registration.status_code == 202, registration.text
+        invited_organization_id = invited_tenant.json()["organization_id"]
+        with TestingSession() as db:
+            invited_admin = db.query(User).filter_by(email="north-admin@example.org").one()
+            invitation_membership = db.query(Membership).filter_by(
+                organization_id=invited_organization_id,
+                user_id=invited_admin.id,
+                role="org_admin",
+            ).one()
+            clinical_role = db.query(HealthcareRoleAssignment).filter_by(
+                organization_id=invited_organization_id,
+                user_id=invited_admin.id,
+                role="healthcare_admin",
+                is_active=True,
+            ).one()
+            assert invitation_membership.is_active is True
+            assert clinical_role.assigned_by == superadmin.id
     finally:
         app.dependency_overrides.clear()
         engine.dispose()

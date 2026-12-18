@@ -12,13 +12,14 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.models import AuditEvent, Branch, EmailVerification, Membership, Organization, OrganizationInvitation, PasswordResetToken, PortalAuthorizationCode, PortalWorkflowRecord, User, Record, SchoolLearner
+from app.core.models import AuditEvent, Branch, EmailVerification, HealthcareRoleAssignment, Membership, Organization, OrganizationInvitation, PasswordResetToken, PortalAuthorizationCode, PortalWorkflowRecord, User, Record, SchoolLearner
 from app.core.identity_models import IdentityEmailDelivery, UserSession
 from app.core.platform_catalog_models import PlatformModule, PlatformProduct
 from app.core.platform_solution_models import PlatformCommercialPackage
 from app.core.platform_commerce_models import OrganizationRegistrationOrder, OrganizationSubscription, SubscriptionPlan
+from app.core.platform_product_models import TenantProductProfile
 from app.core.schemas import ApplicantRegistrationIn, EmailVerificationIn, OrganizationRegistrationIn, PasswordResetRequestIn, PasswordResetConfirmIn
-from app.core.security import hash_password, set_verified_user_context
+from app.core.security import hash_password, set_verified_organization_context, set_verified_user_context
 from app.services.identity_email import queue_password_reset_email, queue_verification_email, queue_organization_registration_email
 from app.services.registration_plans import _price, _bos_explicit_price, BOS_REQUIRED_CAPABILITIES, build_registration_plans, build_bos_packages
 from app.api.public_catalog import _commercial_catalogue
@@ -71,6 +72,7 @@ def register_invited_user(payload: InvitedRegistrationIn, db: Session = Depends(
     organization = db.get(Organization, invitation.organization_id)
     if not organization or not organization.is_active:
         raise HTTPException(404, "The invited organization is no longer available.")
+    set_verified_organization_context(db, invitation.organization_id)
     if invitation.role == "school_student":
         if invitation.learner_id is None:
             raise HTTPException(409, "Student invitation has no learner link.")
@@ -104,9 +106,24 @@ def register_invited_user(payload: InvitedRegistrationIn, db: Session = Depends(
             if allowed_ids != expected_ids:
                 raise HTTPException(409, "The invitation references a branch that is no longer active.")
         if invitation.role == "org_admin":
-            raise HTTPException(403, "Organization administrator access must be provisioned by an authorized platform administrator.")
+            profile = db.query(TenantProductProfile).filter_by(
+                organization_id=invitation.organization_id
+            ).first()
+            if not profile:
+                raise HTTPException(403, "Organization administrator access must be provisioned by an authorized platform administrator.")
         db.add(Membership(user_id=user.id, organization_id=invitation.organization_id,
             role=invitation.role, branch_scope=invitation.branch_scope, is_active=True))
+        if invitation.role == "org_admin" and profile.product_key == "onecore-healthcare":
+            set_verified_organization_context(db, invitation.organization_id)
+            db.add(HealthcareRoleAssignment(
+                organization_id=invitation.organization_id,
+                user_id=user.id,
+                branch_id=None,
+                scope_key="*",
+                role="healthcare_admin",
+                is_active=True,
+                assigned_by=invitation.created_by,
+            ))
         db.flush()
         set_verified_user_context(db, user.id)
         # Keep the invitation pending until the new user verifies email and signs in.

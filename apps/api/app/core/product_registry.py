@@ -1,18 +1,16 @@
-"""Authoritative OneCore Product Registry, Education Module Catalogue, and Dependency Engine.
+"""Authoritative OneCore product registry, module catalogues, and dependency engines.
 
 This module is the single source of truth for:
 1. Platform products and their official development priority & release status.
-   OneCore Education is Priority 1 (active). Healthcare, SACCO, and future
-   industry products are explicitly tracked as planned/unavailable until
-   OneCore Education completes release acceptance.
+   OneCore Education is Priority 1 and Healthcare is Priority 2.
 2. Education institution types (Junior School, Senior School, Combined School,
    College, TVET Institution, University, and Custom) with tailored terminology
    and configuration schemas.
 3. All 15 Education module groups (A-O) with honest implementation, acceptance,
    and availability statuses, mandatory flags, dependencies, permissions, and
    runtime API prefix mappings.
-4. Service package templates (Basic, Standard, Professional, Enterprise, Custom).
-5. The strict dependency & deactivation validation engine.
+4. Product-scoped service package templates.
+5. Product-specific dependency & deactivation validation engines.
 """
 from __future__ import annotations
 
@@ -20,6 +18,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from app.core.module_registry import MODULE_BY_KEY, MODULE_CATALOG, MODULE_GROUPS
 
 # ---------------------------------------------------------------------------
 # 1. Official Product Catalogue (Section 2 & Section 3)
@@ -79,18 +78,21 @@ PRODUCT_CATALOG: tuple[dict[str, Any], ...] = (
             "Hospital administration, clinical encounters, wards, pharmacy, and laboratory workflows."
         ),
         "development_priority": 2,
-        "development_status": "planned",
-        "release_status": "unavailable",
-        "available_for_provisioning": False,
+        "development_status": "active",
+        "release_status": "active",
+        "available_for_provisioning": True,
         "is_first_supported_product": False,
-        "badge": "Planned · Priority 2",
+        "badge": "Active · Priority 2",
         "supported_institution_types": ["hospital", "clinic", "pharmacy", "laboratory"],
-        "mandatory_modules": [],
-        "required_permissions": [],
-        "configuration_schema": {"fields": []},
+        "mandatory_modules": ["hospital"],
+        "required_permissions": ["organizations.manage"],
+        "configuration_schema": {
+            "fields": ["institution_type", "registration_number", "country", "timezone"],
+        },
         "notes": (
-            "Planned next after OneCore Education completes final release acceptance. "
-            "Not available for client provisioning."
+            "Provisioning requires a valid HEALTHCARE_PHI_ENCRYPTION_KEY. Clinical operations "
+            "remain gated by healthcare roles, branch scope, patient grants, and consent. "
+            "Production deployment still requires clinical UAT and the healthcare release checklist."
         ),
     },
     {
@@ -144,6 +146,73 @@ PRODUCT_CATALOG: tuple[dict[str, Any], ...] = (
 )
 
 PRODUCT_BY_KEY: dict[str, dict[str, Any]] = {p["product_key"]: p for p in PRODUCT_CATALOG}
+
+HEALTHCARE_INSTITUTION_TYPES: tuple[dict[str, Any], ...] = (
+    {
+        "key": "hospital",
+        "name": "Hospital",
+        "description": "Multi-department facility with patient administration and clinical workflows.",
+        "default_modules": ["hospital"],
+        "recommended_structure": {},
+    },
+    {
+        "key": "clinic",
+        "name": "Clinic",
+        "description": "Outpatient facility with patient registration, appointments, and clinical encounters.",
+        "default_modules": ["hospital"],
+        "recommended_structure": {},
+    },
+    {
+        "key": "pharmacy",
+        "name": "Pharmacy",
+        "description": "Pharmacy operator with inventory, medicine dispensing, and billing workflows.",
+        "default_modules": ["pharmacy"],
+        "recommended_structure": {},
+    },
+    {
+        "key": "laboratory",
+        "name": "Laboratory",
+        "description": "Diagnostic laboratory with clinical orders, samples, and result workflows.",
+        "default_modules": ["laboratory"],
+        "recommended_structure": {},
+    },
+)
+HEALTHCARE_MODULE_KEYS: frozenset[str] = frozenset(
+    {"hospital", "pharmacy", "laboratory", "billing", "inventory"}
+)
+HEALTHCARE_MANDATORY_BY_INSTITUTION_TYPE: dict[str, tuple[str, ...]] = {
+    "hospital": ("hospital",),
+    "clinic": ("hospital",),
+    "pharmacy": ("pharmacy",),
+    "laboratory": ("laboratory",),
+}
+HEALTHCARE_MODULE_GROUPS: tuple[dict[str, Any], ...] = tuple(
+    {**group, "code": str(group["order"])}
+    for group in MODULE_GROUPS
+    if any(module["key"] in HEALTHCARE_MODULE_KEYS and module["group"] == group["key"] for module in MODULE_CATALOG)
+)
+HEALTHCARE_MODULES: tuple[dict[str, Any], ...] = tuple(
+    {
+        **module,
+        "product_key": "onecore-healthcare",
+        "nav_label": module["name"],
+        "mandatory": False,
+        "recommended": module["key"] in {"hospital", "pharmacy", "laboratory"},
+        "institution_types": list(HEALTHCARE_MANDATORY_BY_INSTITUTION_TYPE),
+        "institution_specific": True,
+        "implementation_status": "implemented",
+        "acceptance_status": "requires_configuration",
+        "availability_status": "available",
+        "selectable": True,
+        "requires_configuration": True,
+        "required_permissions": [],
+        "runtime_modules": [module["key"]],
+        "api_prefixes": ["/api/v1/healthcare"] if module["key"] in {"hospital", "pharmacy", "laboratory"} else [],
+    }
+    for module in MODULE_CATALOG
+    if module["key"] in HEALTHCARE_MODULE_KEYS
+)
+HEALTHCARE_MODULE_BY_KEY: dict[str, dict[str, Any]] = {module["key"]: module for module in HEALTHCARE_MODULES}
 
 
 def resolve_product_key(product_key: str) -> str | None:
@@ -1218,6 +1287,45 @@ SERVICE_PACKAGE_DEFAULTS: tuple[dict[str, Any], ...] = (
         "support_level": "custom",
         "subscription_term_months": 12,
     },
+    {
+        "package_code": "healthcare-basic",
+        "name": "Healthcare Basic",
+        "description": "Patient administration, clinical workflows, billing, and core inventory.",
+        "product_key": "onecore-healthcare",
+        "included_modules": ["hospital", "billing", "inventory"],
+        "permitted_modules": ["hospital", "billing", "inventory"],
+        "max_users": 25,
+        "max_students": None,
+        "storage_limit_gb": 10,
+        "support_level": "standard",
+        "subscription_term_months": 12,
+    },
+    {
+        "package_code": "healthcare-standard",
+        "name": "Healthcare Standard",
+        "description": "Hospital, pharmacy, laboratory, billing, and inventory workflows.",
+        "product_key": "onecore-healthcare",
+        "included_modules": ["hospital", "billing", "inventory"],
+        "permitted_modules": ["hospital", "pharmacy", "laboratory", "billing", "inventory"],
+        "max_users": 100,
+        "max_students": None,
+        "storage_limit_gb": 50,
+        "support_level": "priority",
+        "subscription_term_months": 12,
+    },
+    {
+        "package_code": "healthcare-enterprise",
+        "name": "Healthcare Enterprise",
+        "description": "All supported Healthcare modules with dedicated support and configurable limits.",
+        "product_key": "onecore-healthcare",
+        "included_modules": ["hospital", "pharmacy", "laboratory", "billing", "inventory"],
+        "permitted_modules": ["*"],
+        "max_users": None,
+        "max_students": None,
+        "storage_limit_gb": 1000,
+        "support_level": "dedicated",
+        "subscription_term_months": 12,
+    },
 )
 
 SERVICE_PACKAGE_BY_CODE: dict[str, dict[str, Any]] = {
@@ -1439,6 +1547,128 @@ def derive_runtime_modules(edu_modules: list[str] | set[str]) -> list[str]:
     return sorted(runtime)
 
 
+def _healthcare_dependency_closure(module_key: str, seen: set[str] | None = None) -> set[str]:
+    visited = seen if seen is not None else set()
+    if module_key in visited or module_key not in HEALTHCARE_MODULE_KEYS:
+        return set()
+    visited.add(module_key)
+    dependencies = set(MODULE_BY_KEY[module_key]["dependencies"])
+    for dependency in list(dependencies):
+        dependencies.update(_healthcare_dependency_closure(dependency, visited))
+    return dependencies
+
+
+def healthcare_mandatory_modules(institution_type: str) -> list[str]:
+    roots = HEALTHCARE_MANDATORY_BY_INSTITUTION_TYPE.get(institution_type, ())
+    selected = set(roots)
+    for root in roots:
+        selected.update(_healthcare_dependency_closure(root))
+    return sorted(selected)
+
+
+def resolve_healthcare_module_selection(
+    selected_modules: list[str] | set[str],
+    *,
+    institution_type: str,
+    include_mandatory: bool = True,
+) -> list[str]:
+    selected = {
+        str(item).strip().lower()
+        for item in selected_modules
+        if str(item).strip().lower() in HEALTHCARE_MODULE_KEYS
+    }
+    if include_mandatory:
+        selected.update(healthcare_mandatory_modules(institution_type))
+    for module_key in list(selected):
+        selected.update(_healthcare_dependency_closure(module_key))
+    return sorted(selected)
+
+
+def healthcare_runtime_modules(modules: list[str] | set[str]) -> list[str]:
+    return sorted({*modules, "customer-admin"})
+
+
+def validate_healthcare_module_selection(
+    selected_modules: list[str] | set[str],
+    *,
+    institution_type: str,
+    permitted_modules: list[str] | set[str] | None = None,
+) -> dict[str, Any]:
+    normalized = sorted({str(item).strip().lower() for item in selected_modules if str(item).strip()})
+    selected = set(normalized)
+    mandatory = healthcare_mandatory_modules(institution_type)
+    unknown = sorted(selected - HEALTHCARE_MODULE_KEYS)
+    package_allowed = set(permitted_modules or [])
+    package_disallowed = (
+        sorted(selected - package_allowed)
+        if permitted_modules is not None and "*" not in package_allowed
+        else []
+    )
+    missing_mandatory = [
+        {
+            "module": module_key,
+            "name": HEALTHCARE_MODULE_BY_KEY[module_key]["name"],
+            "reason": f"{HEALTHCARE_MODULE_BY_KEY[module_key]['name']} is required for {institution_type}.",
+        }
+        for module_key in mandatory
+        if module_key not in selected
+    ]
+    dependency_errors = []
+    for module_key in sorted(selected & HEALTHCARE_MODULE_KEYS):
+        missing = sorted(set(MODULE_BY_KEY[module_key]["dependencies"]) - selected)
+        if missing:
+            dependency_errors.append(
+                {
+                    "module": module_key,
+                    "module_name": MODULE_BY_KEY[module_key]["name"],
+                    "missing_dependencies": missing,
+                    "missing_dependency_names": [MODULE_BY_KEY[key]["name"] for key in missing],
+                    "reason": (
+                        f"{MODULE_BY_KEY[module_key]['name']} requires "
+                        f"{', '.join(MODULE_BY_KEY[key]['name'] for key in missing)}."
+                    ),
+                }
+            )
+    return {
+        "valid": not (unknown or package_disallowed or missing_mandatory or dependency_errors),
+        "normalized_modules": normalized,
+        "resolved_modules": resolve_healthcare_module_selection(
+            normalized, institution_type=institution_type
+        ),
+        "mandatory_modules": mandatory,
+        "unknown_modules": unknown,
+        "unavailable_modules": [],
+        "package_disallowed_modules": package_disallowed,
+        "missing_mandatory_modules": missing_mandatory,
+        "dependency_errors": dependency_errors,
+        "warnings": [],
+        "runtime_modules": healthcare_runtime_modules(
+            resolve_healthcare_module_selection(normalized, institution_type=institution_type)
+        ),
+    }
+
+
+def validate_healthcare_module_deactivation(
+    current_modules: list[str] | set[str], target_module: str, institution_type: str
+) -> dict[str, Any]:
+    target = target_module.strip().lower()
+    if target in healthcare_mandatory_modules(institution_type):
+        return {"can_deactivate": False, "reason": f"{target} is required for {institution_type}."}
+    dependents = [
+        MODULE_BY_KEY[module_key]["name"]
+        for module_key in current_modules
+        if module_key in HEALTHCARE_MODULE_KEYS
+        and module_key != target
+        and target in MODULE_BY_KEY[module_key]["dependencies"]
+    ]
+    if dependents:
+        return {
+            "can_deactivate": False,
+            "reason": f"{target} is required by active modules: {', '.join(dependents)}.",
+        }
+    return {"can_deactivate": True, "reason": ""}
+
+
 # ---------------------------------------------------------------------------
 # 6. Granular API Path -> Education Sub-Module Mapping (Test 5 Isolation)
 # ---------------------------------------------------------------------------
@@ -1544,7 +1774,6 @@ def build_client_product_profile_payload(
     """Build client dashboard navigation & institution-adapted metadata."""
     canonical_product = resolve_product_key(product_key) or "onecore-education"
     product = PRODUCT_BY_KEY.get(canonical_product, PRODUCT_CATALOG[0])
-    inst = INSTITUTION_TYPE_BY_KEY.get(institution_type, INSTITUTION_TYPE_BY_KEY["custom"])
     enabled_set = set(enabled_edu_modules)
 
     from app.core.authorization import ROLE_MODULES
@@ -1552,6 +1781,67 @@ def build_client_product_profile_payload(
     role_lower = (user_role or "").lower()
     role_runtime = ROLE_MODULES.get(role_lower, set())
 
+    if canonical_product == "onecore-healthcare":
+        institution = next(
+            (item for item in HEALTHCARE_INSTITUTION_TYPES if item["key"] == institution_type),
+            HEALTHCARE_INSTITUTION_TYPES[0],
+        )
+        nav_groups = []
+        visible_modules = []
+        for group in HEALTHCARE_MODULE_GROUPS:
+            items = []
+            for mod in HEALTHCARE_MODULES:
+                if mod["group"] != group["key"] or mod["key"] not in enabled_set:
+                    continue
+                runtime_key = mod["key"]
+                if runtime_key not in effective_runtime_modules:
+                    continue
+                if role_lower != "org_admin" and runtime_key not in role_runtime:
+                    continue
+                entry = {
+                    "key": mod["key"],
+                    "name": mod["name"],
+                    "nav_label": mod["nav_label"],
+                    "description": mod["description"],
+                    "group": group["key"],
+                    "group_name": group["name"],
+                    "workspace_path": f"/app/{runtime_key}?section={mod['key']}",
+                    "runtime_module": runtime_key,
+                    "mandatory": mod["key"] in healthcare_mandatory_modules(institution_type),
+                }
+                items.append(entry)
+                visible_modules.append(entry)
+            if items:
+                nav_groups.append({
+                    "key": group["key"],
+                    "code": str(group["order"]),
+                    "name": group["name"],
+                    "items": items,
+                })
+        return {
+            "product_key": canonical_product,
+            "product_name": product["name"],
+            "institution_type": institution_type,
+            "institution_type_label": institution["name"],
+            "terminology": {
+                "learner": "Patient",
+                "learners": "Patients",
+                "instructor": "Clinician",
+                "instructors": "Clinical Staff",
+                "cohort": "Care Team",
+                "cohorts": "Care Teams",
+                "period": "Encounter",
+                "periods": "Clinical Encounters",
+                "curriculum": "Care Services",
+                "assessment": "Clinical Assessment",
+            },
+            "enabled_education_modules": sorted(enabled_set),
+            "enabled_modules": sorted(enabled_set),
+            "visible_modules": visible_modules,
+            "navigation_groups": nav_groups,
+        }
+
+    inst = INSTITUTION_TYPE_BY_KEY.get(institution_type, INSTITUTION_TYPE_BY_KEY["custom"])
     nav_groups: list[dict[str, Any]] = []
     visible_modules: list[dict[str, Any]] = []
     for group in EDUCATION_MODULE_GROUPS:
@@ -1614,6 +1904,7 @@ def build_client_product_profile_payload(
         "institution_type_label": inst_label,
         "terminology": inst["terminology"],
         "enabled_education_modules": sorted(enabled_set),
+        "enabled_modules": sorted(enabled_set),
         "visible_modules": visible_modules,
         "navigation_groups": nav_groups,
     }

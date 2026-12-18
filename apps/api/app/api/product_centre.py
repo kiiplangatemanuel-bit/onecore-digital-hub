@@ -1,7 +1,7 @@
 """OneCore Superadmin Product & Client Management Centre APIs.
 
-Provides authoritative product cataloguing, Education 15-group module registry,
-dependency validation, service package configuration, 8-step guided transactional
+Provides authoritative product cataloguing, Education and Healthcare module
+registries, product-scoped package/dependency validation, guided transactional
 client provisioning, and post-provisioning module/package/lifecycle management.
 """
 from __future__ import annotations
@@ -19,8 +19,10 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import func
 from sqlalchemy.orm import Session
+from cryptography.fernet import Fernet
 
 from app.core.authorization import ALL_TENANT_MODULES
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.education_academic_models import EducationAcademicYear, EducationSemester
 from app.core.education_models import (
@@ -31,6 +33,7 @@ from app.core.education_models import (
 from app.core.models import (
     AuditEvent,
     Branch,
+    HealthcareRoleAssignment,
     Membership,
     Organization,
     OrganizationInvitation,
@@ -50,14 +53,23 @@ from app.core.product_registry import (
     EDUCATION_MODULE_BY_KEY,
     EDUCATION_MODULE_GROUPS,
     EDUCATION_MODULES,
+    HEALTHCARE_MODULE_BY_KEY,
+    HEALTHCARE_INSTITUTION_TYPES,
+    HEALTHCARE_MODULES,
+    HEALTHCARE_MODULE_GROUPS,
     INSTITUTION_TYPE_BY_KEY,
     MANDATORY_EDUCATION_MODULES,
     PRODUCT_BY_KEY,
     PRODUCT_CATALOG,
     SERVICE_PACKAGE_DEFAULTS,
     derive_runtime_modules,
+    healthcare_mandatory_modules,
+    healthcare_runtime_modules,
     resolve_module_selection_with_dependencies,
+    resolve_healthcare_module_selection,
     resolve_product_key,
+    validate_healthcare_module_deactivation,
+    validate_healthcare_module_selection,
     validate_education_module_selection,
     validate_module_deactivation,
 )
@@ -169,6 +181,112 @@ def _validate_hex_color(value: str, default: str) -> str:
     return clean.lower()
 
 
+def _healthcare_encryption_is_configured() -> bool:
+    key = (settings.healthcare_phi_encryption_key or "").strip()
+    if not key:
+        return False
+    try:
+        Fernet(key.encode("ascii"))
+    except (UnicodeEncodeError, ValueError, TypeError):
+        return False
+    return True
+
+
+def _require_healthcare_encryption() -> None:
+    if not _healthcare_encryption_is_configured():
+        raise HTTPException(
+            503,
+            "Healthcare provisioning requires a valid HEALTHCARE_PHI_ENCRYPTION_KEY.",
+        )
+
+
+def _resolve_product_modules(
+    product_key: str, selected_modules: list[str], institution_type: str
+) -> list[str]:
+    if product_key == "onecore-healthcare":
+        resolved = resolve_healthcare_module_selection(
+            selected_modules, institution_type=institution_type
+        )
+        unknown = {
+            str(module).strip().lower()
+            for module in selected_modules
+            if str(module).strip().lower() not in HEALTHCARE_MODULE_BY_KEY
+        }
+        return sorted(set(resolved) | unknown)
+    available_req = [
+        module
+        for module in selected_modules
+        if module in EDUCATION_MODULE_BY_KEY
+        and EDUCATION_MODULE_BY_KEY[module]["availability_status"] == "available"
+    ]
+    unavailable_req = [module for module in selected_modules if module not in available_req]
+    return sorted(
+        set(
+            resolve_module_selection_with_dependencies(
+                available_req, institution_type=institution_type
+            )
+        )
+        | set(unavailable_req)
+    )
+
+
+def _validate_product_modules(
+    product_key: str,
+    selected_modules: list[str],
+    institution_type: str,
+    permitted_modules: list[str] | None = None,
+) -> dict[str, Any]:
+    if product_key == "onecore-healthcare":
+        return validate_healthcare_module_selection(
+            selected_modules,
+            institution_type=institution_type,
+            permitted_modules=permitted_modules,
+        )
+    return validate_education_module_selection(
+        selected_modules,
+        institution_type=institution_type,
+        permitted_modules=permitted_modules,
+    ).to_dict()
+
+
+def _runtime_modules_for_product(product_key: str, modules: list[str]) -> list[str]:
+    if product_key == "onecore-healthcare":
+        return healthcare_runtime_modules(modules)
+    return derive_runtime_modules(modules)
+
+
+def _product_module_catalog(product_key: str) -> tuple[dict[str, Any], ...]:
+    return HEALTHCARE_MODULES if product_key == "onecore-healthcare" else EDUCATION_MODULES
+
+
+def _product_institution_types(product_key: str) -> tuple[dict[str, Any], ...]:
+    return HEALTHCARE_INSTITUTION_TYPES if product_key == "onecore-healthcare" else tuple(INSTITUTION_TYPE_BY_KEY.values())
+
+
+def _product_module_deactivation(
+    product_key: str,
+    enabled_modules: list[str],
+    target_module: str,
+    institution_type: str,
+) -> dict[str, Any]:
+    if product_key == "onecore-healthcare":
+        return validate_healthcare_module_deactivation(
+            enabled_modules, target_module, institution_type
+        )
+    return validate_module_deactivation(enabled_modules, target_module)
+
+
+def _institution_type_name(product_key: str, institution_type: str, custom_name: str = "") -> str:
+    if product_key == "onecore-healthcare":
+        return next(
+            (item["name"] for item in HEALTHCARE_INSTITUTION_TYPES if item["key"] == institution_type),
+            institution_type.replace("_", " ").title(),
+        )
+    if institution_type == "custom" and custom_name:
+        return custom_name
+    return INSTITUTION_TYPE_BY_KEY.get(institution_type, {}).get("name", institution_type)
+
+
 def _upsert_module_activation_record(
     db: Session, organization_id: int, actor_user_id: int, runtime_modules: list[str]
 ) -> None:
@@ -208,18 +326,27 @@ def _sync_runtime_entitlements(
     actor_user_id: int,
     runtime_modules: list[str],
     reason: str,
+    product_key: str = "onecore-education",
 ) -> None:
+    canonical_product = resolve_product_key(product_key) or "onecore-education"
+    product = PRODUCT_BY_KEY[canonical_product]
     desired_enabled = set(runtime_modules) | {"customer-admin"}
+    desired_products = {canonical_product, *product.get("legacy_product_keys", [])}
     existing = {
         row.entitlement_key: row
         for row in db.query(TenantEntitlement)
         .filter_by(organization_id=organization_id)
         .all()
     }
-    keys_to_sync = sorted(set(ALL_TENANT_MODULES) | {"onecore-education", "onecore-school"})
+    product_entitlements = {
+        key
+        for item in PRODUCT_CATALOG
+        for key in [item["product_key"], *item.get("legacy_product_keys", [])]
+    }
+    keys_to_sync = sorted(set(ALL_TENANT_MODULES) | product_entitlements)
     for key in keys_to_sync:
-        if key in {"onecore-education", "onecore-school"}:
-            target_enabled = True
+        if key in product_entitlements:
+            target_enabled = key in desired_products
         else:
             target_enabled = key in desired_enabled
         row = existing.get(key)
@@ -247,17 +374,20 @@ def _sync_subscription_for_profile(
     actor_user_id: int,
     runtime_modules: list[str],
 ) -> None:
-    plan_code = f"onecore-edu-{package.package_code}"
+    canonical_product = resolve_product_key(package.product_key) or "onecore-education"
+    product = PRODUCT_BY_KEY[canonical_product]
+    plan_prefix = "onecore-edu" if canonical_product == "onecore-education" else canonical_product
+    plan_code = f"{plan_prefix}-{package.package_code}"
     plan = db.query(SubscriptionPlan).filter_by(code=plan_code).first()
     entitlements_payload = {
-        "products": ["onecore-education", "onecore-school"],
+        "products": [canonical_product, *product.get("legacy_product_keys", [])],
         "modules": sorted(set(runtime_modules)),
         "package_code": package.package_code,
     }
     if plan is None:
         plan = SubscriptionPlan(
             code=plan_code,
-            name=f"OneCore Education — {package.name}",
+            name=f"{product['name']} — {package.name}",
             description=package.description,
             amount=Decimal("0.00"),
             currency=organization.currency or "KES",
@@ -659,17 +789,36 @@ def get_product_centre_catalog(
     user: User = Depends(_require_product_centre_permission("products.read")),
     db: Session = Depends(get_db),
 ):
-    """Return authoritative product priority catalog, institution types, 15 Education groups, and packages."""
+    """Return product-scoped institution, module, and package catalogues."""
     packages = _ensure_default_packages(db)
     db.commit()
     implemented_count = sum(1 for m in EDUCATION_MODULES if m["implementation_status"] == "implemented")
     available_count = sum(1 for m in EDUCATION_MODULES if m["availability_status"] == "available")
+    healthcare_ready = _healthcare_encryption_is_configured()
+    products = []
+    for product in PRODUCT_CATALOG:
+        item = dict(product)
+        if product["product_key"] == "onecore-healthcare":
+            item["configuration_ready"] = healthcare_ready
+            item["configuration_blockers"] = (
+                [] if healthcare_ready else ["Configure a valid HEALTHCARE_PHI_ENCRYPTION_KEY."]
+            )
+        products.append(item)
     return {
-        "products": list(PRODUCT_CATALOG),
+        "products": products,
         "institution_types": list(INSTITUTION_TYPE_BY_KEY.values()),
+        "healthcare_institution_types": [
+            {
+                **item,
+                "mandatory_modules": healthcare_mandatory_modules(item["key"]),
+            }
+            for item in HEALTHCARE_INSTITUTION_TYPES
+        ],
         "education_module_groups": list(EDUCATION_MODULE_GROUPS),
         "education_modules": list(EDUCATION_MODULES),
         "mandatory_education_modules": sorted(MANDATORY_EDUCATION_MODULES),
+        "healthcare_module_groups": list(HEALTHCARE_MODULE_GROUPS),
+        "healthcare_modules": list(HEALTHCARE_MODULES),
         "service_packages": [_serialize_package(p) for p in packages],
         "summary": {
             "active_products": sum(1 for p in PRODUCT_CATALOG if p["available_for_provisioning"]),
@@ -694,38 +843,39 @@ def validate_module_selection_endpoint(
     if not product or not product["available_for_provisioning"]:
         raise HTTPException(
             422,
-            f"Product '{payload.product_key}' is planned/unavailable until OneCore Education completes release acceptance.",
+            f"Product '{payload.product_key}' is not currently available for provisioning.",
         )
-    if payload.institution_type not in INSTITUTION_TYPE_BY_KEY:
-        raise HTTPException(422, f"Unsupported Education institution type '{payload.institution_type}'")
+    if canonical_product == "onecore-healthcare":
+        _require_healthcare_encryption()
+    institution_types = _product_institution_types(canonical_product)
+    if payload.institution_type not in {item["key"] for item in institution_types}:
+        raise HTTPException(422, f"Unsupported institution type '{payload.institution_type}' for {product['name']}")
 
     _ensure_default_packages(db)
     permitted: list[str] | None = None
     if payload.package_code:
-        pkg = db.query(ServicePackage).filter_by(package_code=payload.package_code.lower()).first()
+        pkg = db.query(ServicePackage).filter_by(
+            package_code=payload.package_code.lower(),
+            product_key=canonical_product,
+            is_active=True,
+        ).first()
         if not pkg:
-            raise HTTPException(404, f"Service package '{payload.package_code}' not found")
+            raise HTTPException(404, f"Active {product['name']} service package '{payload.package_code}' not found")
         permitted = list(pkg.permitted_modules or [])
 
     requested = list(payload.selected_modules)
     if payload.auto_resolve_dependencies:
-        # Resolve only dependencies of already valid & available requested items; unavailable items remain caught
-        available_req = [
-            m for m in requested
-            if m in EDUCATION_MODULE_BY_KEY and EDUCATION_MODULE_BY_KEY[m]["availability_status"] == "available"
-        ]
-        unavailable_req = [m for m in requested if m not in available_req]
-        requested = sorted(
-            set(resolve_module_selection_with_dependencies(available_req, institution_type=payload.institution_type))
-            | set(unavailable_req)
+        requested = _resolve_product_modules(
+            canonical_product, requested, payload.institution_type
         )
 
-    result = validate_education_module_selection(
+    result = _validate_product_modules(
+        canonical_product,
         requested,
         institution_type=payload.institution_type,
         permitted_modules=permitted,
     )
-    return result.to_dict()
+    return result
 
 
 @router.get("/packages")
@@ -752,37 +902,52 @@ def update_service_package(
 
     if payload.permitted_modules is not None:
         if "*" not in payload.permitted_modules:
-            validation = validate_education_module_selection(
-                resolve_module_selection_with_dependencies(payload.permitted_modules),
-                permitted_modules=None,
+            package_product = resolve_product_key(pkg.product_key) or "onecore-education"
+            resolved_permitted = _resolve_product_modules(
+                package_product,
+                payload.permitted_modules,
+                "hospital" if package_product == "onecore-healthcare" else "junior_school",
             )
-            if not validation.valid:
+            validation = _validate_product_modules(
+                package_product,
+                resolved_permitted,
+                "hospital" if package_product == "onecore-healthcare" else "junior_school",
+            )
+            if not validation["valid"]:
                 raise HTTPException(
                     422,
                     detail={
                         "message": "Invalid permitted_modules configuration",
-                        "validation": validation.to_dict(),
+                        "validation": validation,
                     },
                 )
-            pkg.permitted_modules = validation.resolved_modules
+            pkg.permitted_modules = validation["resolved_modules"]
         else:
             pkg.permitted_modules = ["*"]
 
     if payload.included_modules is not None:
-        resolved_included = resolve_module_selection_with_dependencies(payload.included_modules)
-        validation = validate_education_module_selection(
+        package_product = resolve_product_key(pkg.product_key) or "onecore-education"
+        package_institution_type = (
+            "hospital" if package_product == "onecore-healthcare" else "junior_school"
+        )
+        resolved_included = _resolve_product_modules(
+            package_product, payload.included_modules, package_institution_type
+        )
+        validation = _validate_product_modules(
+            package_product,
             resolved_included,
+            package_institution_type,
             permitted_modules=list(pkg.permitted_modules or []),
         )
-        if not validation.valid:
+        if not validation["valid"]:
             raise HTTPException(
                 422,
                 detail={
                     "message": "Included modules violate availability or permitted package boundaries",
-                    "validation": validation.to_dict(),
+                    "validation": validation,
                 },
             )
-        pkg.included_modules = validation.resolved_modules
+        pkg.included_modules = validation["resolved_modules"]
 
     for attr in ("name", "description", "max_users", "max_students", "storage_limit_gb", "support_level", "subscription_term_months", "is_active"):
         val = getattr(payload, attr)
@@ -806,13 +971,13 @@ def update_service_package(
 
 
 @router.post("/clients/provision", status_code=201)
-def provision_education_client(
+def provision_product_client(
     payload: ProvisionClientIn,
     x_idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     user: User = Depends(_require_product_centre_permission("organizations.manage")),
     db: Session = Depends(get_db),
 ):
-    """Transactional 8-step guided client provisioning for OneCore Education."""
+    """Provision a tenant for an available OneCore product."""
     idem_key = (payload.idempotency_key or x_idempotency_key or "").strip() or f"prov-{uuid4().hex}"
     existing_job = db.query(TenantProvisioningJob).filter_by(idempotency_key=idem_key).first()
     if existing_job is not None:
@@ -823,12 +988,19 @@ def provision_education_client(
     if not product or not product["available_for_provisioning"]:
         raise HTTPException(
             422,
-            f"Product '{payload.product_key}' is currently planned/unavailable. Only OneCore Education can be provisioned right now.",
+            f"Product '{payload.product_key}' is currently unavailable for provisioning.",
         )
+    if canonical_product == "onecore-healthcare":
+        _require_healthcare_encryption()
 
-    if payload.institution_type not in INSTITUTION_TYPE_BY_KEY:
-        raise HTTPException(422, f"Unsupported institution type '{payload.institution_type}'")
-    if payload.institution_type == "custom" and len(payload.custom_institution_type_name.strip()) < 2:
+    institution_types = _product_institution_types(canonical_product)
+    if payload.institution_type not in {item["key"] for item in institution_types}:
+        raise HTTPException(422, f"Unsupported {product['name']} institution type '{payload.institution_type}'")
+    if (
+        canonical_product == "onecore-education"
+        and payload.institution_type == "custom"
+        and len(payload.custom_institution_type_name.strip()) < 2
+    ):
         raise HTTPException(422, "Custom institution type requires a descriptive name")
 
     try:
@@ -840,33 +1012,32 @@ def provision_education_client(
     secondary_color = _validate_hex_color(payload.secondary_color, "#0f172a")
 
     _ensure_default_packages(db)
-    pkg = db.query(ServicePackage).filter_by(package_code=payload.package_code, is_active=True).first()
+    pkg = db.query(ServicePackage).filter_by(
+        package_code=payload.package_code,
+        product_key=canonical_product,
+        is_active=True,
+    ).first()
     if not pkg:
-        raise HTTPException(404, f"Active service package '{payload.package_code}' not found")
+        raise HTTPException(404, f"Active {product['name']} service package '{payload.package_code}' not found")
 
     requested_modules = list(payload.selected_modules or pkg.included_modules or [])
     if payload.auto_resolve_dependencies:
-        available_req = [
-            m for m in requested_modules
-            if m in EDUCATION_MODULE_BY_KEY and EDUCATION_MODULE_BY_KEY[m]["availability_status"] == "available"
-        ]
-        unavailable_req = [m for m in requested_modules if m not in available_req]
-        requested_modules = sorted(
-            set(resolve_module_selection_with_dependencies(available_req, institution_type=payload.institution_type))
-            | set(unavailable_req)
+        requested_modules = _resolve_product_modules(
+            canonical_product, requested_modules, payload.institution_type
         )
 
-    validation = validate_education_module_selection(
+    validation = _validate_product_modules(
+        canonical_product,
         requested_modules,
         institution_type=payload.institution_type,
         permitted_modules=list(pkg.permitted_modules or []),
     )
-    if not validation.valid:
+    if not validation["valid"]:
         raise HTTPException(
             422,
             detail={
-                "message": "Selected Education modules failed dependency, mandatory, availability, or package checks",
-                "validation": validation.to_dict(),
+                "message": f"Selected {product['name']} modules failed dependency, mandatory, availability, or package checks",
+                "validation": validation,
             },
         )
 
@@ -896,7 +1067,7 @@ def provision_education_client(
         name=payload.name,
         slug=payload.slug,
         owner_user_id=existing_admin.id if existing_admin else None,
-        industry="education",
+        industry=product["category"],
         country=payload.country,
         currency=payload.currency,
         timezone=payload.timezone,
@@ -917,7 +1088,8 @@ def provision_education_client(
     db.add(main_branch)
     db.flush()
 
-    runtime_modules = derive_runtime_modules(validation.resolved_modules)
+    resolved_modules = validation["resolved_modules"]
+    runtime_modules = _runtime_modules_for_product(canonical_product, resolved_modules)
     profile = TenantProductProfile(
         organization_id=org.id,
         product_key=canonical_product,
@@ -936,15 +1108,19 @@ def provision_education_client(
         default_language=payload.default_language.strip().lower(),
         academic_year_label=payload.academic_year_label.strip(),
         grading_system=payload.grading_system.strip(),
-        academic_structure_config={
-            **payload.academic_structure_config,
-            "calendar_cycle_type": payload.calendar_cycle_type,
-            "period_names": payload.period_names
-            or INSTITUTION_TYPE_BY_KEY[payload.institution_type]["default_period_names"],
-        },
+        academic_structure_config=(
+            {
+                **payload.academic_structure_config,
+                "calendar_cycle_type": payload.calendar_cycle_type,
+                "period_names": payload.period_names
+                or INSTITUTION_TYPE_BY_KEY[payload.institution_type]["default_period_names"],
+            }
+            if canonical_product == "onecore-education"
+            else dict(payload.academic_structure_config)
+        ),
         package_code=pkg.package_code,
         package_limits=effective_limits,
-        enabled_education_modules=validation.resolved_modules,
+        enabled_education_modules=resolved_modules,
         status="active",
         provisioned_by_user_id=user.id,
         provisioned_at=now_dt,
@@ -953,21 +1129,35 @@ def provision_education_client(
 
     _sync_subscription_for_profile(db, org, pkg, user.id, runtime_modules)
     _sync_runtime_entitlements(
-        db, org.id, user.id, runtime_modules, f"Provisioned {canonical_product} ({pkg.package_code})"
+        db,
+        org.id,
+        user.id,
+        runtime_modules,
+        f"Provisioned {canonical_product} ({pkg.package_code})",
+        product_key=canonical_product,
     )
     _upsert_module_activation_record(db, org.id, user.id, runtime_modules)
 
-    seeded_structure = _seed_initial_education_structure(
-        db,
-        organization=org,
-        branch=main_branch,
-        institution_type=payload.institution_type,
-        academic_year_label=payload.academic_year_label,
-        calendar_cycle_type=payload.calendar_cycle_type,
-        period_names=payload.period_names,
-        academic_config=payload.academic_structure_config,
-        actor_user_id=user.id,
-    )
+    if canonical_product == "onecore-education":
+        seeded_structure = _seed_initial_education_structure(
+            db,
+            organization=org,
+            branch=main_branch,
+            institution_type=payload.institution_type,
+            academic_year_label=payload.academic_year_label,
+            calendar_cycle_type=payload.calendar_cycle_type,
+            period_names=payload.period_names,
+            academic_config=payload.academic_structure_config,
+            actor_user_id=user.id,
+        )
+    else:
+        seeded_structure = {
+            "academic_year_id": None,
+            "periods_created": 0,
+            "classes_created": 0,
+            "departments_created": 0,
+            "programmes_created": 0,
+        }
 
     raw_invitation_token: str | None = None
     admin_status = "existing_user_assigned"
@@ -981,6 +1171,18 @@ def provision_education_client(
                 is_active=True,
             )
         )
+        if canonical_product == "onecore-healthcare":
+            db.add(
+                HealthcareRoleAssignment(
+                    organization_id=org.id,
+                    user_id=existing_admin.id,
+                    branch_id=None,
+                    scope_key="*",
+                    role="healthcare_admin",
+                    is_active=True,
+                    assigned_by=user.id,
+                )
+            )
     else:
         raw_invitation_token = secrets.token_urlsafe(24)
         token_hash = hashlib.sha256(raw_invitation_token.encode()).hexdigest()
@@ -1004,7 +1206,8 @@ def provision_education_client(
         "product_key": canonical_product,
         "institution_type": payload.institution_type,
         "package_code": pkg.package_code,
-        "enabled_education_modules": validation.resolved_modules,
+        "enabled_education_modules": resolved_modules,
+        "enabled_modules": resolved_modules,
         "runtime_modules": runtime_modules,
         "branch": {"id": main_branch.id, "code": main_branch.code, "name": main_branch.name},
         "seeded_structure": seeded_structure,
@@ -1039,7 +1242,7 @@ def provision_education_client(
             resource_id=str(org.id),
             detail=(
                 f"product={canonical_product};institution_type={payload.institution_type};"
-                f"package={pkg.package_code};modules={len(validation.resolved_modules)}"
+                f"package={pkg.package_code};modules={len(resolved_modules)}"
             ),
         )
     )
@@ -1105,9 +1308,11 @@ def list_provisioned_clients(
                 "product_key": profile.product_key if profile else None,
                 "institution_type": profile.institution_type if profile else None,
                 "institution_type_label": (
-                    profile.custom_institution_type_name
-                    if profile and profile.institution_type == "custom" and profile.custom_institution_type_name
-                    else INSTITUTION_TYPE_BY_KEY.get(profile.institution_type, {}).get("name")
+                    _institution_type_name(
+                        resolve_product_key(profile.product_key) or "onecore-education",
+                        profile.institution_type,
+                        profile.custom_institution_type_name,
+                    )
                     if profile
                     else "Legacy / Unconfigured"
                 ),
@@ -1133,17 +1338,27 @@ def get_provisioned_client_detail(
     profile = db.query(TenantProductProfile).filter_by(organization_id=organization_id).first()
     enabled = list(profile.enabled_education_modules or []) if profile else []
     enabled_set = set(enabled)
+    canonical_product = (
+        resolve_product_key(profile.product_key) or "onecore-education"
+        if profile
+        else "onecore-education"
+    )
 
     module_states = []
-    for mod in EDUCATION_MODULES:
+    for mod in _product_module_catalog(canonical_product):
+        module = dict(mod)
+        if canonical_product == "onecore-healthcare":
+            module["mandatory"] = mod["key"] in healthcare_mandatory_modules(profile.institution_type)
         deactivation_check = (
-            validate_module_deactivation(enabled, mod["key"])
+            _product_module_deactivation(
+                canonical_product, enabled, mod["key"], profile.institution_type
+            )
             if mod["key"] in enabled_set
             else {"can_deactivate": True, "reason": "", "dependents": []}
         )
         module_states.append(
             {
-                **mod,
+                **module,
                 "enabled": mod["key"] in enabled_set,
                 "can_disable": deactivation_check["can_deactivate"],
                 "disable_block_reason": deactivation_check["reason"],
@@ -1199,6 +1414,8 @@ def get_provisioned_client_detail(
                 "package_code": profile.package_code,
                 "package_limits": profile.package_limits or {},
                 "enabled_education_modules": enabled,
+                "enabled_modules": enabled,
+                "enabled_modules": enabled,
                 "status": profile.status,
                 "provisioned_at": profile.provisioned_at.isoformat() if profile.provisioned_at else None,
             }
@@ -1235,13 +1452,13 @@ def get_provisioned_client_detail(
 
 
 @router.put("/clients/{organization_id}/modules")
-def update_client_education_modules(
+def update_client_product_modules(
     organization_id: int,
     payload: ClientModulesUpdateIn,
     user: User = Depends(_require_product_centre_permission("organizations.manage")),
     db: Session = Depends(get_db),
 ):
-    """Enable/disable client Education modules with dependency & safety validation (zero data deletion)."""
+    """Enable/disable product modules with dependency & safety validation (zero data deletion)."""
     org = db.query(Organization).filter_by(id=organization_id).with_for_update().first()
     if not org:
         raise HTTPException(404, "Client organization not found")
@@ -1253,6 +1470,9 @@ def update_client_education_modules(
     )
     if not profile:
         raise HTTPException(404, "Client does not have a provisioned product profile")
+    canonical_product = resolve_product_key(profile.product_key) or "onecore-education"
+    if canonical_product == "onecore-healthcare":
+        _require_healthcare_encryption()
 
     _ensure_default_packages(db)
     pkg = db.query(ServicePackage).filter_by(package_code=profile.package_code).first()
@@ -1262,51 +1482,58 @@ def update_client_education_modules(
     previous = list(profile.enabled_education_modules or [])
 
     if payload.auto_resolve_dependencies:
-        available_req = [
-            m for m in requested
-            if m in EDUCATION_MODULE_BY_KEY and EDUCATION_MODULE_BY_KEY[m]["availability_status"] == "available"
-        ]
-        unavailable_req = [m for m in requested if m not in available_req]
-        requested = sorted(
-            set(resolve_module_selection_with_dependencies(available_req, institution_type=profile.institution_type))
-            | set(unavailable_req)
+        requested = _resolve_product_modules(
+            canonical_product, requested, profile.institution_type
         )
 
     # Explicit deactivation dependency check for clear UX diagnostics
     removed = set(previous) - set(requested)
     for target in sorted(removed):
-        check = validate_module_deactivation(set(requested) | {target}, target)
+        check = _product_module_deactivation(
+            canonical_product,
+            list(set(requested) | {target}),
+            target,
+            profile.institution_type,
+        )
         if not check["can_deactivate"]:
             raise HTTPException(422, detail=check["reason"])
 
-    validation = validate_education_module_selection(
+    validation = _validate_product_modules(
+        canonical_product,
         requested,
         institution_type=profile.institution_type,
         permitted_modules=permitted,
     )
-    if not validation.valid:
+    if not validation["valid"]:
         raise HTTPException(
             422,
             detail={
                 "message": "Module update failed dependency, mandatory, availability, or package checks",
-                "validation": validation.to_dict(),
+                "validation": validation,
             },
         )
 
     set_verified_user_context(db, user.id)
     set_verified_organization_context(db, org.id)
 
-    profile.enabled_education_modules = validation.resolved_modules
-    runtime_modules = derive_runtime_modules(validation.resolved_modules)
+    profile.enabled_education_modules = validation["resolved_modules"]
+    runtime_modules = _runtime_modules_for_product(
+        canonical_product, validation["resolved_modules"]
+    )
     if pkg is not None:
         _sync_subscription_for_profile(db, org, pkg, user.id, runtime_modules)
     _sync_runtime_entitlements(
-        db, org.id, user.id, runtime_modules, f"Updated modules: {payload.reason.strip()}"
+        db,
+        org.id,
+        user.id,
+        runtime_modules,
+        f"Updated modules: {payload.reason.strip()}",
+        product_key=canonical_product,
     )
     _upsert_module_activation_record(db, org.id, user.id, runtime_modules)
 
-    added = sorted(set(validation.resolved_modules) - set(previous))
-    disabled = sorted(set(previous) - set(validation.resolved_modules))
+    added = sorted(set(validation["resolved_modules"]) - set(previous))
+    disabled = sorted(set(previous) - set(validation["resolved_modules"]))
     db.add(
         AuditEvent(
             actor_user_id=user.id,
@@ -1323,7 +1550,8 @@ def update_client_education_modules(
     db.commit()
     return {
         "organization_id": org.id,
-        "enabled_education_modules": validation.resolved_modules,
+        "enabled_education_modules": validation["resolved_modules"],
+        "enabled_modules": validation["resolved_modules"],
         "runtime_modules": runtime_modules,
         "added": added,
         "disabled": disabled,
@@ -1354,6 +1582,34 @@ def update_client_package(
     pkg = db.query(ServicePackage).filter_by(package_code=payload.package_code.strip().lower(), is_active=True).first()
     if not pkg:
         raise HTTPException(404, f"Service package '{payload.package_code}' not found")
+    canonical_product = resolve_product_key(profile.product_key) or "onecore-education"
+    if resolve_product_key(pkg.product_key) != canonical_product:
+        raise HTTPException(422, "A client can only use a service package for its provisioned product")
+    if canonical_product == "onecore-healthcare":
+        _require_healthcare_encryption()
+
+    permitted = set(pkg.permitted_modules or [])
+    module_candidate = list(profile.enabled_education_modules or [])
+    if "*" not in permitted:
+        module_candidate = _resolve_product_modules(
+            canonical_product,
+            [module for module in module_candidate if module in permitted],
+            profile.institution_type,
+        )
+    module_validation = _validate_product_modules(
+        canonical_product,
+        module_candidate,
+        profile.institution_type,
+        list(permitted),
+    )
+    if not module_validation["valid"]:
+        raise HTTPException(
+            422,
+            detail={
+                "message": "The selected package cannot satisfy this client's required modules",
+                "validation": module_validation,
+            },
+        )
 
     set_verified_user_context(db, user.id)
     set_verified_organization_context(db, org.id)
@@ -1368,17 +1624,18 @@ def update_client_package(
         "subscription_term_months": payload.custom_limits.get("subscription_term_months", pkg.subscription_term_months),
     }
 
-    # If upgrading/changing package allows current enabled modules keep them; otherwise clamp safely to permitted
-    permitted = set(pkg.permitted_modules or [])
-    if "*" not in permitted:
-        clamped = [m for m in (profile.enabled_education_modules or []) if m in permitted]
-        profile.enabled_education_modules = resolve_module_selection_with_dependencies(
-            clamped, institution_type=profile.institution_type
-        )
-    runtime_modules = derive_runtime_modules(profile.enabled_education_modules or [])
+    profile.enabled_education_modules = module_validation["resolved_modules"]
+    runtime_modules = _runtime_modules_for_product(
+        canonical_product, profile.enabled_education_modules or []
+    )
     _sync_subscription_for_profile(db, org, pkg, user.id, runtime_modules)
     _sync_runtime_entitlements(
-        db, org.id, user.id, runtime_modules, f"Package changed {previous_pkg} -> {pkg.package_code}"
+        db,
+        org.id,
+        user.id,
+        runtime_modules,
+        f"Package changed {previous_pkg} -> {pkg.package_code}",
+        product_key=canonical_product,
     )
     _upsert_module_activation_record(db, org.id, user.id, runtime_modules)
 
@@ -1398,6 +1655,7 @@ def update_client_package(
         "package_code": profile.package_code,
         "package_limits": profile.package_limits,
         "enabled_education_modules": profile.enabled_education_modules,
+        "enabled_modules": profile.enabled_education_modules,
     }
 
 
@@ -1420,8 +1678,28 @@ def update_client_profile_and_branding(
     if not profile:
         raise HTTPException(404, "Client product profile not found")
 
-    if payload.institution_type is not None and payload.institution_type not in INSTITUTION_TYPE_BY_KEY:
-        raise HTTPException(422, f"Unsupported institution type '{payload.institution_type}'")
+    canonical_product = resolve_product_key(profile.product_key) or "onecore-education"
+    requested_type = payload.institution_type or profile.institution_type
+    valid_types = {item["key"] for item in _product_institution_types(canonical_product)}
+    if requested_type not in valid_types:
+        raise HTTPException(422, f"Unsupported institution type '{requested_type}' for {canonical_product}")
+    if requested_type != profile.institution_type:
+        _ensure_default_packages(db)
+        package = db.query(ServicePackage).filter_by(package_code=profile.package_code).first()
+        module_validation = _validate_product_modules(
+            canonical_product,
+            list(profile.enabled_education_modules or []),
+            requested_type,
+            list(package.permitted_modules or []) if package else ["*"],
+        )
+        if not module_validation["valid"]:
+            raise HTTPException(
+                422,
+                detail={
+                    "message": "Institution type change requires a compatible enabled module selection",
+                    "validation": module_validation,
+                },
+            )
     if payload.primary_color is not None:
         profile.primary_color = _validate_hex_color(payload.primary_color, profile.primary_color)
     if payload.secondary_color is not None:

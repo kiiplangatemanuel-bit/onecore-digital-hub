@@ -84,7 +84,7 @@ class TenantProductProfile(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "institution_type IN ('junior_school','senior_school','combined_school','college','tvet','university','custom')",
+            "institution_type IN ('junior_school','senior_school','combined_school','college','tvet','university','custom','hospital','clinic','pharmacy','laboratory')",
             name="ck_tenant_product_profile_institution_type",
         ),
         CheckConstraint("status IN ('active','suspended')", name="ck_tenant_product_profile_status"),

@@ -4,8 +4,9 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field, EmailStr
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.core.models import CustomDomain, SystemNotice, NoticeDismissal, Organization, Membership, OrganizationInvitation, User, AuditEvent, Branch, SchoolLearner
-from app.core.security import current_user, require_platform_admin, require_platform_roles, require_root_superadmin, require_platform_permission, set_verified_user_context
+from app.core.models import CustomDomain, HealthcareRoleAssignment, SystemNotice, NoticeDismissal, Organization, Membership, OrganizationInvitation, User, AuditEvent, Branch, SchoolLearner
+from app.core.platform_product_models import TenantProductProfile
+from app.core.security import current_user, require_platform_admin, require_platform_roles, require_root_superadmin, require_platform_permission, set_verified_organization_context, set_verified_user_context
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, ROLE_PERMISSIONS
 
@@ -427,6 +428,7 @@ def accept_invitation(payload:AcceptInvitationIn,user:User=Depends(current_user)
     org=db.get(Organization,row.organization_id)
     if not org or not org.is_active:
         raise HTTPException(404,"Organization not found")
+    set_verified_organization_context(db,row.organization_id)
     learner = None
     if row.role == "school_student":
         if row.learner_id is None:
@@ -463,8 +465,13 @@ def accept_invitation(payload:AcceptInvitationIn,user:User=Depends(current_user)
     expiry=row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
     if expiry<=datetime.now(timezone.utc):
         raise HTTPException(410,"Invitation has expired")
+    provisioned_profile = None
     if row.role == "org_admin":
-        raise HTTPException(403,"Organization administrator access must be provisioned by an authorized platform administrator.")
+        provisioned_profile = db.query(TenantProductProfile).filter_by(
+            organization_id=row.organization_id
+        ).first()
+        if not provisioned_profile:
+            raise HTTPException(403,"Organization administrator access must be provisioned by an authorized platform administrator.")
     validated_scope=_validated_branch_scope(db,row.organization_id,row.branch_scope,status_code=409)
     existing=db.query(Membership).filter_by(user_id=user.id,organization_id=row.organization_id).first()
     if existing and existing.is_active:
@@ -474,6 +481,29 @@ def accept_invitation(payload:AcceptInvitationIn,user:User=Depends(current_user)
         existing.role=row.role;existing.branch_scope=validated_scope;existing.is_active=True
     else:
         db.add(Membership(user_id=user.id,organization_id=row.organization_id,role=row.role,branch_scope=validated_scope,is_active=True))
+    if (
+        row.role == "org_admin"
+        and provisioned_profile is not None
+        and provisioned_profile.product_key == "onecore-healthcare"
+    ):
+        existing_healthcare_role = db.query(HealthcareRoleAssignment).filter_by(
+            organization_id=row.organization_id,
+            user_id=user.id,
+            branch_id=None,
+            scope_key="*",
+            role="healthcare_admin",
+        ).first()
+        if existing_healthcare_role is None:
+            set_verified_organization_context(db,row.organization_id)
+            db.add(HealthcareRoleAssignment(
+                organization_id=row.organization_id,
+                user_id=user.id,
+                branch_id=None,
+                scope_key="*",
+                role="healthcare_admin",
+                is_active=True,
+                assigned_by=inviter_id,
+            ))
     if learner is not None:
         learner.user_id = user.id
     row.accepted_at=datetime.now(timezone.utc)

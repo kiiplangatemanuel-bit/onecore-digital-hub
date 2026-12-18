@@ -499,16 +499,16 @@ def test_stage22_healthcare_workspace_uses_real_api_request_contracts():
     source=(root/"apps"/"web"/"src"/"routes"/"app.$module.tsx").read_text(encoding="utf-8")
     for route in (
         '"/healthcare/appointments"',
-        '"/healthcare/appointments/{id}/status"',
+        'path:"/healthcare/appointments/{id}/status"',
         '"/healthcare/encounters"',
         '"/healthcare/orders"',
         '"/healthcare/billing/invoices"',
         '"/healthcare/insurance/claims"',
-        '"/healthcare/insurance/claims/{id}/decision"',
-        '"/healthcare/accounting/reconciliation"',
-        '"/pharmacy/reports/stock-reconciliation"',
-        '"/lab/reports/billing-reconciliation"',
-        '"/integrations/mpesa/healthcare/invoices/{id}/stk-push"',
+        'path:"/healthcare/insurance/claims/{id}/decision"',
+        "/healthcare/accounting/reconciliation?branch_id=",
+        "/pharmacy/reports/stock-reconciliation?branch_id=",
+        "/lab/reports/billing-reconciliation?branch_id=",
+        'path:"/healthcare/invoices/{id}/stk-push"',
         '"/pharmacy/prescriptions/{id}/dispense"',
         '"/lab/orders/{id}/results"',
     ):
@@ -522,10 +522,10 @@ def test_stage22_healthcare_workspace_uses_real_api_request_contracts():
 
 def test_stage22_appointment_requires_a_linked_closed_consultation_before_completion():
     root=Path(__file__).resolve().parents[1]
-    migration=(root/"migrations"/"versions"/"0151_healthcare_appointment_encounter.py").read_text(encoding="utf-8")
+    migration=(root/"migrations"/"versions"/"0157_healthcare_appointment_encounter.py").read_text(encoding="utf-8")
     model=(root/"app"/"core"/"models.py").read_text(encoding="utf-8")
     privacy=(root/"app"/"api"/"healthcare_privacy.py").read_text(encoding="utf-8")
-    assert 'down_revision = "0150_bos_commercial_catalogue"' in migration
+    assert 'down_revision = "0151_school_fee_mpesa_intents"' in migration
     assert 'encounter_id' in migration and 'uq_healthcare_appointment_encounter_id' in migration
     assert 'encounter_id: Mapped[int | None]' in model
     assert 'A linked closed clinical encounter is required before completing this appointment' in privacy

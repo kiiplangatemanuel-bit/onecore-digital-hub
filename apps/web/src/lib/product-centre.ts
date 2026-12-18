@@ -11,6 +11,8 @@ export type ProductCatalogItem = {
   development_status: "active" | "planned" | string;
   release_status: "active" | "unavailable" | string;
   available_for_provisioning: boolean;
+  configuration_ready?: boolean;
+  configuration_blockers?: string[];
   is_first_supported_product: boolean;
   badge: string;
   supported_institution_types: string[];
@@ -49,6 +51,15 @@ export type EducationInstitutionType = {
     intakes?: string[];
   };
   default_modules: string[];
+};
+
+export type HealthcareInstitutionType = {
+  key: string;
+  name: string;
+  description: string;
+  default_modules: string[];
+  mandatory_modules: string[];
+  recommended_structure: Record<string, string[]>;
 };
 
 export type EducationModuleGroup = {
@@ -100,9 +111,12 @@ export type ServicePackageItem = {
 export type ProductCentreCatalog = {
   products: ProductCatalogItem[];
   institution_types: EducationInstitutionType[];
+  healthcare_institution_types: HealthcareInstitutionType[];
   education_module_groups: EducationModuleGroup[];
   education_modules: EducationModuleItem[];
   mandatory_education_modules: string[];
+  healthcare_module_groups: EducationModuleGroup[];
+  healthcare_modules: EducationModuleItem[];
   service_packages: ServicePackageItem[];
   summary: {
     active_products: number;
@@ -190,10 +204,11 @@ export type ClientProvisionResult = {
   institution_type: string;
   package_code: string;
   enabled_education_modules: string[];
+  enabled_modules?: string[];
   runtime_modules: string[];
   branch: { id: string; code: string; name: string };
   seeded_structure: {
-    academic_year_id: number;
+    academic_year_id: number | null;
     periods_created: number;
     classes_created: number;
     departments_created: number;
@@ -266,6 +281,7 @@ export type ProvisionedClientDetail = {
     package_code: string;
     package_limits: Record<string, unknown>;
     enabled_education_modules: string[];
+    enabled_modules?: string[];
     status: string;
     provisioned_at: string | null;
   } | null;
@@ -342,6 +358,7 @@ export type WorkspaceProductProfile = {
   status: string;
   provisioned_at: string | null;
   terminology: EducationTerminology;
+  enabled_modules?: string[];
   enabled_education_modules: string[];
   navigation_groups: WorkspaceNavigationGroup[];
   visible_modules: WorkspaceNavigationModule[];
@@ -453,6 +470,7 @@ export const productCentreApi = {
     apiRequest<{
       organization_id: number;
       enabled_education_modules: string[];
+      enabled_modules?: string[];
       historical_data_preserved: boolean;
     }>(`/admin/platform/product-centre/clients/${organizationId}/modules`, {
       method: "PUT",
@@ -466,6 +484,7 @@ export const productCentreApi = {
       organization_id: number;
       package_code: string;
       enabled_education_modules: string[];
+      enabled_modules?: string[];
     }>(`/admin/platform/product-centre/clients/${organizationId}/package`, {
       method: "PUT",
       body: payload,

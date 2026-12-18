@@ -65,7 +65,8 @@ The application starts with adapters disabled. No real payment, tax, health, mes
 - CRM includes versioned email/SMS/WhatsApp templates, nested AND/OR audience segmentation, one-time/daily/weekly campaign schedules, personalized per-recipient snapshots, consent revalidation and retry-safe worker execution.
 - Docker Compose starts a dedicated `crm-scheduler` worker sharing the API database. For non-Docker deployments run `python -m app.workers.crm_scheduler` from `apps/api`. Run one worker with SQLite; use PostgreSQL for multiple workers.
 - Healthcare adds branch-scoped healthcare roles, patient-level read/write grants, expiry/revocation, append-only consent history, 15-minute justified break-glass access, appointments, encrypted patient profiles/clinical notes and an audited access trail.
-- Set `HEALTHCARE_PHI_ENCRYPTION_KEY` to a dedicated Fernet key before registering patient data. See `docs/HEALTHCARE_PRIVACY.md` and `docs/CRM_AUTOMATION.md`.
+- The Product Centre can provision hospital, clinic, pharmacy, and laboratory tenants only when `HEALTHCARE_PHI_ENCRYPTION_KEY` is a valid dedicated Fernet key. Provisioning assigns the initial Healthcare Administrator and does not create placeholder patient or clinical records.
+- See `docs/HEALTHCARE_PRIVACY.md` and `docs/CRM_AUTOMATION.md`. Technical provisioning is not production sign-off: clinical UAT and the healthcare release checklist remain required.
 - These are technical controls, not regulatory certification. MFA/step-up, managed key rotation, retention/data-subject workflows, penetration testing, clinical/legal governance and live provider UAT remain production requirements.
 
 ## Architecture and extension points

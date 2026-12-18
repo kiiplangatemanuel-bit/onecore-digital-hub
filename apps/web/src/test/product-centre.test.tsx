@@ -61,15 +61,16 @@ const SAMPLE_CATALOG: ProductCentreCatalog = {
       category: "healthcare",
       description: "Hospital and clinical operations.",
       development_priority: 2,
-      development_status: "planned",
-      release_status: "unavailable",
-      available_for_provisioning: false,
+      development_status: "active",
+      release_status: "active",
+      available_for_provisioning: true,
+      configuration_ready: true,
       is_first_supported_product: false,
-      badge: "Planned · Priority 2",
-      supported_institution_types: ["hospital"],
-      mandatory_modules: [],
-      required_permissions: [],
-      notes: "Unavailable until Education release acceptance.",
+      badge: "Active · Priority 2",
+      supported_institution_types: ["hospital", "clinic", "pharmacy", "laboratory"],
+      mandatory_modules: ["hospital"],
+      required_permissions: ["organizations.manage"],
+      notes: "Provisioning requires a valid Healthcare PHI encryption key.",
     },
     {
       product_key: "onecore-sacco",
@@ -150,6 +151,40 @@ const SAMPLE_CATALOG: ProductCentreCatalog = {
         "edu.system_audit",
         "edu.student_records",
       ],
+    },
+  ],
+  healthcare_institution_types: [
+    {
+      key: "hospital",
+      name: "Hospital",
+      description: "Multi-department care facility.",
+      default_modules: ["hospital"],
+      mandatory_modules: ["hospital", "billing", "inventory"],
+      recommended_structure: {},
+    },
+    {
+      key: "clinic",
+      name: "Clinic",
+      description: "Outpatient care facility.",
+      default_modules: ["hospital"],
+      mandatory_modules: ["hospital", "billing", "inventory"],
+      recommended_structure: {},
+    },
+    {
+      key: "pharmacy",
+      name: "Pharmacy",
+      description: "Medicine dispensing facility.",
+      default_modules: ["pharmacy"],
+      mandatory_modules: ["billing", "inventory", "pharmacy"],
+      recommended_structure: {},
+    },
+    {
+      key: "laboratory",
+      name: "Laboratory",
+      description: "Diagnostic facility.",
+      default_modules: ["laboratory"],
+      mandatory_modules: ["hospital", "billing", "inventory", "laboratory"],
+      recommended_structure: {},
     },
   ],
   education_module_groups: [
@@ -313,6 +348,118 @@ const SAMPLE_CATALOG: ProductCentreCatalog = {
     "edu.roles_permissions",
     "edu.system_audit",
   ],
+  healthcare_module_groups: [
+    { key: "business_core", code: "10", name: "Business Core", order: 10 },
+    { key: "operations", code: "30", name: "Operations", order: 30 },
+    { key: "industry", code: "40", name: "Healthcare", order: 40 },
+  ],
+  healthcare_modules: [
+    {
+      key: "billing",
+      product_key: "onecore-healthcare",
+      group: "business_core",
+      name: "Billing & Payments",
+      nav_label: "Billing & Payments",
+      description: "Healthcare billing.",
+      dependencies: [],
+      mandatory: false,
+      recommended: false,
+      institution_types: ["hospital", "clinic", "pharmacy", "laboratory"],
+      institution_specific: true,
+      implementation_status: "implemented",
+      acceptance_status: "requires_configuration",
+      availability_status: "available",
+      selectable: true,
+      requires_configuration: true,
+      required_permissions: [],
+      runtime_modules: ["billing"],
+      api_prefixes: [],
+    },
+    {
+      key: "inventory",
+      product_key: "onecore-healthcare",
+      group: "operations",
+      name: "Inventory & Warehouse",
+      nav_label: "Inventory & Warehouse",
+      description: "Healthcare inventory.",
+      dependencies: [],
+      mandatory: false,
+      recommended: false,
+      institution_types: ["hospital", "clinic", "pharmacy", "laboratory"],
+      institution_specific: true,
+      implementation_status: "implemented",
+      acceptance_status: "requires_configuration",
+      availability_status: "available",
+      selectable: true,
+      requires_configuration: true,
+      required_permissions: [],
+      runtime_modules: ["inventory"],
+      api_prefixes: [],
+    },
+    {
+      key: "hospital",
+      product_key: "onecore-healthcare",
+      group: "industry",
+      name: "Hospital & Healthcare",
+      nav_label: "Hospital & Healthcare",
+      description: "Patient administration and clinical workflows.",
+      dependencies: ["billing", "inventory"],
+      mandatory: false,
+      recommended: true,
+      institution_types: ["hospital", "clinic", "pharmacy", "laboratory"],
+      institution_specific: true,
+      implementation_status: "implemented",
+      acceptance_status: "requires_configuration",
+      availability_status: "available",
+      selectable: true,
+      requires_configuration: true,
+      required_permissions: [],
+      runtime_modules: ["hospital"],
+      api_prefixes: ["/api/v1/healthcare"],
+    },
+    {
+      key: "pharmacy",
+      product_key: "onecore-healthcare",
+      group: "industry",
+      name: "Pharmacy",
+      nav_label: "Pharmacy",
+      description: "Dispensing and medicine inventory.",
+      dependencies: ["inventory", "billing"],
+      mandatory: false,
+      recommended: true,
+      institution_types: ["hospital", "clinic", "pharmacy", "laboratory"],
+      institution_specific: true,
+      implementation_status: "implemented",
+      acceptance_status: "requires_configuration",
+      availability_status: "available",
+      selectable: true,
+      requires_configuration: true,
+      required_permissions: [],
+      runtime_modules: ["pharmacy"],
+      api_prefixes: ["/api/v1/healthcare"],
+    },
+    {
+      key: "laboratory",
+      product_key: "onecore-healthcare",
+      group: "industry",
+      name: "Laboratory",
+      nav_label: "Laboratory",
+      description: "Test and result workflows.",
+      dependencies: ["hospital"],
+      mandatory: false,
+      recommended: true,
+      institution_types: ["hospital", "clinic", "pharmacy", "laboratory"],
+      institution_specific: true,
+      implementation_status: "implemented",
+      acceptance_status: "requires_configuration",
+      availability_status: "available",
+      selectable: true,
+      requires_configuration: true,
+      required_permissions: [],
+      runtime_modules: ["laboratory"],
+      api_prefixes: ["/api/v1/healthcare"],
+    },
+  ],
   service_packages: [
     {
       id: 1,
@@ -330,9 +477,25 @@ const SAMPLE_CATALOG: ProductCentreCatalog = {
       is_system: true,
       is_active: true,
     },
+    {
+      id: 2,
+      package_code: "healthcare-standard",
+      name: "Healthcare Standard",
+      description: "Hospital, pharmacy, laboratory, billing, and inventory workflows.",
+      product_key: "onecore-healthcare",
+      included_modules: ["hospital", "billing", "inventory"],
+      permitted_modules: ["hospital", "pharmacy", "laboratory", "billing", "inventory"],
+      max_users: 100,
+      max_students: null,
+      storage_limit_gb: 50,
+      support_level: "priority",
+      subscription_term_months: 12,
+      is_system: true,
+      is_active: true,
+    },
   ],
   summary: {
-    active_products: 1,
+    active_products: 2,
     planned_products: 2,
     total_education_modules: 7,
     implemented_education_modules: 6,
@@ -352,7 +515,7 @@ describe("Superadmin Product & Client Management Centre", () => {
     );
   });
 
-  it("enforces Education priority, planned product locks, mandatory locks, and institution-specific Step 6 fields", () => {
+  it("keeps Education and Healthcare available while planned products remain locked", () => {
     render(
       <ClientProvisioningWizard
         catalog={SAMPLE_CATALOG}
@@ -361,12 +524,12 @@ describe("Superadmin Product & Client Management Centre", () => {
       />,
     );
 
-    // Step 1: Education active; Healthcare & SACCO disabled
+    // Step 1: Education and Healthcare active; SACCO remains disabled
     const eduButton = screen.getByRole("button", { name: /OneCore Education/i });
     const healthButton = screen.getByRole("button", { name: /OneCore Healthcare/i });
     const saccoButton = screen.getByRole("button", { name: /OneCore SACCO/i });
     expect(eduButton).not.toBeDisabled();
-    expect(healthButton).toBeDisabled();
+    expect(healthButton).not.toBeDisabled();
     expect(saccoButton).toBeDisabled();
 
     // Advance to Step 2 and select University
@@ -397,6 +560,36 @@ describe("Superadmin Product & Client Management Centre", () => {
     expect(screen.getByLabelText(/Academic Departments/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/Initial Courses \/ Programmes/i)).toBeInTheDocument();
     expect(screen.queryByLabelText(/Grades \/ Forms/i)).not.toBeInTheDocument();
+  });
+
+  it("shows product-specific Healthcare types, required modules, and clinical setup", () => {
+    render(
+      <ClientProvisioningWizard
+        catalog={SAMPLE_CATALOG}
+        onCancel={vi.fn()}
+        onProvisioned={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /OneCore Healthcare/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Continue/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Clinic/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Continue/i }));
+
+    expect(
+      screen.getByRole("checkbox", { name: /Hospital & Healthcare/i }),
+    ).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: /Pharmacy/i })).not.toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: /Continue/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Continue/i }));
+    fireEvent.change(screen.getByLabelText(/Institution Name \*/i), {
+      target: { value: "Central Clinic" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Continue/i }));
+
+    expect(screen.getByText(/Clinical data safeguards/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Academic Year/i)).not.toBeInTheDocument();
   });
 
   it("renders tailored client Education workspace navigation and hides disabled modules", () => {

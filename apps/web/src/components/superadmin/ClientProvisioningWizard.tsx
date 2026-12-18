@@ -22,6 +22,8 @@ import {
   resolveModuleWithDependencies,
   type ClientProvisionResult,
   type EducationModuleItem,
+  type EducationInstitutionType,
+  type HealthcareInstitutionType,
   type ProductCentreCatalog,
 } from "@/lib/product-centre";
 
@@ -37,7 +39,7 @@ const STEPS = [
   { id: 3, title: "Select Modules" },
   { id: 4, title: "Service Package" },
   { id: 5, title: "Client & Branding" },
-  { id: 6, title: "Academic Structure" },
+  { id: 6, title: "Product Setup" },
   { id: 7, title: "Client Admin" },
   { id: 8, title: "Review & Provision" },
 ];
@@ -134,24 +136,38 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
     () => `wiz-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
   );
 
+  const isHealthcare = productKey === "onecore-healthcare";
+  const productModules = isHealthcare ? catalog.healthcare_modules : catalog.education_modules;
+  const productModuleGroups = isHealthcare
+    ? catalog.healthcare_module_groups
+    : catalog.education_module_groups;
+  const productInstitutionTypes: Array<EducationInstitutionType | HealthcareInstitutionType> =
+    isHealthcare ? catalog.healthcare_institution_types : catalog.institution_types;
+  const mandatoryModules = isHealthcare
+    ? (productInstitutionTypes.find((item) => item.key === institutionType) as
+        | HealthcareInstitutionType
+        | undefined)?.mandatory_modules ?? []
+    : catalog.mandatory_education_modules;
+
   const modulesByKey = useMemo(() => {
     const map = new Map<string, EducationModuleItem>();
-    for (const m of catalog.education_modules) map.set(m.key, m);
+    for (const m of productModules) map.set(m.key, m);
     return map;
-  }, [catalog.education_modules]);
+  }, [productModules]);
 
   const currentInst = useMemo(
     () =>
-      catalog.institution_types.find((item) => item.key === institutionType) ??
-      catalog.institution_types[0],
-    [catalog.institution_types, institutionType],
+      productInstitutionTypes.find((item) => item.key === institutionType) ??
+      productInstitutionTypes[0],
+    [productInstitutionTypes, institutionType],
   );
 
   const selectedPkg = useMemo(
     () =>
-      catalog.service_packages.find((pkg) => pkg.package_code === packageCode) ??
-      catalog.service_packages[0],
-    [catalog.service_packages, packageCode],
+      catalog.service_packages.find(
+        (pkg) => pkg.package_code === packageCode && pkg.product_key === productKey,
+      ) ?? catalog.service_packages.find((pkg) => pkg.product_key === productKey),
+    [catalog.service_packages, packageCode, productKey],
   );
 
   const isSchoolType =
@@ -160,20 +176,63 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
     institutionType === "combined_school";
   const isUniversityType = institutionType === "university";
 
+  function applyProductSelection(nextProductKey: string) {
+    setProductKey(nextProductKey);
+    if (nextProductKey === "onecore-healthcare") {
+      const nextType = catalog.healthcare_institution_types[0];
+      const healthcarePackage = catalog.service_packages.find(
+        (packageItem) => packageItem.package_code === "healthcare-standard",
+      );
+      setInstitutionType(nextType?.key ?? "hospital");
+      setPackageCode("healthcare-standard");
+      setPrimaryBranchName("Main Facility");
+      setMaxUsers(healthcarePackage?.max_users ? String(healthcarePackage.max_users) : "");
+      setMaxStudents(healthcarePackage?.max_students ? String(healthcarePackage.max_students) : "");
+      setStorageGb(healthcarePackage?.storage_limit_gb ? String(healthcarePackage.storage_limit_gb) : "");
+      setTermMonths(String(healthcarePackage?.subscription_term_months || 12));
+      setSelectedModules(
+        resolveMultiple(
+          nextType?.default_modules ?? ["hospital"],
+          new Map(catalog.healthcare_modules.map((module) => [module.key, module])),
+        ),
+      );
+      return;
+    }
+    const nextType = catalog.institution_types[0];
+    const educationPackage = catalog.service_packages.find(
+      (packageItem) => packageItem.package_code === "standard",
+    );
+    setInstitutionType(nextType?.key ?? "junior_school");
+    setPackageCode("standard");
+    setPrimaryBranchName("Main Campus");
+    setMaxUsers(educationPackage?.max_users ? String(educationPackage.max_users) : "");
+    setMaxStudents(educationPackage?.max_students ? String(educationPackage.max_students) : "");
+    setStorageGb(educationPackage?.storage_limit_gb ? String(educationPackage.storage_limit_gb) : "");
+    setTermMonths(String(educationPackage?.subscription_term_months || 12));
+    setSelectedModules(
+      resolveMultiple(
+        nextType?.default_modules ?? catalog.mandatory_education_modules,
+        new Map(catalog.education_modules.map((module) => [module.key, module])),
+      ),
+    );
+  }
+
   function applyInstitutionDefaults(nextType: string) {
     setInstitutionType(nextType);
-    const meta = catalog.institution_types.find((t) => t.key === nextType);
+    const meta = productInstitutionTypes.find((t) => t.key === nextType);
     if (!meta) return;
-    setCalendarCycleType(meta.default_calendar_type);
-    setPeriodNamesText(meta.default_period_names.join(", "));
-    setGradingSystem(meta.default_grading_system);
-    setGradesText((meta.recommended_structure.grades ?? []).join(", "));
-    setStreamsText((meta.recommended_structure.streams ?? []).join(", "));
-    setFacultiesText((meta.recommended_structure.faculties ?? []).join(", "));
-    setDepartmentsText((meta.recommended_structure.departments ?? []).join(", "));
-    setProgrammesText((meta.recommended_structure.programmes ?? []).join(", "));
+    if (!isHealthcare) {
+      const educationMeta = meta as EducationInstitutionType;
+      setCalendarCycleType(educationMeta.default_calendar_type);
+      setPeriodNamesText(educationMeta.default_period_names.join(", "));
+      setGradingSystem(educationMeta.default_grading_system);
+      setGradesText((educationMeta.recommended_structure.grades ?? []).join(", "));
+      setStreamsText((educationMeta.recommended_structure.streams ?? []).join(", "));
+      setFacultiesText((educationMeta.recommended_structure.faculties ?? []).join(", "));
+      setDepartmentsText((educationMeta.recommended_structure.departments ?? []).join(", "));
+      setProgrammesText((educationMeta.recommended_structure.programmes ?? []).join(", "));
+    }
 
-    // Reselect recommended available modules for this institution type respecting package if needed
     const recommended = resolveMultiple(meta.default_modules, modulesByKey);
     setSelectedModules(recommended);
     setModuleFeedback(null);
@@ -181,7 +240,9 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
 
   function applyPackageSelection(code: string) {
     setPackageCode(code);
-    const pkg = catalog.service_packages.find((p) => p.package_code === code);
+    const pkg = catalog.service_packages.find(
+      (p) => p.package_code === code && p.product_key === productKey,
+    );
     if (!pkg) return;
     setMaxUsers(pkg.max_users ? String(pkg.max_users) : "");
     setMaxStudents(pkg.max_students ? String(pkg.max_students) : "");
@@ -226,7 +287,11 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
         setModuleFeedback(`Automatically enabled required dependencies for ${mod.name}: ${names}.`);
       }
     } else {
-      const check = checkModuleRemoval(mod.key, selectedModules, catalog.education_modules);
+      if (mandatoryModules.includes(mod.key)) {
+        setModuleFeedback(`${mod.name} is required for this institution type and cannot be disabled.`);
+        return;
+      }
+      const check = checkModuleRemoval(mod.key, selectedModules, productModules);
       if (!check.allowed) {
         setModuleFeedback(check.reason);
         return;
@@ -240,17 +305,17 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
       selectedPkg && !selectedPkg.permitted_modules.includes("*")
         ? new Set(selectedPkg.permitted_modules)
         : null;
-    const all = catalog.education_modules
+    const all = productModules
       .filter((m) => m.selectable && (!permitted || permitted.has(m.key)))
       .map((m) => m.key);
     setSelectedModules(resolveMultiple(all, modulesByKey));
     setModuleFeedback(
-      "Selected all verified available Education modules permitted by your package.",
+      `Selected all verified ${isHealthcare ? "Healthcare" : "Education"} modules permitted by your package.`,
     );
   }
 
   function selectRecommendedForInstitution() {
-    const base = currentInst?.default_modules ?? catalog.mandatory_education_modules;
+    const base = currentInst?.default_modules ?? mandatoryModules;
     setSelectedModules(resolveMultiple(base, modulesByKey));
     setModuleFeedback(
       `Applied recommended module bundle for ${currentInst?.name ?? institutionType}.`,
@@ -258,20 +323,37 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
   }
 
   function selectMandatoryOnly() {
-    setSelectedModules([...catalog.mandatory_education_modules].sort());
-    setModuleFeedback("Selected only mandatory OneCore Education foundation modules.");
+    setSelectedModules([...mandatoryModules].sort());
+    setModuleFeedback(
+      `Selected only mandatory OneCore ${isHealthcare ? "Healthcare" : "Education"} modules.`,
+    );
   }
 
   function canAdvanceFrom(currentStep: number): string | null {
-    if (currentStep === 1 && productKey !== "onecore-education") {
-      return "Only OneCore Education is currently available for provisioning.";
+    if (currentStep === 1) {
+      const product = catalog.products.find((item) => item.product_key === productKey);
+      if (!product?.available_for_provisioning) {
+        return "This product is not currently available for provisioning.";
+      }
+      if (product.configuration_ready === false) {
+        return product.configuration_blockers?.join(" ") || "Complete required product configuration first.";
+      }
     }
     if (
       currentStep === 2 &&
+      productKey === "onecore-education" &&
       institutionType === "custom" &&
       customInstitutionName.trim().length < 2
     ) {
       return "Please provide a name for the custom institution type.";
+    }
+    if (
+      currentStep === 4 &&
+      selectedPkg &&
+      !selectedPkg.permitted_modules.includes("*") &&
+      !mandatoryModules.every((module) => selectedPkg.permitted_modules.includes(module))
+    ) {
+      return `The ${selectedPkg.name} package does not include required modules for ${currentInst?.name}. Choose another package.`;
     }
     if (currentStep === 5) {
       if (name.trim().length < 2)
@@ -313,11 +395,16 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
     }
 
     const structureConfig: Record<string, unknown> = {};
-    if (gradesText.trim()) structureConfig.grades = splitCsvLines(gradesText);
-    if (streamsText.trim()) structureConfig.streams = splitCsvLines(streamsText);
-    if (facultiesText.trim()) structureConfig.faculties = splitCsvLines(facultiesText);
-    if (departmentsText.trim()) structureConfig.departments = splitCsvLines(departmentsText);
-    if (programmesText.trim()) structureConfig.programmes = splitCsvLines(programmesText);
+    if (!isHealthcare) {
+      if (gradesText.trim()) structureConfig.grades = splitCsvLines(gradesText);
+      if (streamsText.trim()) structureConfig.streams = splitCsvLines(streamsText);
+      if (facultiesText.trim()) structureConfig.faculties = splitCsvLines(facultiesText);
+      if (departmentsText.trim()) structureConfig.departments = splitCsvLines(departmentsText);
+      if (programmesText.trim()) structureConfig.programmes = splitCsvLines(programmesText);
+    } else {
+      structureConfig.healthcare_modules = selectedModules;
+      structureConfig.facility_type = institutionType;
+    }
 
     setSubmitting(true);
     try {
@@ -382,7 +469,11 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
             <p className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
               Tenant environment provisioned
             </p>
-            <h3 className="text-xl font-bold">{completed.name} is live on OneCore Education</h3>
+            <h3 className="text-xl font-bold">
+              {completed.name} is live on{" "}
+              {catalog.products.find((product) => product.product_key === productKey)?.name ??
+                "OneCore"}
+            </h3>
             <p className="mt-1 text-sm text-muted-foreground">
               Organization #{completed.organization_id} ({completed.slug}) provisioned with{" "}
               <span className="font-semibold tabular-nums">
@@ -394,6 +485,20 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
           </div>
         </div>
 
+        {isHealthcare ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="rounded-lg border p-3">
+              <p className="text-xs text-muted-foreground">Primary facility</p>
+              <p className="mt-1 text-lg font-semibold">{completed.branch.name}</p>
+            </div>
+            <div className="rounded-lg border p-3">
+              <p className="text-xs text-muted-foreground">Clinical modules</p>
+              <p className="mt-1 text-lg font-semibold tabular-nums">
+                {completed.enabled_education_modules.length}
+              </p>
+            </div>
+          </div>
+        ) : (
         <div className="grid gap-3 sm:grid-cols-4">
           <div className="rounded-lg border p-3">
             <p className="text-xs text-muted-foreground">Academic Periods</p>
@@ -420,6 +525,7 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
             </p>
           </div>
         </div>
+        )}
 
         {completed.invitation_token ? (
           <div className="rounded-lg border border-amber-300 bg-amber-50/70 p-4 text-sm">
@@ -451,7 +557,8 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
         ) : (
           <div className="rounded-lg border bg-muted/30 p-4 text-sm">
             Existing user <strong>{completed.administrator.email}</strong> was assigned as
-            Organization Administrator.
+            Organization Administrator
+            {isHealthcare ? " and Healthcare Administrator" : ""}.
           </div>
         )}
 
@@ -531,23 +638,25 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
           <div>
             <h4 className="font-semibold">Step 1: Select OneCore Product</h4>
             <p className="text-sm text-muted-foreground">
-              OneCore Education is our Priority 1 commercial platform. Future products remain
-              disabled until Education completes full release acceptance.
+              Select a product currently accepted for tenant provisioning. Product-specific
+              configuration prerequisites are checked before setup can continue.
             </p>
           </div>
           <div className="grid gap-3 md:grid-cols-2">
             {catalog.products.map((prod) => {
               const selected = productKey === prod.product_key;
+              const configurationReady = prod.configuration_ready !== false;
+              const selectable = prod.available_for_provisioning && configurationReady;
               return (
                 <button
                   key={prod.product_key}
                   type="button"
-                  disabled={!prod.available_for_provisioning}
-                  onClick={() => setProductKey(prod.product_key)}
+                  disabled={!selectable}
+                  onClick={() => applyProductSelection(prod.product_key)}
                   className={`flex flex-col justify-between rounded-xl border p-4 text-left transition ${
-                    selected && prod.available_for_provisioning
+                    selected && selectable
                       ? "border-primary bg-primary/5"
-                      : prod.available_for_provisioning
+                      : selectable
                         ? "hover:border-slate-400"
                         : "cursor-not-allowed bg-muted/40 opacity-70"
                   }`}
@@ -556,13 +665,17 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-foreground">{prod.name}</span>
                       <span className="text-xs font-medium text-muted-foreground tabular-nums">
-                        Priority {prod.development_priority} ·{" "}
-                        {prod.available_for_provisioning ? "Active" : "Planned / Unavailable"}
+                        Priority {prod.development_priority} · {selectable ? "Available" : "Unavailable"}
                       </span>
                     </div>
                     <p className="mt-2 text-xs text-muted-foreground">{prod.description}</p>
                   </div>
                   <p className="mt-3 text-xs text-slate-600">{prod.notes}</p>
+                  {!configurationReady && (
+                    <p className="mt-2 text-xs font-medium text-amber-800">
+                      {prod.configuration_blockers?.join(" ")}
+                    </p>
+                  )}
                 </button>
               );
             })}
@@ -574,14 +687,14 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
       {step === 2 && (
         <div className="space-y-4">
           <div>
-            <h4 className="font-semibold">Step 2: Select Education Institution Type</h4>
+            <h4 className="font-semibold">Step 2: Select {isHealthcare ? "Healthcare Facility" : "Education Institution"} Type</h4>
             <p className="text-sm text-muted-foreground">
-              The selected institution model adapts academic structures, terminology, and
-              recommended modules for this client.
+              The selected institution model determines the facility setup and required product
+              modules.
             </p>
           </div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {catalog.institution_types.map((inst) => {
+            {productInstitutionTypes.map((inst) => {
               const active = institutionType === inst.key;
               return (
                 <button
@@ -594,17 +707,29 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold">{inst.name}</span>
-                    <GraduationCap className="size-4 text-muted-foreground" />
+                    {isHealthcare ? (
+                      <Building2 className="size-4 text-muted-foreground" />
+                    ) : (
+                      <GraduationCap className="size-4 text-muted-foreground" />
+                    )}
                   </div>
                   <p className="mt-1.5 text-xs text-muted-foreground">{inst.description}</p>
-                  <p className="mt-2 text-[11px] text-slate-600">
-                    Structure: {inst.terminology.cohorts} · {inst.terminology.periods}
-                  </p>
+                  {isHealthcare && (
+                    <p className="mt-2 text-[11px] text-slate-600">
+                      Required modules: {(inst as HealthcareInstitutionType).mandatory_modules.join(", ")}
+                    </p>
+                  )}
+                  {!isHealthcare && (
+                    <p className="mt-2 text-[11px] text-slate-600">
+                      Structure: {(inst as EducationInstitutionType).terminology.cohorts} ·{" "}
+                      {(inst as EducationInstitutionType).terminology.periods}
+                    </p>
+                  )}
                 </button>
               );
             })}
           </div>
-          {institutionType === "custom" && (
+          {!isHealthcare && institutionType === "custom" && (
             <div className="max-w-md space-y-1">
               <label className="text-xs font-medium" htmlFor="custom-inst-name">
                 Custom Institution Type Label
@@ -627,7 +752,7 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h4 className="font-semibold">
-                Step 3: Select OneCore Education Modules ({selectedModules.length} selected)
+                Step 3: Select OneCore {isHealthcare ? "Healthcare" : "Education"} Modules ({selectedModules.length} selected)
               </h4>
               <p className="text-sm text-muted-foreground">
                 Mandatory core modules remain locked. Unavailable or unimplemented modules cannot be
@@ -659,8 +784,8 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
           )}
 
           <div className="space-y-4">
-            {catalog.education_module_groups.map((group) => {
-              const items = catalog.education_modules.filter((m) => m.group === group.key);
+            {productModuleGroups.map((group) => {
+              const items = productModules.filter((m) => m.group === group.key);
               if (!items.length) return null;
               return (
                 <div key={group.key} className="rounded-xl border p-4">
@@ -687,14 +812,14 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
                             aria-label={mod.name}
                             className="mt-1 size-4"
                             checked={checked}
-                            disabled={!mod.selectable || mod.mandatory}
+                            disabled={!mod.selectable || mod.mandatory || mandatoryModules.includes(mod.key)}
                             onChange={() => toggleModule(mod)}
                           />
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="font-medium text-foreground">{mod.name}</span>
                               <span className="text-[11px] font-medium text-muted-foreground">
-                                {mod.mandatory ? (
+                                {mod.mandatory || mandatoryModules.includes(mod.key) ? (
                                   <span className="inline-flex items-center gap-1">
                                     <Lock className="size-3" /> Mandatory
                                   </span>
@@ -736,31 +861,44 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
           <div>
             <h4 className="font-semibold">Step 4: Select Service Package & Limits</h4>
             <p className="text-sm text-muted-foreground">
-              Packages govern maximum users, student capacity, storage limits, support SLA, and
-              permitted Education modules.
+              Packages govern user capacity, storage limits, support SLA, and permitted product
+              modules.
             </p>
           </div>
           <div className="grid gap-3 md:grid-cols-3 lg:grid-cols-5">
-            {catalog.service_packages.map((pkg) => {
+            {catalog.service_packages.filter((pkg) => pkg.product_key === productKey).map((pkg) => {
               const active = packageCode === pkg.package_code;
+              const compatibleWithType =
+                pkg.permitted_modules.includes("*") ||
+                mandatoryModules.every((module) => pkg.permitted_modules.includes(module));
               return (
                 <button
                   key={pkg.package_code}
                   type="button"
+                  disabled={!compatibleWithType}
                   onClick={() => applyPackageSelection(pkg.package_code)}
                   className={`rounded-xl border p-4 text-left transition ${
-                    active ? "border-primary bg-primary/5" : "hover:border-slate-400"
+                    !compatibleWithType
+                      ? "cursor-not-allowed bg-muted/40 opacity-60"
+                      : active
+                        ? "border-primary bg-primary/5"
+                        : "hover:border-slate-400"
                   }`}
                 >
                   <p className="font-semibold">{pkg.name}</p>
                   <p className="mt-1 text-xs text-muted-foreground">{pkg.description}</p>
+                  {!compatibleWithType && (
+                    <p className="mt-2 text-xs font-medium text-amber-800">
+                      This package does not include all modules required for {currentInst?.name}.
+                    </p>
+                  )}
                   <dl className="mt-3 space-y-1 text-xs tabular-nums">
                     <div className="flex justify-between">
                       <dt className="text-muted-foreground">Users</dt>
                       <dd className="font-medium">{pkg.max_users ?? "Unlimited"}</dd>
                     </div>
                     <div className="flex justify-between">
-                      <dt className="text-muted-foreground">Students</dt>
+                      <dt className="text-muted-foreground">{isHealthcare ? "Patients" : "Students"}</dt>
                       <dd className="font-medium">{pkg.max_students ?? "Unlimited"}</dd>
                     </div>
                     <div className="flex justify-between">
@@ -791,7 +929,7 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
             </div>
             <div>
               <label className="text-xs font-medium" htmlFor="wiz-max-students">
-                Max Learners
+                {isHealthcare ? "Max Patients" : "Max Learners"}
               </label>
               <input
                 id="wiz-max-students"
@@ -849,7 +987,7 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
                   setName(e.target.value);
                   if (!slugManuallyEdited) setSlug(slugifyName(e.target.value));
                 }}
-                placeholder="Greenfield Junior School"
+                placeholder={isHealthcare ? "Central Medical Centre" : "Greenfield Junior School"}
                 className="mt-1 w-full rounded-lg border px-3 py-2 text-sm"
               />
             </div>
@@ -888,7 +1026,7 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
                 id="wiz-reg-no"
                 value={registrationNumber}
                 onChange={(e) => setRegistrationNumber(e.target.value)}
-                placeholder="MOE-REG-2026-001"
+                placeholder={isHealthcare ? "Facility registration / license number" : "MOE-REG-2026-001"}
                 className="mt-1 w-full rounded-lg border px-3 py-2 text-sm"
               />
             </div>
@@ -1030,7 +1168,7 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
             </div>
             <div>
               <label className="text-xs font-medium" htmlFor="wiz-branch-code">
-                Primary Campus Code
+                Primary {isHealthcare ? "Facility" : "Campus"} Code
               </label>
               <input
                 id="wiz-branch-code"
@@ -1041,7 +1179,7 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
             </div>
             <div>
               <label className="text-xs font-medium" htmlFor="wiz-branch-name">
-                Primary Campus Name
+                Primary {isHealthcare ? "Facility" : "Campus"} Name
               </label>
               <input
                 id="wiz-branch-name"
@@ -1057,6 +1195,36 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
       {/* Step 6: Institution-Specific Academic Configuration */}
       {step === 6 && (
         <div className="space-y-4">
+          {isHealthcare ? (
+            <div className="space-y-3">
+              <div>
+                <h4 className="font-semibold">Step 6: Healthcare Facility Setup</h4>
+                <p className="text-sm text-muted-foreground">
+                  The facility, branch, branding, subscription, and Healthcare entitlements are
+                  provisioned without creating sample patient or clinical records.
+                </p>
+              </div>
+              <div className="rounded-lg border border-emerald-300 bg-emerald-50/60 p-4 text-sm">
+                <p className="font-semibold text-emerald-950">Clinical data safeguards</p>
+                <ul className="mt-2 list-disc space-y-1 pl-5 text-emerald-900">
+                  <li>The server validates its PHI encryption key before provisioning.</li>
+                  <li>The initial administrator receives the Healthcare Administrator role.</li>
+                  <li>Clinical access remains subject to branch scope, patient grants, and consent.</li>
+                </ul>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-lg border p-3">
+                  <p className="text-xs text-muted-foreground">Facility type</p>
+                  <p className="mt-1 font-medium">{currentInst?.name}</p>
+                </div>
+                <div className="rounded-lg border p-3">
+                  <p className="text-xs text-muted-foreground">Enabled clinical modules</p>
+                  <p className="mt-1 font-medium">{selectedModules.join(", ")}</p>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
           <div>
             <h4 className="font-semibold">
               Step 6: {currentInst?.name ?? "Institution"} Academic Configuration
@@ -1115,7 +1283,8 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
 
           <div>
             <label className="text-xs font-medium" htmlFor="wiz-periods">
-              {currentInst?.terminology.periods ?? "Academic Periods"} (comma-separated)
+              {(currentInst as EducationInstitutionType | undefined)?.terminology.periods ??
+                "Academic Periods"} (comma-separated)
             </label>
             <input
               id="wiz-periods"
@@ -1195,6 +1364,8 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
               </div>
             </div>
           ) : null}
+            </>
+          )}
         </div>
       )}
 
@@ -1204,7 +1375,8 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
           <div>
             <h4 className="font-semibold">Step 7: First Client Administrator Account</h4>
             <p className="text-sm text-muted-foreground">
-              If the user exists on OneCore, they receive Organization Admin access immediately;
+              If the user exists on OneCore, they receive Organization Admin access
+              {isHealthcare ? " and Healthcare Administrator access" : ""} immediately;
               otherwise a secure single-use invitation token is generated without storing hardcoded
               passwords.
             </p>
@@ -1263,7 +1435,9 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
               <dl className="space-y-1 text-xs">
                 <div className="flex justify-between">
                   <dt className="text-muted-foreground">Product</dt>
-                  <dd className="font-medium">OneCore Education</dd>
+                  <dd className="font-medium">
+                    {catalog.products.find((product) => product.product_key === productKey)?.name}
+                  </dd>
                 </div>
                 <div className="flex justify-between">
                   <dt className="text-muted-foreground">Institution Type</dt>
@@ -1287,7 +1461,8 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
             </div>
             <div className="space-y-2 rounded-xl border p-4 text-sm">
               <div className="flex items-center gap-2 font-semibold">
-                <UserCheck className="size-4 text-primary" /> Administrator &amp; Academics
+                <UserCheck className="size-4 text-primary" /> Administrator &amp;{" "}
+                {isHealthcare ? "Clinical Setup" : "Academics"}
               </div>
               <dl className="space-y-1 text-xs">
                 <div className="flex justify-between">
@@ -1298,14 +1473,18 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
                   <dt className="text-muted-foreground">Admin Email</dt>
                   <dd className="font-medium">{adminEmail}</dd>
                 </div>
-                <div className="flex justify-between">
-                  <dt className="text-muted-foreground">Academic Year</dt>
-                  <dd className="font-medium">{academicYearLabel}</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-muted-foreground">Grading System</dt>
-                  <dd className="font-medium">{gradingSystem.toUpperCase()}</dd>
-                </div>
+                {!isHealthcare && (
+                  <>
+                    <div className="flex justify-between">
+                      <dt className="text-muted-foreground">Academic Year</dt>
+                      <dd className="font-medium">{academicYearLabel}</dd>
+                    </div>
+                    <div className="flex justify-between">
+                      <dt className="text-muted-foreground">Grading System</dt>
+                      <dd className="font-medium">{gradingSystem.toUpperCase()}</dd>
+                    </div>
+                  </>
+                )}
                 <div className="flex justify-between">
                   <dt className="text-muted-foreground">Active Modules</dt>
                   <dd className="font-semibold tabular-nums">{selectedModules.length}</dd>
@@ -1319,9 +1498,12 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
             </div>
             <p className="mt-1">
               Creates organization, primary branch, service subscription, active entitlements,
-              institution academic calendar, initial{" "}
-              {isSchoolType ? "classes/streams" : "departments/programmes"}, and administrator
-              role/invitation atomically.
+              {isHealthcare
+                ? "the Healthcare Administrator role, and no placeholder patient records"
+                : `institution academic calendar, initial ${
+                    isSchoolType ? "classes/streams" : "departments/programmes"
+                  }`}{" "}
+              and administrator invitation atomically.
             </p>
           </div>
         </div>
