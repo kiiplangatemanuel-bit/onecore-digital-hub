@@ -65,7 +65,6 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
   const [moduleFeedback, setModuleFeedback] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [completed, setCompleted] = useState<ClientProvisionResult | null>(null);
-  const [copiedToken, setCopiedToken] = useState(false);
 
   const defaultInst = catalog.institution_types[0];
   const [productKey, setProductKey] = useState("onecore-education");
@@ -527,40 +526,27 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
         </div>
         )}
 
-        {completed.invitation_token ? (
-          <div className="rounded-lg border border-amber-300 bg-amber-50/70 p-4 text-sm">
-            <p className="font-semibold text-amber-950">
-              One-time Administrator Invitation Token ({completed.administrator.email})
-            </p>
-            <p className="mt-1 text-xs text-amber-900">
-              Share this single-use onboarding token securely with the client administrator. It is
-              not logged or stored in plaintext.
-            </p>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <code className="rounded border bg-white px-2.5 py-1 text-xs font-mono">
-                {completed.invitation_token}
-              </code>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(completed.invitation_token ?? "");
-                  setCopiedToken(true);
-                }}
-              >
-                <Copy className="size-3.5" />
-                {copiedToken ? "Copied" : "Copy token"}
-              </Button>
-            </div>
+        <div className="rounded-lg border bg-muted/30 p-4 text-sm">
+          <p className="font-semibold">Initial organisation administrator</p>
+          <p className="mt-1">{completed.administrator.full_name} · {completed.administrator.email}</p>
+          <p className="mt-1 text-muted-foreground">{completed.administrator.status === "invitation_email_queued" ? "A single-use invitation has been queued to the administrator email. They create their own password and verify their email before access is activated." : "The existing account was assigned as Organisation Administrator. They can sign in using their existing credentials."}</p>
+        </div>
+        {completed.domain ? (
+          <div className="rounded-lg border p-4 text-sm">
+            <p className="font-semibold">Organisation domain setup · {completed.domain.hostname}</p>
+            <p className="mt-1 text-muted-foreground">Status: {completed.domain.status}. Add this DNS TXT record at the organisation DNS provider, then verify ownership. Attach the hostname to the OneCore Vercel project and wait for HTTPS before activation.</p>
+            <dl className="mt-3 grid gap-2 sm:grid-cols-2">
+              <div><dt className="text-xs text-muted-foreground">Record type</dt><dd className="font-mono">{completed.domain.dns_record.type}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Record name</dt><dd className="break-all font-mono">{completed.domain.dns_record.name}</dd></div>
+              <div className="sm:col-span-2"><dt className="text-xs text-muted-foreground">Record value</dt><dd className="break-all font-mono">{completed.domain.dns_record.value}</dd></div>
+            </dl>
           </div>
-        ) : (
-          <div className="rounded-lg border bg-muted/30 p-4 text-sm">
-            Existing user <strong>{completed.administrator.email}</strong> was assigned as
-            Organization Administrator
-            {isHealthcare ? " and Healthcare Administrator" : ""}.
-          </div>
-        )}
+        ) : null}
+        <div className="rounded-lg border p-4 text-sm">
+          <p className="font-semibold">Administrator portal</p>
+          <a className="mt-1 block break-all text-primary underline" href={completed.portal.organization_admin}>{completed.portal.organization_admin}</a>
+          <p className="mt-1 text-xs text-muted-foreground">The portal is tenant-scoped. The administrator can manage users, roles, branches, organisation settings and the branded public website.</p>
+        </div>
 
         <div className="flex justify-end gap-2">
           <Button type="button" onClick={onCancel}>
@@ -1124,6 +1110,11 @@ export function ClientProvisioningWizard({ catalog, onCancel, onProvisioned }: P
                 onChange={(e) => setWebsiteUrl(e.target.value)}
                 className="mt-1 w-full rounded-lg border px-3 py-2 text-sm"
               />
+            </div>
+            <div className="sm:col-span-2 rounded-lg border border-primary/30 bg-primary/5 p-3">
+              <label className="text-xs font-semibold" htmlFor="wiz-custom-domain">Organisation portal domain (optional)</label>
+              <input id="wiz-custom-domain" value={customDomain} onChange={(e) => setCustomDomain(e.target.value.toLowerCase())} placeholder="portal.yourschool.ac.ke" autoComplete="url" className="mt-1 w-full rounded-lg border bg-background px-3 py-2 text-sm font-mono" />
+              <p className="mt-1 text-xs text-muted-foreground">OneCore registers the hostname against this tenant and provides a DNS ownership record. The domain becomes active after DNS verification, Vercel project attachment and HTTPS certificate readiness.</p>
             </div>
             <div>
               <label className="text-xs font-medium" htmlFor="wiz-logo">
