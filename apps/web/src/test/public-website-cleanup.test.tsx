@@ -43,6 +43,7 @@ async function renderAppAt(pathname: string) {
   const testRouter = createRouter({
     routeTree,
     history: createMemoryHistory({ initialEntries: [pathname] }),
+    context: { queryClient: qc },
   });
   await testRouter.load();
   const result = render(
