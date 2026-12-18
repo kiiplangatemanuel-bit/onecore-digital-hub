@@ -81,6 +81,7 @@ def _serialize(task: ClientImplementationTask):
         "title": task.title, "description": task.description,
         "status": task.status, "notes": task.notes,
         "evidence_reference": task.evidence_reference,
+        "updated_by_user_id": task.updated_by_user_id,
         "approved_by_user_id": task.approved_by_user_id,
         "approved_at": task.approved_at.isoformat() if task.approved_at else None,
         "updated_at": task.updated_at.isoformat() if task.updated_at else None,
