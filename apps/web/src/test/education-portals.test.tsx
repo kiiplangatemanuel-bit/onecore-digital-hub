@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { EducationModuleWorkspace } from "@/components/workspace/EducationModuleWorkspace";
+import { educationHomePortalSection } from "@/components/workspace/EducationDashboard";
 import type { WorkspaceProductProfile } from "@/lib/product-centre";
 
 const { apiRequest, apiUpload, apiDownloadAsset } = vi.hoisted(() => ({
@@ -272,4 +273,20 @@ it("lets school admins invite an active learner using the learner's own email", 
     );
   });
   expect(await screen.findByText(/Student invitation sent to maya.student@example.test/)).toBeInTheDocument();
+});
+
+
+it("routes student, parent and teacher roles only to their enabled personal portal", async () => {
+  const enabled = ["edu.student_portal", "edu.parent_portal", "edu.teacher_portal"];
+  expect(educationHomePortalSection("student", enabled, enabled)).toBe("edu.student_portal");
+  expect(educationHomePortalSection("school_student", enabled, enabled)).toBe("edu.student_portal");
+  expect(educationHomePortalSection("parent", enabled, enabled)).toBe("edu.parent_portal");
+  expect(educationHomePortalSection("guardian", enabled, enabled)).toBe("edu.parent_portal");
+  expect(educationHomePortalSection("teacher", enabled, enabled)).toBe("edu.teacher_portal");
+  expect(educationHomePortalSection("registrar", enabled, enabled)).toBeNull();
+});
+
+it("fails closed when a personal portal is not both enabled and role-visible", () => {
+  expect(educationHomePortalSection("student", [], ["edu.student_portal"])).toBeNull();
+  expect(educationHomePortalSection("parent", ["edu.parent_portal"], [])).toBeNull();
 });
