@@ -6,14 +6,19 @@ import { Logo } from "./Logo";
 import { PublicContactDetails } from "./PublicContactDetails";
 import { isPlatformHostname, type TenantHostBrandResponse } from "@/lib/tenant-branding";
 
-const platform: NavLink[] = [
+const quickLinks: NavLink[] = [
+  { label: "Home", to: "/" },
+  { label: "About OneCore", to: "/about" },
+  { label: "Careers", to: "/careers" },
+  { label: "Trust & Security", to: "/trust" },
+  { label: "Contact", to: "/support" },
+];
+
+const solutionLinks: NavLink[] = [
   { label: "Industry solutions", to: "/solutions" },
   { label: "Technology services", to: "/services" as NavLink["to"] },
   { label: "Products & platforms", to: "/products" },
-  { label: "Pricing", to: "/pricing" },
-  { label: "Documentation", to: "/docs" },
-  { label: "Support centre", to: "/support" },
-];
+]; 
 
 function Column({
   title,
@@ -87,23 +92,16 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
 
   return (
     <footer className="surface-ink">
-      <div className="container-page grid justify-items-center gap-10 py-16 text-center sm:grid-cols-2 lg:grid-cols-6">
-        <div className="flex w-full flex-col items-center text-center lg:col-span-2">
-          <Logo tone="ink" />
-          <p className="mt-4 max-w-xs text-sm text-ink-muted">
-            Enterprise software, industry solutions and ICT services that help organisations
-            modernise operations, connect systems and make better decisions.
-          </p>
-        </div>
+      <div className="container-page grid justify-items-center gap-9 py-12 text-center sm:grid-cols-2 lg:grid-cols-4">
+        <Column title="Quick links" links={quickLinks} />
+        <Column title="Solutions" links={solutionLinks} />
         <Column
-          title="Products & platforms"
-          links={offerings.map((o) => ({ label: o.name, to: `/products/${o.slug}`, slug: o.slug }))}
+          title="Products"
+          links={offerings.slice(0, 6).map((o) => ({ label: o.name, to: `/products/${o.slug}`, slug: o.slug }))}
         />
-        <Column title="Explore OneCore" links={platform} />
-        <Column title="Company" links={companyLinks} />
-        <div className="w-full text-center md:text-left">
-          <h3 className="eyebrow text-ink-muted">Contact</h3>
-          <div className="mt-4">
+        <div className="flex w-full flex-col items-center text-center">
+          <h3 className="eyebrow text-ink-muted">Contact OneCore</h3>
+          <div className="mt-4 flex w-full justify-center text-center [&>div]:flex [&>div]:flex-col [&>div]:items-center [&_a]:justify-center [&_li]:flex-col [&_li]:items-center">
             <PublicContactDetails compact />
           </div>
         </div>
