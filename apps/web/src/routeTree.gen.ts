@@ -62,16 +62,16 @@ import { Route as AppReportsRouteImport } from './routes/app.reports'
 import { Route as AppSetupRouteImport } from './routes/app.setup'
 import { Route as AppSupportRouteImport } from './routes/app.support'
 import { Route as AppWorkflowsRouteImport } from './routes/app.workflows'
-import { Route as CareersLoginRouteImport } from './routes/careers.login'
+import { Route as CareersLoginRouteImport } from './routes/careers/login'
 import { Route as CareersPortalRouteImport } from './routes/careers.portal'
-import { Route as CareersRegisterRouteImport } from './routes/careers.register'
-import { Route as DevelopersLoginRouteImport } from './routes/developers.login'
+import { Route as CareersRegisterRouteImport } from './routes/careers/register'
+import { Route as DevelopersLoginRouteImport } from './routes/developers/login'
 import { Route as DevelopersPortalRouteImport } from './routes/developers.portal'
-import { Route as DevelopersRegisterRouteImport } from './routes/developers.register'
+import { Route as DevelopersRegisterRouteImport } from './routes/developers/register'
 import { Route as NewsSlugRouteImport } from './routes/news.$slug'
-import { Route as PartnersLoginRouteImport } from './routes/partners.login'
+import { Route as PartnersLoginRouteImport } from './routes/partners/login'
 import { Route as PartnersPortalRouteImport } from './routes/partners.portal'
-import { Route as PartnersRegisterRouteImport } from './routes/partners.register'
+import { Route as PartnersRegisterRouteImport } from './routes/partners/register'
 import { Route as ProductsIndexRouteImport } from './routes/products.index'
 import { Route as ProductsSlugRouteImport } from './routes/products.$slug'
 import { Route as RegistrationRecoverRouteImport } from './routes/registration.recover'
@@ -1558,3 +1558,13 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
+import type { getRouter } from './router.tsx'
+import type { startInstance } from './start.ts'
+declare module '@tanstack/react-start' {
+  interface Register {
+    ssr: true
+    router: Awaited<ReturnType<typeof getRouter>>
+    config: Awaited<ReturnType<typeof startInstance.getOptions>>
+  }
+}
