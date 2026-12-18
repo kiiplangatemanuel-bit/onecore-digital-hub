@@ -64,7 +64,7 @@ function BusinessIntelligenceWorkspace() {
   const report = useQuery({ queryKey: ["bi-report", organizationId, reportKey, startDate, endDate, branchId], queryFn: () => biApiRequest<ReportResponse>("/bi/reports/" + encodeURIComponent(reportKey) + "?" + params), enabled: !!token && !!organizationId && !!catalog.data?.some(item => item.key === reportKey) && !!startDate && !!endDate && startDate <= endDate, retry: false });
   const reconciliation = useQuery({ queryKey: ["bi-invoice-gl-reconciliation", organizationId, startDate, endDate, branchId], queryFn: () => biApiRequest<ReconciliationResponse>("/bi/reconciliation/invoices?" + params), enabled: !!token && !!organizationId && showReconciliation && !!startDate && !!endDate && startDate <= endDate, retry: false });
   const branches = useMemo(() => access.data?.branches ?? [], [access.data]);
-  useEffect(() => { if (catalog.data?.length && !catalog.data.some(item => item.key === reportKey)) setReportKey(catalog.data[0].key); }, [catalog.data, reportKey]);
+  useEffect(() => { const firstReport = catalog.data?.[0]; if (firstReport && !catalog.data?.some(item => item.key === reportKey)) setReportKey(firstReport.key); }, [catalog.data, reportKey]);
 
   async function exportReport(format: "csv" | "pdf") {
     const base = getApiBaseUrl();
@@ -91,7 +91,8 @@ function BusinessIntelligenceWorkspace() {
   if (!organizationId) return <SiteLayout><Section><EmptyNotice title="Select an organization" body="Choose an organization in the workspace switcher to view its authorized reports." action={<Link to="/app" className="text-primary underline">Return to workspace</Link>} /></Section></SiteLayout>;
 
   const rows = showReconciliation ? reconciliation.data?.rows ?? [] : report.data?.rows ?? [];
-  const columns = rows.length ? Object.keys(rows[0]) : [];
+  const firstRow = rows[0];
+  const columns = firstRow ? Object.keys(firstRow) : [];
   const busy = dashboard.isFetching || report.isFetching || reconciliation.isFetching;
 
   return <SiteLayout>

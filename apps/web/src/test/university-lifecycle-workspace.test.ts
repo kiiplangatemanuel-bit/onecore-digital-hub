@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { modules } from "@/routes/app.$module";
 
 describe("P0 university student lifecycle workspace", () => {
-  const resources = modules.school.resources;
+  const resources = modules.school!.resources;
   const byId = (id: string) => resources.find((resource) => resource.id === id);
 
   it("exposes student service requests to the education workspace", () => {
