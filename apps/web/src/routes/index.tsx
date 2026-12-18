@@ -306,7 +306,7 @@ function Home() {
             </div>
           </div>
           <div className="border-t px-5 py-4 text-center text-xs text-slate-500">
-            Powered by OneCore
+            © {new Date().getFullYear()} {brand.name}. All rights reserved. · Powered by OneCore Solutions Ltd
           </div>
         </footer>
       </main>
