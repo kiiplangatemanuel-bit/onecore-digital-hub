@@ -43,7 +43,8 @@ describe("frontend authentication API contract", () => {
       const parsedUrl = new URL(String(loginUrl));
       expect(parsedUrl.origin).toBe("https://onecore-digital-hub.onrender.com");
       expect(parsedUrl.pathname).toBe("/api/v1/auth/login");
-      expect(parsedUrl.searchParams.get("audience")).toBe(audience);
+      expect(parsedUrl.search).toBe("");
+      expect(new URLSearchParams(String(loginInit?.body)).get("scope")).toBe(audience);
       expect(loginInit?.method).toBe("POST");
       expect(new Headers(loginInit?.headers).get("Content-Type")).toContain("application/x-www-form-urlencoded");
       expect(String(loginInit?.body)).toContain(`scope=${audience}`);
