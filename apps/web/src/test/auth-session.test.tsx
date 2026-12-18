@@ -9,6 +9,7 @@ import {
   resetClientSessionStateForTest,
   restoreSession,
   setAccessToken,
+  setCsrfToken,
 } from "@/lib/api";
 import { AccountSecurityPage, LoginPage, WorkspacePage } from "@/pages/AuthAndWorkspacePages";
 
@@ -80,13 +81,13 @@ describe("Phase 2 session persistence (in-memory bearer + HttpOnly cookie refres
 
   it("never stores access tokens in localStorage or sessionStorage on login", async () => {
     const token = makeJwt(600);
-    const fetchMock = vi.fn().mockResolvedValueOnce(
-      jsonResponse({
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ status: "ready" }))
+      .mockResolvedValueOnce(jsonResponse({
         access_token: token,
         token_type: "bearer",
         csrf_token: "csrf-login-token-123456",
-      }),
-    );
+      }));
     globalThis.fetch = fetchMock;
 
     localStorage.setItem("onecore_access_token", "stale-legacy-token");
@@ -100,7 +101,7 @@ describe("Phase 2 session persistence (in-memory bearer + HttpOnly cookie refres
     expect(localStorage.getItem("onecore_access_token")).toBeNull();
     expect(sessionStorage.getItem("onecore_access_token")).toBeNull();
 
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
     expect(url).toBe("https://api.onecore.test/api/v1/auth/login");
     expect(init.credentials).toBe("include");
     expect((init.headers as Record<string, string>)["Content-Type"]).toBe(
@@ -169,7 +170,8 @@ describe("Phase 2 session persistence (in-memory bearer + HttpOnly cookie refres
   it("refreshes an expired in-memory access token transparently on 401 and retries once", async () => {
     const expiredJwt = makeJwt(600); // Simulate server-side expiry/clock skew -> 401 response
     const freshJwt = makeJwt(900);
-    setAccessToken(expiredJwt, { csrfToken: "csrf-initial-value-123456" });
+    setAccessToken(expiredJwt);
+    setCsrfToken("csrf-initial-value-123456");
 
     let meCalls = 0;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
