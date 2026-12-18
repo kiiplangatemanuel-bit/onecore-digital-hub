@@ -60,7 +60,6 @@ const companyLinks: NavLink[] = [
 
 export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
   const { pathname } = useLocation();
-  const isHomepage = pathname === "/";
   const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
   const platformHost = isPlatformHostname(hostname);
   const tenantBrandQuery = useQuery({
