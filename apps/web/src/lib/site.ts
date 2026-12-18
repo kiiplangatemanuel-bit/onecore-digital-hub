@@ -540,8 +540,14 @@ export const searchIndex: SearchEntry[] = [
   {
     title: "Products",
     to: "/products",
-    description: "All OneCore services",
-    keywords: "services products offerings",
+    description: "OneCore enterprise software products and platforms",
+    keywords: "products software platforms enterprise systems",
+  },
+  {
+    title: "Services",
+    to: "/services" as StaticPath,
+    description: "Professional technology and ICT services",
+    keywords: "software development web mobile cloud cybersecurity consultancy integration data analytics support",
   },
   {
     title: "Solutions",
