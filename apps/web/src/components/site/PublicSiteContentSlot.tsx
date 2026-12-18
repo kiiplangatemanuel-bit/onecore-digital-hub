@@ -21,7 +21,14 @@ export function routeTarget(pathname: string): PublicSiteRouteTarget {
   const path = pathname.split("?")[0].split("#")[0].replace(/\/+$/, "") || "/";
   if (path === "/") return { section: "homepage" };
   const [first, second] = path.slice(1).split("/");
-  if (first === "products" || first === "solutions" || first === "support" || first === "search") {
+  if (
+    first === "about" ||
+    first === "pricing" ||
+    first === "products" ||
+    first === "solutions" ||
+    first === "support" ||
+    first === "search"
+  ) {
     return { section: "pages", slug: second || first };
   }
   return { section: first };
