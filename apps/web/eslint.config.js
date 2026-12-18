@@ -37,12 +37,4 @@ export default tseslint.config(
     },
   },
   eslintPluginPrettier,
-  {
-    files: ["**/*.{ts,tsx}"],
-    rules: {
-      // Formatting is checked separately for changed source files in CI.
-      // Keep the legacy repository-wide formatting backlog out of lint failures.
-      "prettier/prettier": "off",
-    },
-  },
 );

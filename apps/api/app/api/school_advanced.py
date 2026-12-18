@@ -761,10 +761,6 @@ class FeePaymentVerifyCashIn(BaseModel):
     reason: str = Field(min_length=5, max_length=500)
 
 
-class FeePaymentVerifyMpesaIn(BaseModel):
-    cash_account_id: int = Field(gt=0)
-
-
 class FeePaymentPostIn(BaseModel):
     cash_account_id: int = Field(gt=0)
     receivable_account_id: int = Field(gt=0)
@@ -833,63 +829,6 @@ def verify_school_cash_fee_payment(payment_id: int, payload: FeePaymentVerifyCas
            payload.reason.strip())
     _commit(db)
     return {"status": "verified", "payment": _data(payment)}
-
-
-@router.post("/school/fees/payments/{payment_id}/verify-mpesa")
-def verify_school_fee_payment_mpesa(payment_id: int, payload: FeePaymentVerifyMpesaIn,
-                                    m=Depends(active_membership), u: User=Depends(current_user),
-                                    db: Session=Depends(get_db)):
-    """Independently verify a successful Daraja callback against a reconciled provider statement."""
-    require_permission(m, "manage")
-    payment = _get(db, m, "fee_payment", payment_id, for_update=True)
-    data = dict(payment.data or {})
-    if data.get("method") != "mpesa" or data.get("status") != "pending_verification":
-        raise HTTPException(409, "Only pending M-Pesa school fee receipts can be independently verified")
-    if payment.created_by == u.id:
-        raise HTTPException(403, "The M-Pesa receipt creator cannot independently verify the receipt")
-    from app.core.models import MpesaPaymentIntent
-    from app.core.mpesa_settlement_models import MpesaSettlementLine, MpesaSettlementBatch
-    intent = db.query(MpesaPaymentIntent).filter_by(
-        id=data.get("provider_intent_id"), organization_id=m.organization_id,
-        school_fee_payment_id=payment.id, status="success",
-    ).with_for_update().first()
-    if (not intent or not intent.mpesa_receipt_number
-            or data.get("provider_receipt") != intent.mpesa_receipt_number
-            or intent.requested_by == u.id):
-        raise HTTPException(409, "A successful token-bound Daraja callback from a different operator is required")
-    settlement = db.query(MpesaSettlementLine).filter_by(
-        organization_id=m.organization_id, receipt_number=intent.mpesa_receipt_number,
-        transaction_type="collection", matched_type="collection",
-        matched_id=intent.id, status="matched",
-    ).with_for_update().first()
-    batch = db.query(MpesaSettlementBatch).filter_by(
-        id=settlement.batch_id if settlement else -1,
-        organization_id=m.organization_id, status="reconciled",
-    ).first()
-    amount = Decimal(str(data.get("amount", "0"))).quantize(Decimal("0.01"))
-    if (not settlement or not batch
-            or Decimal(str(settlement.amount)).quantize(Decimal("0.01")) != amount):
-        raise HTTPException(409, "The M-Pesa receipt must be matched in a fully reconciled Safaricom settlement statement")
-    accounts = _accounting_get_accounts(db, m.organization_id, {payload.cash_account_id})
-    cash_account = accounts[payload.cash_account_id]
-    if cash_account.account_type != "asset" or not cash_account.allow_posting:
-        raise HTTPException(422, "M-Pesa settlement account must be an active posting asset account")
-    if data.get("cash_account_id") and data["cash_account_id"] != payload.cash_account_id:
-        raise HTTPException(409, "M-Pesa receipt was already verified against a different settlement account")
-    data.update({
-        "status": "verified",
-        "verification_method": "daraja_callback_and_reconciled_settlement",
-        "mpesa_settlement_line_id": settlement.id,
-        "cash_account_id": payload.cash_account_id,
-        "verified_by": u.id,
-        "verified_at": datetime.now(timezone.utc).isoformat(),
-    })
-    payment.data = data
-    _audit(db, m, u, "school.fee.mpesa.verified", "fee_payment", payment.id,
-           f"intent:{intent.id};settlement_line:{settlement.id};cash_account:{payload.cash_account_id}")
-    _commit(db)
-    return {"status": "verified", "payment": _data(payment),
-            "intent_id": intent.id, "settlement_line_id": settlement.id}
 
 
 @router.post("/school/fees/payments/{payment_id}/post")
