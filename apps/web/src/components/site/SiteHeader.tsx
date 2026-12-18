@@ -762,7 +762,7 @@ export function SiteHeader() {
         </div>
       </div>
       {searchOpen && !tenantHost && !authenticated && !token && (
-        <form role="search" className="border-t bg-background px-5 py-3" onSubmit={(event) => { event.preventDefault(); const query = searchTerm.trim(); if (query) void navigate({ to: "/products", search: { q: query } as never }); setSearchOpen(false); }}>
+        <form role="search" className="border-t bg-background px-5 py-3" onSubmit={(event) => { event.preventDefault(); const query = searchTerm.trim(); if (query) void navigate({ to: "/search", search: { q: query } }); setSearchOpen(false); }}>
           <div className="mx-auto flex max-w-3xl gap-2">
             <input autoFocus value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} aria-label="Search OneCore" placeholder="Search products, solutions and services…" className="min-h-11 min-w-0 flex-1 rounded-lg border bg-card px-4 text-sm" />
             <Button type="submit" variant="hero" disabled={!searchTerm.trim()}>Search</Button>
