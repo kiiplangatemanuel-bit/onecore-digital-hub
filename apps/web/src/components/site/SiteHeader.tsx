@@ -692,6 +692,8 @@ export function SiteHeader() {
                       {workspaceLinks}
                     </DropdownMenuContent>
                   </DropdownMenu>
+                </>
+              )}
               <Button variant="ghost" onClick={() => void signOut()}>
                 <LogOut className="mr-2 size-4" />
                 Log out
