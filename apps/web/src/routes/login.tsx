@@ -16,6 +16,7 @@ import {
 } from "@/lib/api";
 import { loginSchema } from "@/lib/validation";
 import { pageHead } from "@/lib/site";
+import { isPlatformHostname } from "@/lib/tenant-branding";
 
 export const Route = createFileRoute("/login")({
   head: () =>
@@ -24,6 +25,22 @@ export const Route = createFileRoute("/login")({
 });
 
 function Login() {
+  const platformHost =
+    typeof window !== "undefined" && isPlatformHostname(window.location.hostname);
+  useEffect(() => {
+    if (platformHost) window.location.replace("/support");
+  }, [platformHost]);
+  if (platformHost) {
+    return (
+      <AuthShell
+        title="Sign in through your organisation portal"
+        subtitle="Customer access is provided through the school, company or institution domain configured by OneCore."
+        footer={<>Need a new organisation portal? <Link to="/support" className="font-medium text-primary hover:underline">Request a consultation or quotation</Link>.</>}
+      >
+        <p className="text-sm text-muted-foreground">Opening the OneCore enquiry page…</p>
+      </AuthShell>
+    );
+  }
   return <LoginForm />;
 }
 
@@ -364,12 +381,7 @@ export function LoginForm({
             </a>
           </>
         ) : (
-          <>
-            New to OneCore?{" "}
-            <Link to="/register" className="font-medium text-primary hover:underline">
-              Create an account
-            </Link>
-          </>
+          <>Your organisation administrator manages account access. Contact your organisation if you need a login.</>
         )
       }
     >
