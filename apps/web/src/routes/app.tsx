@@ -29,8 +29,24 @@ export function getWorkspaceDashboardState(
   return "ready";
 }
 
+export function WorkspaceRouteError({ reset }: { error: Error; reset: () => void }) {
+  return (
+    <main className="container-page flex min-h-[60vh] items-center justify-center py-12">
+      <section role="alert" className="w-full max-w-lg rounded-2xl border bg-card p-6 text-center shadow-elevated">
+        <AlertTriangle className="mx-auto size-8 text-destructive" aria-hidden="true" />
+        <h1 className="mt-4 text-xl font-semibold">Your organization workspace could not be displayed</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Your session has been preserved. Retry the workspace, or return to the workspace home if the problem continues.
+        </p>
+        <Button type="button" className="mt-5" onClick={reset}>Try again</Button>
+      </section>
+    </main>
+  );
+}
+
 export const Route = createFileRoute("/app")({
   head: () => pageHead({ title: "Workspace", description: "Your secure organisation workspace.", path: "/app", noindex: true }),
+  errorComponent: WorkspaceRouteError,
   component: Workspace,
 });
 
