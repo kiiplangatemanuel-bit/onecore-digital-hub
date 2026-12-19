@@ -61,13 +61,6 @@ export function StaffInvitationsPanel() {
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
-  useEffect(() => {
-    if (!role && roles.length) {
-      setRole(roles[0].code);
-      setResponsibilities(roles[0].permissions);
-    }
-  }, [role, roles]);
-
   function changeRole(next: string) {
     setRole(next);
     setResponsibilities(roles.find(item => item.code === next)?.permissions ?? []);
@@ -145,6 +138,7 @@ export function StaffInvitationsPanel() {
           </div>
           <label className="block text-sm font-medium">Platform role
             <select required value={role} onChange={event => changeRole(event.target.value)} className="mt-1 h-11 w-full rounded-md border bg-background px-3">
+              <option value="" disabled>Select a staff role…</option>
               {roles.map(item => <option key={item.code} value={item.code}>{item.name}</option>)}
             </select>
           </label>
@@ -155,14 +149,14 @@ export function StaffInvitationsPanel() {
               <button type="button" className="text-xs font-semibold text-primary underline" onClick={() => setResponsibilities(rolePermissions)}>Restore role defaults</button>
             </div>
             <p className="mt-1 text-xs text-muted-foreground">These permissions define exactly which platform tasks this staff account can perform.</p>
-            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {!role ? <p className="mt-3 text-sm text-muted-foreground">Select a role first to load its default responsibilities.</p> : <div className="mt-3 grid gap-2 sm:grid-cols-2">
               {allResponsibilities.map(permission => (
                 <label key={permission} className="flex min-h-11 items-center gap-2 rounded-md border px-3 py-2 text-xs">
                   <input type="checkbox" checked={responsibilities.includes(permission)} onChange={event => setResponsibilities(current => event.target.checked ? [...new Set([...current, permission])] : current.filter(item => item !== permission))} />
                   <span>{responsibilityLabel(permission)}</span>
                 </label>
               ))}
-            </div>
+            </div>}
             <p className="mt-2 text-xs text-muted-foreground">{responsibilities.length} responsibilities selected. Changes from role defaults are saved as individual audited permission overrides.</p>
           </div>
           <label className="block text-sm font-medium">Reason for granting access
