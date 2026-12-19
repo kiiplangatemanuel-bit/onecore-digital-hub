@@ -1004,18 +1004,36 @@ def invite_project_client_representative(project_id: int, payload: ClientReprese
         raise HTTPException(422, "Enter a valid representative email address")
     if db.query(CorporateProjectClientContact).filter_by(project_id=project_id, email=email).first():
         raise HTTPException(409, "This email is already registered for the project")
+    project = db.get(CorporateProject, project_id)
+    account = db.query(User).filter(func.lower(User.email) == email).first()
+    if account is not None and not account.is_active and account.platform_role != "client_pending":
+        raise HTTPException(409, "This email belongs to an inactive OneCore account. Contact OneCore support before inviting it.")
+    if account is None:
+        from app.core.security import hash_password
+        account = User(email=email, full_name=payload.full_name.strip(), phone=payload.phone.strip(),
+            password_hash=hash_password(_secrets.token_urlsafe(48)), is_active=False,
+            platform_role="client_pending")
+        db.add(account)
+        db.flush()
     token = _secrets.token_urlsafe(36)
+    token_hash = _hashlib.sha256(token.encode()).hexdigest()
+    expires_at = datetime.now(timezone.utc) + _timedelta(days=7)
     row = CorporateProjectClientContact(project_id=project_id, full_name=payload.full_name.strip(),
-        email=email, phone=payload.phone.strip(), status="invited",
-        invitation_token_hash=_hashlib.sha256(token.encode()).hexdigest(),
-        invitation_expires_at=datetime.now(timezone.utc) + _timedelta(days=7), invited_by=user.id)
+        email=email, phone=payload.phone.strip(), user_id=account.id, status="invited",
+        invitation_token_hash=token_hash, invitation_expires_at=expires_at, invited_by=user.id)
     db.add(row); db.flush()
+    from app.services.identity_email import queue_project_client_invitation_email
+    try:
+        queue_project_client_invitation_email(db, user_id=account.id, email=email,
+            full_name=payload.full_name.strip(), project_name=project.name,
+            token=token, token_hash=token_hash, expires_at=expires_at)
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(503, "Invitation email could not be queued. Check transactional email configuration and retry.") from exc
     _audit(db, user, "corporate.project.client_contact_invited", "corporate_project_client_contact", row.id)
     db.commit(); db.refresh(row)
-    # Return the one-time secret to the authorised inviter for secure delivery.
-    return {**_representative_dict(row), "invitation_token": token,
-            "expires_at": row.invitation_expires_at.isoformat(),
-            "delivery_note": "Send this one-time token to the exact email address through an approved secure channel."}
+    return {**_representative_dict(row), "expires_at": expires_at.isoformat(),
+            "delivery_status": "queued"}
 
 @router.patch("/projects/{project_id}/client-representatives/{contact_id}")
 def update_project_client_representative(project_id: int, contact_id: int,
@@ -1037,6 +1055,35 @@ def update_project_client_representative(project_id: int, contact_id: int,
     _audit(db, user, "corporate.project.client_contact_updated", "corporate_project_client_contact", row.id)
     db.commit(); db.refresh(row)
     return _representative_dict(row)
+
+@router.post("/client/invitations/activate")
+def activate_project_client_invitation(payload: ClientInvitationActivateIn,
+        db: Session = Depends(get_db)):
+    import re
+    if not re.search(r"[A-Za-z]", payload.password) or not re.search(r"\\d", payload.password):
+        raise HTTPException(422, "Password must contain at least one letter and one number")
+    digest = _hashlib.sha256(payload.token.encode()).hexdigest()
+    row = db.query(CorporateProjectClientContact).filter_by(
+        invitation_token_hash=digest, status="invited").with_for_update().first()
+    now = datetime.now(timezone.utc)
+    if not row or not row.invitation_expires_at or row.invitation_expires_at <= now:
+        raise HTTPException(410, "Invitation is invalid, expired or already used")
+    account = db.query(User).filter(func.lower(User.email) == row.email).with_for_update().first()
+    if not account or account.platform_role != "client_pending" or account.is_active:
+        raise HTTPException(409, "This invitation belongs to an existing account. Sign in with the invited email and accept the invitation.")
+    from app.core.security import hash_password
+    account.password_hash = hash_password(payload.password)
+    account.is_active = True
+    account.platform_role = "customer"
+    account.auth_version = int(account.auth_version or 0) + 1
+    row.user_id = account.id
+    row.status = "active"
+    row.invitation_token_hash = None
+    row.invitation_expires_at = None
+    _audit(db, account, "corporate.project.client_contact_activated", "corporate_project_client_contact", row.id)
+    db.commit()
+    return {"activated": True, "email": row.email, "project_id": row.project_id,
+            "message": "Account activated. Sign in to view the project when two representatives have accepted."}
 
 @router.post("/client/invitations/accept")
 def accept_project_client_invitation(payload: ClientInvitationAcceptIn,
