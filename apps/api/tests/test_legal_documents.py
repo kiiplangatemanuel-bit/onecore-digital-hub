@@ -211,6 +211,15 @@ def test_superadmin_legal_pdf_route_is_mounted():
     assert "get" in app.openapi()["paths"][path]
 
 
+def test_ceo_signature_activation_and_document_signing_routes_are_mounted():
+    from app.main import app
+    paths = app.openapi()["paths"]
+    assert "/api/v1/admin/legal-documents/company-signature/activate" in paths
+    assert "/api/v1/admin/legal-documents/company-signature/revoke" in paths
+    assert "/api/v1/admin/legal-documents/{document_id}/sign" in paths
+    assert "/api/v1/legal-documents/{slug}/verify" in paths
+
+
 def test_published_brand_asset_snapshot_pins_uploaded_png_and_rejects_unpublished_asset():
     engine = _db()
     with Session(engine) as db:
