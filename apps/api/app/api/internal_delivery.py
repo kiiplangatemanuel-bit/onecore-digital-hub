@@ -91,16 +91,13 @@ def _out(row: PortalWorkflowRecord):
     }
 
 
-def _assigned_out(db: Session, row: PortalWorkflowRecord):
+def _assigned_out(row: PortalWorkflowRecord):
     payload = row.payload if isinstance(row.payload, dict) else {}
-    client = _get(db, "client", _integer(payload, "client_id"))
-    product = _get(db, "product", _integer(payload, "product_id"))
-    quote = _get(db, "quotation", _integer(payload, "quotation_id"))
     return {
         **_out(row),
-        "client_name": str((client.payload or {}).get("name", "Client")),
-        "product_name": str((product.payload or {}).get("name", "Product")),
-        "quotation_reference": str((quote.payload or {}).get("quote_reference", f"Quote #{quote.id}")),
+        "client_name": str(payload.get("client_name", "Client")),
+        "product_name": str(payload.get("product_name", payload.get("product", "Product"))),
+        "quotation_reference": str(payload.get("quotation_reference", f"Quote #{payload.get('quotation_id', '')}")),
     }
 
 
@@ -235,6 +232,9 @@ def _validate_payload(db: Session, kind: str, payload: dict):
         if quote_product != catalogue_product:
             raise HTTPException(422, "The selected product does not match the accepted quotation")
         payload["product"] = product_payload["name"]
+        payload["client_name"] = str((client.payload or {}).get("name", "Client"))
+        payload["product_name"] = str(product_payload["name"])
+        payload["quotation_reference"] = str(quote_payload.get("quote_reference", f"Quote #{quote.id}"))
         payload["frontend_repository"] = product_payload["frontend_repository"]
         payload["backend_repository"] = product_payload["backend_repository"]
         _validate_staff_assignment(db, payload, "assigned_developer_user_id")
@@ -299,7 +299,7 @@ def list_assigned_internal_deliveries(
     rows = _query(db, "delivery").filter(
         PortalWorkflowRecord.payload["assigned_developer_user_id"].as_string() == str(user.id)
     ).order_by(PortalWorkflowRecord.updated_at.desc()).limit(limit).all()
-    return [_assigned_out(db, row) for row in rows]
+    return [_assigned_out(row) for row in rows]
 
 
 @router.patch("/api/v1/admin/internal-delivery/{record_id}/assigned")
@@ -349,7 +349,7 @@ def update_assigned_internal_delivery(
     _audit(db, user, row, "internal_delivery.assigned_developer_updated", f"status={row.status}")
     db.commit()
     db.refresh(row)
-    return _assigned_out(db, row)
+    return _assigned_out(row)
 
 
 @router.get("/api/v1/admin/internal-delivery")
