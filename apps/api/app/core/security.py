@@ -348,40 +348,40 @@ def require_platform_roles(*additional_roles: str):
 PLATFORM_ROLE_PERMISSIONS = {
     "root_superadmin": {"*"},
     "platform_admin": {
-        "dashboard.read", "identity.users.read", "identity.users.manage",
+        "dashboard.read", "messages.read", "messages.send", "identity.users.read", "identity.users.manage",
         "identity.roles.read", "organizations.read", "organizations.manage",
         "subscriptions.read", "subscriptions.manage", "payments.read", "payments.review",
-        "internal_clients.read", "internal_clients.manage",
+        "messages.read", "messages.send", "internal_clients.read", "internal_clients.manage",
         "notices.read", "notices.create", "notices.publish", "audit.read",
         "integrations.read", "integrations.manage", "operations.read", "analytics.read", "feature_flags.read", "feature_flags.manage", "maintenance.read", "maintenance.manage", "incidents.read", "incidents.manage", "products.read", "products.create", "products.edit", "products.publish", "modules.read", "modules.create", "modules.edit", "modules.publish", "global_config.read", "global_config.manage", "tenant_entitlements.read", "tenant_entitlements.manage",
     },
     "security_admin": {
-        "dashboard.read", "identity.users.read", "identity.roles.read",
+        "dashboard.read", "messages.read", "messages.send", "identity.users.read", "identity.roles.read",
         "identity.users.manage", "security.read", "security.manage", "audit.read",
     },
     "cms_admin": {
-        "dashboard.read", "notices.read", "notices.create", "notices.publish",
+        "dashboard.read", "messages.read", "messages.send", "notices.read", "notices.create", "notices.publish",
     },
-    "support_admin": {"dashboard.read", "support.read", "support.manage"},
+    "support_admin": {"dashboard.read", "messages.read", "messages.send", "support.read", "support.manage"},
     "developer_api_admin": {
-        "dashboard.read", "developers.read", "developers.manage",
+        "dashboard.read", "messages.read", "messages.send", "developers.read", "developers.manage",
         "integrations.read", "integrations.manage",
     },
     "maintenance_admin": {
-        "dashboard.read", "maintenance.read", "maintenance.manage", "services.read",
+        "dashboard.read", "messages.read", "messages.send", "maintenance.read", "maintenance.manage", "services.read",
     },
     "incident_commander": {
-        "dashboard.read", "incidents.read", "incidents.manage", "status.read",
+        "dashboard.read", "messages.read", "messages.send", "incidents.read", "incidents.manage", "status.read",
     },
     "release_manager": {
-        "dashboard.read", "releases.read", "releases.manage", "services.read", "feature_flags.read", "feature_flags.manage", "products.read", "modules.read", "products.approve", "modules.approve",
+        "dashboard.read", "messages.read", "messages.send", "releases.read", "releases.manage", "services.read", "feature_flags.read", "feature_flags.manage", "products.read", "modules.read", "products.approve", "modules.approve",
     },
-    "analytics_admin": {"dashboard.read", "analytics.read", "audit.read"},
-    "recruitment_admin": {"dashboard.read", "careers.read", "careers.manage"},
-    "product_developer": {"internal_deliveries.assigned.read", "internal_deliveries.assigned.manage"},
+    "analytics_admin": {"dashboard.read", "messages.read", "messages.send", "analytics.read", "audit.read"},
+    "recruitment_admin": {"dashboard.read", "messages.read", "messages.send", "careers.read", "careers.manage"},
+    "product_developer": {"messages.read", "messages.send", "internal_deliveries.assigned.read", "internal_deliveries.assigned.manage"},
     "client_delivery_manager": {"internal_clients.read", "internal_clients.manage"},
     "ceo": {
-        "dashboard.read", "identity.users.read", "internal_clients.read", "internal_clients.manage",
+        "dashboard.read", "messages.read", "messages.send", "identity.users.read", "internal_clients.read", "internal_clients.manage",
         "careers.read", "careers.manage", "global_config.read", "global_config.manage",
         "notices.read", "notices.create", "notices.publish", "legal_documents.manage", "audit.read",
     },
