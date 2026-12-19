@@ -421,7 +421,10 @@ def create_internal_delivery(
     )
     db.add(row)
     db.flush()
-    _audit(db, user, row, f"internal_delivery.{data.kind}.created", f"status={status}")
+    _audit(
+        db, user, row, f"internal_delivery.{data.kind}.created",
+        f"status={status};fields={','.join(sorted(key for key in payload if key != 'record_key'))}",
+    )
     db.commit()
     db.refresh(row)
     return _out(row)
@@ -439,6 +442,8 @@ def update_internal_delivery(
         raise HTTPException(404, "Internal OneCore record not found")
     if row.record_type == "activity":
         raise HTTPException(409, "Client correspondence and follow-up entries are append-only; create a new activity record")
+    previous_status = row.status
+    changed_fields = sorted(data.payload.keys()) if data.payload is not None else []
     if data.payload is not None:
         if row.record_type == "delivery":
             _validate_delivery_scope_immutable(row, data.payload)
@@ -461,7 +466,10 @@ def update_internal_delivery(
         _validate_status_readiness(row, data.status)
         row.status = data.status
     row.updated_at = datetime.now(timezone.utc)
-    _audit(db, user, row, f"internal_delivery.{row.record_type}.updated", f"status={row.status}")
+    _audit(
+        db, user, row, f"internal_delivery.{row.record_type}.updated",
+        f"status={previous_status}->{row.status};fields={','.join(changed_fields)}",
+    )
     db.commit()
     db.refresh(row)
     return _out(row)
