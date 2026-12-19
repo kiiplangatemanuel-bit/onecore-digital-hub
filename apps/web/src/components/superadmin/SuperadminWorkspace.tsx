@@ -418,7 +418,9 @@ export function SuperadminWorkspace() {
             {dataError}
           </div>
         )}
-        {activeTab === "documents" ? (
+        {activeTab === "legalDocuments" ? (
+          <LegalDocumentsPanel />
+        ) : activeTab === "documents" ? (
           <SuperadminDocumentsPanel />
         ) : activeTab === "productCentre" ? (
           <ProductClientCentrePanel
