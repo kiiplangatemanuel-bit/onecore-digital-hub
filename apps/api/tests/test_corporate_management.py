@@ -21,6 +21,7 @@ def test_corporate_management_tables_are_registered():
 def test_corporate_management_routes_are_registered():
     paths = set(app.openapi()["paths"])
     assert "/api/v1/corporate/dashboard" in paths
+    assert "/api/v1/corporate/ceo/dashboard" in paths
     assert "/api/v1/corporate/leads" in paths
     assert "/api/v1/corporate/leads/{lead_id}/convert-to-customer" in paths
     assert "/api/v1/corporate/customers" in paths
