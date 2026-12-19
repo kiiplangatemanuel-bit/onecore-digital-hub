@@ -238,6 +238,7 @@ export function LoginForm({
   // Email identity is not an authorization attribute.
   const privilegedRoles = [
     "root_superadmin",
+    "ceo",
     "platform_admin",
     "security_admin",
     "cms_admin",
