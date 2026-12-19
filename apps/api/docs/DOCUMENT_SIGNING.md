@@ -2,7 +2,7 @@
 
 ## Cryptographic design
 
-OneCore uses Ed25519 detached signatures. The CEO signing action signs the SHA-256 digest of the exact PDF bytes produced for one immutable legal-document version. The signature record stores the document type and ID, version, signed manifest/PDF SHA-256 digest, source-file SHA-256 where applicable, algorithm, key ID, public key, signature, CEO user ID, timestamp and private-storage object key. The signed PDF is stored separately in private object storage. Download and public verification re-read the exact stored bytes and verify both the digest and Ed25519 signature before returning success.
+OneCore uses Ed25519 detached signatures. For legal documents and corporate contracts, the CEO signs a canonical manifest that binds the exact PDF SHA-256 to the immutable document fields, version and historical branding snapshot. For registered corporate files, the manifest binds the source-file SHA-256, document metadata and branding snapshot. The signature record stores the manifest SHA-256, source/PDF SHA-256, algorithm, key ID, public key, signature, CEO user ID, timestamp and private-storage object key. The signed PDF or source file remains in private object storage. Download and verification re-read the exact file bytes, recompute the manifest and verify both hashes and the Ed25519 signature before returning success.
 
 The PDF includes the approved logo, stamp, contact details and CEO signature artwork pinned to the document version. Those visual assets are not the cryptographic signature; the detached Ed25519 record provides tamper evidence. The public `/api/v1/legal-documents/{slug}/verify` endpoint verifies the stored PDF and returns the public verification material.
 
@@ -33,6 +33,6 @@ If the setting is absent or malformed, signature activation fails closed with HT
 
 - Verify a published legal document with `GET /api/v1/legal-documents/{slug}/verify`.
 - Download the exact signed PDF with `GET /api/v1/legal-documents/{slug}/pdf`.
-- The signature is detached Ed25519 evidence over the exact PDF bytes, not a PAdES embedded PDF signature. A verifier can independently hash the downloaded PDF and verify the returned signature with the returned public key.
+- The signature is detached Ed25519 evidence over a canonical manifest that includes the exact PDF/source-file hash and document payload, not a PAdES embedded PDF signature. A verifier can independently hash the downloaded file and verify the returned manifest/signature with the returned public key.
 - A cryptographic signature proves that the stored bytes have not changed since signing and identifies the OneCore account that signed them. It does not by itself establish legal authority, consent, or statutory e-signature compliance. Keep the board/authorisation evidence and obtain Kenyan legal counsel review for the intended execution workflow.
 - Historical branding is pinned in each legal document, contract and registered corporate document record. Replacing current company branding does not rewrite those snapshots.
