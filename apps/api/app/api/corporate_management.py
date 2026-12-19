@@ -650,6 +650,17 @@ def approve_corporate_document(document_id: int, reason: str = Query(min_length=
             "branding_snapshot": row.branding_snapshot}
 
 
+def _corporate_document_signing_bytes(row):
+    payload = {
+        "document_id": row.id, "version": row.version, "name": row.name,
+        "category": row.category, "content_type": row.content_type,
+        "file_sha256": (row.content_sha256 or "").lower(),
+        "customer_id": row.customer_id, "project_id": row.project_id,
+        "contract_id": row.contract_id, "branding_snapshot": row.branding_snapshot,
+    }
+    return __import__("json").dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
 @router.post("/documents/{document_id}/sign")
 def sign_corporate_document(document_id: int, reason: str = Query(min_length=3, max_length=500),
                             user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -658,6 +669,8 @@ def sign_corporate_document(document_id: int, reason: str = Query(min_length=3, 
     if row is None: raise HTTPException(404, "Corporate document not found")
     if row.status != "approved" or not row.approved_by_user_id:
         raise HTTPException(409, "Only independently approved corporate documents can be signed")
+    if not isinstance(row.branding_snapshot, dict) or row.branding_snapshot.get("schema_version") != 1:
+        raise HTTPException(409, "This legacy document has no immutable creation-time branding snapshot; re-register it before signing")
     if not row.content_sha256: raise HTTPException(409, "The uploaded file SHA-256 hash is required")
     from app.api.platform_commerce import _s3
     from app.core.config import settings
@@ -671,9 +684,10 @@ def sign_corporate_document(document_id: int, reason: str = Query(min_length=3, 
     import hashlib
     if len(raw) > 30 * 1024 * 1024 or hashlib.sha256(raw).hexdigest() != row.content_sha256.lower():
         raise HTTPException(409, "The stored corporate document bytes do not match the approved SHA-256 hash")
+    manifest = _corporate_document_signing_bytes(row)
     signature = sign_document_bytes(db, user, document_type="corporate_document",
-        document_id=str(row.id), document_version=row.version, raw=raw,
-        storage_key=row.private_storage_key)
+        document_id=str(row.id), document_version=row.version, raw=manifest,
+        storage_key=row.private_storage_key, file_sha256=row.content_sha256.lower())
     _audit(db, user, "corporate.document.cryptographically_signed", "corporate_document", row.id)
     db.add(AuditEvent(actor_user_id=user.id, organization_id=None,
         action="corporate.document.signature_reason", resource_type="corporate_document",
@@ -703,9 +717,12 @@ def verify_corporate_document(document_id: int, user: User = Depends(current_use
         raw = remote["Body"].read(30 * 1024 * 1024 + 1)
     except Exception as exc:
         raise HTTPException(503, "Signed document storage is temporarily unavailable") from exc
-    valid = (len(raw) <= 30 * 1024 * 1024
-             and signature.document_sha256 == (row.content_sha256 or "").lower()
-             and verify_document_bytes(signature, raw))
+    import hashlib
+    file_digest = hashlib.sha256(raw).hexdigest() if len(raw) <= 30 * 1024 * 1024 else ""
+    manifest = _corporate_document_signing_bytes(row)
+    valid = (file_digest == (row.content_sha256 or "").lower()
+             and signature.file_sha256 == file_digest
+             and verify_document_bytes(signature, manifest))
     return {"verified": valid, "signature": signature_summary(signature)}
 
 @router.get("/support-tickets")
