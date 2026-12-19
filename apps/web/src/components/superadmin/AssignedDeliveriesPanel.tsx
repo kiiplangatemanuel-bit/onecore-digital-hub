@@ -44,6 +44,11 @@ export function AssignedDeliveriesPanel(){
     finally{setLoading(false);}
   },[]);
   useEffect(()=>{void load();},[load]);
+  useEffect(()=>{
+    if(!selected)return;
+    const fresh=items.find(item=>item.id===selected.id);
+    if(fresh)setSelected(fresh);
+  },[items]);
   function choose(item:Delivery){
     setSelected(item);
     setDraft(Object.fromEntries(evidenceFields.map(field=>[field.key,String(item.payload[field.key]??"")])));
@@ -53,7 +58,7 @@ export function AssignedDeliveriesPanel(){
     if(!selected)return;
     setSaving(true);setError("");setNotice("");
     try{
-      const payload=Object.fromEntries(Object.entries(draft).filter(([,value])=>value.trim()!==""));
+      const payload=Object.fromEntries(evidenceFields.map(field=>[field.key,draft[field.key]??""]));
       const updated=await apiRequest<Delivery>("/admin/internal-delivery/"+selected.id+"/assigned",{method:"PATCH",body:{payload}});
       setSelected(updated);setNotice("Release evidence and progress notes saved.");await load();
     }catch(e){setError(describeApiError(e));}
