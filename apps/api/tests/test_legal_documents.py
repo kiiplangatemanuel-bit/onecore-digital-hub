@@ -15,7 +15,7 @@ from app.api.legal_documents import (
     _published_brand_asset_snapshot,
     publish_legal_document, unpublish_legal_document,
     legal_document_versions, get_published_legal_document, download_legal_document_pdf,
-    SignatureActivationIn, activate_company_signature, sign_legal_document, verify_published_legal_document,
+    SignatureActivationIn, activate_company_signature, revoke_company_signature, sign_legal_document, verify_published_legal_document,
 )
 
 
@@ -363,6 +363,14 @@ def test_ceo_signs_exact_legal_pdf_and_signature_detects_tampering(monkeypatch):
         verified = verify_published_legal_document("terms", db)
         assert verified["verified"] is True
         assert verified["signer_user_id"] == ceo.id
+        revoked = revoke_company_signature(
+            LegalDocumentAction(reason="CEO revoked the active signature key"),
+            ceo, db,
+        )
+        assert revoked["active"] is False
+        # Revocation blocks future signing/publication but preserves verification of issued bytes.
+        verified_after_revoke = verify_published_legal_document("terms", db)
+        assert verified_after_revoke["verified"] is True
     engine.dispose()
 
 
