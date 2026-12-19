@@ -28,6 +28,7 @@ import { PlatformContactProfilePanel } from "@/components/superadmin/PlatformCon
 import { SuperadminDocumentsPanel } from "@/components/superadmin/SuperadminDocumentsPanel";
 import { RecruitmentPanel } from "@/components/superadmin/RecruitmentPanel";
 import { AssignedDeliveriesPanel } from "@/components/superadmin/AssignedDeliveriesPanel";
+import { CatalogControls } from "@/components/superadmin/CatalogControls";
 
 type PermissionSnapshot = { platform_role: string; permissions: string[]; root: boolean };
 type MfaSnapshot = {
@@ -429,9 +430,21 @@ export function SuperadminWorkspace() {
         ) : activeTab === "myDeliveries" ? (
           <AssignedDeliveriesPanel />
         ) : activeTab === "productCentre" ? (
-          <ProductClientCentrePanel
-            canManage={canManagePlatformArea(permissions.permissions, "internal_clients.manage")}
-          />
+          <div className="space-y-6">
+            <CatalogControls
+              tab="products"
+              can={(permission) => canManagePlatformArea(permissions.permissions, permission)}
+              isRoot={permissions.root}
+            />
+            <CatalogControls
+              tab="modules"
+              can={(permission) => canManagePlatformArea(permissions.permissions, permission)}
+              isRoot={permissions.root}
+            />
+            <ProductClientCentrePanel
+              canManage={canManagePlatformArea(permissions.permissions, "internal_clients.manage")}
+            />
+          </div>
         ) : activeTab === "recruitment" ? (
           <RecruitmentPanel canManage={canManagePlatformArea(permissions.permissions, "careers.manage")} />
         ) : activeTab === "companyProfile" ? (
