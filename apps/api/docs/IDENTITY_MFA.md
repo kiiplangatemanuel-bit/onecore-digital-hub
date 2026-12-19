@@ -20,7 +20,7 @@ re-encryption process requires affected users to enroll again.
 The platform enforces MFA before granting an ordinary API session to
 root_superadmin, platform_admin, security_admin, cms_admin, support_admin,
 developer_api_admin, maintenance_admin, incident_commander, release_manager,
-analytics_admin and recruitment_admin accounts. A password or Supabase Auth
+analytics_admin, recruitment_admin and product_developer accounts. A password or Supabase Auth
 session without an accepted second factor receives a restricted MFA-enrollment
 token that expires within ten minutes. That token is accepted only by the
 status, enrollment and confirmation endpoints; it cannot call /auth/me, tenant
