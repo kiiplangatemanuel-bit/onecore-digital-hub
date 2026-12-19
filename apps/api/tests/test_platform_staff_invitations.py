@@ -17,9 +17,10 @@ def test_root_can_invite_platform_staff_with_selected_responsibilities_and_staff
     ])
     token = "onecore-staff-invite-token-12345678901234567890"
     monkeypatch.setattr(platform_admin.secrets, "token_urlsafe", lambda _size: token)
+    queued = []
     monkeypatch.setattr(
         "app.services.identity_email.queue_platform_staff_invitation_email",
-        lambda *args, **kwargs: None,
+        lambda *args, **kwargs: queued.append(kwargs),
     )
     try:
         with Session(engine) as db:
@@ -44,6 +45,7 @@ def test_root_can_invite_platform_staff_with_selected_responsibilities_and_staff
             )
             staff = db.query(User).filter_by(email="new.support@example.test").one()
             assert created["delivery"] == "queued"
+            assert queued[0]["delivery_owner_user_id"] == root.id
             assert staff.is_active is False
             assert staff.platform_role == "support_admin"
             assert platform_admin.platform_permissions_for_user(staff, db) == {
