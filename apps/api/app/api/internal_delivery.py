@@ -19,12 +19,13 @@ from app.core.security import require_platform_permission
 
 router = APIRouter(tags=["OneCore internal client delivery"])
 PORTAL = "onecore_delivery"
-KINDS = {"client", "product", "quotation", "delivery"}
+KINDS = {"client", "product", "quotation", "delivery", "activity"}
 STATUSES = {
     "client": {"active", "inactive"},
     "product": {"active", "inactive"},
     "quotation": {"received", "reviewing", "drafting", "submitted", "accepted", "declined", "cancelled"},
     "delivery": {"planned", "repository_selected", "customizing", "testing", "ready_for_deployment", "deployed", "handed_over", "support", "blocked"},
+    "activity": {"logged"},
 }
 TRANSITIONS = {
     "client": {"active": {"inactive"}, "inactive": {"active"}},
@@ -36,6 +37,7 @@ TRANSITIONS = {
         "submitted": {"accepted", "declined", "cancelled"},
         "accepted": set(), "declined": set(), "cancelled": set(),
     },
+    "activity": {},
     "delivery": {
         "planned": {"repository_selected", "blocked"},
         "repository_selected": {"customizing", "blocked"},
@@ -58,7 +60,7 @@ SECRET_VALUE_PATTERNS = (
 
 
 class RecordIn(BaseModel):
-    kind: Literal["client", "product", "quotation", "delivery"]
+    kind: Literal["client", "product", "quotation", "delivery", "activity"]
     payload: dict = Field(min_length=1)
 
 
@@ -133,6 +135,7 @@ def _validate_payload(db: Session, kind: str, payload: dict):
         "product": ("name", "frontend_repository", "backend_repository"),
         "quotation": ("client_id", "product", "request_summary", "source_reference"),
         "delivery": ("client_id", "quotation_id", "product_id", "scope"),
+        "activity": ("client_id", "activity_type", "summary"),
     }[kind]
     _required(payload, required)
 
@@ -166,6 +169,17 @@ def _validate_payload(db: Session, kind: str, payload: dict):
                 raise HTTPException(422, "quoted_amount must be a valid non-negative amount")
         if payload.get("currency") and not (len(str(payload["currency"])) == 3 and str(payload["currency"]).isalpha()):
             raise HTTPException(422, "currency must be a three-letter code")
+    elif kind == "activity":
+        client = _get(db, "client", _integer(payload, "client_id"))
+        if payload["activity_type"] not in {"email", "phone", "meeting", "message", "internal_note", "follow_up"}:
+            raise HTTPException(422, "activity_type must be email, phone, meeting, message, internal_note or follow_up")
+        if len(str(payload["summary"])) > 12000:
+            raise HTTPException(422, "activity summary is too long")
+        if payload.get("quotation_id") not in (None, ""):
+            quote = _get(db, "quotation", _integer(payload, "quotation_id"))
+            if _integer(quote.payload or {}, "client_id") != client.id:
+                raise HTTPException(422, "Activity quotation does not belong to the selected client")
+        _validate_staff_assignment(db, payload, "assigned_staff_user_id")
     elif kind == "delivery":
         client = _get(db, "client", _integer(payload, "client_id"))
         quote = _get(db, "quotation", _integer(payload, "quotation_id"))
@@ -249,7 +263,7 @@ def create_internal_delivery(
 ):
     payload = dict(data.payload)
     _validate_payload(db, data.kind, payload)
-    default_status = {"client": "active", "product": "active", "quotation": "received", "delivery": "planned"}[data.kind]
+    default_status = {"client": "active", "product": "active", "quotation": "received", "delivery": "planned", "activity": "logged"}[data.kind]
     status = payload.pop("status", default_status)
     if status not in STATUSES[data.kind] or status != default_status:
         raise HTTPException(422, "New records must begin at their initial workflow status")
@@ -277,6 +291,8 @@ def update_internal_delivery(
     row = _query(db).filter_by(id=record_id).with_for_update().first()
     if not row:
         raise HTTPException(404, "Internal OneCore record not found")
+    if row.record_type == "activity":
+        raise HTTPException(409, "Client correspondence and follow-up entries are append-only; create a new activity record")
     if data.payload is not None:
         if row.record_type == "quotation" and row.status == "accepted":
             raise HTTPException(409, "Accepted quotations are immutable; create a formally revised quotation record instead")
