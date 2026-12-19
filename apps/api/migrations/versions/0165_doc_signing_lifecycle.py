@@ -30,6 +30,7 @@ def upgrade():
         sa.Column("document_id", sa.String(100), nullable=False),
         sa.Column("document_version", sa.Integer(), nullable=False),
         sa.Column("document_sha256", sa.String(64), nullable=False),
+        sa.Column("file_sha256", sa.String(64), nullable=True),
         sa.Column("signature_b64", sa.Text(), nullable=False),
         sa.Column("public_key_b64", sa.Text(), nullable=False),
         sa.Column("key_id", sa.String(64), nullable=False),
