@@ -24,7 +24,7 @@ export const Route = createFileRoute("/support")({
 });
 
 const helpCards: { icon: typeof LifeBuoy; t: string; b: string; to: StaticPath; cta: string }[] = [
-  { icon: Receipt, t: "Pricing and quotations", b: "Tell us about your organisation and the systems you need. Our team will assess the scope and prepare a quotation.", to: "/pricing", cta: "View engagement options" },
+  { icon: Receipt, t: "Pricing and quotations", b: "Tell us about your project and the services you need. Our team will assess the scope and prepare a quotation.", to: "/pricing", cta: "View engagement options" },
   { icon: ShieldAlert, t: "Security and trust", b: "Learn how OneCore approaches security, privacy and responsible vulnerability reporting.", to: "/trust", cta: "Trust and security" },
 ];
 
@@ -62,7 +62,6 @@ function Support() {
   const [topic, setTopic] = useState("");
   const [moduleKey,setModuleKey] = useState("general");
   const [submittedEmail, setSubmittedEmail] = useState("");
-  const [organisationDomain, setOrganisationDomain] = useState("");
   const mutation = useMutation({
     mutationFn: api.createSupportRequest,
     onError: (e) => toast.error(describeApiError(e)),
@@ -75,15 +74,14 @@ function Support() {
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     setErrors({});
     setSubmittedEmail(parsed.data.email);
-    const domainNote = organisationDomain.trim() ? "\n\nOrganisation domain: " + organisationDomain.trim() : "";
-    mutation.mutate({...parsed.data,message: parsed.data.message + domainNote,module_key:moduleKey});
+    mutation.mutate({...parsed.data,module_key:moduleKey});
   };
 
-  if (token && session.isPending) return <SiteLayout><div className="container-page py-16 text-sm text-muted-foreground">Opening your organization support centre…</div></SiteLayout>;
+  if (token && session.isPending) return <SiteLayout><div className="container-page py-16 text-sm text-muted-foreground">Opening your OneCore support centre…</div></SiteLayout>;
 
   return (
     <SiteLayout>
-      <PageHero eyebrow="Talk to OneCore" title="Start a technology conversation." intro="Tell us about your organisation, sector and goals. Whether you need enterprise software, a custom digital product, ICT consultancy or ongoing technology support, our team will review your requirements and help define the next step. Customer access is provisioned through an approved engagement rather than public self-service registration." />
+      <PageHero eyebrow="Talk to OneCore" title="Start a technology conversation." intro="Tell us about your project, goals and expected outcomes. Whether you need enterprise software, a custom digital product, ICT consultancy or ongoing technology support, our team will review your requirements and help define the next step. Customer access is provisioned through an approved engagement rather than public self-service registration." />
       <Section className="grid gap-12 lg:grid-cols-[1fr_1.3fr]">
         <div className="space-y-4">
           {helpCards.map((c) => (
@@ -100,7 +98,7 @@ function Support() {
 
         <div className="rounded-xl border bg-card p-6 shadow-elevated md:p-8">
           <h2 className="text-2xl font-semibold">Tell us about your project</h2>
-          <p className="mt-2 text-sm text-muted-foreground">Share your organisation details, the services or solutions you are interested in and your preferred timeline. Our team will contact you to discuss scope, pricing and implementation.</p>
+          <p className="mt-2 text-sm text-muted-foreground">Share your contact details, the services or solutions you are interested in and your preferred timeline. Our team will contact you to discuss scope, pricing and implementation.</p>
           {mutation.isSuccess ? (
             <div role="status" className="mt-6 flex flex-col items-center py-10 text-center">
               <CheckCircle2 className="size-10 text-success" />
@@ -121,7 +119,6 @@ function Support() {
                 <Field id="email" label="Email" type="email" autoComplete="email" error={errors["email"]} />
                 <Field id="phone" label="Contact number (optional)" type="tel" autoComplete="tel" error={errors["phone"]} />
               </div>
-              <Field id="organisation-domain" label="Organisation website or preferred domain (optional)" value={organisationDomain} onChange={(event) => setOrganisationDomain(event.target.value)} placeholder="e.g. www.yourschool.ac.ke" />
               <div className="space-y-1.5">
                 <Label htmlFor="affected-module">What are you enquiring about?</Label>
                 <select id="affected-module" value={moduleKey} onChange={e=>setModuleKey(e.target.value)} className="h-10 w-full rounded-md border bg-background px-3">{["general","education","enterprise","websites","cloud","integrations","security","support","other"].map(x=><option key={x} value={x}>{x.replaceAll("-"," ")}</option>)}</select>
@@ -134,7 +131,7 @@ function Support() {
                 </Select>
                 {errors["topic"] && <p className="text-xs text-destructive">{errors["topic"]}</p>}
               </div>
-              <TextareaField id="message" label="Describe your organisation and what you need" rows={7} error={errors["message"]} />
+              <TextareaField id="message" label="Describe your project and what you need" rows={7} error={errors["message"]} />
                 <p className="text-xs text-muted-foreground">To protect private files, verify your email first, then upload supporting attachments from your ticket tracker.</p>
               <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || mutation.isPending}>
                 {mutation.isPending ? "Sending…" : "Send request"}
