@@ -627,6 +627,9 @@ function Home() {
           <Button variant="outline" asChild>
             <Link to="/support">Contact our team</Link>
           </Button>
+          <Button asChild>
+            <Link to="/request-quotation">Request a project quotation <ArrowRight /></Link>
+          </Button>
           <Button variant="ghost" asChild>
             <Link to="/trust">
               How we protect your data <ArrowRight />
