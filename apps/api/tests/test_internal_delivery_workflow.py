@@ -11,6 +11,7 @@ from app.api.internal_delivery import (
     _validate_status_readiness,
 )
 from app.core.security import platform_permissions_for_role
+from app.api.platform_admin import PLATFORM_ROLE_CATALOG
 from app.main import app
 
 
@@ -38,6 +39,18 @@ def test_workflow_transitions_require_quote_acceptance_before_delivery():
     assert "accepted" in TRANSITIONS["quotation"]["submitted"]
     assert TRANSITIONS["quotation"]["received"] == {"reviewing", "cancelled"}
     assert "deployed" in TRANSITIONS["delivery"]["ready_for_deployment"]
+
+
+def test_ceo_role_is_executive_not_platform_security_authority():
+    grants = platform_permissions_for_role("ceo")
+    assert {
+        "internal_clients.read", "internal_clients.manage",
+        "careers.read", "careers.manage", "global_config.manage",
+        "legal_documents.manage", "audit.read",
+    }.issubset(grants)
+    assert "identity.roles.manage" not in grants
+    assert "security.manage" not in grants
+    assert any(role["code"] == "ceo" for role in PLATFORM_ROLE_CATALOG)
 
 
 def test_nested_secrets_are_rejected_from_internal_records():
