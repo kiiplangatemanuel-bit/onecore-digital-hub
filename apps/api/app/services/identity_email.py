@@ -192,11 +192,11 @@ def queue_organization_invitation_email(
     invite_url = (
         settings.public_site_url.rstrip("/")
         + accept_path
-        + ("&" if "?" in accept_path else "?")
+        + ("&" if "?" in accept_path or "#" in accept_path else "?")
         + "token="
         + quote(token, safe="")
     )
-    if accept_path.startswith("/accept-invitation?kind=platform"):
+    if accept_path.startswith("/accept-invitation#kind=platform"):
         body = (
             f"Hello {full_name or 'there'},\n\n"
             "You have been invited to join OneCore as platform staff. "
