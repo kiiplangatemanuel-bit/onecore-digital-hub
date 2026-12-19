@@ -379,7 +379,7 @@ PLATFORM_ROLE_PERMISSIONS = {
     "analytics_admin": {"dashboard.read", "messages.read", "messages.send", "analytics.read", "audit.read"},
     "recruitment_admin": {"dashboard.read", "messages.read", "messages.send", "careers.read", "careers.manage"},
     "product_developer": {"messages.read", "messages.send", "internal_deliveries.assigned.read", "internal_deliveries.assigned.manage"},
-    "client_delivery_manager": {"internal_clients.read", "internal_clients.manage"},
+    "client_delivery_manager": {"messages.read", "messages.send", "internal_clients.read", "internal_clients.manage"},
     "ceo": {
         "dashboard.read", "messages.read", "messages.send", "identity.users.read", "internal_clients.read", "internal_clients.manage",
         "careers.read", "careers.manage", "global_config.read", "global_config.manage",
