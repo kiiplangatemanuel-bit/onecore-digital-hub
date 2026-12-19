@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiRequest, getAccessToken, getActiveOrganizationId, getApiBaseUrl } from "@/lib/api";
+import { apiRequest, apiDownload, apiDownloadAsset, getAccessToken, getActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
@@ -65,18 +65,7 @@ function CeoDashboard() {
     if (!accessToken) { toast.error("Sign in again to export the CEO report"); return; }
     setExportingReport(true);
     try {
-      const base = getApiBaseUrl();
-      if (!base) throw new Error("OneCore API is not configured");
-      const response = await fetch(`${base}/api/v1/corporate/ceo/reports/export?format=${reportFormat}&months=${reportMonths}`, {
-        headers: { Authorization: `Bearer ${accessToken}`, Accept: reportFormat === "xlsx" ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : reportFormat === "pdf" ? "application/pdf" : "text/csv" },
-        credentials: "include",
-        cache: "no-store",
-      });
-      if (!response.ok) {
-        const detail = await response.text();
-        throw new Error(detail || "CEO report export failed");
-      }
-      const blob = await response.blob();
+      const blob = await apiDownloadAsset(`/corporate/ceo/reports/export?format=${reportFormat}&months=${reportMonths}`);
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
@@ -253,14 +242,7 @@ function CeoCorporateDocumentDesk() {
     const accessToken=getAccessToken();
     if(!accessToken){toast.error("Sign in again to download the signed contract");return;}
     try {
-      const base=getApiBaseUrl();
-      if(!base) throw new Error("OneCore API is not configured");
-      const response=await fetch(`${base}/api/v1/corporate/contracts/${id}/pdf`,{
-        headers:{Authorization:`Bearer ${accessToken}`,Accept:"application/pdf"},
-        credentials:"include",cache:"no-store",
-      });
-      if(!response.ok) throw new Error(await response.text()||"Signed contract download failed");
-      const blob=await response.blob();
+      const blob=await apiDownload(`/corporate/contracts/${id}/pdf`);
       const url=URL.createObjectURL(blob);
       const link=document.createElement("a");
       link.href=url;link.download=`onecore-contract-${contractNumber}.pdf`;
