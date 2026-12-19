@@ -273,7 +273,7 @@ export function SuperadminWorkspace() {
           return;
         }
         setUser(identity);
-        setActiveTab(identity.platform_role === "product_developer" ? "myDeliveries" : "overview");
+        setActiveTab(identity.platform_role === "product_developer" ? "myDeliveries" : identity.platform_role === "client_delivery_manager" ? "productCentre" : "overview");
         setPermissions(access);
         setMfa(mfaStatus);
         const allowed = visibleSuperadminTabs(access.permissions);
