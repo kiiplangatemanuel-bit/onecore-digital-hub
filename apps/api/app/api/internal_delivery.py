@@ -143,6 +143,10 @@ def _validate_payload(db: Session, kind: str, payload: dict):
             raise HTTPException(409, "Cannot create or update a quotation for an inactive client")
         if len(str(payload["request_summary"])) > 12000:
             raise HTTPException(422, "request_summary is too long")
+        requested_product = str(payload["product"]).strip().casefold()
+        catalogue_products = _query(db, "product").filter_by(status="active").all()
+        if not any(str((item.payload or {}).get("name", "")).strip().casefold() == requested_product for item in catalogue_products):
+            raise HTTPException(422, "Requested product must match an active OneCore product catalogue entry")
         _validate_staff_assignment(db, payload, "assigned_staff_user_id")
         if payload.get("quoted_amount") not in (None, ""):
             try:
