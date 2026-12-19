@@ -112,7 +112,8 @@ def upgrade():
         op.execute("""
             CREATE POLICY platform_mention_create ON platform_message_mentions FOR INSERT
             WITH CHECK (EXISTS (SELECT 1 FROM platform_messages msg WHERE msg.id = message_id
-              AND msg.sender_user_id = NULLIF(current_setting('app.user_id', true), '')::integer))
+              AND msg.sender_user_id = NULLIF(current_setting('app.user_id', true), '')::integer
+              AND public.platform_is_conversation_member(msg.conversation_id, mentioned_user_id)))
         """)
 
 def downgrade():
