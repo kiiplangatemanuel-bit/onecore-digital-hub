@@ -321,13 +321,13 @@ export function SiteHeader() {
       <Link
         to="/app"
         onClick={() => setOpen(false)}
-        className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"
+        className="flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium hover:bg-muted"
       >
         <LayoutDashboard className="size-4" /> Dashboard
       </Link>
       {isOrganizationAdmin && (
         <>
-          <Link to="/app/workflows" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
+          <Link to="/app/workflows" onClick={() => setOpen(false)} className="flex min-h-11 items-center rounded-lg px-3 py-2 text-sm font-medium hover:bg-muted">
             Tasks & approvals
           </Link>
           <Link to="/app/customer-admin" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
@@ -384,7 +384,7 @@ export function SiteHeader() {
       <button
         type="button"
         onClick={() => void signOut()}
-        className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-sm font-medium text-destructive hover:bg-muted"
+        className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-destructive hover:bg-muted"
       >
         <LogOut className="size-4" /> Log out
       </button>
@@ -466,7 +466,7 @@ export function SiteHeader() {
 
   return (
     <header data-onecore-public-header="true" className="sticky top-0 z-40 border-b border-border/80 bg-background/95 shadow-sm backdrop-blur-xl">
-      <div className="container-page flex h-[5rem] items-center gap-4">
+      <div className="container-page flex min-h-[3.75rem] items-center gap-3 py-2">
         <div className="mr-auto shrink-0">{brandIdentity}</div>
         {!tenantHost && !authenticated && !token && (
           <nav aria-label="Main" className="hidden items-center 2xl:flex">
@@ -719,7 +719,7 @@ export function SiteHeader() {
                   </button>
                 </SheetHeader>
               </div>
-              <nav aria-label="Mobile" className="mx-auto flex w-full flex-col items-center gap-1 px-6 py-6 pb-10 text-center sm:max-w-2xl">
+              <nav aria-label="Mobile" className="mx-auto flex w-full flex-col items-stretch gap-1 px-4 py-3 pb-6 text-left sm:max-w-2xl">
                 {authenticated ? (
                   isPlatformAdmin ? (
                     adminLinks
