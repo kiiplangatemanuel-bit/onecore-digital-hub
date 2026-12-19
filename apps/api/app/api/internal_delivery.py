@@ -17,7 +17,7 @@ from app.core.models import AuditEvent, PortalWorkflowRecord, User
 from app.core.security import require_platform_permission
 
 router = APIRouter(tags=["OneCore internal client delivery"])
-PORTAL = "onecore_internal_delivery"
+PORTAL = "onecore_delivery"
 KINDS = {"client", "product", "quotation", "delivery"}
 STATUSES = {
     "client": {"active", "inactive"},
