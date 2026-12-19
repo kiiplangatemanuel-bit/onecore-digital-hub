@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { apiRequest, getAccessToken } from "@/lib/api";
 import { pageHead } from "@/lib/site";
@@ -26,7 +26,7 @@ function AcceptClientInvitation(){
         .catch(e=>{setBusy(false);setError(e instanceof Error?e.message:"Could not accept invitation.");});
     }
   },[]);
-  async function activate(event:React.FormEvent){
+  async function activate(event:FormEvent){
     event.preventDefault();setError("");setMessage("");
     if(!token){setError("The invitation link is missing its secure token.");return;}
     if(password.length<12||!/[A-Za-z]/.test(password)||!/\d/.test(password)){setError("Use at least 12 characters, including a letter and a number.");return;}
