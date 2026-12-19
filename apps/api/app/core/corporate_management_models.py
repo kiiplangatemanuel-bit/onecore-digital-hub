@@ -155,3 +155,23 @@ class CorporateQuotation(Base):
         CheckConstraint("status IN ('new', 'contacting', 'contacted', 'closed')", name="ck_corporate_quotation_status"),
         CheckConstraint("call_status IN ('not_called', 'called', 'no_answer', 'left_message', 'follow_up')", name="ck_corporate_quotation_call_status"),
     )
+
+
+class CorporateStaffSchedule(Base):
+    """Private OneCore staff calendar entries."""
+    __tablename__ = "corporate_staff_schedule"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    assigned_to: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(180))
+    description: Mapped[str] = mapped_column(Text, default="")
+    schedule_type: Mapped[str] = mapped_column(String(24), default="task")
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    location: Mapped[str] = mapped_column(String(240), default="")
+    status: Mapped[str] = mapped_column(String(20), default="scheduled")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    __table_args__ = (
+        CheckConstraint("schedule_type IN ('task', 'meeting', 'milestone', 'leave', 'reminder')", name="ck_corporate_schedule_type"),
+        CheckConstraint("status IN ('scheduled', 'completed', 'cancelled')", name="ck_corporate_schedule_status"),
+    )
