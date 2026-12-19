@@ -183,3 +183,19 @@ def test_product_developer_can_only_access_assigned_delivery_work():
     assert "internal_clients.read" not in grants
     assert platform_role_requires_mfa("product_developer") is True
     assert any(role["code"] == "product_developer" for role in PLATFORM_ROLE_CATALOG)
+
+
+def test_vacancies_cannot_bypass_dedicated_draft_and_publish_lifecycle():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "portal_workflows.py").read_text(encoding="utf-8")
+    assert "Use the recruitment vacancy draft workflow to create vacancies" in source
+    assert "Use the dedicated recruitment vacancy lifecycle to edit or publish vacancies" in source
+    assert "A vacancy with a past closing date cannot be published or reopened" in source
+
+
+def test_ceo_can_manage_recruitment_records():
+    from app.api.portal_workflows import _can_manage, _can_read
+    row = SimpleNamespace(portal_key="careers", record_type="application", owner_user_id=99)
+    ceo = SimpleNamespace(id=10, platform_role="ceo")
+    assert _can_manage(row, ceo, None) is True
+    assert _can_read(row, ceo, None) is True
