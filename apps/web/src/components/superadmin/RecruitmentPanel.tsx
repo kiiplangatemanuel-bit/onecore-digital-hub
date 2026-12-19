@@ -31,6 +31,7 @@ export function RecruitmentPanel({canManage}:{canManage:boolean}) {
   const [interviewAt,setInterviewAt]=useState("");
   const [interviewerId,setInterviewerId]=useState("");
   const [interviewNotes,setInterviewNotes]=useState("");
+  const [interviewOutcome,setInterviewOutcome]=useState("pending");
   const [loading,setLoading]=useState(false);
   const [saving,setSaving]=useState(false);
   const [error,setError]=useState("");
@@ -53,6 +54,7 @@ export function RecruitmentPanel({canManage}:{canManage:boolean}) {
     setInterviewAt(String(item.payload.interview_at??""));
     setInterviewerId(String(item.payload.interviewer_user_id??""));
     setInterviewNotes(String(item.payload.interview_notes??""));
+    setInterviewOutcome(String(item.payload.interview_outcome??"pending"));
     setNotice("");
   }
   async function publishVacancy(){
@@ -115,7 +117,8 @@ export function RecruitmentPanel({canManage}:{canManage:boolean}) {
       const updated=await apiRequest<Application>(`/portals/careers/records/${selected.id}`,{method:"PATCH",body:{payload:{
         interview_at:interviewAt,
         interviewer_user_id:interviewerId?Number(interviewerId):null,
-        interview_notes:interviewNotes
+        interview_notes:interviewNotes,
+        interview_outcome:interviewOutcome
       }}});
       setSelected({...selected,...updated});
       setNotice("Interview details saved to the private application record.");
@@ -160,7 +163,7 @@ export function RecruitmentPanel({canManage}:{canManage:boolean}) {
           <div className="flex items-center gap-2"><CalendarClock className="size-4 text-primary"/><h5 className="font-semibold">Interview scheduling</h5></div>
           <label className="block space-y-1 text-sm"><span className="font-medium">Interview date and time</span><input type="datetime-local" value={interviewAt} onChange={e=>setInterviewAt(e.target.value)} className="min-h-11 w-full rounded-lg border bg-background px-3"/></label>
           <label className="block space-y-1 text-sm"><span className="font-medium">Interviewer</span><select value={interviewerId} onChange={e=>setInterviewerId(e.target.value)} className="min-h-11 w-full rounded-lg border bg-background px-3"><option value="">Select OneCore staff interviewer</option>{interviewers.map(person=><option key={person.id} value={person.id}>{person.name||person.email} · {person.platform_role.replaceAll("_"," ")}</option>)}</select></label>
-          <label className="block space-y-1 text-sm"><span className="font-medium">Interview notes / outcome</span><textarea rows={3} value={interviewNotes} onChange={e=>setInterviewNotes(e.target.value)} className="w-full rounded-lg border bg-background px-3 py-2"/></label>
+          <label className="block space-y-1 text-sm"><span className="font-medium">Interview outcome</span><select value={interviewOutcome} onChange={e=>setInterviewOutcome(e.target.value)} className="min-h-11 w-full rounded-lg border bg-background px-3">{["pending","passed","failed","rescheduled","no_show"].map(value=><option key={value} value={value}>{value.replaceAll("_"," ")}</option>)}</select></label><label className="block space-y-1 text-sm"><span className="font-medium">Interview notes</span><textarea rows={3} maxLength={12000} value={interviewNotes} onChange={e=>setInterviewNotes(e.target.value)} className="w-full rounded-lg border bg-background px-3 py-2"/></label>
           <Button type="button" disabled={saving||!interviewAt||!interviewerId} onClick={()=>void saveInterview()}><Save className="mr-2 size-4"/>Save interview details</Button>
         </div>
       </>}
