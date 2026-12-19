@@ -14,7 +14,6 @@ import { SuperadminWorkspaceShell } from "@/components/superadmin/SuperadminWork
 import { SuperadminDashboardOverview } from "@/components/superadmin/SuperadminDashboardOverview";
 import {
   AuditPanel,
-  OrganizationsPanel,
   RolesPanel,
   UsersPanel,
 } from "@/components/superadmin/SuperadminManagement";
@@ -80,12 +79,6 @@ export const SUPERADMIN_TABS: Tab[] = [
     label: "Documents & Master Plans",
     permission: "organizations.read",
     endpoint: "",
-  },
-  {
-    id: "organizations",
-    label: "Organizations",
-    permission: "organizations.read",
-    endpoint: "/admin/platform/organizations",
   },
   {
     id: "users",
@@ -404,11 +397,7 @@ export function SuperadminWorkspace() {
           />
         ) : activeTab === "clientImplementation" ? (
           <ClientImplementationPanel canManage={canManagePlatformArea(permissions.permissions, "organizations.manage")} />
-        ) : activeTab === "organizations" ? (
-          <OrganizationsPanel
-            canManage={canManagePlatformArea(permissions.permissions, "organizations.manage")}
-            isRoot={permissions.root}
-          />
+        ) : activeTab === "users" ? (
         ) : activeTab === "users" ? (
           <UsersPanel
             canManage={canManagePlatformArea(permissions.permissions, "identity.users.manage")}
