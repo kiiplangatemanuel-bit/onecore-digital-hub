@@ -105,3 +105,26 @@ def test_mention_targets_must_be_conversation_members():
         assert response.status_code == 422
     finally:
         client.close(); db.close(); engine.dispose()
+
+
+def test_unread_mentions_and_read_receipts_update_notification_state():
+    engine, db, client, users, actor = _client()
+    try:
+        created = client.post("/api/v1/platform/messages/conversations", json={"recipient_user_ids": [users["bob"].id]})
+        conversation_id = created.json()["id"]
+        sent = client.post(f"/api/v1/platform/messages/conversations/{conversation_id}/messages", json={
+            "body": "Please review this", "mention_user_ids": [users["bob"].id],
+        })
+        assert sent.status_code == 201
+        actor["user"] = users["bob"]
+        before = client.get("/api/v1/platform/messages/notifications")
+        assert before.status_code == 200
+        assert before.json()["unread_count"] == 1
+        assert before.json()["mentions"][0]["message_id"] == sent.json()["id"]
+        read = client.post(f"/api/v1/platform/messages/conversations/{conversation_id}/read")
+        assert read.status_code == 200
+        after = client.get("/api/v1/platform/messages/notifications")
+        assert after.json()["unread_count"] == 0
+        assert after.json()["mentions"] == []
+    finally:
+        client.close(); db.close(); engine.dispose()
