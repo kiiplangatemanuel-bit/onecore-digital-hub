@@ -26,6 +26,7 @@ import { ProductClientCentrePanel } from "@/components/superadmin/ProductClientC
 import { PlatformContactProfilePanel } from "@/components/superadmin/PlatformContactProfilePanel";
 import { SuperadminDocumentsPanel } from "@/components/superadmin/SuperadminDocumentsPanel";
 import { RecruitmentPanel } from "@/components/superadmin/RecruitmentPanel";
+import { AssignedDeliveriesPanel } from "@/components/superadmin/AssignedDeliveriesPanel";
 
 type PermissionSnapshot = { platform_role: string; permissions: string[]; root: boolean };
 type MfaSnapshot = {
@@ -61,6 +62,12 @@ export const SUPERADMIN_TABS: Tab[] = [
     label: "Clients, Products, Quotations & Delivery",
     permission: "internal_clients.read",
     endpoint: "/admin/internal-delivery?kind=client",
+  },
+  {
+    id: "myDeliveries",
+    label: "My Assigned Deliveries",
+    permission: "internal_deliveries.assigned.read",
+    endpoint: "",
   },
   {
     id: "recruitment",
@@ -389,6 +396,8 @@ export function SuperadminWorkspace() {
             canManageDocuments={canManagePlatformArea(permissions.permissions, "legal_documents.manage")}
             canManageSignature={permissions.root}
           />
+        ) : activeTab === "myDeliveries" ? (
+          <AssignedDeliveriesPanel />
         ) : activeTab === "productCentre" ? (
           <ProductClientCentrePanel
             canManage={canManagePlatformArea(permissions.permissions, "internal_clients.manage")}
