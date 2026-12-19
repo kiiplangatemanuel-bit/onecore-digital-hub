@@ -71,7 +71,7 @@ export function StaffMessagesWorkspace() {
     </header>
     <section className="grid min-h-[68vh] overflow-hidden rounded-2xl border bg-card shadow-sm lg:grid-cols-[340px_minmax(0,1fr)]">
       <aside className="border-b lg:border-b-0 lg:border-r">
-        <div className="border-b p-4"><label className="relative block"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search conversations" className="h-10 w-full rounded-lg border bg-background pl-9 pr-3 text-sm outline-none focus:ring-2 focus:ring-primary" /></label></div>
+        <div className="border-b p-4"><label className="relative block"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search conversations" aria-label="Search conversations" className="h-10 w-full rounded-lg border bg-background pl-9 pr-3 text-sm outline-none focus:ring-2 focus:ring-primary" /></label></div>
         <div className="max-h-[62vh] overflow-y-auto p-2">
           {filtered.map((item) => <button key={item.id} onClick={() => { setActiveId(item.id); markRead.mutate(item.id); }} className={`mb-1 flex w-full items-start gap-3 rounded-xl p-3 text-left transition hover:bg-muted ${activeId === item.id ? "bg-muted" : ""}`}>
             <span className="grid size-10 shrink-0 place-items-center rounded-full bg-primary/10 text-sm font-semibold text-primary">{item.is_group ? <Users className="size-4" /> : initials(item.title || "OneCore")}</span>
@@ -91,7 +91,7 @@ export function StaffMessagesWorkspace() {
           <div className="border-t bg-card p-4">
             {active.members.length > 1 && <div className="mb-3 flex flex-wrap items-center gap-2"><span className="text-xs text-muted-foreground">Tag staff:</span>{active.members.filter((member) => member.id !== profile.data?.id).map((member) => <button key={member.id} type="button" onClick={() => toggleMention(member.id)} className={`rounded-full border px-3 py-1 text-xs ${mentionIds.includes(member.id) ? "border-primary bg-primary/10 text-primary" : "hover:bg-muted"}`}>@{member.full_name}{mentionIds.includes(member.id) ? " ✓" : ""}</button>)}</div>}
             <form className="flex items-end gap-2" onSubmit={(event) => { event.preventDefault(); if (composer.trim() && !sendMessage.isPending) sendMessage.mutate(); }}>
-              <textarea value={composer} onChange={(event) => setComposer(event.target.value)} rows={2} maxLength={10000} placeholder="Write a message…" className="min-h-12 flex-1 resize-y rounded-xl border bg-background p-3 text-sm outline-none focus:ring-2 focus:ring-primary" />
+              <textarea value={composer} onChange={(event) => setComposer(event.target.value)} rows={2} maxLength={10000} placeholder="Write a message…" aria-label="Write a message" className="min-h-12 flex-1 resize-y rounded-xl border bg-background p-3 text-sm outline-none focus:ring-2 focus:ring-primary" />
               <Button type="submit" disabled={!composer.trim() || sendMessage.isPending}><Send className="mr-2 size-4" />Send</Button>
             </form><p className="mt-2 text-[10px] text-muted-foreground">Messages are visible only to conversation participants. Staff tags notify the selected participants.</p>
           </div>
