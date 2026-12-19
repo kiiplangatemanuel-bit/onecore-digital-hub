@@ -620,6 +620,8 @@ def documents(customer_id:int|None=None,user:User=Depends(current_user),db:Sessi
 
 @router.post("/documents",status_code=201)
 def add_document(payload:DocumentIn,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+    if not payload.private_storage_key.startswith("platform/corporate-documents/"):
+        raise HTTPException(422, "Corporate documents must be stored under the private corporate document prefix")
     if not any([payload.customer_id,payload.project_id,payload.contract_id]):raise HTTPException(422,"Link a document to a customer, project or contract")
     if payload.customer_id and not db.get(CorporateCustomer,payload.customer_id):raise HTTPException(404,"Customer not found")
     if payload.project_id and not db.get(CorporateProject,payload.project_id):raise HTTPException(404,"Project not found")
