@@ -755,6 +755,42 @@ def sign_corporate_document(document_id: int, reason: str = Query(min_length=3, 
     return {"id": row.id, "status": row.status, "signature": signature_summary(signature)}
 
 
+@router.get("/documents/{document_id}/download")
+def download_verified_corporate_document(document_id: int, user: User = Depends(current_user),
+                                         db: Session = Depends(get_db)):
+    _require_ceo_or_superadmin(user)
+    row = db.get(CorporateDocument, document_id)
+    if row is None: raise HTTPException(404, "Corporate document not found")
+    signature = db.query(PlatformDocumentSignature).filter_by(
+        document_type="corporate_document", document_id=str(row.id),
+        document_version=row.version).first()
+    if signature is None: raise HTTPException(404, "Digitally signed corporate document not found")
+    if (signature.storage_key != row.private_storage_key
+            or not isinstance(signature.storage_key, str)
+            or not signature.storage_key.startswith("platform/corporate-documents/")):
+        raise HTTPException(409, "Signed document storage reference does not match the approved record")
+    from app.api.platform_commerce import _s3
+    from app.core.config import settings
+    from io import BytesIO
+    try:
+        remote = _s3().get_object(Bucket=settings.s3_bucket, Key=signature.storage_key)
+        raw = remote["Body"].read(30 * 1024 * 1024 + 1)
+    except Exception as exc:
+        raise HTTPException(503, "Signed document storage is temporarily unavailable") from exc
+    file_digest = hashlib.sha256(raw).hexdigest() if len(raw) <= 30 * 1024 * 1024 else ""
+    manifest = _corporate_document_signing_bytes(row)
+    valid = (file_digest == (row.content_sha256 or "").lower()
+             and signature.file_sha256 == file_digest
+             and verify_document_bytes(signature, manifest))
+    if not valid:
+        raise HTTPException(502, "Corporate document failed file or manifest signature verification")
+    safe_name = "".join(ch for ch in row.name if ch.isalnum() or ch in "._-")[:120] or f"document-{row.id}"
+    from fastapi.responses import StreamingResponse
+    return StreamingResponse(BytesIO(raw), media_type=row.content_type or "application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"',
+                 "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
 @router.get("/documents/{document_id}/verify")
 def verify_corporate_document(document_id: int, user: User = Depends(current_user),
                               db: Session = Depends(get_db)):
