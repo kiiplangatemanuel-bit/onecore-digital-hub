@@ -383,7 +383,7 @@ PLATFORM_ROLE_PERMISSIONS = {
     "ceo": {
         "dashboard.read", "messages.read", "messages.send", "identity.users.read", "internal_clients.read", "internal_clients.manage",
         "careers.read", "careers.manage", "global_config.read", "global_config.manage",
-        "notices.read", "notices.create", "notices.publish", "legal_documents.manage", "audit.read",
+        "notices.read", "notices.create", "notices.publish", "legal_documents.manage", "legal_signature.manage", "audit.read",
     },
 }
 
