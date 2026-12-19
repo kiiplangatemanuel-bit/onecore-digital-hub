@@ -65,6 +65,8 @@ def upgrade():
                 WHERE conversation_id = p_conversation_id AND user_id = p_user_id)
             $
         """)
+        op.execute('REVOKE ALL ON FUNCTION public.platform_is_conversation_member(integer, integer) FROM PUBLIC')
+        op.execute('GRANT EXECUTE ON FUNCTION public.platform_is_conversation_member(integer, integer) TO onecore_api')
         op.execute('ALTER TABLE "platform_conversation_members" ENABLE ROW LEVEL SECURITY')
         op.execute("""
             CREATE POLICY platform_conversation_read ON platform_conversations FOR SELECT
