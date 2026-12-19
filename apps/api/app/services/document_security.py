@@ -169,7 +169,7 @@ def current_signing_key(db: Session):
 def sign_document_bytes(
     db: Session, user, *, document_type: str, document_id: str,
     document_version: int, raw: bytes, storage_key: str | None = None,
-    file_sha256: str | None = None,
+    file_sha256: str | None = None, signed_at: datetime | None = None,
 ) -> PlatformDocumentSignature:
     require_ceo_mfa(db, user)
     active_key_id = require_active_signing_key(db)
@@ -193,7 +193,7 @@ def sign_document_bytes(
         signature_b64=base64.b64encode(signature).decode("ascii"),
         public_key_b64=base64.b64encode(public_raw).decode("ascii"),
         key_id=key_row.value["key_id"], algorithm="Ed25519",
-        signer_user_id=user.id, signed_at=datetime.now(timezone.utc),
+        signer_user_id=user.id, signed_at=signed_at or datetime.now(timezone.utc),
         storage_key=storage_key,
     )
     db.add(row)
