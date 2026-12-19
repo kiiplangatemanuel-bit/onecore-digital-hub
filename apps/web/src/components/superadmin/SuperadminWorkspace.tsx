@@ -214,7 +214,7 @@ function Metric({
 }
 
 function humanize(value: string): string {
-  return value.replaceAll(".", " ").replaceAll("_", " ").replace(/\\b\\w/g, (letter) => letter.toUpperCase());
+  return value.split(/[\\s._-]+/).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
 }
 function displayValue(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
