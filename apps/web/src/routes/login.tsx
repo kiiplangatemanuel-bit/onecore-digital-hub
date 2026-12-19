@@ -293,7 +293,7 @@ export function LoginForm({
       return;
     }
     if (adminMode) {
-      if (canOpenAdmin) void navigate({ to: adminDestination });
+      if (canOpenAdmin) {\n        const requested = new URLSearchParams(window.location.search).get("next");\n        const safe = requested && requested.startsWith("/admin/") && !requested.startsWith("//") ? requested : adminDestination;\n        window.location.assign(safe);\n      }
       else {
         api.logout();
         setAccessMessage("This account does not have an authorized platform administrator role.");
