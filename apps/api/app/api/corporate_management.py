@@ -982,6 +982,22 @@ def _representative_dict(row):
             "email": row.email, "phone": row.phone, "status": row.status,
             "user_id": row.user_id, "created_at": row.created_at.isoformat()}
 
+@router.get("/projects/client-portal")
+def list_client_portal_projects(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _require_project_admin(user)
+    projects = db.query(CorporateProject).order_by(CorporateProject.created_at.desc()).limit(500).all()
+    result = []
+    for project in projects:
+        total = db.query(func.count(CorporateProjectClientContact.id)).filter_by(project_id=project.id).scalar() or 0
+        accepted = db.query(func.count(CorporateProjectClientContact.id)).filter_by(
+            project_id=project.id, status="active").scalar() or 0
+        result.append({"id": project.id, "name": project.name, "status": project.status,
+            "customer_id": project.customer_id,
+            "start_date": project.start_date.isoformat() if project.start_date else None,
+            "due_date": project.due_date.isoformat() if project.due_date else None,
+            "representatives_total": total, "representatives_accepted": accepted})
+    return result
+
 @router.get("/projects/{project_id}/client-representatives")
 def list_project_client_representatives(project_id: int, user: User = Depends(current_user),
                                         db: Session = Depends(get_db)):
