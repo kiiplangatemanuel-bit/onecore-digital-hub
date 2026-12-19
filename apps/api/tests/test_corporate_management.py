@@ -84,3 +84,36 @@ def test_ceo_dashboard_allows_ceo_identity_to_pass_role_gate():
         assert "role gate passed" in str(error)
     else:
         raise AssertionError("Expected the aggregation layer to be reached")
+
+
+def test_quotation_inbox_rejects_non_privileged_roles_before_database_access():
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
+    from app.api.corporate_management import list_ceo_quotations, update_quotation_call
+
+    with pytest.raises(HTTPException) as error:
+        list_ceo_quotations(user=SimpleNamespace(platform_role="product_developer"), db=None)
+    assert error.value.status_code == 403
+
+    with pytest.raises(HTTPException) as error:
+        update_quotation_call(1, payload=SimpleNamespace(call_status="called", call_notes="", next_call_at=None),
+                              user=SimpleNamespace(platform_role="platform_admin"), db=None)
+    assert error.value.status_code == 403
+
+
+def test_quotation_inbox_allows_ceo_and_root_superadmin_to_reach_database():
+    from types import SimpleNamespace
+    from app.api.corporate_management import list_ceo_quotations
+
+    class QuerySentinel:
+        def query(self, *args, **kwargs):
+            raise RuntimeError("privileged quotation inbox reached database query")
+
+    for role in ("ceo", "root_superadmin"):
+        try:
+            list_ceo_quotations(user=SimpleNamespace(platform_role=role), db=QuerySentinel())
+        except RuntimeError as error:
+            assert "reached database query" in str(error)
+        else:
+            raise AssertionError("Expected privileged role to reach the query")
