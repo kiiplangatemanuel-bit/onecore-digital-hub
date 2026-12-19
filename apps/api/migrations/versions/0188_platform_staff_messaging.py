@@ -50,9 +50,22 @@ def upgrade():
     op.create_index("ix_platform_message_mentions_message_id", "platform_message_mentions", ["message_id"])
     op.create_index("ix_platform_message_mentions_mentioned_user_id", "platform_message_mentions", ["mentioned_user_id"])
     if op.get_bind().dialect.name == "postgresql":
-        for table in ("platform_conversations", "platform_conversation_members", "platform_messages", "platform_message_mentions"):
+        for table in ("platform_conversations", "platform_messages", "platform_message_mentions"):
             op.execute(f'ALTER TABLE "{table}" ENABLE ROW LEVEL SECURITY')
             op.execute(f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY')
+        # The helper is owned by the migration/table owner. The membership table
+        # intentionally does not FORCE RLS so this narrowly-scoped SECURITY
+        # DEFINER lookup can bypass row filtering without exposing rows to API roles.
+        op.execute("""
+            CREATE FUNCTION public.platform_is_conversation_member(p_conversation_id integer, p_user_id integer)
+            RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
+            SET search_path = public SET row_security = off
+            AS $
+              SELECT EXISTS (SELECT 1 FROM platform_conversation_members
+                WHERE conversation_id = p_conversation_id AND user_id = p_user_id)
+            $
+        """)
+        op.execute('ALTER TABLE "platform_conversation_members" ENABLE ROW LEVEL SECURITY')
         op.execute("""
             CREATE POLICY platform_conversation_read ON platform_conversations FOR SELECT
             USING (created_by_user_id = NULLIF(current_setting('app.user_id', true), '')::integer
@@ -65,7 +78,9 @@ def upgrade():
         """)
         op.execute("""
             CREATE POLICY platform_member_read ON platform_conversation_members FOR SELECT
-            USING (user_id = NULLIF(current_setting('app.user_id', true), '')::integer)
+            USING (user_id = NULLIF(current_setting('app.user_id', true), '')::integer
+              OR public.platform_is_conversation_member(conversation_id,
+                NULLIF(current_setting('app.user_id', true), '')::integer))
         """)
         op.execute("""
             CREATE POLICY platform_member_write ON platform_conversation_members FOR INSERT
@@ -96,5 +111,7 @@ def upgrade():
         """)
 
 def downgrade():
+    if op.get_bind().dialect.name == "postgresql":
+        op.execute("DROP FUNCTION IF EXISTS public.platform_is_conversation_member(integer, integer)")
     for table in ("platform_message_mentions", "platform_messages", "platform_conversation_members", "platform_conversations"):
         op.drop_table(table)
