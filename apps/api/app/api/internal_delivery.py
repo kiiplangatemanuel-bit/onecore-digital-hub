@@ -274,6 +274,17 @@ def _validate_staff_assignment(db: Session, payload: dict, key: str):
         raise HTTPException(422, "Assigned person must be an active OneCore staff account")
 
 
+def _validate_delivery_scope_immutable(row: PortalWorkflowRecord, patch: dict):
+    current = row.payload if isinstance(row.payload, dict) else {}
+    immutable_fields = {"client_id", "quotation_id", "product_id", "scope", "frontend_repository", "backend_repository"}
+    changed = [key for key in immutable_fields if key in patch and patch[key] != current.get(key)]
+    if changed:
+        raise HTTPException(
+            409,
+            "Approved delivery scope and its client, quotation, product and repository snapshots are immutable; issue a revised quotation and create a new delivery",
+        )
+
+
 def _validate_status_readiness(row: PortalWorkflowRecord, status: str):
     payload = row.payload if isinstance(row.payload, dict) else {}
     if row.record_type == "quotation" and status == "accepted":
@@ -430,17 +441,7 @@ def update_internal_delivery(
         raise HTTPException(409, "Client correspondence and follow-up entries are append-only; create a new activity record")
     if data.payload is not None:
         if row.record_type == "delivery":
-            current_payload = row.payload if isinstance(row.payload, dict) else {}
-            immutable_fields = {"client_id", "quotation_id", "product_id", "scope", "frontend_repository", "backend_repository"}
-            changed = [
-                key for key in immutable_fields
-                if key in data.payload and data.payload[key] != current_payload.get(key)
-            ]
-            if changed:
-                raise HTTPException(
-                    409,
-                    "Approved delivery scope and its client, quotation, product and repository snapshots are immutable; issue a revised quotation and create a new delivery",
-                )
+            _validate_delivery_scope_immutable(row, data.payload)
         if row.record_type == "quotation" and row.status == "accepted":
             raise HTTPException(409, "Accepted quotations are immutable; create a formally revised quotation record instead")
         if "status" in data.payload:
