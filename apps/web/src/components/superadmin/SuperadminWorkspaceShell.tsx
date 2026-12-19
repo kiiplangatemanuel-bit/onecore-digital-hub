@@ -8,8 +8,14 @@ import {
   Building2,
   ChartNoAxesCombined,
   ClipboardCheck,
+  CreditCard,
+  Database,
+  Gauge,
+  LifeBuoy,
   LogOut,
   Package,
+  Plug,
+  Settings,
   ShieldCheck,
   Users,
 } from "lucide-react";
@@ -166,7 +172,7 @@ export function SuperadminWorkspaceShell({ activeTab, onTabChange, visibleTabs, 
           </div>
           <div className="grid min-w-0 gap-4 p-4 xl:p-5">
             <main className="min-w-0 space-y-5">{children}</main>
-    </aside>
+          </div>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white px-5 py-3 text-xs text-slate-700">
             <strong>OneCore Digital Hub</strong>
