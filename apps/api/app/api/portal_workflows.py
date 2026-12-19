@@ -147,7 +147,7 @@ def _can_read(row: PortalWorkflowRecord, user: User, db: Session) -> bool:
             return True
         if row.portal_key == "trust" and user.platform_role in {"root_superadmin", "security_admin"}:
             return True
-        if row.portal_key == "careers" and user.platform_role in {"root_superadmin", "recruitment_admin"}:
+        if row.portal_key == "careers" and user.platform_role in {"root_superadmin", "recruitment_admin", "ceo"}:
             return True
         if row.portal_key == "partners" and user.platform_role in {"root_superadmin", "platform_admin"}:
             return True
@@ -170,7 +170,7 @@ def _can_manage(row: PortalWorkflowRecord, user: User, db: Session) -> bool:
             return not (row.portal_key == "partners" and row.record_type == "partner_profile")
         if row.portal_key == "trust" and user.platform_role in {"root_superadmin", "security_admin"}:
             return True
-        if row.portal_key == "careers" and user.platform_role in {"root_superadmin", "recruitment_admin"}:
+        if row.portal_key == "careers" and user.platform_role in {"root_superadmin", "recruitment_admin", "ceo"}:
             return True
         if row.portal_key == "partners" and user.platform_role in {"root_superadmin", "platform_admin"}:
             return True
@@ -543,7 +543,7 @@ def list_portal_records(
     query = db.query(PortalWorkflowRecord).filter_by(portal_key=portal, record_type=record_type)
     if portal == "trust" and user.platform_role in {"root_superadmin", "security_admin"}:
         pass
-    elif portal == "careers" and user.platform_role in {"root_superadmin", "recruitment_admin"}:
+    elif portal == "careers" and user.platform_role in {"root_superadmin", "recruitment_admin", "ceo"}:
         pass
     elif portal == "partners" and user.platform_role in {"root_superadmin", "platform_admin"}:
         pass
@@ -688,7 +688,7 @@ def update_portal_record(
     if payload.payload is not None:
         if portal == "careers" and row.record_type == "application":
             interview_fields = {"interview_at", "interviewer_user_id", "interview_notes"}
-            if interview_fields.intersection(payload.payload) and user.platform_role not in {"root_superadmin", "recruitment_admin"}:
+            if interview_fields.intersection(payload.payload) and user.platform_role not in {"root_superadmin", "recruitment_admin", "ceo"}:
                 raise HTTPException(403, "Only recruitment staff can edit interview details")
             interviewer_id = payload.payload.get("interviewer_user_id")
             if interviewer_id not in (None, ""):
@@ -710,7 +710,7 @@ def update_portal_record(
         if portal == "developers" and row.record_type == "webhook" and {"endpoint_url", "events"} & set(payload.payload):
             raise HTTPException(409, "Use the authenticated webhook endpoint configuration API to change its destination or subscriptions")
         if (portal in {"trust", "careers"} or (portal, row.record_type) in PERSONAL_TYPES):
-            if row.owner_user_id != user.id and not (portal == "careers" and row.record_type in {"application", "vacancy"} and user.platform_role in {"root_superadmin", "recruitment_admin"}):
+            if row.owner_user_id != user.id and not (portal == "careers" and row.record_type in {"application", "vacancy"} and user.platform_role in {"root_superadmin", "recruitment_admin", "ceo"}):
                 raise HTTPException(404, "Portal record not found")
         _validate_payload(portal, row.record_type, {**row.payload, **payload.payload})
         row.payload = {**row.payload, **payload.payload}
@@ -792,7 +792,7 @@ def list_career_applications(
     db: Session = Depends(get_db),
 ):
     """Return applicant identity only to authorized recruitment administrators."""
-    if user.platform_role not in {"root_superadmin", "recruitment_admin"}:
+    if user.platform_role not in {"root_superadmin", "recruitment_admin", "ceo"}:
         raise HTTPException(403, "Recruitment administrator access is required")
     rows = db.query(PortalWorkflowRecord).filter_by(
         portal_key="careers", record_type="application"
@@ -826,7 +826,7 @@ def publish_public_portal_content(
     user: User = Depends(current_user), db: Session = Depends(get_db),
 ):
     """Publish global public content; only platform administrators may publish."""
-    if user.platform_role not in {"root_superadmin", "platform_admin"} and not (portal == "careers" and user.platform_role == "recruitment_admin"):
+    if user.platform_role not in {"root_superadmin", "platform_admin"} and not (portal == "careers" and user.platform_role in {"recruitment_admin", "ceo"}):
         raise HTTPException(403, "Platform administrator access is required")
     if portal not in PORTALS or record_type not in PUBLIC_TYPES.get(portal, set()):
         raise HTTPException(404, "Public portal resource not found")
