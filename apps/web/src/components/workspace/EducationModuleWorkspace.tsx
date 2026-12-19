@@ -1732,6 +1732,7 @@ function StudentPortalSection() {
         </p>
       )}
       {me.data && (
+        <>
         <header className="min-w-0 overflow-hidden rounded-xl border border-emerald-900/10 bg-[#167c4b] text-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-5 sm:px-7">
             <div className="min-w-0">
