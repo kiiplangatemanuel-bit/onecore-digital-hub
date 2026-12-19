@@ -209,7 +209,7 @@ function CeoQuotationInbox() {
 type CorporateSignature = { sha256:string; algorithm:string; key_id:string; signer_user_id:number; signed_at:string };
 type CorporateGovernanceRow = {
   id:number; title?:string; name?:string; contract_number?:string; document_key?:string;
-  status:string; created_by?:number; uploaded_by?:number; approved_by_user_id?:number|null;
+  status:string; version?:number; created_by?:number; uploaded_by?:number; approved_by_user_id?:number|null;
   approved_at?:string|null; signature?:CorporateSignature|null; content_sha256?:string|null;
 };
 
@@ -274,7 +274,7 @@ function CeoCorporateDocumentDesk() {
         <div className="space-y-2">
           <h3 className="text-sm font-semibold text-violet-200">Registered corporate documents</h3>
           {documentRows.length===0?<p className="rounded-lg bg-white/5 p-3 text-xs text-slate-400">No registered corporate documents.</p>:documentRows.map(row=><article key={row.id} className="rounded-lg border border-white/10 bg-slate-950/60 p-3">
-            <div className="flex flex-wrap justify-between gap-2"><div><p className="font-medium">{row.name}</p><p className="text-[10px] text-slate-500">Document #{row.id} · Version {row.status==="draft"?1:1}</p></div><span className="text-xs capitalize text-slate-400">{row.status}</span></div>
+            <div className="flex flex-wrap justify-between gap-2"><div><p className="font-medium">{row.name}</p><p className="text-[10px] text-slate-500">Document #{row.id} · Version {row.version ?? 1}</p></div><span className="text-xs capitalize text-slate-400">{row.status}</span></div>
             {row.signature&&<p className="mt-2 break-all text-[10px] text-emerald-200">Ed25519 · {row.signature.sha256} · {new Date(row.signature.signed_at).toLocaleString()}</p>}
             <div className="mt-3 flex flex-wrap gap-2">
               {row.status==="draft"&&<button disabled={!!busy} onClick={()=>void action(`/corporate/documents/${row.id}/approve?reason=Independent%20document%20review`,`document-approve-${row.id}`)} className="rounded border border-white/20 px-3 py-1.5 text-xs disabled:opacity-50">Approve</button>}
