@@ -3802,7 +3802,7 @@ def create_platform_staff_invitation(
         db, user_id=existing.id, email=email, full_name=existing.full_name,
         organization_name="OneCore platform staff",
         token=token, token_hash=invitation.token_hash, expires_at=expires_at,
-        accept_path="/accept-platform-invitation",
+        accept_path="/accept-invitation?kind=platform",
     )
     _audit(db, user, None, "platform.staff_invitation.created", "platform_staff_invitation",
            invitation.id, f"email={email};role={payload.platform_role};reason={payload.reason.strip()}")
