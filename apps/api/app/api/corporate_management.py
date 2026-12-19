@@ -385,11 +385,17 @@ def contract_status(contract_id:int,status:str,user:User=Depends(require_platfor
     if status not in {"sent","active","expired","terminated"}:raise HTTPException(422,"Status changes must use an approved contract")
     row=db.get(CorporateContract,contract_id)
     if not row:raise HTTPException(404,"Contract not found")
-    if status in {"sent","active"}:
+    if status == "sent" and row.status != "approved":
+        raise HTTPException(409, "Only an approved contract can be sent")
+    if status == "active" and row.status not in {"approved", "sent"}:
+        raise HTTPException(409, "Only an approved or sent contract can be activated")
+    if status in {"expired", "terminated"} and row.status not in {"sent", "active"}:
+        raise HTTPException(409, "Only a sent or active contract can be expired or terminated")
+    if status in {"sent", "active"}:
         signature = db.query(PlatformDocumentSignature).filter_by(
             document_type="corporate_contract", document_id=str(row.id), document_version=1
         ).first()
-        if row.status != "approved" or signature is None or not verify_document_bytes(signature, _corporate_contract_signed_bytes(row)):
+        if signature is None or not verify_document_bytes(signature, _corporate_contract_signed_bytes(row)):
             raise HTTPException(409,"A contract must be independently approved and its digital signature must verify before it can be sent or activated")
     row.status=status;_audit(db,user,"corporate.contract.status_changed","corporate_contract",row.id);db.commit()
     return {"id":row.id,"status":row.status}
@@ -535,6 +541,10 @@ def verify_corporate_document(document_id: int, user: User = Depends(current_use
         document_type="corporate_document", document_id=str(row.id),
         document_version=row.version).first()
     if signature is None: raise HTTPException(404, "Digital signature not found")
+    if (signature.storage_key != row.private_storage_key
+            or not isinstance(signature.storage_key, str)
+            or not signature.storage_key.startswith("platform/corporate-documents/")):
+        raise HTTPException(409, "Signed document storage reference does not match the approved record")
     from app.api.platform_commerce import _s3
     from app.core.config import settings
     try:
@@ -542,7 +552,9 @@ def verify_corporate_document(document_id: int, user: User = Depends(current_use
         raw = remote["Body"].read(30 * 1024 * 1024 + 1)
     except Exception as exc:
         raise HTTPException(503, "Signed document storage is temporarily unavailable") from exc
-    valid = len(raw) <= 30 * 1024 * 1024 and verify_document_bytes(signature, raw)
+    valid = (len(raw) <= 30 * 1024 * 1024
+             and signature.document_sha256 == (row.content_sha256 or "").lower()
+             and verify_document_bytes(signature, raw))
     return {"verified": valid, "signature": signature_summary(signature)}
 
 @router.get("/support-tickets")
