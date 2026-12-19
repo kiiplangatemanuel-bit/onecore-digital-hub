@@ -12,7 +12,7 @@ type PlatformRole = {
   permissions: string[];
 };
 function responsibilityLabel(permission: string) {
-  return permission.split(".").map(part => part.replaceAll("_", " ").replace(/\\b\\w/g, letter => letter.toUpperCase())).join(" · ");
+  return permission.split(".").map(part => part.replaceAll("_", " ").replace(/\b\w/g, letter => letter.toUpperCase())).join(" · ");
 }
 
 type PendingInvitation = {
