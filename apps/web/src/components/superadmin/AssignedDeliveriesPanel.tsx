@@ -48,7 +48,7 @@ export function AssignedDeliveriesPanel(){
     if(!selected)return;
     const fresh=items.find(item=>item.id===selected.id);
     if(fresh)setSelected(fresh);
-  },[items]);
+  },[items,selected]);
   function choose(item:Delivery){
     setSelected(item);
     setDraft(Object.fromEntries(evidenceFields.map(field=>[field.key,String(item.payload[field.key]??"")])));
