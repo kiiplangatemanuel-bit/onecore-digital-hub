@@ -75,7 +75,7 @@ function AcceptPlatformStaffInvitation() {
           {complete.isError && <p role="alert" className="text-sm text-destructive">{describeApiError(complete.error)}</p>}
           {message && <p role="alert" className="text-sm text-destructive">{message}</p>}
           <Field id="full-name" label="Your full name" value={fullName} onChange={event => setFullName(event.target.value)} autoComplete="name" />
-          <Field id="staff-password" label="Create password (minimum 12 characters)" inputType="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="new-password" />
+          <Field id="staff-password" label="Create password (minimum 12 characters)" type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="new-password" />
           <Field id="staff-password-confirm" label="Confirm password" inputType="password" value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} autoComplete="new-password" />
           <div className="rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground"><ShieldCheck className="mr-1 inline size-4" /> Your account remains inactive until this invitation is verified. After activation, use the dedicated Staff Portal to sign in.</div>
           <Button type="submit" className="w-full" disabled={!configured || complete.isPending || !fullName.trim() || !password || !confirmPassword}>{complete.isPending ? "Verifying invitation…" : "Verify email & activate staff account"}</Button>
