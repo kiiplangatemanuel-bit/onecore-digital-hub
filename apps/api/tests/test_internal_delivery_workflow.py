@@ -58,6 +58,9 @@ def test_nested_secrets_are_rejected_from_internal_records():
     with pytest.raises(HTTPException) as exc:
         _reject_secrets({"release": {"deployment_token": "do-not-store"}})
     assert exc.value.status_code == 422
+    with pytest.raises(HTTPException) as value_exc:
+        _reject_secrets({"notes": "Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345"})
+    assert value_exc.value.status_code == 422
 
 
 def test_delivery_cannot_be_marked_ready_without_release_evidence():
