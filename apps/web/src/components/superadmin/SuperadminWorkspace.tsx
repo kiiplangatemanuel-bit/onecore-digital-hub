@@ -434,16 +434,18 @@ export function SuperadminWorkspace() {
         ) : activeTab === "productCentre" ? (
           <div className="space-y-6">
             {permissions.root && <SolutionGroupsPanel isRoot={permissions.root} />}
-            <CatalogControls
-              tab="products"
-              can={(permission) => canManagePlatformArea(permissions.permissions, permission)}
-              isRoot={permissions.root}
-            />
-            <CatalogControls
-              tab="modules"
-              can={(permission) => canManagePlatformArea(permissions.permissions, permission)}
-              isRoot={permissions.root}
-            />
+            {canManagePlatformArea(permissions.permissions, "products.read") && <>
+              <CatalogControls
+                tab="products"
+                can={(permission) => canManagePlatformArea(permissions.permissions, permission)}
+                isRoot={permissions.root}
+              />
+              <CatalogControls
+                tab="modules"
+                can={(permission) => canManagePlatformArea(permissions.permissions, permission)}
+                isRoot={permissions.root}
+              />
+            </>}
             <ProductClientCentrePanel
               canManage={canManagePlatformArea(permissions.permissions, "internal_clients.manage")}
             />
