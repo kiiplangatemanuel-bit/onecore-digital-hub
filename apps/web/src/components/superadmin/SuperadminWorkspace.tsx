@@ -392,14 +392,17 @@ export function SuperadminWorkspace() {
               Signed in as {user.full_name} · {user.platform_role.replaceAll("_", " ")}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={dataLoading}
-            className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium disabled:opacity-50"
-          >
-            <RefreshCw className={dataLoading ? "size-4 animate-spin" : "size-4"} /> Refresh
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <Link to="/admin/project-delivery" className="inline-flex items-center rounded-lg border px-3 py-2 text-sm font-medium">Client projects</Link>
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={dataLoading}
+              className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium disabled:opacity-50"
+            >
+              <RefreshCw className={dataLoading ? "size-4 animate-spin" : "size-4"} /> Refresh
+            </button>
+          </div>
         </div>
         {mfa && (
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3 text-xs text-emerald-950">
