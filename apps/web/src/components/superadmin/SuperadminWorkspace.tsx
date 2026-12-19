@@ -433,7 +433,7 @@ export function SuperadminWorkspace() {
           <AssignedDeliveriesPanel />
         ) : activeTab === "productCentre" ? (
           <div className="space-y-6">
-            <SolutionGroupsPanel isRoot={permissions.root} />
+            {permissions.root && <SolutionGroupsPanel isRoot={permissions.root} />}
             <CatalogControls
               tab="products"
               can={(permission) => canManagePlatformArea(permissions.permissions, permission)}
@@ -457,7 +457,7 @@ export function SuperadminWorkspace() {
           />
         ) : activeTab === "users" ? (
           <div className="space-y-6">
-            <StaffInvitationsPanel isRoot={permissions.root} />
+            {permissions.root && <StaffInvitationsPanel isRoot={permissions.root} />}
             <UsersPanel
               canManage={canManagePlatformArea(permissions.permissions, "identity.users.manage")}
               isRoot={permissions.root}
