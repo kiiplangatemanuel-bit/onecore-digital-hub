@@ -908,6 +908,8 @@ export interface RootRouteChildren {
   VerifyEmailRoute: typeof VerifyEmailRoute
   AccountSecurityRoute: typeof AccountSecurityRoute
   RegistrationRecoverRoute: typeof RegistrationRecoverRoute
+  StaffsLoginRoute: typeof StaffsLoginRoute
+  StaffsMessagesRoute: typeof StaffsMessagesRoute
 }
 
 declare module '@tanstack/react-router' {
