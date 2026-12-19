@@ -59,7 +59,7 @@ export const SUPERADMIN_TABS: Tab[] = [
   {
     id: "productCentre",
     label: "Internal Clients & Products",
-    permission: "organizations.read",
+    permission: "internal_clients.read",
     endpoint: "/admin/internal-delivery?kind=client",
   },
   {
@@ -71,7 +71,7 @@ export const SUPERADMIN_TABS: Tab[] = [
   {
     id: "clientImplementation",
     label: "Quotation & Delivery Tracking",
-    permission: "organizations.read",
+    permission: "internal_clients.read",
     endpoint: "/admin/internal-delivery?kind=quotation",
   },
   {
@@ -388,7 +388,7 @@ export function SuperadminWorkspace() {
           />
         ) : activeTab === "productCentre" ? (
           <ProductClientCentrePanel
-            canManage={canManagePlatformArea(permissions.permissions, "organizations.manage")}
+            canManage={canManagePlatformArea(permissions.permissions, "internal_clients.manage")}
           />
         ) : activeTab === "companyProfile" ? (
           <PlatformContactProfilePanel
