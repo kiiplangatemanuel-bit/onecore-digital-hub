@@ -427,3 +427,31 @@ def queue_document_lifecycle_reminder(
         token_hash=token_hash, recipient_email=email, subject=subject,
         body=body, expires_at=datetime.now(timezone.utc) + timedelta(days=30),
     )
+
+
+def queue_project_client_invitation_email(
+    db, *, user_id: int, email: str, full_name: str, project_name: str,
+    token: str, token_hash: str, expires_at: datetime,
+) -> IdentityEmailDelivery:
+    """Queue a project-scoped client invitation through the encrypted identity outbox."""
+    invite_url = (
+        settings.public_site_url.rstrip("/")
+        + "/client/accept-invitation#token="
+        + quote(token, safe="")
+    )
+    body = (
+        f"Hello {full_name or 'there'},\\n\\n"
+        f"You have been invited to view approved progress for the OneCore project "
+        f"\"{str(project_name)[:180]}\". Your access is limited to this project.\\n\\n"
+        "If you are new to OneCore, use the secure invitation page to create your password. "
+        "If you already have a OneCore account, sign in with this exact email address and accept the invitation. "
+        "The invitation expires in seven days and can be used only once.\\n\\n"
+        f"{invite_url}\\n\\n"
+        "Project progress becomes visible after at least two authorised representatives have accepted. "
+        "If you were not expecting this invitation, contact OneCore and ignore this message."
+    )
+    return _enqueue(
+        db, user_id=user_id, purpose="workflow_assignment", token_hash=token_hash,
+        recipient_email=email, subject=f"OneCore project access invitation — {str(project_name)[:120]}",
+        body=body, expires_at=expires_at, sender_name="OneCore Solutions Ltd",
+    )
