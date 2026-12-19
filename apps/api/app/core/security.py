@@ -18,6 +18,7 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 # sessions to these roles; enrollment tokens are restricted to MFA setup routes.
 MFA_REQUIRED_PLATFORM_ROLES = frozenset({
     "root_superadmin",
+    "ceo",
     "platform_admin",
     "security_admin",
     "cms_admin",
