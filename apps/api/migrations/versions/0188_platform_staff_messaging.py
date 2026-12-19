@@ -55,7 +55,9 @@ def upgrade():
             op.execute(f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY')
         op.execute("""
             CREATE POLICY platform_conversation_read ON platform_conversations FOR SELECT
-            USING (EXISTS (SELECT 1 FROM platform_conversation_members m WHERE m.conversation_id = id AND m.user_id = NULLIF(current_setting('app.user_id', true), '')::integer))
+            USING (created_by_user_id = NULLIF(current_setting('app.user_id', true), '')::integer
+              OR EXISTS (SELECT 1 FROM platform_conversation_members m WHERE m.conversation_id = id
+                AND m.user_id = NULLIF(current_setting('app.user_id', true), '')::integer))
         """)
         op.execute("""
             CREATE POLICY platform_conversation_create ON platform_conversations FOR INSERT
@@ -89,9 +91,8 @@ def upgrade():
         """)
         op.execute("""
             CREATE POLICY platform_mention_create ON platform_message_mentions FOR INSERT
-            WITH CHECK (EXISTS (SELECT 1 FROM platform_messages msg JOIN platform_conversation_members m
-              ON m.conversation_id = msg.conversation_id WHERE msg.id = message_id
-              AND m.user_id = mentioned_user_id))
+            WITH CHECK (EXISTS (SELECT 1 FROM platform_messages msg WHERE msg.id = message_id
+              AND msg.sender_user_id = NULLIF(current_setting('app.user_id', true), '')::integer))
         """)
 
 def downgrade():
