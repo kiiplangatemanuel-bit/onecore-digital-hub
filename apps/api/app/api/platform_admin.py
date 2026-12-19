@@ -1766,9 +1766,9 @@ def create_platform_staff_invitation(
     if existing:
         raise HTTPException(409, "An account with this email already exists. Manage its role in the Users section instead.")
     selected = {str(item).strip().lower() for item in payload.responsibilities}
-    if not selected.issubset(PLATFORM_PERMISSION_CATALOG):
-        raise HTTPException(422, "One or more selected responsibilities are not recognized platform permissions.")
     defaults = platform_permissions_for_role(role)
+    if not selected.issubset(defaults):
+        raise HTTPException(422, "Responsibilities must be selected from the chosen role. Choose a different role to grant broader access.")
     token = secrets.token_urlsafe(36)
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
     expires_at = datetime.now(timezone.utc) + timedelta(days=7)
@@ -1790,12 +1790,7 @@ def create_platform_staff_invitation(
             expires_at=expires_at,
         ))
         for permission in sorted(PLATFORM_PERMISSION_CATALOG):
-            if permission in selected and permission not in defaults:
-                db.add(PlatformPermissionOverride(
-                    user_id=row.id, permission=permission, effect="grant",
-                    reason=payload.reason.strip(), granted_by_user_id=user.id,
-                ))
-            elif permission in defaults and permission not in selected:
+            if permission in defaults and permission not in selected:
                 db.add(PlatformPermissionOverride(
                     user_id=row.id, permission=permission, effect="revoke",
                     reason=payload.reason.strip(), granted_by_user_id=user.id,
