@@ -8,6 +8,11 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import User, SupportTicket, AuditEvent
 from app.core.security import current_user, require_platform_admin, MFA_REQUIRED_PLATFORM_ROLES
+from app.core.platform_catalog_models import PlatformDocumentSignature
+from app.services.document_security import (
+    capture_branding_snapshot, require_ceo_mfa, sign_document_bytes,
+    verify_document_bytes, signature_summary,
+)
 from app.core.corporate_management_models import (
     CorporateStaff, CorporateLead, CorporateCustomer, CorporateContract,
     CorporateProject, CorporateProjectAssignment, CorporateFollowUp, CorporateDocument, CorporateQuotation, CorporateStaffSchedule,
@@ -101,6 +106,7 @@ class DocumentIn(BaseModel):
     category: str = Field(default="general", max_length=40)
     private_storage_key: str = Field(min_length=3, max_length=500)
     content_type: str = Field(default="application/octet-stream", max_length=120)
+    content_sha256: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{64}$")
 
 @router.get("/dashboard")
 def dashboard(user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
@@ -287,15 +293,69 @@ def contracts(user:User=Depends(require_platform_admin),db:Session=Depends(get_d
 def create_contract(payload:ContractIn,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
     if not db.get(CorporateCustomer,payload.customer_id):raise HTTPException(404,"Customer not found")
     if payload.end_date and payload.start_date and payload.end_date < payload.start_date:raise HTTPException(422,"Contract end date must follow start date")
-    row=CorporateContract(**payload.model_dump(),created_by=user.id);db.add(row);db.flush()
+    row=CorporateContract(**payload.model_dump(),created_by=user.id,branding_snapshot=capture_branding_snapshot(db));db.add(row);db.flush()
     _audit(db,user,"corporate.contract.created","corporate_contract",row.id);db.commit()
     return {"id":row.id,"contract_number":row.contract_number,"status":row.status}
 
+@router.post("/contracts/{contract_id}/approve")
+def approve_corporate_contract(contract_id: int, reason: str = Query(min_length=3, max_length=500),
+                               user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _require_ceo_or_superadmin(user)
+    row = db.query(CorporateContract).filter_by(id=contract_id).with_for_update().first()
+    if row is None: raise HTTPException(404, "Contract not found")
+    if row.status != "draft": raise HTTPException(409, "Only draft contracts can be approved")
+    if row.created_by == user.id: raise HTTPException(403, "The contract author cannot approve their own contract")
+    row.approved_by_user_id = user.id
+    row.approved_at = datetime.now(timezone.utc)
+    row.status = "approved"
+    _audit(db, user, "corporate.contract.approved", "corporate_contract", row.id)
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=None,
+        action="corporate.contract.approved_reason", resource_type="corporate_contract",
+        resource_id=str(row.id), detail=reason[:400]))
+    db.commit(); db.refresh(row)
+    return {"id": row.id, "status": row.status, "approved_by_user_id": row.approved_by_user_id,
+            "approved_at": row.approved_at.isoformat(), "branding_snapshot": row.branding_snapshot}
+
+
+@router.post("/contracts/{contract_id}/sign")
+def sign_corporate_contract(contract_id: int, reason: str = Query(min_length=3, max_length=500),
+                             user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_ceo_mfa(db, user)
+    row = db.query(CorporateContract).filter_by(id=contract_id).with_for_update().first()
+    if row is None: raise HTTPException(404, "Contract not found")
+    if row.status != "approved" or not row.approved_by_user_id:
+        raise HTTPException(409, "Only independently approved contracts can be signed")
+    if row.created_by == user.id: raise HTTPException(403, "The contract author cannot sign their own contract")
+    payload = {
+        "contract_id": row.id, "version": 1, "contract_number": row.contract_number,
+        "title": row.title, "customer_id": row.customer_id, "value": str(row.value),
+        "currency": row.currency, "start_date": row.start_date.isoformat() if row.start_date else None,
+        "end_date": row.end_date.isoformat() if row.end_date else None,
+        "renewal_date": row.renewal_date.isoformat() if row.renewal_date else None,
+        "terms_summary": row.terms_summary, "branding_snapshot": row.branding_snapshot,
+    }
+    raw = __import__("json").dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    signature = sign_document_bytes(db, user, document_type="corporate_contract",
+        document_id=str(row.id), document_version=1, raw=raw)
+    _audit(db, user, "corporate.contract.cryptographically_signed", "corporate_contract", row.id)
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=None,
+        action="corporate.contract.signature_reason", resource_type="corporate_contract",
+        resource_id=str(row.id), detail=reason[:400]))
+    db.commit()
+    return {"id": row.id, "status": row.status, "signature": signature_summary(signature)}
+
+
 @router.patch("/contracts/{contract_id}/status")
 def contract_status(contract_id:int,status:str,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
-    if status not in {"draft","sent","active","expired","terminated"}:raise HTTPException(422,"Invalid contract status")
+    if status not in {"sent","active","expired","terminated"}:raise HTTPException(422,"Status changes must use an approved contract")
     row=db.get(CorporateContract,contract_id)
     if not row:raise HTTPException(404,"Contract not found")
+    if status in {"sent","active"}:
+        signature = db.query(PlatformDocumentSignature).filter_by(
+            document_type="corporate_contract", document_id=str(row.id), document_version=1
+        ).first()
+        if row.status != "approved" or signature is None:
+            raise HTTPException(409,"A contract must be independently approved and digitally signed before it can be sent or activated")
     row.status=status;_audit(db,user,"corporate.contract.status_changed","corporate_contract",row.id);db.commit()
     return {"id":row.id,"status":row.status}
 
@@ -344,7 +404,13 @@ def complete_followup(followup_id:int,notes:str="",user:User=Depends(require_pla
 def documents(customer_id:int|None=None,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
     query=db.query(CorporateDocument)
     if customer_id is not None:query=query.filter_by(customer_id=customer_id)
-    return [{"id":x.id,"customer_id":x.customer_id,"project_id":x.project_id,"contract_id":x.contract_id,"name":x.name,"category":x.category,"content_type":x.content_type,"created_at":x.created_at.isoformat()} for x in query.order_by(CorporateDocument.created_at.desc()).limit(500).all()]
+    rows=query.order_by(CorporateDocument.created_at.desc()).limit(500).all()
+    return [{"id":x.id,"customer_id":x.customer_id,"project_id":x.project_id,"contract_id":x.contract_id,
+        "name":x.name,"category":x.category,"content_type":x.content_type,"content_sha256":x.content_sha256,
+        "version":x.version,"status":x.status,"approved_by_user_id":x.approved_by_user_id,
+        "approved_at":x.approved_at.isoformat() if x.approved_at else None,
+        "branding_snapshot":x.branding_snapshot,"created_at":x.created_at.isoformat()} for x in rows]
+
 
 @router.post("/documents",status_code=201)
 def add_document(payload:DocumentIn,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
@@ -352,9 +418,89 @@ def add_document(payload:DocumentIn,user:User=Depends(require_platform_admin),db
     if payload.customer_id and not db.get(CorporateCustomer,payload.customer_id):raise HTTPException(404,"Customer not found")
     if payload.project_id and not db.get(CorporateProject,payload.project_id):raise HTTPException(404,"Project not found")
     if payload.contract_id and not db.get(CorporateContract,payload.contract_id):raise HTTPException(404,"Contract not found")
-    row=CorporateDocument(**payload.model_dump(),uploaded_by=user.id);db.add(row);db.flush()
-    _audit(db,user,"corporate.document.registered","corporate_document",row.id);db.commit()
-    return {"id":row.id,"name":row.name,"category":row.category}
+    snapshot = capture_branding_snapshot(db)
+    row=CorporateDocument(**payload.model_dump(),uploaded_by=user.id,branding_snapshot=snapshot)
+    db.add(row);db.flush()
+    _audit(db,user,"corporate.document.registered","corporate_document",row.id);db.commit();db.refresh(row)
+    return {"id":row.id,"name":row.name,"category":row.category,"version":row.version,
+        "status":row.status,"branding_snapshot":row.branding_snapshot}
+
+
+@router.post("/documents/{document_id}/approve")
+def approve_corporate_document(document_id: int, reason: str = Query(min_length=3, max_length=500),
+                               user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _require_ceo_or_superadmin(user)
+    row = db.query(CorporateDocument).filter_by(id=document_id).with_for_update().first()
+    if row is None: raise HTTPException(404, "Corporate document not found")
+    if row.status != "draft": raise HTTPException(409, "Only draft corporate documents can be approved")
+    if row.uploaded_by == user.id: raise HTTPException(403, "The document author cannot approve their own document")
+    if not row.content_sha256 or len(row.content_sha256) != 64:
+        raise HTTPException(409, "A SHA-256 hash of the exact uploaded file is required before approval")
+    row.approved_by_user_id = user.id
+    row.approved_at = datetime.now(timezone.utc)
+    row.status = "approved"
+    _audit(db, user, "corporate.document.approved", "corporate_document", row.id)
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=None,
+        action="corporate.document.approved_reason", resource_type="corporate_document",
+        resource_id=str(row.id), detail=reason[:400]))
+    db.commit(); db.refresh(row)
+    return {"id": row.id, "status": row.status, "version": row.version,
+            "approved_by_user_id": row.approved_by_user_id,
+            "branding_snapshot": row.branding_snapshot}
+
+
+@router.post("/documents/{document_id}/sign")
+def sign_corporate_document(document_id: int, reason: str = Query(min_length=3, max_length=500),
+                            user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_ceo_mfa(db, user)
+    row = db.query(CorporateDocument).filter_by(id=document_id).with_for_update().first()
+    if row is None: raise HTTPException(404, "Corporate document not found")
+    if row.status != "approved" or not row.approved_by_user_id:
+        raise HTTPException(409, "Only independently approved corporate documents can be signed")
+    if row.uploaded_by == user.id: raise HTTPException(403, "The document author cannot sign their own document")
+    if not row.content_sha256: raise HTTPException(409, "The uploaded file SHA-256 hash is required")
+    from app.api.platform_commerce import _s3
+    from app.core.config import settings
+    if not row.private_storage_key.startswith("platform/corporate-documents/"):
+        raise HTTPException(409, "Corporate documents must use the private corporate document storage prefix")
+    try:
+        remote = _s3().get_object(Bucket=settings.s3_bucket, Key=row.private_storage_key)
+        raw = remote["Body"].read(30 * 1024 * 1024 + 1)
+    except Exception as exc:
+        raise HTTPException(503, "The private corporate document could not be retrieved for signing") from exc
+    import hashlib
+    if len(raw) > 30 * 1024 * 1024 or hashlib.sha256(raw).hexdigest() != row.content_sha256.lower():
+        raise HTTPException(409, "The stored corporate document bytes do not match the approved SHA-256 hash")
+    signature = sign_document_bytes(db, user, document_type="corporate_document",
+        document_id=str(row.id), document_version=row.version, raw=raw,
+        storage_key=row.private_storage_key)
+    _audit(db, user, "corporate.document.cryptographically_signed", "corporate_document", row.id)
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=None,
+        action="corporate.document.signature_reason", resource_type="corporate_document",
+        resource_id=str(row.id), detail=reason[:400]))
+    db.commit()
+    return {"id": row.id, "status": row.status, "signature": signature_summary(signature)}
+
+
+@router.get("/documents/{document_id}/verify")
+def verify_corporate_document(document_id: int, user: User = Depends(current_user),
+                              db: Session = Depends(get_db)):
+    _require_ceo_or_superadmin(user)
+    row = db.get(CorporateDocument, document_id)
+    if row is None: raise HTTPException(404, "Corporate document not found")
+    signature = db.query(PlatformDocumentSignature).filter_by(
+        document_type="corporate_document", document_id=str(row.id),
+        document_version=row.version).first()
+    if signature is None: raise HTTPException(404, "Digital signature not found")
+    from app.api.platform_commerce import _s3
+    from app.core.config import settings
+    try:
+        remote = _s3().get_object(Bucket=settings.s3_bucket, Key=signature.storage_key)
+        raw = remote["Body"].read(30 * 1024 * 1024 + 1)
+    except Exception as exc:
+        raise HTTPException(503, "Signed document storage is temporarily unavailable") from exc
+    valid = len(raw) <= 30 * 1024 * 1024 and verify_document_bytes(signature, raw)
+    return {"verified": valid, "signature": signature_summary(signature)}
 
 @router.get("/support-tickets")
 def support_tickets(status:str|None=None,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
@@ -452,7 +598,6 @@ def _quotation_dict(row):
         "created_at": row.created_at.isoformat(),
     }
 
-@router.post("/public/quotations", status_code=201)
 def _normalize_public_quotation_contact(email_value: str, phone_value: str) -> tuple[str, str]:
     """Normalize and validate public enquiry contact details."""
     import re
@@ -466,6 +611,7 @@ def _normalize_public_quotation_contact(email_value: str, phone_value: str) -> t
     return email, phone
 
 
+@router.post("/public/quotations", status_code=201)
 def submit_public_quotation(payload: PublicQuotationIn, db: Session = Depends(get_db)):
     """Accept a project quotation enquiry without exposing corporate records."""
     import re
