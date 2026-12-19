@@ -360,7 +360,7 @@ def _build_corporate_contract_pdf(row, db):
     except Exception as exc:
         raise HTTPException(503, "The active CEO signature asset is unavailable") from exc
     import hashlib
-    if (not signature_bytes.startswith(b"\\x89PNG\\r\\n\\x1a\\n")
+    if (not signature_bytes.startswith(PNG_SIGNATURE)
             or len(signature_bytes) > 2 * 1024 * 1024
             or hashlib.sha256(signature_bytes).hexdigest() != stamp.get("signature_sha256")):
         raise HTTPException(502, "The CEO signature artwork failed its pinned hash check")
