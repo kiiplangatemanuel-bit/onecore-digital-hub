@@ -760,6 +760,10 @@ def accept_project_client_invitation(payload: ClientInvitationAcceptIn,
             "message": "Project access activated. You can now view approved project progress."}
 
 def _client_project_access(db, user, project_id):
+    active_contacts = db.query(CorporateProjectClientContact).filter_by(
+        project_id=project_id, status="active").count()
+    if active_contacts < 2:
+        return None
     return db.query(CorporateProjectClientContact).filter_by(
         project_id=project_id, user_id=user.id, status="active").first()
 
@@ -768,6 +772,12 @@ def list_client_projects(user: User = Depends(current_user), db: Session = Depen
     contacts = db.query(CorporateProjectClientContact).filter_by(user_id=user.id, status="active").all()
     result = []
     for contact in contacts:
+        # Client visibility is enabled only after at least two representatives
+        # have individually accepted invitations for this project.
+        active_count = db.query(CorporateProjectClientContact).filter_by(
+            project_id=contact.project_id, status="active").count()
+        if active_count < 2:
+            continue
         project = db.get(CorporateProject, contact.project_id)
         if project:
             result.append({"id": project.id, "name": project.name, "status": project.status,
