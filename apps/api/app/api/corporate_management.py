@@ -10,7 +10,7 @@ from app.core.models import User, SupportTicket, AuditEvent
 from app.core.security import current_user, require_platform_admin, MFA_REQUIRED_PLATFORM_ROLES
 from app.core.corporate_management_models import (
     CorporateStaff, CorporateLead, CorporateCustomer, CorporateContract,
-    CorporateProject, CorporateProjectAssignment, CorporateFollowUp, CorporateDocument, CorporateQuotation,
+    CorporateProject, CorporateProjectAssignment, CorporateFollowUp, CorporateDocument, CorporateQuotation, CorporateStaffSchedule,
 )
 
 router = APIRouter(prefix="/api/v1/corporate", tags=["OneCore corporate management"])
@@ -511,3 +511,120 @@ def update_quotation_call(quotation_id: int, payload: QuotationCallUpdate,
     db.commit()
     db.refresh(row)
     return _quotation_dict(row)
+
+
+class StaffProfileUpdate(BaseModel):
+    full_name: str = Field(min_length=2, max_length=180)
+    phone: str = Field(default="", max_length=32)
+
+class StaffScheduleIn(BaseModel):
+    title: str = Field(min_length=2, max_length=180)
+    description: str = Field(default="", max_length=3000)
+    schedule_type: str = Field(default="task", max_length=24)
+    starts_at: datetime
+    ends_at: datetime | None = None
+    location: str = Field(default="", max_length=240)
+
+def _require_corporate_staff(db, user):
+    role = str(user.platform_role or "").strip().lower()
+    if role in {"ceo", "root_superadmin", "platform_admin"}:
+        return
+    if not db.query(CorporateStaff).filter_by(user_id=user.id, is_active=True).first():
+        raise HTTPException(403, "Active OneCore staff profile required")
+
+@router.get("/staffs/me/profile")
+def get_staff_profile(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _require_corporate_staff(db, user)
+    staff = db.query(CorporateStaff).filter_by(user_id=user.id, is_active=True).first()
+    return {"user_id": user.id, "full_name": user.full_name, "email": user.email,
+            "phone": user.phone, "team": staff.team if staff else "executive",
+            "job_title": staff.job_title if staff else str(user.platform_role or "")}
+
+@router.patch("/staffs/me/profile")
+def update_staff_profile(payload: StaffProfileUpdate, user: User = Depends(current_user),
+                         db: Session = Depends(get_db)):
+    _require_corporate_staff(db, user)
+    user.full_name = payload.full_name.strip()
+    user.phone = payload.phone.strip()
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=None,
+        action="corporate.staff.profile_updated", resource_type="user",
+        resource_id=str(user.id), detail="Staff self-service profile fields updated"))
+    db.commit()
+    return {"user_id": user.id, "full_name": user.full_name, "email": user.email, "phone": user.phone}
+
+@router.get("/staffs/me/calendar")
+def get_staff_calendar(start: datetime | None = None, end: datetime | None = None,
+                       user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _require_corporate_staff(db, user)
+    query = db.query(CorporateStaffSchedule).filter_by(assigned_to=user.id)
+    if start: query = query.filter(CorporateStaffSchedule.starts_at >= start)
+    if end: query = query.filter(CorporateStaffSchedule.starts_at <= end)
+    return [{"id": x.id, "title": x.title, "description": x.description,
+        "schedule_type": x.schedule_type, "starts_at": x.starts_at.isoformat(),
+        "ends_at": x.ends_at.isoformat() if x.ends_at else None, "location": x.location,
+        "status": x.status} for x in query.order_by(CorporateStaffSchedule.starts_at.asc()).limit(500).all()]
+
+@router.post("/staffs/me/calendar", status_code=201)
+def create_staff_calendar_item(payload: StaffScheduleIn, user: User = Depends(current_user),
+                               db: Session = Depends(get_db)):
+    _require_corporate_staff(db, user)
+    if payload.schedule_type not in {"task", "meeting", "milestone", "leave", "reminder"}:
+        raise HTTPException(422, "Invalid calendar item type")
+    if payload.ends_at and payload.ends_at <= payload.starts_at:
+        raise HTTPException(422, "End time must be later than start time")
+    row = CorporateStaffSchedule(assigned_to=user.id, title=payload.title.strip(),
+        description=payload.description.strip(), schedule_type=payload.schedule_type,
+        starts_at=payload.starts_at, ends_at=payload.ends_at, location=payload.location.strip(),
+        created_by=user.id)
+    db.add(row); db.flush()
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=None,
+        action="corporate.staff.calendar_created", resource_type="corporate_staff_schedule",
+        resource_id=str(row.id)))
+    db.commit(); db.refresh(row)
+    return {"id": row.id, "title": row.title, "schedule_type": row.schedule_type,
+        "starts_at": row.starts_at.isoformat(), "ends_at": row.ends_at.isoformat() if row.ends_at else None,
+        "location": row.location, "status": row.status}
+
+@router.get("/ceo/reports/export")
+def export_ceo_report(format: str = Query(default="csv", pattern="^(csv|pdf)$"),
+                      user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _require_ceo_or_superadmin(user)
+    from io import BytesIO, StringIO
+    from fastapi.responses import StreamingResponse
+    now = datetime.now(timezone.utc)
+    rows = [
+        ("Metric", "Value"),
+        ("Leads", str(db.query(func.count(CorporateLead.id)).scalar() or 0)),
+        ("Customers", str(db.query(func.count(CorporateCustomer.id)).scalar() or 0)),
+        ("Active contracts", str(db.query(func.count(CorporateContract.id)).filter_by(status="active").scalar() or 0)),
+        ("Active projects", str(db.query(func.count(CorporateProject.id)).filter_by(status="active").scalar() or 0)),
+        ("Active staff", str(db.query(func.count(CorporateStaff.id)).filter_by(is_active=True).scalar() or 0)),
+        ("Open support tickets", str(db.query(func.count(SupportTicket.id)).filter(SupportTicket.status.notin_(["resolved","closed"])).scalar() or 0)),
+        ("Report generated at (UTC)", now.isoformat()),
+    ]
+    _audit(db, user, "corporate.ceo.report_exported", "ceo_report", format)
+    db.commit()
+    if format == "csv":
+        output = StringIO()
+        import csv
+        writer = csv.writer(output)
+        writer.writerows(rows)
+        return StreamingResponse(iter([output.getvalue()]), media_type="text/csv",
+            headers={"Content-Disposition": 'attachment; filename="onecore-executive-report.csv"',
+                     "Cache-Control": "private, no-store"})
+    from reportlab.lib.pagesizes import A4
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+    from reportlab.lib import colors
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.lib.units import mm
+    output = BytesIO()
+    doc = SimpleDocTemplate(output, pagesize=A4, rightMargin=18*mm, leftMargin=18*mm)
+    story = [Paragraph("OneCore Executive Report", getSampleStyleSheet()["Title"]), Spacer(1, 8*mm),
+             Table(rows, style=TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#14243a")),
+             ("TEXTCOLOR",(0,0),(-1,0),colors.white),("GRID",(0,0),(-1,-1),0.4,colors.grey),
+             ("PADDING",(0,0),(-1,-1),7)]))]
+    doc.build(story)
+    output.seek(0)
+    return StreamingResponse(output, media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="onecore-executive-report.pdf"',
+                 "Cache-Control": "private, no-store"})
