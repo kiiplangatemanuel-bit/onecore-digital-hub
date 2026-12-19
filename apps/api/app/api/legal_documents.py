@@ -625,6 +625,8 @@ def approve_legal_document(
         raise HTTPException(404, "Legal document version not found")
     if row.status != "draft":
         raise HTTPException(409, "Only draft versions can be approved")
+    if row.owner_user_id == user.id:
+        raise HTTPException(403, "The document author cannot approve their own version; an independent reviewer is required")
     p = _payload(row)
     row.status = "approved"
     row.payload = {**p, "approved_by_user_id": user.id, "approved_at": datetime.now(timezone.utc).isoformat(),
