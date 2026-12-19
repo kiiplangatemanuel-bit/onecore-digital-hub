@@ -5,9 +5,11 @@ from sqlalchemy.orm import Session
 
 from app.core.database import Base
 from app.core.models import AuditEvent, Organization, PortalWorkflowRecord, User
+from app.core.platform_catalog_models import PlatformGlobalConfig
 from app.api.legal_documents import (
     LegalDocumentAction, LegalDocumentIn, LegalDocumentPatch,
     create_legal_document, edit_legal_document, approve_legal_document,
+    _published_brand_asset_snapshot,
     publish_legal_document, unpublish_legal_document,
     legal_document_versions, get_published_legal_document, download_legal_document_pdf,
 )
@@ -141,3 +143,36 @@ def test_superadmin_legal_pdf_route_is_mounted():
     path = "/api/v1/admin/legal-documents/{document_id}/pdf"
     assert path in app.openapi()["paths"]
     assert "get" in app.openapi()["paths"][path]
+
+
+def test_published_brand_asset_snapshot_pins_uploaded_png_and_rejects_unpublished_asset():
+    engine = _db()
+    with Session(engine) as db:
+        db.add(PlatformGlobalConfig(
+            config_key="public_site_media:abc123",
+            version=1,
+            value={
+                "media_id": "abc123",
+                "object_key": "platform/public-site/media/abc123",
+                "content_type": "image/png",
+                "sha256": "a" * 64,
+                "filename": "onecore-stamp.png",
+            },
+            reason="Uploaded brand artwork",
+            is_current=True,
+        ))
+        db.commit()
+        snapshot = _published_brand_asset_snapshot(db, "abc123")
+        assert snapshot == {
+            "media_id": "abc123",
+            "object_key": "platform/public-site/media/abc123",
+            "sha256": "a" * 64,
+            "content_type": "image/png",
+            "filename": "onecore-stamp.png",
+            "media_version": 1,
+        }
+        assert _published_brand_asset_snapshot(db, None) is None
+        with pytest.raises(HTTPException) as missing:
+            _published_brand_asset_snapshot(db, "def456")
+        assert missing.value.status_code == 409
+    engine.dispose()
