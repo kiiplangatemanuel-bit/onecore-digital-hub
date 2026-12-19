@@ -114,6 +114,7 @@ def test_internal_workflow_rls_migration_is_linked_and_role_restricted():
     assert "portal_workflow_recruitment_publish" in source
     assert "portal_workflow_assigned_developer_select" in source
     assert "portal_workflow_assigned_developer_update" in source
+    assert "'client_delivery_manager'" in source
     assert "'root_superadmin', 'platform_admin', 'ceo'" in source
     assert "def downgrade()" in source
 
@@ -188,6 +189,9 @@ def test_product_developer_can_only_access_assigned_delivery_work():
     manager_grants = platform_permissions_for_role("client_delivery_manager")
     assert "internal_clients.manage" in manager_grants
     assert "security.manage" not in manager_grants
+    assert "identity.roles.manage" not in manager_grants
+    assert "careers.manage" not in manager_grants
+    assert "legal_documents.manage" not in manager_grants
     assert platform_role_requires_mfa("client_delivery_manager") is True
 
 
