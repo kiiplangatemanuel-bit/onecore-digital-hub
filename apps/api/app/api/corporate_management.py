@@ -1094,8 +1094,8 @@ def update_project_client_representative(project_id: int, contact_id: int,
     if payload.full_name is not None: row.full_name = payload.full_name.strip()
     if payload.phone is not None: row.phone = payload.phone.strip()
     if payload.status is not None:
-        if payload.status not in {"active", "suspended", "revoked"}:
-            raise HTTPException(422, "Status must be active, suspended or revoked")
+        if payload.status not in {"suspended", "revoked"}:
+            raise HTTPException(422, "Status can only be changed to suspended or revoked; invitation acceptance is required for activation")
         row.status = payload.status
         if payload.status != "active":
             row.invitation_token_hash = None
