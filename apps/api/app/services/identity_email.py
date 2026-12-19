@@ -191,13 +191,13 @@ def queue_platform_staff_invitation_email(
         + quote(token, safe="")
     )
     body = (
-        f"Hello {full_name or 'there'},\\n\\n"
+        f"Hello {full_name or 'there'},\n\n"
         "You have been invited to join the OneCore platform staff team. "
         "Your assigned role and responsibilities will be activated only after you verify this invitation "
-        "and create your password. The invitation expires in seven days.\\n\\n"
-        f"Accept your staff invitation: {invite_url}\\n\\n"
+        "and create your password. The invitation expires in seven days.\n\n"
+        f"Accept your staff invitation: {invite_url}\n\n"
         "After completing setup, sign in at "
-        + settings.public_site_url.rstrip("/") + "/staffs/login.\\n\\n"
+        + settings.public_site_url.rstrip("/") + "/staffs/login.\n\n"
         "If you were not expecting this invitation, ignore this email."
     )
     return _enqueue(
