@@ -3,10 +3,11 @@ import { RefreshCw, Plus, Save, FolderKanban, Building2, FileText, Rocket } from
 import { Button } from "@/components/ui/button";
 import { apiRequest, describeApiError } from "@/lib/api";
 
-type Kind = "client" | "quotation" | "delivery";
+type Kind = "client" | "product" | "quotation" | "delivery";
 type RecordItem = { id:number; kind:Kind; status:string; payload:Record<string, unknown>; created_at:string; updated_at:string };
 const tabs: Array<{id:Kind;label:string;icon:typeof Building2}> = [
   {id:"client",label:"Internal clients",icon:Building2},
+  {id:"product",label:"Product catalogue",icon:FolderKanban},
   {id:"quotation",label:"Quotation intake",icon:FileText},
   {id:"delivery",label:"Product delivery",icon:Rocket},
 ];
@@ -16,6 +17,12 @@ const fields: Record<Kind,Array<{key:string;label:string;required?:boolean;place
     {key:"primary_contact",label:"Primary contact name and details",required:true},
     {key:"email",label:"Email"},{key:"phone",label:"Phone"},{key:"source_reference",label:"Received request / quotation reference"},
     {key:"notes",label:"Internal notes"},
+  ],
+  product:[
+    {key:"name",label:"Product / service name",required:true},
+    {key:"description",label:"Product description"},
+    {key:"frontend_repository",label:"Reusable frontend repository",required:true},
+    {key:"backend_repository",label:"Reusable backend repository",required:true},
   ],
   quotation:[
     {key:"client_id",label:"Internal client record ID",required:true},
@@ -27,17 +34,17 @@ const fields: Record<Kind,Array<{key:string;label:string;required?:boolean;place
   delivery:[
     {key:"client_id",label:"Internal client record ID",required:true},
     {key:"quotation_id",label:"Accepted quotation record ID",required:true},
-    {key:"product",label:"Product",required:true},
+    {key:"product_id",label:"Product catalogue record ID",required:true},
     {key:"scope",label:"Approved customization scope",required:true},
-    {key:"frontend_repository",label:"Frontend repository URL / identifier",required:true},
-    {key:"backend_repository",label:"Backend repository URL / identifier",required:true},
-    {key:"assigned_developer",label:"Assigned developer"},{key:"version",label:"Release / version"},
+    {key:"assigned_developer_user_id",label:"Assigned OneCore developer user ID"},{key:"version",label:"Release / version"},
+    {key:"acceptance_reference",label:"Test and acceptance evidence reference"},
     {key:"deployment_url",label:"Deployment URL"},{key:"environment",label:"Target environment"},
     {key:"milestones",label:"Milestones and acceptance notes"},
   ],
 };
 const statusOptions: Record<Kind,string[]> = {
   client:["active","inactive"],
+  product:["active","inactive"],
   quotation:["received","reviewing","drafting","submitted","accepted","declined","cancelled"],
   delivery:["planned","repository_selected","customizing","testing","ready_for_deployment","deployed","handed_over","support","blocked"],
 };
