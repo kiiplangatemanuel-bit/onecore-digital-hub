@@ -21,7 +21,9 @@ const slots = [
 type Slot = typeof slots[number][0];
 type Theme = { font_family: string; heading_font: string; body_size: number; heading_scale: number; primary: string; secondary: string; accent: string; background: string; surface: string; text: string; muted_text: string; header_background: string; footer_background: string; border: string };
 const defaultTheme: Theme = { font_family:"IBM Plex Sans", heading_font:"Space Grotesk", body_size:16, heading_scale:1, primary:"#ed7628", secondary:"#172b4d", accent:"#f28c28", background:"#fbfaf8", surface:"#ffffff", text:"#0f172a", muted_text:"#475569", header_background:"#ffffff", footer_background:"#1b2d3b", border:"#e2e8f0" };
-type Appearance = { theme: Theme; logo_media_id: string | null; logo_url: string | null; auth_background_media_id?: string | null; auth_background_url?: string | null; auth_background_content_type?: string | null; section_backgrounds: Record<string, string>; version: number };
+type Positioning = { position: string; fit: "cover" | "contain" | "fill"; overlay: number; scale: number };
+const defaultPositioning: Positioning = { position: "center", fit: "cover", overlay: 0, scale: 100 };
+type Appearance = { auth_background_settings?: Positioning; section_background_settings?: Record<string, Positioning>; theme: Theme; logo_media_id: string | null; logo_url: string | null; auth_background_media_id?: string | null; auth_background_url?: string | null; auth_background_content_type?: string | null; section_backgrounds: Record<string, string>; version: number };
 type Uploaded = { media_id: string; filename: string; content_type: string };
 
 export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
@@ -30,6 +32,8 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
   const [authBackgroundFile, setAuthBackgroundFile] = useState<File | null>(null);
   const [files, setFiles] = useState<Partial<Record<Slot, File>>>({});
   const [theme, setTheme] = useState<Theme>(defaultTheme);
+  const [authPositioning, setAuthPositioning] = useState<Positioning>(defaultPositioning);
+  const [sectionPositioning, setSectionPositioning] = useState<Record<string, Positioning>>({});
   const appearance = useQuery({
     queryKey: ["public-site-appearance-admin"],
     queryFn: () => apiRequest<Appearance>("/admin/public-site/appearance"),
@@ -37,6 +41,7 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
   });
   const mediaBase = getApiBaseUrl();
   useEffect(() => { if (appearance.data?.theme) setTheme({ ...defaultTheme, ...appearance.data.theme }); }, [appearance.data?.theme]);
+  useEffect(() => { if (appearance.data) { setAuthPositioning({ ...defaultPositioning, ...appearance.data.auth_background_settings }); setSectionPositioning(Object.fromEntries(slots.map(([key]) => [key, { ...defaultPositioning, ...appearance.data?.section_background_settings?.[key] }]))); } }, [appearance.data?.version]);
   const save = useMutation({
     mutationFn: async () => {
       const current = appearance.data;
@@ -55,7 +60,7 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
       }
       return apiRequest<Appearance>("/admin/public-site/appearance", {
         method: "PUT",
-        body: { logo_media_id: logoId, auth_background_media_id: authBackgroundId, section_backgrounds: backgrounds, theme, reason: "Updated public brand logo and section background images" },
+        body: { logo_media_id: logoId, auth_background_media_id: authBackgroundId, section_backgrounds: backgrounds, auth_background_settings: authPositioning, section_background_settings: sectionPositioning, theme, reason: "Updated public brand logo and section background images" },
       });
     },
     onSuccess: async () => {
@@ -82,7 +87,7 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
     return () => Object.values(urls).forEach((url) => URL.revokeObjectURL(url));
   }, [files]);
   const imageUrl = (path?: string | null) => path && mediaBase ? mediaBase + path : null;
-  const canSave = !!logoFile || !!authBackgroundFile || Object.keys(files).length > 0 || JSON.stringify(theme) !== JSON.stringify({ ...defaultTheme, ...(appearance.data?.theme ?? {}) });
+  const canSave = !!logoFile || !!authBackgroundFile || Object.keys(files).length > 0 || JSON.stringify(theme) !== JSON.stringify({ ...defaultTheme, ...(appearance.data?.theme ?? {}) }) || JSON.stringify(authPositioning) !== JSON.stringify({ ...defaultPositioning, ...(appearance.data?.auth_background_settings ?? {}) }) || JSON.stringify(sectionPositioning) !== JSON.stringify(appearance.data?.section_background_settings ?? {});
   return (
     <section className="space-y-5 rounded-xl border bg-card p-5">
       <header className="flex items-start gap-3">
@@ -107,6 +112,12 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
             <p className="text-xs text-muted-foreground">Upload a static image or a short MP4/WebM video. It appears behind the Superadmin, admin and staff sign-in panels without covering the forms.</p>
             {appearance.data.auth_background_url && !authBackgroundFile && (appearance.data.auth_background_content_type?.startsWith("video/") ? <video src={imageUrl(appearance.data.auth_background_url) || ""} controls muted className="max-h-52 w-full rounded-lg object-cover" /> : <img src={imageUrl(appearance.data.auth_background_url) || ""} alt="Sign-in background preview" className="max-h-52 w-full rounded-lg object-cover" />)}
             {authBackgroundFile && (authBackgroundFile.type.startsWith("video/") ? <video src={URL.createObjectURL(authBackgroundFile)} controls muted className="max-h-52 w-full rounded-lg object-cover" /> : <img src={URL.createObjectURL(authBackgroundFile)} alt="New sign-in background preview" className="max-h-52 w-full rounded-lg object-cover" />)}
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="text-xs">Sign-in image position<select disabled={!canManage} value={authPositioning.position} onChange={e=>setAuthPositioning(v=>({...v,position:e.target.value}))} className="mt-1 h-9 w-full rounded-md border bg-background px-2">{["center","top","bottom","left","right","top left","top right","bottom left","bottom right"].map(v=><option key={v}>{v}</option>)}</select></label>
+              <label className="text-xs">Sign-in image fit<select disabled={!canManage} value={authPositioning.fit} onChange={e=>setAuthPositioning(v=>({...v,fit:e.target.value as Positioning["fit"]}))} className="mt-1 h-9 w-full rounded-md border bg-background px-2">{["cover","contain","fill"].map(v=><option key={v}>{v}</option>)}</select></label>
+              <label className="text-xs">Overlay darkness: {authPositioning.overlay}%<input disabled={!canManage} type="range" min="0" max="90" value={authPositioning.overlay} onChange={e=>setAuthPositioning(v=>({...v,overlay:Number(e.target.value)}))} className="w-full"/></label>
+              <label className="text-xs">Image scale: {authPositioning.scale}%<input disabled={!canManage} type="range" min="50" max="200" value={authPositioning.scale} onChange={e=>setAuthPositioning(v=>({...v,scale:Number(e.target.value)}))} className="w-full"/></label>
+            </div>
             {canManage && <input aria-label="Upload sign-in background image or video" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" onChange={(event) => setAuthBackgroundFile(event.target.files?.[0] ?? null)} className="block w-full text-sm" />}
             <p className="text-xs text-muted-foreground">Images: up to 12 MB. Videos: MP4/WebM, up to 50 MB.</p>
           </div>
@@ -127,6 +138,11 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
               return <div key={key} className="space-y-2 rounded-lg border p-3">
                 <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold">{label}</h3><span className="text-[10px] text-muted-foreground">{files[key] ? "New image selected" : existing ? "Published" : "Not configured"}</span></div>
                 {(preview || imageUrl(existing)) && <img src={preview || imageUrl(existing) || ""} alt={label + " background preview"} className="h-28 w-full rounded-md object-cover" />}
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-xs">Position<select disabled={!canManage} value={(sectionPositioning[key]??defaultPositioning).position} onChange={e=>setSectionPositioning(v=>({...v,[key]:{...defaultPositioning,...v[key],position:e.target.value}}))} className="mt-1 h-9 w-full rounded-md border bg-background px-2">{["center","top","bottom","left","right","top left","top right","bottom left","bottom right"].map(v=><option key={v}>{v}</option>)}</select></label>
+                  <label className="text-xs">Fit<select disabled={!canManage} value={(sectionPositioning[key]??defaultPositioning).fit} onChange={e=>setSectionPositioning(v=>({...v,[key]:{...defaultPositioning,...v[key],fit:e.target.value as Positioning["fit"]}}))} className="mt-1 h-9 w-full rounded-md border bg-background px-2">{["cover","contain","fill"].map(v=><option key={v}>{v}</option>)}</select></label>
+                  <label className="col-span-2 text-xs">Overlay: {(sectionPositioning[key]??defaultPositioning).overlay}%<input disabled={!canManage} type="range" min="0" max="90" value={(sectionPositioning[key]??defaultPositioning).overlay} onChange={e=>setSectionPositioning(v=>({...v,[key]:{...defaultPositioning,...v[key],overlay:Number(e.target.value)}}))} className="w-full"/></label>
+                </div>
                 {canManage && <input aria-label={"Upload " + label + " background"} type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={(event) => setFiles((old) => ({ ...old, [key]: event.target.files?.[0] ?? undefined }))} className="block w-full text-xs" />}
               </div>;
             })}
