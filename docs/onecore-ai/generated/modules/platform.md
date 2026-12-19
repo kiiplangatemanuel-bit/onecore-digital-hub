@@ -315,6 +315,7 @@
 - `0179_product_client_provisioning`
 - `0183_healthcare_product_profile_types`
 - `0184_client_implementation_workflow`
+- `0185_portal_workflow_runtime_grants`
 
 ## Permission references
 - `has_effective_permission(db, membership, "finance", "read"):`
@@ -1284,6 +1285,7 @@
 - `apps/api/migrations/versions/0178_website_reviews.py`
 - `apps/api/migrations/versions/0179_product_client_provisioning.py`
 - `apps/api/migrations/versions/0184_client_implementation_workflow.py`
+- `apps/api/migrations/versions/0185_portal_workflow_runtime_grants.py`
 - `apps/api/onecore.manifest.json`
 - `apps/api/requirements.txt`
 - `apps/api/scripts/__init__.py`
@@ -1500,6 +1502,7 @@
 - `apps/web/src/routes/partners.register.tsx`
 - `apps/web/src/routes/partners.team.accept.tsx`
 - `apps/web/src/routes/partners.tsx`
+- `apps/web/src/routes/policies.tsx`
 - `apps/web/src/routes/pricing.tsx`
 - `apps/web/src/routes/privacy.tsx`
 - `apps/web/src/routes/products.$slug.tsx`
@@ -1510,6 +1513,7 @@
 - `apps/web/src/routes/reset-password.tsx`
 - `apps/web/src/routes/search.tsx`
 - `apps/web/src/routes/solutions.tsx`
+- `apps/web/src/routes/staffs.accept-invitation.tsx`
 - `apps/web/src/routes/staffs.login.tsx`
 - `apps/web/src/routes/status.tsx`
 - `apps/web/src/routes/support.track.tsx`
@@ -2121,12 +2125,14 @@
 - `_require_distinct_budget_approver`
 - `_require_document_access`
 - `_require_document_manager`
+- `_require_legal_document_editor`
 - `_require_org_admin`
 - `_requires_second_approver`
 - `_resolve_step_assignees`
 - `_retry_delay`
 - `_revision_refs`
 - `_role_administration_modules`
+- `_runtime_role_exists`
 - `_safe_theme`
 - `_save_company_signature`
 - `_scope`
@@ -2474,6 +2480,7 @@
 - `list_public_products`
 - `list_public_site_media`
 - `list_public_website_reviews`
+- `list_published_legal_documents`
 - `list_purchase_orders`
 - `list_qa_tenants`
 - `list_records`
@@ -2605,7 +2612,8 @@
 - `module:Assign:615`
 - `module:Assign:616`
 - `module:Assign:63`
-- `module:Assign:66`
+- `module:Assign:64`
+- `module:Assign:67`
 - `module:Assign:7`
 - `module:Assign:73`
 - `module:Assign:74`
@@ -2623,9 +2631,5 @@
 - `module:Expr:393`
 - `module:Expr:394`
 - `module:Expr:395`
-- `module:Expr:396`
-- `module:Expr:397`
-- `module:Expr:398`
-- `module:Expr:399`
 
 Discovered symbols are not proof of complete or deployed workflows; verify handlers, policies, migrations, tests and staging evidence.

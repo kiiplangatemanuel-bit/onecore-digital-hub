@@ -234,6 +234,7 @@
 - `test_role_default_is_used_only_when_no_override_or_role_entry_exists`
 - `test_role_matrix_deny_takes_precedence_over_role_default_allow`
 - `test_role_permission_matrix_http_replace_read_delete_and_tenant_isolation`
+- `test_root_can_invite_platform_staff_with_selected_responsibilities_and_staff_verifies`
 - `test_root_role_assignment_cannot_change_self_or_another_root`
 - `test_root_role_change_is_audited_and_invalidates_existing_tokens`
 - `test_root_superadmin_can_provision_tenant_with_existing_owner_and_initial_branch`
@@ -335,6 +336,7 @@
 - `apps/api/tests/test_platform_organization_profile.py`
 - `apps/api/tests/test_platform_programme.py`
 - `apps/api/tests/test_platform_routes.py`
+- `apps/api/tests/test_platform_staff_invitations.py`
 - `apps/api/tests/test_workspace_organization_mfa.py`
 - `apps/api/tests/test_workspace_organization_profile.py`
 - `apps/web/src/components/superadmin/CatalogControls.tsx`
@@ -348,6 +350,7 @@
 - `apps/web/src/components/superadmin/PublicAppearancePanel.tsx`
 - `apps/web/src/components/superadmin/PublicWebsitePanel.tsx`
 - `apps/web/src/components/superadmin/ReviewModerationPanel.tsx`
+- `apps/web/src/components/superadmin/StaffInvitationsPanel.tsx`
 - `apps/web/src/components/superadmin/SuperadminDocumentsPanel.tsx`
 - `apps/web/src/components/superadmin/SuperadminManagement.tsx`
 - `apps/web/src/components/superadmin/SuperadminWorkspace.tsx`
@@ -424,6 +427,7 @@
 - `PlatformSolutionCapability`
 - `PlatformSolutionCategory`
 - `PlatformSolutionCategoryPrice`
+- `PlatformStaffInvitationIn`
 - `PlatformSubscriptionCancelIn`
 - `PlatformSubscriptionLifecycleIn`
 - `ProductIn`
@@ -513,6 +517,7 @@
 - `create_platform_maintenance_window`
 - `create_platform_organization_branch`
 - `create_platform_organization_invitation`
+- `create_platform_staff_invitation`
 - `create_product`
 - `create_resource`
 - `delete_audit_event`
@@ -546,6 +551,7 @@
 - `list_platform_organizations`
 - `list_platform_roles`
 - `list_platform_security_events`
+- `list_platform_staff_invitations`
 - `list_platform_subscription_change_requests`
 - `list_platform_subscriptions`
 - `list_platform_users`
@@ -566,13 +572,13 @@
 - `module:Assign:2`
 - `module:Assign:23`
 - `module:Assign:24`
-- `module:Assign:2565`
 - `module:Assign:26`
+- `module:Assign:2734`
 - `module:Assign:28`
 - `module:Assign:3`
 - `module:Assign:33`
 - `module:Assign:4`
-- `module:Assign:46`
+- `module:Assign:47`
 - `module:Assign:5`
 - `module:Assign:6`
 - `module:Assign:7`
@@ -641,12 +647,14 @@
 - `request_module_publication`
 - `request_product_publication`
 - `require_tenant_entitlement`
+- `resend_platform_staff_invitation`
 - `review_company_verification`
 - `review_organization_legal_compliance`
 - `review_platform_subscription_change_request`
 - `revoke_all_user_sessions`
 - `revoke_invitation`
 - `revoke_platform_organization_invitation`
+- `revoke_platform_staff_invitation`
 - `rollback_global_config`
 - `set_global_config`
 - `set_organization_status`
@@ -781,6 +789,7 @@
 - `test_platform_role_catalog_contains_all_privileged_operations_roles`
 - `test_platform_role_permissions_are_explicit_and_least_privilege`
 - `test_platform_session_invalidation_increments_auth_version_and_audits_reason`
+- `test_platform_staff_invitations.py`
 - `test_platform_subscription_lifecycle_reason_is_normalized_and_nonblank`
 - `test_platform_subscription_lifecycle_route_is_registered`
 - `test_platform_subscription_lifecycle_transitions_are_audited_and_term_checked`

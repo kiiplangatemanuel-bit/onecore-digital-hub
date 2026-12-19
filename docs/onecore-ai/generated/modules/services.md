@@ -210,6 +210,7 @@
 - `queue_organization_registration_email`
 - `queue_password_reset_email`
 - `queue_payroll_payslip_email`
+- `queue_platform_staff_invitation_email`
 - `queue_verification_email`
 - `queue_workflow_email`
 - `queue_workflow_notifications`

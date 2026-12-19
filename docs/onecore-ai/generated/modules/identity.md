@@ -5,6 +5,7 @@
 **Status:** repository_discovery_only
 
 ## API routes
+- `/complete-platform-staff-invitation`
 - `/password-reset/confirm`
 - `/password-reset/request`
 - `/register-applicant`
@@ -39,6 +40,8 @@
 - `0122_support_worker_permissions`
 - `0153_hr_leave_entitlement_ledger`
 - `0155_identity_email_provider_receipts`
+- `0185_portal_workflow_runtime_grants`
+- `0186_restore_identity_and_client_workflow_rls`
 
 ## Permission references
 - `has_effective_permission(db, _membership("unknown"), "crm", "read")`
@@ -224,6 +227,7 @@
 - `apps/api/migrations/versions/0084_platform_permission_overrides.py`
 - `apps/api/migrations/versions/0122_support_worker_permissions.py`
 - `apps/api/migrations/versions/0155_identity_email_provider_receipts.py`
+- `apps/api/migrations/versions/0186_restore_identity_and_client_workflow_rls.py`
 - `apps/api/tests/test_auth_session_persistence.py`
 - `apps/api/tests/test_authorization.py`
 - `apps/api/tests/test_database_security.py`
@@ -357,8 +361,8 @@
 - `module:Assign:25`
 - `module:Assign:26`
 - `module:Assign:3`
-- `module:Assign:345`
-- `module:Assign:380`
+- `module:Assign:346`
+- `module:Assign:382`
 - `module:Assign:5`
 - `module:Assign:6`
 - `module:Assign:7`
