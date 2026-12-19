@@ -10,7 +10,7 @@ from app.api.internal_delivery import (
     _reject_secrets,
     _validate_status_readiness,
 )
-from app.core.security import platform_permissions_for_role
+from app.core.security import platform_permissions_for_role, platform_role_requires_mfa
 from app.api.platform_admin import PLATFORM_ROLE_CATALOG
 from app.main import app
 
@@ -51,6 +51,7 @@ def test_ceo_role_is_executive_not_platform_security_authority():
     assert "identity.roles.manage" not in grants
     assert "security.manage" not in grants
     assert any(role["code"] == "ceo" for role in PLATFORM_ROLE_CATALOG)
+    assert platform_role_requires_mfa("ceo") is True
 
 
 def test_nested_secrets_are_rejected_from_internal_records():
