@@ -1732,6 +1732,7 @@ function StudentPortalSection() {
         </p>
       )}
       {me.data && (
+        <>
         <header className="min-w-0 overflow-hidden rounded-xl border border-emerald-900/10 bg-[#167c4b] text-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-5 sm:px-7">
             <div className="min-w-0">
@@ -1763,6 +1764,7 @@ function StudentPortalSection() {
               {me.data.status}
             </span>
           </section>
+        </>
       )}
       <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <article className="min-w-0 overflow-hidden rounded-lg border border-amber-700/20 bg-[#e99a12] text-white shadow-sm">
