@@ -428,6 +428,9 @@ export function SuperadminWorkspace() {
           <SuperadminDocumentsPanel
             canManageDocuments={canManagePlatformArea(permissions.permissions, "legal_documents.manage")}
             canManageSignature={permissions.root}
+            canViewSignature={permissions.root || permissions.platform_role === "ceo"}
+            canActivateSignature={permissions.platform_role === "ceo"}
+            canSignDocuments={permissions.platform_role === "ceo"}
           />
         ) : activeTab === "myDeliveries" ? (
           <AssignedDeliveriesPanel />
