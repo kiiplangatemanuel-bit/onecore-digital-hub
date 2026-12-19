@@ -82,3 +82,25 @@ class TenantEntitlement(Base):
         CheckConstraint("limit_value IS NULL OR limit_value >= 0", name="ck_tenant_entitlement_limit"),
         Index("ix_tenant_entitlement_org_enabled", "organization_id", "enabled"),
     )
+
+
+class PlatformDocumentSignature(Base):
+    """Detached Ed25519 signature over the exact immutable document bytes."""
+    __tablename__ = "platform_document_signatures"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    document_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    document_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    document_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    signature_b64: Mapped[str] = mapped_column(Text, nullable=False)
+    public_key_b64: Mapped[str] = mapped_column(Text, nullable=False)
+    key_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    algorithm: Mapped[str] = mapped_column(String(24), nullable=False, default="Ed25519")
+    signer_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    signed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    storage_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (
+        UniqueConstraint("document_type", "document_id", "document_version", name="uq_platform_document_signature_version"),
+        Index("ix_platform_document_signature_hash", "document_sha256"),
+    )
