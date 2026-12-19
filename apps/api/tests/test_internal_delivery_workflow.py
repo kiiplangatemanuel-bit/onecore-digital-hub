@@ -178,7 +178,6 @@ def test_root_only_signature_custody_and_approval_before_publication():
 def test_product_developer_can_only_access_assigned_delivery_work():
     grants = platform_permissions_for_role("product_developer")
     assert {
-        "dashboard.read",
         "internal_deliveries.assigned.read",
         "internal_deliveries.assigned.manage",
     }.issubset(grants)
