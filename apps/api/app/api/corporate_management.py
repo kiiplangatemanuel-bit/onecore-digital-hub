@@ -345,7 +345,7 @@ def _build_corporate_contract_pdf(row, db):
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
     from app.api.platform_commerce import _s3
     from app.core.config import settings
-    from app.api.legal_documents import _stamp_snapshot, _read_pinned_brand_png, _pdf_escape
+    from app.api.legal_documents import PNG_SIGNATURE, _stamp_snapshot, _read_pinned_brand_png, _pdf_escape
 
     historical = row.branding_snapshot if isinstance(row.branding_snapshot, dict) else {}
     stamp = _stamp_snapshot(db)
