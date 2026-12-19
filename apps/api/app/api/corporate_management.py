@@ -305,7 +305,7 @@ def contracts(user:User=Depends(current_user),db:Session=Depends(get_db)):
             "document_key":x.document_key,"created_by":x.created_by,
             "approved_by_user_id":x.approved_by_user_id,
             "approved_at":x.approved_at.isoformat() if x.approved_at else None,
-            "branding_snapshot":x.branding_snapshot,
+            "branding_snapshot":x.branding_snapshot,"customer_snapshot":x.customer_snapshot,
             "signature":signature_summary(signature)})
     return result
 
@@ -313,7 +313,17 @@ def contracts(user:User=Depends(current_user),db:Session=Depends(get_db)):
 def create_contract(payload:ContractIn,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
     if not db.get(CorporateCustomer,payload.customer_id):raise HTTPException(404,"Customer not found")
     if payload.end_date and payload.start_date and payload.end_date < payload.start_date:raise HTTPException(422,"Contract end date must follow start date")
-    row=CorporateContract(**payload.model_dump(),created_by=user.id,branding_snapshot=capture_branding_snapshot(db));db.add(row);db.flush()
+    customer = db.get(CorporateCustomer, payload.customer_id)
+    if not customer: raise HTTPException(404, "Customer not found")
+    customer_snapshot = {
+        "customer_id": customer.id, "legal_name": customer.legal_name,
+        "contact_name": customer.contact_name, "email": customer.email,
+        "phone": customer.phone, "country": customer.country,
+        "captured_at": datetime.now(timezone.utc).isoformat(),
+    }
+    row=CorporateContract(**payload.model_dump(),created_by=user.id,
+        branding_snapshot=capture_branding_snapshot(db),customer_snapshot=customer_snapshot)
+    db.add(row);db.flush()
     _audit(db,user,"corporate.contract.created","corporate_contract",row.id);db.commit()
     return {"id":row.id,"contract_number":row.contract_number,"status":row.status}
 
@@ -376,8 +386,8 @@ def _build_corporate_contract_pdf(row, db, signed_at=None):
         leading=14, textColor=colors.HexColor("#243247"), spaceAfter=2.5*mm)
     meta = ParagraphStyle("OneCoreContractMeta", parent=styles["Normal"], fontSize=8,
         leading=11, textColor=colors.HexColor("#64748B"))
-    customer = db.get(CorporateCustomer, row.customer_id)
-    customer_name = customer.legal_name if customer else f"Customer #{row.customer_id}"
+    customer_snapshot = row.customer_snapshot if isinstance(row.customer_snapshot, dict) else {}
+    customer_name = customer_snapshot.get("legal_name") or f"Customer #{row.customer_id}"
     story = [
         Paragraph(_pdf_escape(row.title), title),
         Paragraph(_pdf_escape(f"ONECORE OFFICIAL CONTRACT · {row.contract_number} · VERSION 1"), meta),
@@ -454,7 +464,8 @@ def _corporate_contract_signing_manifest(row, pdf_sha256: str) -> bytes:
         "document_type": "corporate_contract", "document_id": str(row.id),
         "document_version": 1, "pdf_sha256": pdf_sha256,
         "contract_number": row.contract_number, "title": row.title,
-        "customer_id": row.customer_id, "value": str(row.value), "currency": row.currency,
+        "customer_id": row.customer_id, "customer_snapshot": row.customer_snapshot,
+        "value": str(row.value), "currency": row.currency,
         "start_date": row.start_date.isoformat() if row.start_date else None,
         "end_date": row.end_date.isoformat() if row.end_date else None,
         "renewal_date": row.renewal_date.isoformat() if row.renewal_date else None,
@@ -493,8 +504,9 @@ def sign_corporate_contract(contract_id: int, reason: str = Query(min_length=3, 
     if row is None: raise HTTPException(404, "Contract not found")
     if row.status != "approved" or not row.approved_by_user_id:
         raise HTTPException(409, "Only independently approved contracts can be signed")
-    if not isinstance(row.branding_snapshot, dict) or row.branding_snapshot.get("schema_version") != 1:
-        raise HTTPException(409, "This legacy contract has no immutable creation-time branding snapshot; reissue it before signing")
+    if (not isinstance(row.branding_snapshot, dict) or row.branding_snapshot.get("schema_version") != 1
+            or not isinstance(row.customer_snapshot, dict) or not row.customer_snapshot.get("legal_name")):
+        raise HTTPException(409, "This legacy contract has no immutable creation-time customer/branding snapshot; reissue it before signing")
     signing_at = datetime.now(timezone.utc)
     output = _build_corporate_contract_pdf(row, db, signing_at)
     raw = output.getvalue()
