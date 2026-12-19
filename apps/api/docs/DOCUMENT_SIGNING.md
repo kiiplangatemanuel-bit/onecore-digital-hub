@@ -2,11 +2,11 @@
 
 ## Cryptographic design
 
-OneCore uses Ed25519 detached signatures. The CEO signing action signs the SHA-256 digest of the exact PDF bytes produced for one immutable legal-document version. The signature record stores the document type and ID, version, SHA-256 digest, algorithm, key ID, public key, signature, CEO user ID, timestamp and private-storage object key. The signed PDF is stored separately in private object storage. Download and public verification re-read the exact stored bytes and verify both the digest and Ed25519 signature before returning success.
+OneCore uses Ed25519 detached signatures. The CEO signing action signs the SHA-256 digest of the exact PDF bytes produced for one immutable legal-document version. The signature record stores the document type and ID, version, signed manifest/PDF SHA-256 digest, source-file SHA-256 where applicable, algorithm, key ID, public key, signature, CEO user ID, timestamp and private-storage object key. The signed PDF is stored separately in private object storage. Download and public verification re-read the exact stored bytes and verify both the digest and Ed25519 signature before returning success.
 
 The PDF includes the approved logo, stamp, contact details and CEO signature artwork pinned to the document version. Those visual assets are not the cryptographic signature; the detached Ed25519 record provides tamper evidence. The public `/api/v1/legal-documents/{slug}/verify` endpoint verifies the stored PDF and returns the public verification material.
 
-Corporate contracts sign a canonical, versioned JSON representation of the contract fields and the captured branding snapshot. Registered corporate files are signed only after the private stored bytes match the SHA-256 digest supplied at registration and approved by a different user.
+Corporate contracts are rendered to branded PDFs using the logo, stamp and contact snapshot captured when the contract was created; the CEO Ed25519 signature covers the exact stored PDF bytes. Registered corporate files are signed through a canonical manifest containing the exact source-file SHA-256, document metadata and captured branding snapshot. The API verifies the stored source bytes against the registered digest before signing and rechecks both the source file and signed manifest during verification.
 
 ## Key encryption setup
 
