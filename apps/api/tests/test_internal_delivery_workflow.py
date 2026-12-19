@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
+from app.api.portal_workflows import _validate_recruitment_application_patch
 from app.api.internal_delivery import (
     KINDS,
     STATUSES,
@@ -22,6 +23,8 @@ def test_internal_workflow_routes_are_registered():
     assert "/api/v1/admin/internal-delivery/{record_id}" in paths
     assert "/api/v1/portals/admin/careers/applications" in paths
     assert "/api/v1/portals/admin/careers/interviewers" in paths
+    assert "/api/v1/portals/admin/careers/vacancies" in paths
+    assert "/api/v1/portals/admin/careers/vacancies/{vacancy_id}" in paths
 
 
 def test_internal_workflow_has_client_product_quote_and_delivery_records():
@@ -128,3 +131,27 @@ def test_only_submitted_quotation_can_be_accepted():
     with pytest.raises(HTTPException) as exc:
         _validate_status_readiness(row, "accepted")
     assert exc.value.status_code == 409
+
+
+def test_recruitment_admin_cannot_edit_applicant_submitted_content():
+    recruiter = SimpleNamespace(platform_role="recruitment_admin")
+    _validate_recruitment_application_patch(
+        {"interview_notes": "Panel notes", "interview_outcome": "passed"}, recruiter
+    )
+    with pytest.raises(HTTPException) as exc:
+        _validate_recruitment_application_patch({"cover_letter": "changed"}, recruiter)
+    assert exc.value.status_code == 403
+
+
+def test_applicant_cannot_edit_interview_metadata():
+    applicant = SimpleNamespace(platform_role=None)
+    with pytest.raises(HTTPException) as exc:
+        _validate_recruitment_application_patch({"interviewer_user_id": 12}, applicant)
+    assert exc.value.status_code == 403
+
+
+def test_recruitment_interview_outcome_is_validated():
+    recruiter = SimpleNamespace(platform_role="ceo")
+    with pytest.raises(HTTPException) as exc:
+        _validate_recruitment_application_patch({"interview_outcome": "hire_immediately"}, recruiter)
+    assert exc.value.status_code == 422
