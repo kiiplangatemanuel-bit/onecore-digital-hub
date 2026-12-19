@@ -353,8 +353,13 @@ def test_ceo_signs_exact_legal_pdf_and_signature_detects_tampering(monkeypatch):
             document_type="legal", document_id=str(draft["id"]), document_version=1
         ).one()
         from app.services.document_security import verify_document_bytes
-        assert verify_document_bytes(signature, b"%PDF-1.7 exact immutable bytes") is True
-        assert verify_document_bytes(signature, b"%PDF-1.7 tampered bytes") is False
+        from app.api.legal_documents import _legal_document_signing_manifest
+        signed_row = db.get(PortalWorkflowRecord, draft["id"])
+        manifest = _legal_document_signing_manifest(signed_row, signature.file_sha256)
+        assert verify_document_bytes(signature, manifest) is True
+        tampered_manifest = _legal_document_signing_manifest(signed_row, "0" * 64)
+        assert verify_document_bytes(signature, tampered_manifest) is False
+        assert signature.file_sha256 == __import__("hashlib").sha256(b"%PDF-1.7 exact immutable bytes").hexdigest()
 
         published = publish_legal_document(
             draft["id"], LegalDocumentAction(reason="Publish signed version"), author, db,
