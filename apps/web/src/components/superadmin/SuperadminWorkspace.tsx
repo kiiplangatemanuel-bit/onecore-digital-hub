@@ -392,7 +392,8 @@ export function SuperadminWorkspace() {
         )}
         {activeTab === "documents" ? (
           <SuperadminDocumentsPanel
-            canManageSignature={canManagePlatformArea(permissions.permissions, "legal_documents.manage")}
+            canManageDocuments={canManagePlatformArea(permissions.permissions, "legal_documents.manage")}
+            canManageSignature={permissions.root}
           />
         ) : activeTab === "productCentre" ? (
           <ProductClientCentrePanel
