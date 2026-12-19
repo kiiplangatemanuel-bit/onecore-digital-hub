@@ -21,7 +21,7 @@ from app.core.platform_catalog_models import PlatformGlobalConfig
 from app.core.security import current_user, require_platform_permission
 from app.core.platform_catalog_models import PlatformDocumentSignature
 from app.services.document_security import (
-    activate_signing_key, require_ceo_mfa,
+    activate_signing_key, require_ceo_mfa, require_active_signing_key,
     sign_document_bytes, signature_summary, verify_document_bytes,
 )
 
@@ -820,6 +820,7 @@ def publish_legal_document(
     ).first()
     if signature is None or not signature.storage_key:
         raise HTTPException(409, "The CEO must digitally sign this exact approved version before publication")
+    require_active_signing_key(db, signature.key_id)
     _signed_pdf_bytes(db, signature)
     stamp = p.get("corporate_stamp")
     if not isinstance(stamp, dict) or not stamp.get("signature_activated_at"):
