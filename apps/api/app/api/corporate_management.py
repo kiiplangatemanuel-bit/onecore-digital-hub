@@ -580,7 +580,7 @@ def contract_status(contract_id:int,status:str,user:User=Depends(require_platfor
         if signature is None:
             raise HTTPException(409,"A contract must be independently approved and digitally signed before it can be sent or activated")
         require_active_signing_key(db, signature.key_id)
-        _signed_contract_pdf(db, signature)
+        _signed_contract_pdf(db, signature, row)
     row.status=status;_audit(db,user,"corporate.contract.status_changed","corporate_contract",row.id);db.commit()
     return {"id":row.id,"status":row.status}
 
