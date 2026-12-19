@@ -286,8 +286,25 @@ def create_customer(payload:CustomerIn,user:User=Depends(require_platform_admin)
     return {"id":row.id,"legal_name":row.legal_name,"status":row.status}
 
 @router.get("/contracts")
-def contracts(user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
-    return [{"id":x.id,"customer_id":x.customer_id,"contract_number":x.contract_number,"title":x.title,"status":x.status,"value":str(x.value),"currency":x.currency,"start_date":x.start_date.isoformat() if x.start_date else None,"end_date":x.end_date.isoformat() if x.end_date else None,"renewal_date":x.renewal_date.isoformat() if x.renewal_date else None,"document_key":x.document_key} for x in db.query(CorporateContract).order_by(CorporateContract.created_at.desc()).limit(500).all()]
+def contracts(user:User=Depends(current_user),db:Session=Depends(get_db)):
+    _require_ceo_or_superadmin(user)
+    rows = db.query(CorporateContract).order_by(CorporateContract.created_at.desc()).limit(500).all()
+    result = []
+    for x in rows:
+        signature = db.query(PlatformDocumentSignature).filter_by(
+            document_type="corporate_contract", document_id=str(x.id), document_version=1
+        ).first()
+        result.append({"id":x.id,"customer_id":x.customer_id,"contract_number":x.contract_number,
+            "title":x.title,"status":x.status,"value":str(x.value),"currency":x.currency,
+            "start_date":x.start_date.isoformat() if x.start_date else None,
+            "end_date":x.end_date.isoformat() if x.end_date else None,
+            "renewal_date":x.renewal_date.isoformat() if x.renewal_date else None,
+            "document_key":x.document_key,"created_by":x.created_by,
+            "approved_by_user_id":x.approved_by_user_id,
+            "approved_at":x.approved_at.isoformat() if x.approved_at else None,
+            "branding_snapshot":x.branding_snapshot,
+            "signature":signature_summary(signature)})
+    return result
 
 @router.post("/contracts",status_code=201)
 def create_contract(payload:ContractIn,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
@@ -420,15 +437,24 @@ def complete_followup(followup_id:int,notes:str="",user:User=Depends(require_pla
     return {"id":row.id,"status":row.status,"completed_at":row.completed_at.isoformat()}
 
 @router.get("/documents")
-def documents(customer_id:int|None=None,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+def documents(customer_id:int|None=None,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    _require_ceo_or_superadmin(user)
     query=db.query(CorporateDocument)
     if customer_id is not None:query=query.filter_by(customer_id=customer_id)
     rows=query.order_by(CorporateDocument.created_at.desc()).limit(500).all()
-    return [{"id":x.id,"customer_id":x.customer_id,"project_id":x.project_id,"contract_id":x.contract_id,
-        "name":x.name,"category":x.category,"content_type":x.content_type,"content_sha256":x.content_sha256,
-        "version":x.version,"status":x.status,"approved_by_user_id":x.approved_by_user_id,
-        "approved_at":x.approved_at.isoformat() if x.approved_at else None,
-        "branding_snapshot":x.branding_snapshot,"created_at":x.created_at.isoformat()} for x in rows]
+    result = []
+    for x in rows:
+        signature = db.query(PlatformDocumentSignature).filter_by(
+            document_type="corporate_document", document_id=str(x.id), document_version=x.version
+        ).first()
+        result.append({"id":x.id,"customer_id":x.customer_id,"project_id":x.project_id,"contract_id":x.contract_id,
+            "name":x.name,"category":x.category,"content_type":x.content_type,"content_sha256":x.content_sha256,
+            "version":x.version,"status":x.status,"uploaded_by":x.uploaded_by,
+            "approved_by_user_id":x.approved_by_user_id,
+            "approved_at":x.approved_at.isoformat() if x.approved_at else None,
+            "branding_snapshot":x.branding_snapshot,"signature":signature_summary(signature),
+            "created_at":x.created_at.isoformat()})
+    return result
 
 
 @router.post("/documents",status_code=201)
