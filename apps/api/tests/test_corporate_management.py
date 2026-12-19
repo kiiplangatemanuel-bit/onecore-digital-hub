@@ -16,6 +16,11 @@ def test_corporate_management_tables_are_registered():
     assert CorporateProjectAssignment.__tablename__ == "corporate_project_assignments"
     assert CorporateFollowUp.__tablename__ == "corporate_followups"
     assert CorporateDocument.__tablename__ == "corporate_documents"
+    assert hasattr(CorporateDocument, "branding_snapshot")
+    assert hasattr(CorporateDocument, "approved_by_user_id")
+    assert hasattr(CorporateDocument, "content_sha256")
+    assert hasattr(CorporateContract, "branding_snapshot")
+    assert hasattr(CorporateContract, "approved_by_user_id")
     assert CorporateQuotation.__tablename__ == "corporate_quotations"
 
 
@@ -31,6 +36,12 @@ def test_corporate_management_routes_are_registered():
     assert "/api/v1/corporate/leads/{lead_id}/convert-to-customer" in paths
     assert "/api/v1/corporate/customers" in paths
     assert "/api/v1/corporate/contracts" in paths
+    assert "/api/v1/corporate/contracts/{contract_id}/approve" in paths
+    assert "/api/v1/corporate/contracts/{contract_id}/sign" in paths
+    assert "/api/v1/corporate/contracts/{contract_id}/verify" in paths
+    assert "/api/v1/corporate/documents/{document_id}/approve" in paths
+    assert "/api/v1/corporate/documents/{document_id}/sign" in paths
+    assert "/api/v1/corporate/documents/{document_id}/verify" in paths
     assert "/api/v1/corporate/projects" in paths
     assert "/api/v1/corporate/projects/{project_id}/assignments" in paths
     assert "/api/v1/corporate/staff" in paths
@@ -197,3 +208,21 @@ def test_client_portal_migration_is_additive_and_has_scoped_constraints():
     assert "invitation_token_hash" in source
     assert "visibility IN ('internal','approved')" in source
     assert "ondelete='CASCADE'" in source or 'ondelete="CASCADE"' in source
+
+
+def test_ceo_report_export_accepts_csv_pdf_and_xlsx_with_month_window():
+    from app.main import app
+    schema = app.openapi()["paths"]["/api/v1/corporate/ceo/reports/export"]["get"]
+    params = {item["name"]: item for item in schema["parameters"]}
+    assert params["format"]["schema"]["pattern"] == "^(csv|pdf|xlsx)$"
+    assert params["months"]["schema"]["minimum"] == 1
+    assert params["months"]["schema"]["maximum"] == 36
+
+
+def test_corporate_document_signing_requires_ceo_mfa_and_immutable_file_hash():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "corporate_management.py").read_text(encoding="utf-8")
+    assert "require_ceo_mfa(db, user)" in source
+    assert "The stored corporate document bytes do not match the approved SHA-256 hash" in source
+    assert "The document author cannot approve their own document" in source
+    assert "The contract author cannot approve their own contract" in source
