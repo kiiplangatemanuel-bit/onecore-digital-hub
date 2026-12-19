@@ -373,11 +373,13 @@ def _build_corporate_contract_pdf(row, db):
         leading=14, textColor=colors.HexColor("#243247"), spaceAfter=2.5*mm)
     meta = ParagraphStyle("OneCoreContractMeta", parent=styles["Normal"], fontSize=8,
         leading=11, textColor=colors.HexColor("#64748B"))
+    customer = db.get(CorporateCustomer, row.customer_id)
+    customer_name = customer.legal_name if customer else f"Customer #{row.customer_id}"
     story = [
         Paragraph(_pdf_escape(row.title), title),
         Paragraph(_pdf_escape(f"ONECORE OFFICIAL CONTRACT · {row.contract_number} · VERSION 1"), meta),
         Spacer(1, 6*mm),
-        Paragraph(_pdf_escape(f"Customer reference: {row.customer_id}"), body),
+        Paragraph(_pdf_escape(f"Contracting customer: {customer_name}"), body),
         Paragraph(_pdf_escape(f"Contract value: {row.currency} {row.value}"), body),
         Paragraph(_pdf_escape(f"Start date: {row.start_date.isoformat() if row.start_date else 'Not specified'}"), body),
         Paragraph(_pdf_escape(f"End date: {row.end_date.isoformat() if row.end_date else 'Not specified'}"), body),
