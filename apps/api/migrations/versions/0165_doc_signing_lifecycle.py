@@ -43,8 +43,42 @@ def upgrade():
     )
     op.create_index("ix_platform_document_signature_hash", "platform_document_signatures", ["document_sha256"])
 
+    bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        op.execute("""
+            CREATE FUNCTION onecore_reject_document_signature_mutation()
+            RETURNS trigger AS $
+            BEGIN
+                RAISE EXCEPTION 'platform_document_signatures is append-only';
+            END;
+            $ LANGUAGE plpgsql;
+        """)
+        op.execute("""
+            CREATE TRIGGER trg_platform_document_signatures_immutable
+            BEFORE UPDATE OR DELETE ON platform_document_signatures
+            FOR EACH ROW EXECUTE FUNCTION onecore_reject_document_signature_mutation();
+        """)
+    elif bind.dialect.name == "sqlite":
+        op.execute("""
+            CREATE TRIGGER trg_platform_document_signatures_no_update
+            BEFORE UPDATE ON platform_document_signatures
+            BEGIN SELECT RAISE(ABORT, 'platform_document_signatures is append-only'); END;
+        """)
+        op.execute("""
+            CREATE TRIGGER trg_platform_document_signatures_no_delete
+            BEFORE DELETE ON platform_document_signatures
+            BEGIN SELECT RAISE(ABORT, 'platform_document_signatures is append-only'); END;
+        """)
+
 
 def downgrade():
+    bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        op.execute("DROP TRIGGER IF EXISTS trg_platform_document_signatures_immutable ON platform_document_signatures")
+        op.execute("DROP FUNCTION IF EXISTS onecore_reject_document_signature_mutation()")
+    elif bind.dialect.name == "sqlite":
+        op.execute("DROP TRIGGER IF EXISTS trg_platform_document_signatures_no_update")
+        op.execute("DROP TRIGGER IF EXISTS trg_platform_document_signatures_no_delete")
     op.drop_index("ix_platform_document_signature_hash", table_name="platform_document_signatures")
     op.drop_table("platform_document_signatures")
     op.drop_constraint("ck_corporate_document_sha256", "corporate_documents", type_="check")
