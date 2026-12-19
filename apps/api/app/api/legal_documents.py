@@ -297,6 +297,12 @@ def _stamp_snapshot(db: Session) -> dict:
     required = ("object_key", "sha256", "signer_name", "signer_title", "authorization_reference")
     if any(not signature.get(key) for key in required):
         raise HTTPException(409, "The current CEO signature record is incomplete; replace it before publishing")
+    if (not isinstance(signature.get("object_key"), str)
+            or not signature["object_key"].startswith("platform/legal/company-signatures/")
+            or not isinstance(signature.get("sha256"), str)
+            or len(signature["sha256"]) != 64
+            or any(ch not in "0123456789abcdef" for ch in signature["sha256"].lower())):
+        raise HTTPException(409, "The activated CEO signature asset reference or digest is invalid")
     appearance = db.query(PlatformGlobalConfig).filter_by(
         config_key="onecore_public_site_appearance", is_current=True
     ).first()
@@ -611,13 +617,17 @@ def preview_company_signature(
     from app.api.platform_commerce import _s3
     from app.core.config import settings
 
+    object_key = row.value.get("object_key")
+    if not isinstance(object_key, str) or not object_key.startswith("platform/legal/company-signatures/"):
+        raise HTTPException(502, "Stored CEO signature reference is invalid")
     try:
-        remote = _s3().get_object(Bucket=settings.s3_bucket, Key=row.value["object_key"])
+        remote = _s3().get_object(Bucket=settings.s3_bucket, Key=object_key)
         raw = remote["Body"].read(MAX_SIGNATURE_BYTES + 1)
     except Exception as exc:
         raise HTTPException(503, "Private CEO signature storage is temporarily unavailable") from exc
-    if not raw.startswith(PNG_SIGNATURE) or len(raw) > MAX_SIGNATURE_BYTES:
-        raise HTTPException(502, "Stored CEO signature failed image validation")
+    if (not raw.startswith(PNG_SIGNATURE) or len(raw) > MAX_SIGNATURE_BYTES
+            or hashlib.sha256(raw).hexdigest() != row.value.get("sha256")):
+        raise HTTPException(502, "Stored CEO signature failed image integrity validation")
     return Response(
         raw,
         media_type="image/png",
