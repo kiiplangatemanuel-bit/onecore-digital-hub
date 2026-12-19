@@ -101,8 +101,6 @@ def run_migrations_online():
                     END IF;
                     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'onecore_api') THEN
                         CREATE ROLE onecore_api NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
-                    ELSE
-                        ALTER ROLE onecore_api NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
                     END IF;
                     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'onecore_login') THEN
                         CREATE ROLE onecore_login LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
