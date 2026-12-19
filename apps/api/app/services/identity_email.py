@@ -180,6 +180,8 @@ def queue_platform_staff_invitation_email(
     user_id: int,
     email: str,
     full_name: str,
+    platform_role: str,
+    responsibilities: list[str],
     token: str,
     token_hash: str,
     expires_at: datetime,
