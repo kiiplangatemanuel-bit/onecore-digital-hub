@@ -112,7 +112,51 @@ function CeoDashboard() {
             <div className="mt-3 flex gap-2"><button disabled={decision.isPending} onClick={()=>decision.mutate({id:row.id,decision:"approve",comment:comments[row.id]??""})} className="rounded-lg bg-emerald-300 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50">Approve</button><button disabled={decision.isPending || !(comments[row.id]??"").trim()} onClick={()=>decision.mutate({id:row.id,decision:"reject",comment:comments[row.id]??""})} className="rounded-lg border border-rose-400/50 px-4 py-2 text-sm font-semibold text-rose-200 disabled:opacity-50">Reject</button></div>
           </div>)}</div>}
       </section>
+      <CeoQuotationInbox />
       <footer className="flex flex-wrap justify-between gap-3 border-t border-white/10 pt-4 text-xs text-slate-500"><span>Executive data is read from the existing OneCore database.</span><span>Updated {dashboard.data?.generated_at ? new Date(dashboard.data.generated_at).toLocaleString() : "—"}</span></footer>
     </div>
   </main>;
+}
+
+
+type Quotation = {
+  id:number; reference:string; project_name:string; project_description:string;
+  client_name:string; client_email:string; client_phone:string; preferred_call_time:string;
+  status:string; call_status:string; call_notes:string; next_call_at:string|null;
+  last_called_at:string|null; created_at:string;
+};
+
+function CeoQuotationInbox() {
+  const qc = useQueryClient();
+  const [outcomes,setOutcomes] = useState<Record<number,string>>({});
+  const [notes,setNotes] = useState<Record<number,string>>({});
+  const [nextCalls,setNextCalls] = useState<Record<number,string>>({});
+  const rows = useQuery({
+    queryKey:["ceo-project-quotations"],
+    queryFn:()=>apiRequest<Quotation[]>("/corporate/ceo/quotations"),
+    retry:false,
+  });
+  const saveCall = useMutation({
+    mutationFn:({id,call_status,call_notes,next_call_at}:{id:number;call_status:string;call_notes:string;next_call_at:string|null})=>
+      apiRequest<Quotation>(`/corporate/ceo/quotations/${id}/call`,{method:"PATCH",body:{call_status,call_notes,next_call_at}}),
+    onSuccess:async()=>{toast.success("Client call outcome saved");await qc.invalidateQueries({queryKey:["ceo-project-quotations"]});},
+    onError:e=>toast.error(e instanceof Error?e.message:"Call outcome could not be saved"),
+  });
+  const items=rows.data??[];
+  return <section className="rounded-2xl border border-cyan-300/20 bg-cyan-300/[.04] p-5">
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">Client project quotations</h2><p className="mt-1 text-xs text-slate-400">Requests submitted by clients. CEO and Root Superadmin can review and contact every requester.</p></div><span className="rounded-full bg-cyan-300/15 px-3 py-1 text-xs text-cyan-200">{items.filter(x=>x.status!=="closed").length} open</span></div>
+    {rows.isLoading?<p className="mt-5 text-sm text-slate-400">Loading client requests…</p>:rows.error?<p role="alert" className="mt-5 text-sm text-amber-200">{rows.error instanceof Error?rows.error.message:"Quotation inbox unavailable"}</p>:items.length===0?<p className="mt-5 rounded-xl bg-white/5 p-4 text-sm text-slate-400">No client quotation requests have been submitted yet.</p>:
+    <div className="mt-5 space-y-4">{items.map(q=><article key={q.id} className="rounded-xl border border-white/10 bg-slate-900/80 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="text-xs font-semibold text-cyan-300">{q.reference}</p><h3 className="mt-1 text-base font-semibold">{q.project_name}</h3><p className="mt-1 text-xs text-slate-400">{q.client_name} · {new Date(q.created_at).toLocaleString()}</p></div><span className="rounded-full bg-white/10 px-2 py-1 text-xs capitalize">{q.status.replaceAll("_"," ")}</span></div>
+      <p className="mt-3 whitespace-pre-wrap text-sm text-slate-300">{q.project_description}</p>
+      <div className="mt-3 grid gap-2 text-sm sm:grid-cols-2"><p><span className="text-slate-500">Email:</span> <a className="text-cyan-200 underline" href={`mailto:${q.client_email}`}>{q.client_email}</a></p><p><span className="text-slate-500">Phone:</span> <a className="text-cyan-200 underline" href={`tel:${q.client_phone}`}>{q.client_phone}</a></p><p className="text-slate-400 sm:col-span-2">Preferred call time: {q.preferred_call_time||"Not specified"}</p></div>
+      <div className="mt-4 grid gap-3 border-t border-white/10 pt-4 sm:grid-cols-2">
+        <label className="text-xs text-slate-300">Call outcome<select value={outcomes[q.id]??"called"} onChange={e=>setOutcomes(v=>({...v,[q.id]:e.target.value}))} className="mt-1 h-10 w-full rounded-md border border-white/15 bg-slate-950 px-2 text-sm"><option value="called">Called — spoke to client</option><option value="no_answer">No answer</option><option value="left_message">Left a message</option><option value="follow_up">Follow-up required</option></select></label>
+        <label className="text-xs text-slate-300">Next call (optional)<input type="datetime-local" value={nextCalls[q.id]??""} onChange={e=>setNextCalls(v=>({...v,[q.id]:e.target.value}))} className="mt-1 h-10 w-full rounded-md border border-white/15 bg-slate-950 px-2 text-sm"/></label>
+      </div>
+      <label className="mt-3 block text-xs text-slate-300">Call notes<textarea value={notes[q.id]??q.call_notes??""} onChange={e=>setNotes(v=>({...v,[q.id]:e.target.value}))} rows={2} placeholder="Record discussion, requirements, next steps…" className="mt-1 w-full rounded-md border border-white/15 bg-slate-950 px-3 py-2 text-sm"/></label>
+      <div className="mt-3 flex flex-wrap gap-2"><a href={`tel:${q.client_phone}`} className="rounded-lg bg-cyan-300 px-4 py-2 text-sm font-semibold text-slate-950">Call client</a><a href={`mailto:${q.client_email}?subject=${encodeURIComponent("OneCore project enquiry "+q.reference)}`} className="rounded-lg border border-white/20 px-4 py-2 text-sm">Email client</a><button disabled={saveCall.isPending} onClick={()=>saveCall.mutate({id:q.id,call_status:outcomes[q.id]??"called",call_notes:notes[q.id]??q.call_notes??"",next_call_at:nextCalls[q.id]?new Date(nextCalls[q.id]).toISOString():null})} className="rounded-lg border border-emerald-300/50 px-4 py-2 text-sm font-semibold text-emerald-200 disabled:opacity-50">Save call outcome</button></div>
+      {q.last_called_at&&<p className="mt-2 text-xs text-slate-500">Last call logged: {new Date(q.last_called_at).toLocaleString()} · {q.call_status.replaceAll("_"," ")}</p>}
+    </article>)}</div>}
+  </section>;
 }
