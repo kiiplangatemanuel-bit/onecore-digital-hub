@@ -375,6 +375,11 @@ PLATFORM_ROLE_PERMISSIONS = {
     },
     "analytics_admin": {"dashboard.read", "analytics.read", "audit.read"},
     "recruitment_admin": {"dashboard.read", "careers.read", "careers.manage"},
+    "ceo": {
+        "dashboard.read", "identity.users.read", "internal_clients.read", "internal_clients.manage",
+        "careers.read", "careers.manage", "global_config.read", "global_config.manage",
+        "notices.read", "notices.create", "notices.publish", "legal_documents.manage", "audit.read",
+    },
 }
 
 
