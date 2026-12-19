@@ -48,13 +48,12 @@ def _member(db: Session, conversation_id: int, user_id: int):
     ).first()
 
 def _conversation_out(db: Session, row: PlatformConversation, user_id: int):
-    members = db.query(PlatformConversationMember, User).join(
-        User, User.id == PlatformConversationMember.user_id
-    ).filter(PlatformConversationMember.conversation_id == row.id).all()
+    own = _member(db, row.id, user_id)
+    member_ids = [item[0] for item in db.query(PlatformConversationMember.user_id).filter_by(conversation_id=row.id).all()]
+    people = db.query(User).filter(User.id.in_(member_ids)).all() if member_ids else []
     last = db.query(PlatformMessage).filter_by(conversation_id=row.id).order_by(
         PlatformMessage.created_at.desc(), PlatformMessage.id.desc()
     ).first()
-    own = _member(db, row.id, user_id)
     unread = db.query(func.count(PlatformMessage.id)).filter(
         PlatformMessage.conversation_id == row.id,
         PlatformMessage.sender_user_id != user_id,
@@ -62,7 +61,7 @@ def _conversation_out(db: Session, row: PlatformConversation, user_id: int):
     ).scalar() or 0
     return {
         "id": row.id, "title": row.title, "is_group": row.is_group,
-        "members": [{"id": u.id, "full_name": u.full_name, "platform_role": u.platform_role} for _, u in members],
+        "members": [{"id": person.id, "full_name": person.full_name, "platform_role": person.platform_role} for person in people],
         "last_message": {"body": last.body, "sender_user_id": last.sender_user_id, "created_at": last.created_at.isoformat()} if last else None,
         "unread_count": unread, "updated_at": row.updated_at.isoformat(),
     }
@@ -137,3 +136,25 @@ def mark_read(conversation_id: int, user: User = Depends(require_platform_permis
     db.add(AuditEvent(actor_user_id=user.id, action="platform.message.conversation_read", resource_type="platform_conversation", resource_id=str(conversation_id)))
     db.commit()
     return {"conversation_id": conversation_id, "read_at": member.last_read_at.isoformat()}
+
+@router.get("/notifications")
+def message_notifications(user: User = Depends(require_platform_permission("messages.read")), db: Session = Depends(get_db)):
+    memberships = db.query(PlatformConversationMember).filter_by(user_id=user.id).all()
+    conversation_ids = [item.conversation_id for item in memberships]
+    if not conversation_ids:
+        return {"unread_count": 0, "mentions": []}
+    unread_count = db.query(func.count(PlatformMessage.id)).filter(
+        PlatformMessage.conversation_id.in_(conversation_ids),
+        PlatformMessage.sender_user_id != user.id,
+    ).scalar() or 0
+    mentions = db.query(PlatformMessageMention, PlatformMessage).join(
+        PlatformMessage, PlatformMessage.id == PlatformMessageMention.message_id
+    ).filter(
+        PlatformMessageMention.mentioned_user_id == user.id,
+        PlatformMessage.conversation_id.in_(conversation_ids),
+    ).order_by(PlatformMessage.created_at.desc()).limit(20).all()
+    return {"unread_count": unread_count, "mentions": [
+        {"message_id": mention.id, "conversation_id": message.conversation_id, "body": message.body,
+         "sender_user_id": message.sender_user_id, "created_at": message.created_at.isoformat()}
+        for mention, message in mentions
+    ]}
