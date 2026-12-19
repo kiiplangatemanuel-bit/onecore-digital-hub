@@ -99,6 +99,25 @@ def upgrade() -> None:
     """)
 
     op.execute("""
+        CREATE POLICY portal_workflow_recruitment_publish
+        ON portal_workflow_records
+        FOR INSERT WITH CHECK (
+            owner_user_id = NULLIF(current_setting('app.user_id', true), '')::integer
+            AND portal_key = 'careers'
+            AND record_type IN ('vacancy', 'company_information')
+            AND organization_id IS NULL
+            AND visibility = 'public'
+            AND status = 'published'
+            AND EXISTS (
+                SELECT 1 FROM users u
+                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                  AND u.platform_role = 'recruitment_admin'
+                  AND u.is_active = true
+            )
+        )
+    """)
+
+    op.execute("""
         CREATE POLICY portal_workflow_onecore_admin_update
         ON portal_workflow_records
         FOR UPDATE
@@ -174,5 +193,6 @@ def downgrade() -> None:
     if op.get_bind().dialect.name != "postgresql":
         return
     op.execute("DROP POLICY IF EXISTS portal_workflow_onecore_admin_update ON portal_workflow_records")
+    op.execute("DROP POLICY IF EXISTS portal_workflow_recruitment_publish ON portal_workflow_records")
     op.execute("DROP POLICY IF EXISTS portal_workflow_onecore_admin_insert ON portal_workflow_records")
     op.execute("DROP POLICY IF EXISTS portal_workflow_onecore_admin_select ON portal_workflow_records")
