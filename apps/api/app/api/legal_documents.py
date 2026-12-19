@@ -559,7 +559,7 @@ def sign_legal_document(
         row.payload = {**_payload(row), "signed_at": signature.signed_at.isoformat(),
                        "signed_by_user_id": user.id, "signed_pdf_sha256": digest,
                        "signature_key_id": signature.key_id, "signature_algorithm": signature.algorithm}
-        _audit(db, user, row, "legal_document.cryptographically_signed", data.reason)
+        _audit(db, user, row, "legal_document.cryptographically_signed", f"{data.reason};sha256={signature.document_sha256};key_id={signature.key_id};signed_at={signature.signed_at.isoformat()}")
         db.commit()
         db.refresh(row)
     except Exception:
