@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Download, FilePlus2, FileText, Globe, Pencil, Plus, RefreshCw, Send, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { apiRequest, describeApiError } from "@/lib/api";
+import { apiRequest, describeApiError, getApiBaseUrl } from "@/lib/api";
 import { toast } from "sonner";
 
 type LegalDocument = {
@@ -100,7 +100,7 @@ export function LegalDocumentsManager({enabled,canSignDocuments=false}:{enabled:
             {doc.status==="approved"&&canSignDocuments&&!doc.signed_at&&<Button type="button" size="sm" disabled={saving} onClick={()=>void action(doc,"sign")}><ShieldCheck className="mr-1.5 size-3.5"/>CEO sign exact PDF</Button>}
             {doc.status==="approved"&&doc.signed_at&&<Button type="button" size="sm" disabled={saving} onClick={()=>void action(doc,"publish")}><Send className="mr-1.5 size-3.5"/>Publish signed version</Button>}
             {doc.status==="published"&&<Button type="button" size="sm" variant="outline" disabled={saving} onClick={()=>void action(doc,"unpublish")}><ShieldCheck className="mr-1.5 size-3.5"/>Unpublish</Button>}
-            {doc.published_version&&<><a href={`/legal-documents/${doc.slug}`} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium"><Globe className="size-3.5"/>Public page</a><a href={`/legal-documents/${doc.slug}/pdf`} className="inline-flex min-h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium"><Download className="size-3.5"/>PDF</a><a href={`/api/v1/legal-documents/${doc.slug}/verify`} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium">Verify signature</a></>}
+            {doc.published_version&&<><a href={`/legal-documents/${doc.slug}`} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium"><Globe className="size-3.5"/>Public page</a><a href={`/legal-documents/${doc.slug}/pdf`} className="inline-flex min-h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium"><Download className="size-3.5"/>PDF</a><a href={`${getApiBaseUrl()}/api/v1/legal-documents/${doc.slug}/verify`} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium">Verify signature</a></>}
           </div>
         </article>)}
       </div>
