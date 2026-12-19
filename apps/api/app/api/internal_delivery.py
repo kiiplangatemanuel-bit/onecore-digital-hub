@@ -172,6 +172,12 @@ def _validate_payload(db: Session, kind: str, payload: dict):
                 raise HTTPException(422, "quoted_amount must be a valid non-negative amount")
         if payload.get("currency") and not (len(str(payload["currency"])) == 3 and str(payload["currency"]).isalpha()):
             raise HTTPException(422, "currency must be a three-letter code")
+        for key in ("valid_until", "follow_up_at"):
+            if payload.get(key):
+                try:
+                    date.fromisoformat(str(payload[key])[:10])
+                except ValueError:
+                    raise HTTPException(422, f"{key} must be a valid ISO date")
     elif kind == "activity":
         client = _get(db, "client", _integer(payload, "client_id"))
         if payload["activity_type"] not in {"email", "phone", "meeting", "message", "internal_note", "follow_up"}:
