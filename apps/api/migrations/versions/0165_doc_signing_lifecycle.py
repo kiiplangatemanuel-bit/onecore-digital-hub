@@ -10,6 +10,7 @@ depends_on = None
 
 def upgrade():
     op.add_column("corporate_contracts", sa.Column("branding_snapshot", sa.JSON(), nullable=True))
+    op.add_column("corporate_contracts", sa.Column("customer_snapshot", sa.JSON(), nullable=True))
     op.add_column("corporate_contracts", sa.Column("approved_by_user_id", sa.Integer(), sa.ForeignKey("users.id"), nullable=True))
     op.add_column("corporate_contracts", sa.Column("approved_at", sa.DateTime(timezone=True), nullable=True))
 
@@ -92,4 +93,5 @@ def downgrade():
     op.drop_column("corporate_documents", "content_sha256")
     op.drop_column("corporate_contracts", "approved_at")
     op.drop_column("corporate_contracts", "approved_by_user_id")
+    op.drop_column("corporate_contracts", "customer_snapshot")
     op.drop_column("corporate_contracts", "branding_snapshot")
