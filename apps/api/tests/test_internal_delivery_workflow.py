@@ -21,6 +21,7 @@ def test_internal_workflow_routes_are_registered():
     paths = app.openapi()["paths"]
     assert "/api/v1/admin/internal-delivery" in paths
     assert "/api/v1/admin/internal-delivery/{record_id}" in paths
+    assert "/api/v1/admin/internal-delivery/staff" in paths
     assert "/api/v1/admin/internal-delivery/assigned" in paths
     assert "/api/v1/admin/internal-delivery/{record_id}/assigned" in paths
     assert "/api/v1/portals/admin/careers/applications" in paths
