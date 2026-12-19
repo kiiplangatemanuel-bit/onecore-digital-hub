@@ -1,6 +1,7 @@
 """Platform-admin-only corporate CRM and delivery operations."""
 from datetime import datetime, timezone
 from decimal import Decimal
+import hashlib
 import json
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
