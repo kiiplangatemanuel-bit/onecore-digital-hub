@@ -3,6 +3,7 @@ import {
   api,
   getAuthToken,
   getCsrfToken,
+  getMfaSetupToken,
   resetAuthSessionForTest,
   restoreSession,
 } from "@/lib/api";
@@ -52,6 +53,62 @@ describe("browser session persistence (in-memory token + HttpOnly refresh + CSRF
     expect(fetchMock).toHaveBeenCalledWith(
       "http://127.0.0.1:8000/api/v1/auth/login",
       expect.objectContaining({ method: "POST", credentials: "include" }),
+    );
+  });
+
+  it("restores the restricted first-login MFA token after a same-tab reload", async () => {
+    const claims = btoa(JSON.stringify({
+      typ: "mfa_setup",
+      mfa_setup_only: true,
+      exp: Math.floor(Date.now() / 1000) + 300,
+    })).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+    const setupToken = `header.${claims}.signature`;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/ready") || url.endsWith("/health")) {
+        return new Response(JSON.stringify({ status: "ready" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/v1/auth/login")) {
+        return new Response(JSON.stringify({
+          mfa_enrollment_required: true,
+          access_token: setupToken,
+          token_type: "bearer",
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url.endsWith("/api/v1/auth/mfa/enroll")) {
+        const headers = new Headers(init?.headers);
+        expect(headers.get("Authorization")).toBe(`Bearer ${setupToken}`);
+        return new Response(JSON.stringify({
+          status: "pending",
+          secret: "TESTSECRET",
+          otpauth_uri: "otpauth://totp/OneCore:test",
+          expires_in: 600,
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const loginResult = await api.login("superadmin@example.test", "StrongPass!2026", "admin");
+    expect(loginResult.mfa_enrollment_required).toBe(true);
+    expect(getAuthToken()).toBeNull();
+    expect(getMfaSetupToken()).toBe(setupToken);
+    expect(sessionStorage.getItem("onecore_mfa_setup_token")).toBe(setupToken);
+    expect(localStorage.length).toBe(0);
+
+    // A new module instance models a full page reload in the same browser tab.
+    vi.resetModules();
+    const reloadedClient = await import("@/lib/api");
+    expect(reloadedClient.getAuthToken()).toBeNull();
+    expect(reloadedClient.getMfaSetupToken()).toBe(setupToken);
+
+    await reloadedClient.api.startMfaEnrollment("StrongPass!2026");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/api/v1/auth/mfa/enroll",
+      expect.objectContaining({ method: "POST" }),
     );
   });
 
