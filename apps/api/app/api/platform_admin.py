@@ -1738,6 +1738,7 @@ def list_platform_staff_invitations(
         EmailVerification, EmailVerification.user_id == User.id
     ).filter(
         User.platform_role.in_(PLATFORM_ROLE_CODES),
+        User.platform_role != "root_superadmin",
         User.is_active.is_(False),
         EmailVerification.consumed_at.is_(None),
     ).order_by(EmailVerification.created_at.desc()).limit(200).all()
