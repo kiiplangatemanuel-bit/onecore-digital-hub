@@ -188,7 +188,7 @@ def list_solution_categories(db: Session):
         })
     custom_categories = db.query(PlatformSolutionCategory).filter(
         PlatformSolutionCategory.is_custom.is_(True),
-        PlatformSolutionCategory.status != "deprecated",
+        PlatformSolutionCategory.status == "active",
     ).order_by(PlatformSolutionCategory.sort_order, PlatformSolutionCategory.name).all()
     for category in custom_categories:
         custom_modules = (
