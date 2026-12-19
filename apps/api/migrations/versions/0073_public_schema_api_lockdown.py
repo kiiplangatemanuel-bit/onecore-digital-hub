@@ -1,4 +1,4 @@
-"""Lock down Supabase public-schema access to the trusted OneCore API role."""
+""""Lock down Supabase public-schema access to the trusted OneCore API role."""
 from alembic import op
 import sqlalchemy as sa
 
@@ -79,10 +79,9 @@ def upgrade():
         "TO onecore_identity_email_worker"
     )
 
-    # Alembic's bookkeeping table is migration-owner-only and must not be
-    # visible to the Data API or the runtime API role.
-    op.execute("ALTER TABLE public.alembic_version ENABLE ROW LEVEL SECURITY")
-    op.execute("ALTER TABLE public.alembic_version FORCE ROW LEVEL SECURITY")
+    # alembic_version is migration bookkeeping, not an application table.
+    # Keep it outside RLS so the migration owner can record each revision.
+    # Do not enable or FORCE row-level security on this table.
 
     # SECURITY DEFINER helpers are called by the trusted API role from RLS
     # policies/triggers. Remove default PostgREST EXECUTE access and grant only
