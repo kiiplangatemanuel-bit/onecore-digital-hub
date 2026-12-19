@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import AuditEvent, PortalWorkflowRecord, User
 from app.core.platform_catalog_models import PlatformGlobalConfig
-from app.core.security import require_platform_permission, current_user, platform_permissions_for_user
+from app.core.security import require_platform_permission, current_user, platform_permissions_for_user, require_root_superadmin
 
 router = APIRouter(tags=["legal documents"])
 COMPANY_SIGNATURE_CONFIG_KEY = "legal_company_ceo_signature"
@@ -152,12 +152,10 @@ def _pdf_escape(value):
 
 
 def _require_legal_document_editor(user: User = Depends(current_user), db: Session = Depends(get_db)) -> User:
-    """CEO may manage executive legal documents; platform controls remain Superadmin-only."""
-    if str(getattr(user, "platform_role", "") or "").strip().lower() == "ceo":
-        return user
+    """CEO and Root Superadmin may manage executive legal documents by effective permission."""
     grants = platform_permissions_for_user(user, db)
     if "*" not in grants and "legal_documents.manage" not in grants:
-        raise HTTPException(status_code=403, detail="Insufficient platform permission")
+        raise HTTPException(403, "Insufficient platform permission")
     return user
 
 
@@ -356,7 +354,7 @@ def _save_company_signature(
 
 @router.get("/api/v1/admin/legal-documents/company-signature")
 def get_company_signature(
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(require_root_superadmin),
     db: Session = Depends(get_db),
 ):
     return _signature_out(_signature_row(db))
@@ -369,7 +367,7 @@ async def upload_company_signature(
     signer_title: str = Form(default="Chief Executive Officer", min_length=2, max_length=120),
     authorization_reference: str = Form(..., min_length=3, max_length=180),
     authorization_confirmed: bool = Form(...),
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(require_root_superadmin),
     db: Session = Depends(get_db),
 ):
     if not authorization_confirmed:
@@ -395,7 +393,7 @@ async def upload_company_signature(
 
 @router.get("/api/v1/admin/legal-documents/company-signature/preview")
 def preview_company_signature(
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(require_root_superadmin),
     db: Session = Depends(get_db),
 ):
     row = _signature_row(db)
