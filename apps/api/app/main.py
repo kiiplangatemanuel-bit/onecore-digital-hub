@@ -41,6 +41,7 @@ from app.core import tax_models  # noqa: F401 - register Stage 19 tax and eTIMS 
 from app.core import website_review_models  # noqa: F401 - register customer website reviews and reports tables
 from app.core import platform_product_models  # noqa: F401 - register product packages, profiles and provisioning jobs
 from app.core import client_implementation_models  # noqa: F401 - register Superadmin client implementation tasks
+from app.core import platform_messaging_models  # noqa: F401 - register OneCore internal staff messaging
 from app.core.security import hash_password, set_verified_user_context
 from app.api.routes import router
 from app.api.inventory_completion import router as inventory_completion_router
