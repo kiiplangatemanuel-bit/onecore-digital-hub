@@ -183,6 +183,11 @@ def test_product_developer_can_only_access_assigned_delivery_work():
     assert "internal_clients.read" not in grants
     assert platform_role_requires_mfa("product_developer") is True
     assert any(role["code"] == "product_developer" for role in PLATFORM_ROLE_CATALOG)
+    assert any(role["code"] == "client_delivery_manager" for role in PLATFORM_ROLE_CATALOG)
+    manager_grants = platform_permissions_for_role("client_delivery_manager")
+    assert "internal_clients.manage" in manager_grants
+    assert "security.manage" not in manager_grants
+    assert platform_role_requires_mfa("client_delivery_manager") is True
 
 
 def test_vacancies_cannot_bypass_dedicated_draft_and_publish_lifecycle():
