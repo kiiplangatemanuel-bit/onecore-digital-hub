@@ -24,8 +24,8 @@ const values = [
 function About() {
   return (
     <SiteLayout>
-      <PageHero eyebrow="About us" title="An enterprise technology partner for organisations moving forward." intro="OneCore helps institutions, businesses and public organisations modernise the way they work. We combine enterprise software, sector-specific platforms, custom application development and professional ICT services—from discovery and architecture through implementation, integration and ongoing support." />
-      <Section eyebrow="Our capabilities" title="Software, solutions and services under one roof." intro="We bring together the technology disciplines required to design, connect and support modern organisational systems. Product scope and delivery are tailored to each engagement.">
+      <PageHero eyebrow="About us" title="An enterprise technology partner helping clients move forward." intro="OneCore helps clients modernise the way they work. We combine enterprise software, sector-specific platforms, custom application development and professional ICT services—from discovery and architecture through implementation, integration and ongoing support." />
+      <Section eyebrow="Our capabilities" title="Software, solutions and services under one roof." intro="We bring together the technology disciplines required to design, connect and support modern business and institutional systems. Product scope and delivery are tailored to each engagement.">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           {offerings.map((o) => (
             <div key={o.slug} className="rounded-xl border bg-card p-5">
@@ -67,7 +67,7 @@ function About() {
           ))}
         </div>
       </Section>
-      <CtaBand title="Bring us your technology challenge." body="Tell us about your organisation, the systems you need and the outcomes you want to achieve. We will help define a practical next step." />
+      <CtaBand title="Bring us your technology challenge." body="Tell us about your project, the systems you need and the outcomes you want to achieve. We will help define a practical next step." />
     </SiteLayout>
   );
 }
