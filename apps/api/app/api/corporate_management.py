@@ -10,7 +10,7 @@ from app.core.models import User, SupportTicket, AuditEvent
 from app.core.security import current_user, require_platform_admin, MFA_REQUIRED_PLATFORM_ROLES
 from app.core.corporate_management_models import (
     CorporateStaff, CorporateLead, CorporateCustomer, CorporateContract,
-    CorporateProject, CorporateProjectAssignment, CorporateFollowUp, CorporateDocument,
+    CorporateProject, CorporateProjectAssignment, CorporateFollowUp, CorporateDocument, CorporateQuotation,
 )
 
 router = APIRouter(prefix="/api/v1/corporate", tags=["OneCore corporate management"])
@@ -423,3 +423,91 @@ def project_assignments(project_id:int,user:User=Depends(require_platform_admin)
     if not db.get(CorporateProject,project_id): raise HTTPException(404,"Project not found")
     rows=db.query(CorporateProjectAssignment,User).join(User,User.id==CorporateProjectAssignment.staff_user_id).filter(CorporateProjectAssignment.project_id==project_id).all()
     return [{"id":a.id,"staff_user_id":u.id,"staff_name":u.full_name,"responsibility":a.responsibility,"status":a.status,"assigned_at":a.assigned_at.isoformat()} for a,u in rows]
+
+
+# Public quotation intake and privileged call-back workflow.
+class PublicQuotationIn(BaseModel):
+    project_name: str = Field(min_length=3, max_length=180)
+    project_description: str = Field(min_length=20, max_length=8000)
+    client_name: str = Field(min_length=2, max_length=180)
+    client_email: str = Field(min_length=5, max_length=320)
+    client_phone: str = Field(min_length=7, max_length=40)
+    preferred_call_time: str = Field(default="", max_length=180)
+    website: str = Field(default="", max_length=200)  # honeypot
+
+class QuotationCallUpdate(BaseModel):
+    call_status: str
+    call_notes: str = Field(default="", max_length=4000)
+    next_call_at: datetime | None = None
+
+def _quotation_dict(row):
+    return {
+        "id": row.id, "reference": row.reference, "project_name": row.project_name,
+        "project_description": row.project_description, "client_name": row.client_name,
+        "client_email": row.client_email, "client_phone": row.client_phone,
+        "preferred_call_time": row.preferred_call_time, "status": row.status,
+        "call_status": row.call_status, "call_notes": row.call_notes,
+        "next_call_at": row.next_call_at.isoformat() if row.next_call_at else None,
+        "last_called_at": row.last_called_at.isoformat() if row.last_called_at else None,
+        "created_at": row.created_at.isoformat(),
+    }
+
+@router.post("/public/quotations", status_code=201)
+def submit_public_quotation(payload: PublicQuotationIn, db: Session = Depends(get_db)):
+    """Accept a project quotation enquiry without exposing corporate records."""
+    import re
+    from uuid import uuid4
+    if payload.website.strip():
+        # Silently accept honeypot submissions without persisting spam.
+        return {"accepted": True, "message": "Your project request has been received."}
+    email = payload.client_email.strip().lower()
+    phone = re.sub(r"[\\s().-]", "", payload.client_phone)
+    if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
+        raise HTTPException(422, "Enter a valid email address")
+    if not re.fullmatch(r"\\+?[0-9]{7,15}", phone):
+        raise HTTPException(422, "Enter a valid phone number with country code where possible")
+    reference = "OCQ-" + uuid4().hex[:10].upper()
+    row = CorporateQuotation(
+        reference=reference, project_name=payload.project_name.strip(),
+        project_description=payload.project_description.strip(),
+        client_name=payload.client_name.strip(), client_email=email,
+        client_phone=phone, preferred_call_time=payload.preferred_call_time.strip(),
+    )
+    db.add(row)
+    db.commit()
+    return {"accepted": True, "reference": reference,
+            "message": "Your request has been received. OneCore will contact you."}
+
+def _require_ceo_or_superadmin(user):
+    role = str(user.platform_role or "").strip().lower()
+    if role not in {"ceo", "root_superadmin"}:
+        raise HTTPException(403, "CEO or Root Superadmin access required")
+
+@router.get("/ceo/quotations")
+def list_ceo_quotations(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _require_ceo_or_superadmin(user)
+    rows = db.query(CorporateQuotation).order_by(CorporateQuotation.created_at.desc()).limit(500).all()
+    return [_quotation_dict(row) for row in rows]
+
+@router.patch("/ceo/quotations/{quotation_id}/call")
+def update_quotation_call(quotation_id: int, payload: QuotationCallUpdate,
+                           user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _require_ceo_or_superadmin(user)
+    if payload.call_status not in {"called", "no_answer", "left_message", "follow_up"}:
+        raise HTTPException(422, "Select a valid call outcome")
+    row = db.query(CorporateQuotation).filter_by(id=quotation_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Quotation request not found")
+    now = datetime.now(timezone.utc)
+    row.call_status = payload.call_status
+    row.call_notes = payload.call_notes.strip()
+    row.next_call_at = payload.next_call_at
+    row.last_called_at = now
+    row.handled_by = user.id
+    row.status = "contacted" if payload.call_status in {"called", "left_message"} else "contacting"
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=None,
+        action="corporate.quotation.call_logged", resource_type="corporate_quotation",
+        resource_id=str(row.id), detail=f"{payload.call_status}: {payload.call_notes.strip()[:700]}"))
+    db.commit()
+    db.refresh(row)
+    return _quotation_dict(row)
