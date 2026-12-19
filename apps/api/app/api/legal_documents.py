@@ -5,6 +5,7 @@ Only published versions are exposed through the public read endpoint.
 """
 from datetime import datetime, timezone
 import hashlib
+import json
 import uuid
 from typing import Literal
 from io import BytesIO
@@ -506,7 +507,22 @@ def revoke_company_signature(
     return _signature_out(row)
 
 
-def _signed_pdf_bytes(db: Session, signature: PlatformDocumentSignature) -> bytes:
+def _legal_document_signing_manifest(row: PortalWorkflowRecord, pdf_sha256: str) -> bytes:
+    payload = dict(_payload(row))
+    # The manifest binds the stored PDF hash to the exact database document version,
+    # including its title, body, approval state and historical branding snapshot.
+    payload.pop("signed_pdf_sha256", None)
+    payload.pop("signature_key_id", None)
+    payload.pop("signature_algorithm", None)
+    manifest = {
+        "document_type": "legal", "document_id": str(row.id),
+        "document_version": int(payload.get("version") or 1),
+        "pdf_sha256": pdf_sha256, "payload": payload,
+    }
+    return json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str).encode("utf-8")
+
+
+def _signed_pdf_bytes(db: Session, signature: PlatformDocumentSignature, row: PortalWorkflowRecord) -> bytes:
     key = signature.storage_key
     if not isinstance(key, str) or not key.startswith("platform/legal/signed-documents/"):
         raise HTTPException(502, "Signed document storage reference is invalid")
@@ -517,8 +533,11 @@ def _signed_pdf_bytes(db: Session, signature: PlatformDocumentSignature) -> byte
         raw = remote["Body"].read(30 * 1024 * 1024 + 1)
     except Exception as exc:
         raise HTTPException(503, "Signed document storage is temporarily unavailable") from exc
-    if len(raw) > 30 * 1024 * 1024 or not verify_document_bytes(signature, raw):
-        raise HTTPException(502, "The signed PDF failed cryptographic integrity verification")
+    file_digest = hashlib.sha256(raw).hexdigest() if len(raw) <= 30 * 1024 * 1024 else ""
+    manifest = _legal_document_signing_manifest(row, file_digest)
+    if (not file_digest or signature.file_sha256 != file_digest
+            or not verify_document_bytes(signature, manifest)):
+        raise HTTPException(502, "The signed PDF or its immutable document manifest failed cryptographic integrity verification")
     return raw
 
 
@@ -536,11 +555,14 @@ def sign_legal_document(
     if row.status != "approved":
         raise HTTPException(409, "Only independently approved document versions can be signed")
     stamp = _stamp_snapshot(db)
-    row.payload = {**_payload(row), "corporate_stamp": stamp}
+    signing_at = datetime.now(timezone.utc).isoformat()
+    row.payload = {**_payload(row), "corporate_stamp": stamp,
+                   "signed_at": signing_at, "signed_by_user_id": user.id}
     db.flush()
     output = _build_legal_pdf(row, db)
     raw = output.getvalue()
     digest = hashlib.sha256(raw).hexdigest()
+    manifest = _legal_document_signing_manifest(row, digest)
     document_key = str(_payload(row).get("document_key") or row.id)
     version = int(_payload(row).get("version") or 1)
     storage_key = f"platform/legal/signed-documents/{document_key}/v{version}-{digest}.pdf"
@@ -555,7 +577,7 @@ def sign_legal_document(
         raise HTTPException(502, "Private storage rejected the signed legal document") from exc
     try:
         signature = sign_document_bytes(db, user, document_type="legal",
-            document_id=str(row.id), document_version=version, raw=raw, storage_key=storage_key)
+            document_id=str(row.id), document_version=version, raw=manifest, storage_key=storage_key, file_sha256=digest)
         row.payload = {**_payload(row), "signed_at": signature.signed_at.isoformat(),
                        "signed_by_user_id": user.id, "signed_pdf_sha256": digest,
                        "signature_key_id": signature.key_id, "signature_algorithm": signature.algorithm}
@@ -831,7 +853,7 @@ def publish_legal_document(
     if signature is None or not signature.storage_key:
         raise HTTPException(409, "The CEO must digitally sign this exact approved version before publication")
     require_active_signing_key(db, signature.key_id)
-    _signed_pdf_bytes(db, signature)
+    _signed_pdf_bytes(db, signature, row)
     stamp = p.get("corporate_stamp")
     if not isinstance(stamp, dict) or not stamp.get("signature_activated_at"):
         raise HTTPException(409, "The signed version has no activated CEO branding snapshot")
