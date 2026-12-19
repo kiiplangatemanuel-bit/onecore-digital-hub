@@ -84,6 +84,9 @@ def test_revision_ids_dependencies_heads_and_cycles_are_valid():
         assert isinstance(revision, str) and revision, (
             f"{path}: revision must be a non-empty string"
         )
+        assert len(revision) <= 32, (
+            f"{path}: revision exceeds Alembic's default version_num column length"
+        )
 
         down_revision = _revision_refs(
             _top_level_literal(tree, "down_revision", path), path, "down_revision"
