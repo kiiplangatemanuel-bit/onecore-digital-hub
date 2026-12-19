@@ -89,10 +89,17 @@ def test_account_global_identity_tables_are_backend_only_with_forced_rls():
             SELECT relrowsecurity, relforcerowsecurity
             FROM pg_class WHERE oid = 'public.alembic_version'::regclass
         """)).one()
-        assert alembic[0] is True and alembic[1] is True
+        # Alembic bookkeeping is deliberately outside application RLS.
+        # Access remains restricted to the migration/table owner.
+        assert alembic[0] is False and alembic[1] is False
         assert connection.execute(text(
-            "SELECT has_table_privilege('anon', 'public.alembic_version', 'SELECT')"
+            "SELECT EXISTS (SELECT 1 FROM pg_policy WHERE polrelid = 'public.alembic_version'::regclass)"
         )).scalar_one() is False
+        for role in ("anon", "authenticated", "onecore_api", "onecore_login",
+                     "onecore_identity_email_worker"):
+            assert connection.execute(text(
+                "SELECT has_table_privilege(:role, 'public.alembic_version', 'SELECT')"
+            ), {"role": role}).scalar_one() is False
 
 
 
