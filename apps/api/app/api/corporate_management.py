@@ -354,7 +354,6 @@ def sign_corporate_contract(contract_id: int, reason: str = Query(min_length=3, 
     if row is None: raise HTTPException(404, "Contract not found")
     if row.status != "approved" or not row.approved_by_user_id:
         raise HTTPException(409, "Only independently approved contracts can be signed")
-    if row.created_by == user.id: raise HTTPException(403, "The contract author cannot sign their own contract")
     raw = _corporate_contract_signed_bytes(row)
     signature = sign_document_bytes(db, user, document_type="corporate_contract",
         document_id=str(row.id), document_version=1, raw=raw)
@@ -502,7 +501,6 @@ def sign_corporate_document(document_id: int, reason: str = Query(min_length=3, 
     if row is None: raise HTTPException(404, "Corporate document not found")
     if row.status != "approved" or not row.approved_by_user_id:
         raise HTTPException(409, "Only independently approved corporate documents can be signed")
-    if row.uploaded_by == user.id: raise HTTPException(403, "The document author cannot sign their own document")
     if not row.content_sha256: raise HTTPException(409, "The uploaded file SHA-256 hash is required")
     from app.api.platform_commerce import _s3
     from app.core.config import settings
