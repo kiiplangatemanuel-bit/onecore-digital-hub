@@ -130,3 +130,28 @@ class CorporateDocument(Base):
     content_type: Mapped[str] = mapped_column(String(120), default="application/octet-stream")
     uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class CorporateQuotation(Base):
+    """Public project quotation request and CEO/Superadmin call follow-up."""
+    __tablename__ = "corporate_quotations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    reference: Mapped[str] = mapped_column(String(24), unique=True, index=True)
+    project_name: Mapped[str] = mapped_column(String(180))
+    project_description: Mapped[str] = mapped_column(Text)
+    client_name: Mapped[str] = mapped_column(String(180))
+    client_email: Mapped[str] = mapped_column(String(320), index=True)
+    client_phone: Mapped[str] = mapped_column(String(40), index=True)
+    preferred_call_time: Mapped[str] = mapped_column(String(180), default="")
+    status: Mapped[str] = mapped_column(String(24), default="new", index=True)
+    call_status: Mapped[str] = mapped_column(String(32), default="not_called")
+    call_notes: Mapped[str] = mapped_column(Text, default="")
+    next_call_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_called_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    handled_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+    __table_args__ = (
+        CheckConstraint("status IN ('new', 'contacting', 'contacted', 'closed')", name="ck_corporate_quotation_status"),
+        CheckConstraint("call_status IN ('not_called', 'called', 'no_answer', 'left_message', 'follow_up')", name="ck_corporate_quotation_call_status"),
+    )
