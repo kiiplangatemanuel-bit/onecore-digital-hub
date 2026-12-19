@@ -14,6 +14,14 @@ depends_on = None
 
 def upgrade():
     bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        # This is a trusted deployment-time catalogue seed. Temporarily lift
+        # FORCE RLS while adding the built-in website product/module, then
+        # restore the runtime admin-only policies before commit.
+        op.execute("ALTER TABLE public.platform_products NO FORCE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.platform_products DISABLE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.platform_modules NO FORCE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.platform_modules DISABLE ROW LEVEL SECURITY")
     products = sa.table(
         "platform_products",
         sa.column("id", sa.Integer),
@@ -64,6 +72,11 @@ def upgrade():
             dependencies=[],
             metadata={"managed_by": "onecore_catalog_seed", "tenant_scoped": True},
         ))
+    if bind.dialect.name == "postgresql":
+        op.execute("ALTER TABLE public.platform_products ENABLE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.platform_products FORCE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.platform_modules ENABLE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.platform_modules FORCE ROW LEVEL SECURITY")
 
 
 def downgrade():
