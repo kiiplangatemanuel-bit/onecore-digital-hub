@@ -88,6 +88,11 @@ def upgrade():
               AND c.created_by_user_id = NULLIF(current_setting('app.user_id', true), '')::integer))
         """)
         op.execute("""
+            CREATE POLICY platform_member_update_read_cursor ON platform_conversation_members FOR UPDATE
+            USING (user_id = NULLIF(current_setting('app.user_id', true), '')::integer)
+            WITH CHECK (user_id = NULLIF(current_setting('app.user_id', true), '')::integer)
+        """)
+        op.execute("""
             CREATE POLICY platform_message_read ON platform_messages FOR SELECT
             USING (EXISTS (SELECT 1 FROM platform_conversation_members m WHERE m.conversation_id = platform_messages.conversation_id
               AND m.user_id = NULLIF(current_setting('app.user_id', true), '')::integer))
