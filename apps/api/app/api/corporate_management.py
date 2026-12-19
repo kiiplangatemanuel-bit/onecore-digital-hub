@@ -1158,6 +1158,33 @@ def get_client_project_progress(project_id: int, user: User = Depends(current_us
                 "progress_percent": x.progress_percent,
                 "published_at": x.published_at.isoformat() if x.published_at else None} for x in updates]}
 
+@router.get("/projects/{project_id}/milestones")
+def list_project_milestones(project_id: int, user: User = Depends(current_user),
+                            db: Session = Depends(get_db)):
+    _require_project_admin(user)
+    if not db.get(CorporateProject, project_id):
+        raise HTTPException(404, "Project not found")
+    rows = db.query(CorporateProjectMilestone).filter_by(project_id=project_id).order_by(
+        CorporateProjectMilestone.sort_order, CorporateProjectMilestone.id).all()
+    return [{"id": x.id, "title": x.title, "description": x.description, "status": x.status,
+             "progress_percent": x.progress_percent,
+             "starts_at": x.starts_at.isoformat() if x.starts_at else None,
+             "due_at": x.due_at.isoformat() if x.due_at else None,
+             "completed_at": x.completed_at.isoformat() if x.completed_at else None} for x in rows]
+
+@router.get("/projects/{project_id}/progress-updates")
+def list_project_progress_updates(project_id: int, user: User = Depends(current_user),
+                                  db: Session = Depends(get_db)):
+    _require_project_admin(user)
+    if not db.get(CorporateProject, project_id):
+        raise HTTPException(404, "Project not found")
+    rows = db.query(CorporateProjectProgressUpdate).filter_by(project_id=project_id).order_by(
+        CorporateProjectProgressUpdate.created_at.desc()).limit(200).all()
+    return [{"id": x.id, "title": x.title, "message": x.message,
+             "progress_percent": x.progress_percent, "visibility": x.visibility,
+             "created_at": x.created_at.isoformat(),
+             "published_at": x.published_at.isoformat() if x.published_at else None} for x in rows]
+
 @router.post("/projects/{project_id}/milestones", status_code=201)
 def create_project_milestone(project_id: int, payload: ProjectMilestoneIn,
         user: User = Depends(current_user), db: Session = Depends(get_db)):
