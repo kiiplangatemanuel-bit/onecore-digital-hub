@@ -97,6 +97,7 @@ from app.api.developer_access import router as developer_access_router
 from app.api.developer_webhooks import router as developer_webhooks_router
 from app.api.platform_commerce import router as platform_commerce_router
 from app.api.platform_admin import router as platform_admin_router
+from app.api.platform_messaging import router as platform_messaging_router
 from app.api.product_centre import router as product_centre_router
 from app.api.client_implementation import router as client_implementation_router
 from app.api.catalogue_price_approvals import router as catalogue_price_approvals_router
@@ -450,6 +451,7 @@ app.include_router(developer_access_router)
 app.include_router(developer_webhooks_router)
 app.include_router(platform_commerce_router)
 app.include_router(platform_admin_router)
+app.include_router(platform_messaging_router)
 app.include_router(product_centre_router)
 app.include_router(client_implementation_router)
 app.include_router(catalogue_price_approvals_router)
