@@ -277,6 +277,78 @@ def _validate_status_readiness(row: PortalWorkflowRecord, status: str):
                 raise HTTPException(422, "The independent deployment URL must use HTTPS")
 
 
+@router.get("/api/v1/admin/internal-delivery/assigned")
+def list_assigned_internal_deliveries(
+    limit: int = Query(default=100, ge=1, le=250),
+    user: User = Depends(require_platform_permission("internal_deliveries.assigned.read")),
+    db: Session = Depends(get_db),
+):
+    rows = _query(db, "delivery").filter(
+        PortalWorkflowRecord.payload["assigned_developer_user_id"].as_string() == str(user.id)
+    ).order_by(PortalWorkflowRecord.updated_at.desc()).limit(limit).all()
+    result = []
+    for row in rows:
+        payload = row.payload if isinstance(row.payload, dict) else {}
+        client = _get(db, "client", _integer(payload, "client_id"))
+        product = _get(db, "product", _integer(payload, "product_id"))
+        quote = _get(db, "quotation", _integer(payload, "quotation_id"))
+        result.append({
+            **_out(row),
+            "client_name": str((client.payload or {}).get("name", "Client")),
+            "product_name": str((product.payload or {}).get("name", "Product")),
+            "quotation_reference": str((quote.payload or {}).get("quote_reference", f"Quote #{quote.id}")),
+        })
+    return result
+
+
+@router.patch("/api/v1/admin/internal-delivery/{record_id}/assigned")
+def update_assigned_internal_delivery(
+    record_id: int,
+    data: RecordPatch,
+    user: User = Depends(require_platform_permission("internal_deliveries.assigned.manage")),
+    db: Session = Depends(get_db),
+):
+    row = _query(db, "delivery").filter_by(id=record_id).with_for_update().first()
+    if row is None:
+        raise HTTPException(404, "Assigned delivery not found")
+    payload = row.payload if isinstance(row.payload, dict) else {}
+    if str(payload.get("assigned_developer_user_id", "")) != str(user.id):
+        raise HTTPException(404, "Assigned delivery not found")
+
+    if data.payload is not None:
+        allowed_fields = {"version", "environment", "acceptance_reference", "deployment_url", "milestones"}
+        if set(data.payload) - allowed_fields:
+            raise HTTPException(403, "Developers may update release evidence only; client, quotation, scope, product and assignment are manager-controlled")
+        _reject_secrets(data.payload)
+        merged = {**payload, **data.payload}
+        if len(json.dumps(merged, ensure_ascii=False, default=str).encode("utf-8")) > 48_000:
+            raise HTTPException(413, "Internal workflow record exceeds 48 KB")
+        if merged.get("deployment_url") and not str(merged["deployment_url"]).startswith("https://"):
+            raise HTTPException(422, "deployment_url must use HTTPS")
+        row.payload = merged
+        payload = merged
+
+    if data.status is not None:
+        developer_transitions = {
+            "planned": {"repository_selected", "blocked"},
+            "repository_selected": {"customizing", "blocked"},
+            "customizing": {"testing", "blocked"},
+            "testing": {"customizing", "ready_for_deployment", "blocked"},
+            "blocked": {"customizing", "testing"},
+        }
+        if data.status not in developer_transitions.get(row.status, set()):
+            raise HTTPException(403, "Developers can progress assigned work up to release readiness; deployment and handover require management approval")
+        _validate_staff_assignment(db, payload, "assigned_developer_user_id")
+        _validate_status_readiness(row, data.status)
+        row.status = data.status
+
+    row.updated_at = datetime.now(timezone.utc)
+    _audit(db, user, row, "internal_delivery.assigned_developer_updated", f"status={row.status}")
+    db.commit()
+    db.refresh(row)
+    return _out(row)
+
+
 @router.get("/api/v1/admin/internal-delivery")
 def list_internal_delivery(
     kind: str | None = Query(default=None),
