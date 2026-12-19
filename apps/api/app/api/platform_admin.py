@@ -1801,7 +1801,7 @@ def create_platform_staff_invitation(
                 ))
         from app.services.identity_email import queue_platform_staff_invitation_email
         queue_platform_staff_invitation_email(
-            db, user_id=row.id, email=email, full_name=row.full_name,
+            db, delivery_owner_user_id=user.id, email=email, full_name=row.full_name,
             platform_role=role, responsibilities=sorted(selected),
             token=token, token_hash=token_hash, expires_at=expires_at,
         )
@@ -1850,7 +1850,7 @@ def resend_platform_staff_invitation(
     try:
         from app.services.identity_email import queue_platform_staff_invitation_email
         queue_platform_staff_invitation_email(
-            db, user_id=row.id, email=row.email, full_name=row.full_name,
+            db, delivery_owner_user_id=user.id, email=row.email, full_name=row.full_name,
             platform_role=row.platform_role,
             responsibilities=sorted(platform_permissions_for_user(row, db)),
             token=token, token_hash=token_hash, expires_at=expires_at,
