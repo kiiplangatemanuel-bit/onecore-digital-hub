@@ -617,8 +617,8 @@ export function CatalogControls({ tab, can, initialOrgId, isRoot = false }: Prop
                   onChange={(e) => setProduct({ ...product, category: e.target.value })}
                 >
                   <option value="business">General / business</option>
-                  {(solutions.data ?? []).map((row: Row) => (
-                    <option key={String(row.key)} value={String(row.key)}>{String(row.name)}</option>
+                  {(solutionGroups.data ?? []).filter((row: Row) => !["deprecated", "disabled"].includes(String(row.status))).map((row: Row) => (
+                    <option key={String(row.category_key)} value={String(row.category_key)}>{String(row.name)}</option>
                   ))}
                 </select>
               </label>
