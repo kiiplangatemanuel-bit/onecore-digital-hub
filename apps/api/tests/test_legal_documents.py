@@ -79,7 +79,7 @@ def test_superadmin_can_create_approve_publish_and_unpublish_document():
 
         approved = approve_legal_document(draft["id"], LegalDocumentAction(reason="Independent CEO review"), reviewer, db)
         assert approved["status"] == "approved"
-        assert approved["approved_by_user_id"] == admin.id
+        assert approved["approved_by_user_id"] == reviewer.id
 
         published = publish_legal_document(draft["id"], LegalDocumentAction(reason="Publish official terms"), admin, db)
         assert published["status"] == "published"
