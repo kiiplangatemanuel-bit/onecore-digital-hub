@@ -61,7 +61,7 @@ describe("browser session persistence (in-memory token + HttpOnly refresh + CSRF
       typ: "mfa_setup",
       mfa_setup_only: true,
       exp: Math.floor(Date.now() / 1000) + 300,
-    })).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+    })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
     const setupToken = `header.${claims}.signature`;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
