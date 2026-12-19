@@ -21,6 +21,7 @@ import { SupportInbox } from "@/components/superadmin/SupportInbox";
 import { PublicWebsitePanel } from "@/components/superadmin/PublicWebsitePanel";
 import { HomepageMediaPanel } from "@/components/superadmin/HomepageMediaPanel";
 import { PublicAppearancePanel } from "@/components/superadmin/PublicAppearancePanel";
+import { OneCoreDesignStudio } from "@/components/superadmin/OneCoreDesignStudio";
 import { ReviewModerationPanel } from "@/components/superadmin/ReviewModerationPanel";
 import { ProductClientCentrePanel } from "@/components/superadmin/ProductClientCentrePanel";
 import { PlatformContactProfilePanel } from "@/components/superadmin/PlatformContactProfilePanel";
@@ -533,6 +534,7 @@ export function SuperadminWorkspace() {
         ) : activeTab === "website" ? (
           <div className="space-y-6">
             <PublicAppearancePanel canManage={canManagePlatformArea(permissions.permissions, "global_config.manage")} />
+            <OneCoreDesignStudio />
             <HomepageMediaPanel
               canManage={canManagePlatformArea(permissions.permissions, "global_config.manage")}
             />
