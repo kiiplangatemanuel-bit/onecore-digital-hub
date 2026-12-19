@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Mail, RefreshCw, ShieldCheck, UserPlus, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiRequest, describeApiError } from "@/lib/api";
@@ -37,7 +37,7 @@ export function StaffInvitationsPanel() {
     [roles],
   );
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
@@ -48,21 +48,20 @@ export function StaffInvitationsPanel() {
       const assignable = roleRows.filter(item => item.assignable && item.code !== "root_superadmin");
       setRoles(assignable);
       setPending(invitations);
-      if (!role && assignable.length) {
-        setRole(assignable[0].code);
-        setResponsibilities(assignable[0].permissions);
-      } else if (role && !assignable.some(item => item.code === role) && assignable.length) {
-        setRole(assignable[0].code);
-        setResponsibilities(assignable[0].permissions);
-      }
     } catch (cause) {
       setError(describeApiError(cause));
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
 
-  useEffect(() => { void refresh(); }, []);
+  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    if (!role && roles.length) {
+      setRole(roles[0].code);
+      setResponsibilities(roles[0].permissions);
+    }
+  }, [role, roles]);
 
   function changeRole(next: string) {
     setRole(next);
