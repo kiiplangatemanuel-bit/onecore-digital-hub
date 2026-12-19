@@ -91,6 +91,19 @@ def _out(row: PortalWorkflowRecord):
     }
 
 
+def _assigned_out(db: Session, row: PortalWorkflowRecord):
+    payload = row.payload if isinstance(row.payload, dict) else {}
+    client = _get(db, "client", _integer(payload, "client_id"))
+    product = _get(db, "product", _integer(payload, "product_id"))
+    quote = _get(db, "quotation", _integer(payload, "quotation_id"))
+    return {
+        **_out(row),
+        "client_name": str((client.payload or {}).get("name", "Client")),
+        "product_name": str((product.payload or {}).get("name", "Product")),
+        "quotation_reference": str((quote.payload or {}).get("quote_reference", f"Quote #{quote.id}")),
+    }
+
+
 def _audit(db: Session, user: User, row: PortalWorkflowRecord, action: str, detail: str = ""):
     db.add(AuditEvent(
         organization_id=None, actor_user_id=user.id, action=action,
@@ -286,19 +299,7 @@ def list_assigned_internal_deliveries(
     rows = _query(db, "delivery").filter(
         PortalWorkflowRecord.payload["assigned_developer_user_id"].as_string() == str(user.id)
     ).order_by(PortalWorkflowRecord.updated_at.desc()).limit(limit).all()
-    result = []
-    for row in rows:
-        payload = row.payload if isinstance(row.payload, dict) else {}
-        client = _get(db, "client", _integer(payload, "client_id"))
-        product = _get(db, "product", _integer(payload, "product_id"))
-        quote = _get(db, "quotation", _integer(payload, "quotation_id"))
-        result.append({
-            **_out(row),
-            "client_name": str((client.payload or {}).get("name", "Client")),
-            "product_name": str((product.payload or {}).get("name", "Product")),
-            "quotation_reference": str((quote.payload or {}).get("quote_reference", f"Quote #{quote.id}")),
-        })
-    return result
+    return [_assigned_out(db, row) for row in rows]
 
 
 @router.patch("/api/v1/admin/internal-delivery/{record_id}/assigned")
@@ -348,7 +349,7 @@ def update_assigned_internal_delivery(
     _audit(db, user, row, "internal_delivery.assigned_developer_updated", f"status={row.status}")
     db.commit()
     db.refresh(row)
-    return _out(row)
+    return _assigned_out(db, row)
 
 
 @router.get("/api/v1/admin/internal-delivery")
