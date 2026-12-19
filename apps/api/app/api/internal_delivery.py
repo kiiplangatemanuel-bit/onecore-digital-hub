@@ -148,10 +148,14 @@ def _validate_payload(db: Session, kind: str, payload: dict):
                 raise HTTPException(422, f"{key} is too long")
         _validate_staff_assignment(db, payload, "assigned_staff_user_id")
     elif kind == "product":
+        repositories = []
         for key in ("frontend_repository", "backend_repository"):
             value = str(payload[key]).strip()
             if len(value) > 500 or not value:
                 raise HTTPException(422, f"{key} must be a repository URL or identifier up to 500 characters")
+            repositories.append(value.casefold())
+        if repositories[0] == repositories[1]:
+            raise HTTPException(422, "Frontend and backend must reference separate reusable repositories")
     elif kind == "quotation":
         client = _get(db, "client", _integer(payload, "client_id"))
         if client.status != "active":
@@ -224,8 +228,8 @@ def _validate_payload(db: Session, kind: str, payload: dict):
         for key in ("scope", "milestones", "acceptance_reference", "deployment_url", "environment", "version"):
             if key in payload and len(str(payload[key])) > 12000:
                 raise HTTPException(422, f"{key} is too long")
-        if payload.get("deployment_url") and not str(payload["deployment_url"]).startswith(("https://", "http://")):
-            raise HTTPException(422, "deployment_url must be an HTTP(S) URL")
+        if payload.get("deployment_url") and not str(payload["deployment_url"]).startswith("https://"):
+            raise HTTPException(422, "deployment_url must use HTTPS")
 
 
 def _get_user(db: Session, value):
@@ -266,8 +270,11 @@ def _validate_status_readiness(row: PortalWorkflowRecord, status: str):
         if status in {"ready_for_deployment", "deployed", "handed_over", "support"}:
             if not payload.get("assigned_developer_user_id") or not payload.get("version") or not payload.get("environment") or not payload.get("acceptance_reference"):
                 raise HTTPException(409, "Before release, assign a developer and record version, target environment, and test/acceptance evidence reference")
-        if status in {"deployed", "handed_over", "support"} and not payload.get("deployment_url"):
-            raise HTTPException(409, "Record the independently deployed application URL before marking it deployed")
+        if status in {"deployed", "handed_over", "support"}:
+            if not payload.get("deployment_url"):
+                raise HTTPException(409, "Record the independently deployed application URL before marking it deployed")
+            if not str(payload["deployment_url"]).startswith("https://"):
+                raise HTTPException(422, "The independent deployment URL must use HTTPS")
 
 
 @router.get("/api/v1/admin/internal-delivery")
@@ -337,6 +344,8 @@ def update_internal_delivery(
         allowed = TRANSITIONS[row.record_type].get(row.status, set())
         if data.status not in allowed:
             raise HTTPException(409, f"Invalid workflow transition: {row.status} -> {data.status}")
+        if row.record_type == "delivery" and data.status in {"ready_for_deployment", "deployed", "handed_over", "support"}:
+            _validate_staff_assignment(db, row.payload if isinstance(row.payload, dict) else {}, "assigned_developer_user_id")
         _validate_status_readiness(row, data.status)
         row.status = data.status
     row.updated_at = datetime.now(timezone.utc)
