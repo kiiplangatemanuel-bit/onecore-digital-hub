@@ -117,6 +117,24 @@ export const SUPERADMIN_TABS: Tab[] = [
     permission: "integrations.read",
     endpoint: "/admin/platform/integrations/overview",
   },
+  {
+    id: "maintenance",
+    label: "Maintenance windows",
+    permission: "maintenance.read",
+    endpoint: "/admin/platform/maintenance-windows",
+  },
+  {
+    id: "products",
+    label: "Product releases",
+    permission: "products.read",
+    endpoint: "/admin/platform/products",
+  },
+  {
+    id: "modules",
+    label: "Module releases",
+    permission: "modules.read",
+    endpoint: "/admin/platform/modules",
+  },
   { id: "audit", label: "Audit Logs", permission: "audit.read", endpoint: "/admin/platform/audit" },
   {
     id: "operations",
@@ -171,12 +189,23 @@ export function canManagePlatformArea(permissions: string[], permission: string)
 
 export function preferredSuperadminTab(role: string, allowedTabs: Tab[]): string | undefined {
   const normalizedRole = role.trim().toLowerCase();
-  const preferred =
-    normalizedRole === "product_developer"
-      ? "myDeliveries"
-      : normalizedRole === "client_delivery_manager"
-        ? "productCentre"
-        : "overview";
+  const roleLandingTabs: Record<string, string> = {
+    root_superadmin: "overview",
+    platform_admin: "overview",
+    ceo: "overview",
+    product_developer: "myDeliveries",
+    client_delivery_manager: "productCentre",
+    recruitment_admin: "recruitment",
+    cms_admin: "website",
+    support_admin: "support",
+    security_admin: "security",
+    developer_api_admin: "integrations",
+    maintenance_admin: "maintenance",
+    incident_commander: "operations",
+    release_manager: "products",
+    analytics_admin: "overview",
+  };
+  const preferred = roleLandingTabs[normalizedRole] ?? "overview";
   return allowedTabs.find((tab) => tab.id === preferred)?.id ?? allowedTabs[0]?.id;
 }
 
