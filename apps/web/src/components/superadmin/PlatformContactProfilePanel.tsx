@@ -65,6 +65,12 @@ export function PlatformContactProfilePanel({ canRead, canManage }: { canRead: b
         body: {
           ...profile,
           email: profile.email?.trim() || null,
+          whatsapp_url: profile.whatsapp_url?.trim() || null,
+          facebook_url: profile.facebook_url?.trim() || null,
+          x_url: profile.x_url?.trim() || null,
+          tiktok_url: profile.tiktok_url?.trim() || null,
+          website_url: profile.website_url?.trim() || null,
+          map_url: profile.map_url?.trim() || null,
           copyright_year: profile.copyright_year_mode === "fixed" ? profile.copyright_year : null,
           offices: profile.offices.map(office => ({ ...office, name: office.name.trim(), address: office.address.trim(), city: office.city.trim(), country: office.country.trim() })),
           reason: reason.trim(),
