@@ -1,4 +1,4 @@
-""""Lock down Supabase public-schema access to the trusted OneCore API role."""
+"""Lock down Supabase public-schema access to the trusted OneCore API role."""
 from alembic import op
 import sqlalchemy as sa
 
