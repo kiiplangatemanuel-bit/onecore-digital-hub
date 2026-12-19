@@ -249,6 +249,28 @@ function CeoCorporateDocumentDesk() {
     }
   }
 
+  async function downloadContract(id:number, contractNumber:string) {
+    const accessToken=getAccessToken();
+    if(!accessToken){toast.error("Sign in again to download the signed contract");return;}
+    try {
+      const base=getApiBaseUrl();
+      if(!base) throw new Error("OneCore API is not configured");
+      const response=await fetch(`${base}/api/v1/corporate/contracts/${id}/pdf`,{
+        headers:{Authorization:`Bearer ${accessToken}`,Accept:"application/pdf"},
+        credentials:"include",cache:"no-store",
+      });
+      if(!response.ok) throw new Error(await response.text()||"Signed contract download failed");
+      const blob=await response.blob();
+      const url=URL.createObjectURL(blob);
+      const link=document.createElement("a");
+      link.href=url;link.download=`onecore-contract-${contractNumber}.pdf`;
+      document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);
+      toast.success("Signed contract PDF downloaded");
+    } catch(error) {
+      toast.error(error instanceof Error?error.message:"Signed contract download failed");
+    }
+  }
+
   const contractRows=contracts.data??[];
   const documentRows=documents.data??[];
   return <section className="rounded-2xl border border-violet-300/20 bg-violet-300/[.04] p-5">
@@ -268,6 +290,7 @@ function CeoCorporateDocumentDesk() {
               {row.status==="draft"&&<button disabled={!!busy} onClick={()=>void action(`/corporate/contracts/${row.id}/approve?reason=Independent%20CEO%20review`,`contract-approve-${row.id}`)} className="rounded border border-white/20 px-3 py-1.5 text-xs disabled:opacity-50">Approve</button>}
               {row.status==="approved"&&!row.signature&&<button disabled={!!busy} onClick={()=>void action(`/corporate/contracts/${row.id}/sign?reason=CEO%20authorised%20contract%20signature`,`contract-sign-${row.id}`)} className="rounded bg-violet-300 px-3 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-50">CEO sign</button>}
               {row.signature&&<button disabled={!!busy} onClick={()=>void action(`/corporate/contracts/${row.id}/verify`,`contract-verify-${row.id}`,"GET")} className="rounded border border-emerald-300/50 px-3 py-1.5 text-xs text-emerald-200 disabled:opacity-50">Verify signature</button>}
+              {row.signature&&<button onClick={()=>void downloadContract(row.id,row.contract_number??String(row.id))} className="rounded border border-white/20 px-3 py-1.5 text-xs">Download signed PDF</button>}
             </div>
           </article>)}
         </div>
