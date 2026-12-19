@@ -197,6 +197,7 @@ def test_client_project_progress_requires_project_specific_active_contact():
             class Query:
                 def filter_by(self, **kwargs): return self
                 def first(self): return None
+                def count(self): return 0
             return Query()
     with pytest.raises(HTTPException) as error:
         get_client_project_progress(999, user=SimpleNamespace(id=123), db=NoAccessDb())
