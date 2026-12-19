@@ -195,7 +195,7 @@ function CeoQuotationInbox() {
 }
 
 
-type CorporateSignature = { sha256:string; algorithm:string; key_id:string; signer_user_id:number; signed_at:string };
+type CorporateSignature = { sha256:string; file_sha256?:string|null; algorithm:string; key_id:string; signer_user_id:number; signed_at:string };
 type CorporateGovernanceRow = {
   id:number; title?:string; name?:string; contract_number?:string; document_key?:string;
   status:string; version?:number; created_by?:number; uploaded_by?:number; approved_by_user_id?:number|null;
@@ -267,7 +267,7 @@ function CeoCorporateDocumentDesk() {
           <h3 className="text-sm font-semibold text-violet-200">Contracts</h3>
           {contractRows.length===0?<p className="rounded-lg bg-white/5 p-3 text-xs text-slate-400">No corporate contracts.</p>:contractRows.map(row=><article key={row.id} className="rounded-lg border border-white/10 bg-slate-950/60 p-3">
             <div className="flex flex-wrap justify-between gap-2"><div><p className="text-xs text-violet-200">{row.contract_number}</p><p className="font-medium">{row.title}</p></div><span className="text-xs capitalize text-slate-400">{row.status}</span></div>
-            {row.signature&&<p className="mt-2 break-all text-[10px] text-emerald-200">Ed25519 · {row.signature.sha256} · {new Date(row.signature.signed_at).toLocaleString()}</p>}
+            {row.signature&&<p className="mt-2 break-all text-[10px] text-emerald-200">Ed25519 manifest {row.signature.sha256} · PDF {row.signature.file_sha256??"—"} · {new Date(row.signature.signed_at).toLocaleString()}</p>}
             <div className="mt-3 flex flex-wrap gap-2">
               {row.status==="draft"&&<button disabled={!!busy} onClick={()=>void action(`/corporate/contracts/${row.id}/approve?reason=Independent%20CEO%20review`,`contract-approve-${row.id}`)} className="rounded border border-white/20 px-3 py-1.5 text-xs disabled:opacity-50">Approve</button>}
               {row.status==="approved"&&!row.signature&&<button disabled={!!busy} onClick={()=>void action(`/corporate/contracts/${row.id}/sign?reason=CEO%20authorised%20contract%20signature`,`contract-sign-${row.id}`)} className="rounded bg-violet-300 px-3 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-50">CEO sign</button>}
