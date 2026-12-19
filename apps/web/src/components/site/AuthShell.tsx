@@ -55,8 +55,18 @@ export function AuthShell({
   }, [brand, tenantHost, title]);
 
   return (
-    <div className="auth-shell relative isolate grid min-h-screen bg-background lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">\n      {authBackgroundUrl && <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden lg:hidden">{authBackgroundIsVideo ? <video src={authBackgroundUrl} autoPlay muted loop playsInline aria-hidden="true" className="h-full w-full object-cover opacity-25" /> : <img src={authBackgroundUrl} alt="" aria-hidden="true" className="h-full w-full object-cover opacity-25" />}<div className="absolute inset-0 bg-background/55" /></div>}
-      <div className="relative z-10 flex flex-col bg-background/85 px-5 py-6 backdrop-blur-sm md:px-10 lg:px-14">
+    <div className="auth-shell relative isolate grid min-h-screen bg-background lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      {authBackgroundUrl && (
+        <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden" aria-hidden="true">
+          {authBackgroundIsVideo ? (
+            <video src={authBackgroundUrl} autoPlay muted loop playsInline className="h-full w-full object-cover" />
+          ) : (
+            <img src={authBackgroundUrl} alt="" className="h-full w-full object-cover" />
+          )}
+          <div className="absolute inset-0 bg-slate-950/45" />
+        </div>
+      )}
+      <div className="relative z-10 flex flex-col bg-background/85 px-5 py-6 backdrop-blur-md md:px-10 lg:px-14">
         <div className="flex items-center justify-between">
           {tenantHost ? (
             <a
@@ -108,11 +118,11 @@ export function AuthShell({
           )}
         </div>
       </div>
-      <div className="surface-ink relative hidden min-h-full overflow-hidden lg:block">
-        {authBackgroundUrl && authBackgroundIsVideo ? (
-          <video src={authBackgroundUrl} autoPlay muted loop playsInline aria-hidden="true" className="absolute inset-0 h-full w-full object-cover opacity-70" />
+      <div className="surface-ink relative z-10 hidden min-h-full overflow-hidden bg-slate-950/15 lg:block">
+        {authBackgroundUrl ? (
+          <div className="absolute inset-0 bg-slate-950/10" aria-hidden="true" />
         ) : (
-          <img src={authBackgroundUrl || hero} alt="" width={1600} height={1104} className="absolute inset-0 h-full w-full object-cover opacity-70" />
+          <img src={hero} alt="" width={1600} height={1104} className="absolute inset-0 h-full w-full object-cover opacity-70" />
         )}
         <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/40 to-transparent" />
         <div className="absolute bottom-0 max-w-2xl p-12 xl:p-16">

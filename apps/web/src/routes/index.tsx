@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { apiRequest, getAccessToken } from "@/lib/api";
+import { apiRequest, getAccessToken, getApiBaseUrl, isApiConfigured, publicApiRequest } from "@/lib/api";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -193,6 +193,16 @@ function Home() {
   const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
   const staffHost = hostname.startsWith("staff.");
   const platformHost = isPlatformHostname(hostname);
+  const homepageImage = useQuery({
+    queryKey: ["public-homepage-image-meta"],
+    queryFn: () => publicApiRequest<{ published?: boolean; url?: string | null }>("/public/homepage-image/metadata"),
+    enabled: platformHost && isApiConfigured(),
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+  const homepageBackground = homepageImage.data?.url && getApiBaseUrl()
+    ? getApiBaseUrl() + homepageImage.data.url
+    : hero;
   const tenantWebsite = useQuery({
     queryKey: ["public-tenant-website", hostname],
     queryFn: () =>
@@ -355,12 +365,12 @@ function Home() {
     <SiteLayout>
       <section className="home-hero surface-ink relative isolate flex min-h-[38rem] items-center justify-center overflow-hidden text-center md:min-h-[44rem]">
         <img
-          src={hero}
+          src={homepageBackground}
           alt=""
           aria-hidden="true"
           width={1600}
           height={1104}
-          className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover opacity-70"
+          className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover object-center opacity-70"
         />
         <div className="pointer-events-none absolute inset-0 z-10 bg-slate-950/70" />
         <div className="container-page relative z-20 flex w-full justify-center py-16 md:py-24">
