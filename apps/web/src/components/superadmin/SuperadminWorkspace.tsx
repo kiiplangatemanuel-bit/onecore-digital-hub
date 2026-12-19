@@ -26,6 +26,7 @@ import { ProductClientCentrePanel } from "@/components/superadmin/ProductClientC
 import { PlatformContactProfilePanel } from "@/components/superadmin/PlatformContactProfilePanel";
 import { ClientImplementationPanel } from "@/components/superadmin/ClientImplementationPanel";
 import { SuperadminDocumentsPanel } from "@/components/superadmin/SuperadminDocumentsPanel";
+import { RecruitmentPanel } from "@/components/superadmin/RecruitmentPanel";
 
 type PermissionSnapshot = { platform_role: string; permissions: string[]; root: boolean };
 type MfaSnapshot = {
@@ -61,6 +62,12 @@ export const SUPERADMIN_TABS: Tab[] = [
     label: "Internal Clients & Products",
     permission: "internal_clients.read",
     endpoint: "/admin/internal-delivery?kind=client",
+  },
+  {
+    id: "recruitment",
+    label: "Recruitment & Vacancies",
+    permission: "careers.read",
+    endpoint: "/portals/careers/records?record_type=application&limit=100",
   },
   {
     id: "companyProfile",
@@ -390,13 +397,15 @@ export function SuperadminWorkspace() {
           <ProductClientCentrePanel
             canManage={canManagePlatformArea(permissions.permissions, "internal_clients.manage")}
           />
+        ) : activeTab === "recruitment" ? (
+          <RecruitmentPanel canManage={canManagePlatformArea(permissions.permissions, "careers.manage")} />
         ) : activeTab === "companyProfile" ? (
           <PlatformContactProfilePanel
             canRead={canManagePlatformArea(permissions.permissions, "global_config.read")}
             canManage={canManagePlatformArea(permissions.permissions, "global_config.manage")}
           />
         ) : activeTab === "clientImplementation" ? (
-          <ClientImplementationPanel canManage={canManagePlatformArea(permissions.permissions, "organizations.manage")} />
+          <ClientImplementationPanel canManage={canManagePlatformArea(permissions.permissions, "internal_clients.manage")} />
         ) : activeTab === "users" ? (
           <UsersPanel
             canManage={canManagePlatformArea(permissions.permissions, "identity.users.manage")}
