@@ -343,6 +343,7 @@
 - `apps/web/src/components/superadmin/ClientImplementationPanel.tsx`
 - `apps/web/src/components/superadmin/ClientProvisioningWizard.tsx`
 - `apps/web/src/components/superadmin/ClientSetupGuide.tsx`
+- `apps/web/src/components/superadmin/CompanySignatureSettings.tsx`
 - `apps/web/src/components/superadmin/HomepageMediaPanel.tsx`
 - `apps/web/src/components/superadmin/LegalDocumentsPanel.tsx`
 - `apps/web/src/components/superadmin/PlatformContactProfilePanel.tsx`
