@@ -691,6 +691,9 @@ def sign_corporate_document(document_id: int, reason: str = Query(min_length=3, 
     import hashlib
     if len(raw) > 30 * 1024 * 1024 or hashlib.sha256(raw).hexdigest() != row.content_sha256.lower():
         raise HTTPException(409, "The stored corporate document bytes do not match the approved SHA-256 hash")
+    from app.api.legal_documents import _read_pinned_brand_png
+    _read_pinned_brand_png(row.branding_snapshot.get("logo"))
+    _read_pinned_brand_png(row.branding_snapshot.get("company_stamp"))
     manifest = _corporate_document_signing_bytes(row)
     signature = sign_document_bytes(db, user, document_type="corporate_document",
         document_id=str(row.id), document_version=row.version, raw=manifest,
