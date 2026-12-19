@@ -198,23 +198,23 @@ def queue_organization_invitation_email(
     )
     if accept_path.startswith("/accept-invitation?kind=platform"):
         body = (
-            f"Hello {full_name or 'there'},\\n\\n"
+            f"Hello {full_name or 'there'},\n\n"
             "You have been invited to join OneCore as platform staff. "
             "This single-use link expires in seven days and verifies control of this email address. "
             "If you are new to OneCore, create your account on the secure page. "
             "If you already have an account, sign in using this email address and accept the invitation. "
-            "Privileged platform access requires multi-factor authentication.\\n\\n"
-            f"{invite_url}\\n\\n"
+            "Privileged platform access requires multi-factor authentication.\n\n"
+            f"{invite_url}\n\n"
             "If you were not expecting this invitation, ignore this email."
         )
     else:
         body = (
-            f"Hello {full_name or 'there'},\\n\\n"
+            f"Hello {full_name or 'there'},\n\n"
             f"You have been invited to join {organization_name} on OneCore. "
             "The invitation expires in seven days. Open the secure link below, "
             "If you are new to OneCore, create your account on that page using this invited email address and verify it. "
-            "If you already have an account, sign in with this email address to accept your role:\\n\\n"
-            f"{invite_url}\\n\\n"
+            "If you already have an account, sign in with this email address to accept your role:\n\n"
+            f"{invite_url}\n\n"
             "If you were not expecting this invitation, you can ignore this email."
         )
     # Reuse the existing encrypted transactional outbox delivery class and worker.
