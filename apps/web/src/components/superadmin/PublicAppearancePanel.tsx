@@ -78,6 +78,7 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
     onError: (error) => toast.error(describeApiError(error)),
   });
   const [previewLogo, setPreviewLogo] = useState<string | null>(null);
+  const [previewStamp, setPreviewStamp] = useState<string | null>(null);
   const [previewImages, setPreviewImages] = useState<Record<string, string>>({});
   useEffect(() => {
     if (!logoFile) { setPreviewLogo(null); return; }
@@ -85,6 +86,12 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
     setPreviewLogo(url);
     return () => URL.revokeObjectURL(url);
   }, [logoFile]);
+  useEffect(() => {
+    if (!stampFile) { setPreviewStamp(null); return; }
+    const url = URL.createObjectURL(stampFile);
+    setPreviewStamp(url);
+    return () => URL.revokeObjectURL(url);
+  }, [stampFile]);
   useEffect(() => {
     const urls = Object.fromEntries(Object.entries(files).map(([key, file]) => [key, URL.createObjectURL(file)]));
     setPreviewImages(urls);
@@ -118,7 +125,7 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
             </div>
             {(stampFile || imageUrl(appearance.data?.stamp_url)) && (
               <img
-                src={stampFile ? URL.createObjectURL(stampFile) : imageUrl(appearance.data?.stamp_url) || ""}
+                src={previewStamp || imageUrl(appearance.data?.stamp_url) || ""}
                 alt="Company stamp preview"
                 className="max-h-36 max-w-56 rounded border bg-muted p-3 object-contain"
               />
