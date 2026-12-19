@@ -17,6 +17,7 @@ type PendingInvitation = {
   full_name: string;
   platform_role: string;
   expires_at: string;
+  expired: boolean;
 };
 
 export function StaffInvitationsPanel() {
@@ -98,6 +99,16 @@ export function StaffInvitationsPanel() {
     }
   }
 
+  async function resend(item: PendingInvitation) {
+    try {
+      await apiRequest("/admin/platform/staff-invitations/" + item.user_id + "/resend", { method: "POST" });
+      toast.success("A fresh seven-day staff invitation has been queued");
+      await refresh();
+    } catch (cause) {
+      toast.error(describeApiError(cause));
+    }
+  }
+
   async function revoke(item: PendingInvitation) {
     if (!window.confirm("Revoke the pending invitation for " + item.email + "?")) return;
     try {
@@ -166,8 +177,8 @@ export function StaffInvitationsPanel() {
           <div className="mt-4 space-y-3">
             {pending.map(item => <article key={item.user_id} className="rounded-lg border p-3">
               <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0"><p className="font-semibold">{item.full_name}</p><p className="break-all text-sm text-muted-foreground">{item.email}</p><p className="mt-1 text-xs capitalize text-muted-foreground">{item.platform_role.replaceAll("_", " ")}</p><p className="mt-1 text-xs text-muted-foreground">Expires {new Date(item.expires_at).toLocaleString()}</p></div>
-                <Button type="button" size="sm" variant="outline" onClick={() => void revoke(item)}><XCircle className="mr-1 size-4" />Revoke</Button>
+                <div className="min-w-0"><p className="font-semibold">{item.full_name}</p><p className="break-all text-sm text-muted-foreground">{item.email}</p><p className="mt-1 text-xs capitalize text-muted-foreground">{item.platform_role.replaceAll("_", " ")}</p><p className="mt-1 text-xs text-muted-foreground">{item.expired ? "Expired" : "Expires"} {new Date(item.expires_at).toLocaleString()}</p></div>
+                <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" onClick={() => void resend(item)}><RefreshCw className="mr-1 size-4" />Resend</Button><Button type="button" size="sm" variant="outline" onClick={() => void revoke(item)}><XCircle className="mr-1 size-4" />Revoke</Button></div>
               </div>
             </article>)}
           </div>
