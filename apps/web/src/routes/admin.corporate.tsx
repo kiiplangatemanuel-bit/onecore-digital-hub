@@ -318,7 +318,7 @@ function CorporateManagement() {
     });
   }
 
-  async function governanceAction(path: string, reason: string) {
+  async function governanceAction(path: string) {
     try {
       await apiRequest(path, { method: "POST" });
       await queryClient.invalidateQueries({ queryKey: ["corporate-suite"] });
