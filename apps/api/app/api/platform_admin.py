@@ -1727,6 +1727,16 @@ class PlatformStaffInvitationIn(BaseModel):
     responsibilities: list[str] = Field(default_factory=list, min_length=1, max_length=200)
     reason: str = Field(min_length=3, max_length=500)
 
+    @field_validator("responsibilities")
+    @classmethod
+    def validate_responsibilities(cls, values: list[str]) -> list[str]:
+        cleaned = [str(value).strip().lower() for value in values]
+        if any(not value for value in cleaned):
+            raise ValueError("Responsibilities cannot be blank.")
+        if len(cleaned) != len(set(cleaned)):
+            raise ValueError("Responsibilities must not contain duplicates.")
+        return cleaned
+
 
 @router.get("/staff-invitations")
 def list_platform_staff_invitations(
