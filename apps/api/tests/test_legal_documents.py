@@ -19,7 +19,7 @@ def _db():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(
         engine,
-        tables=[User.__table__, Organization.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__],
+        tables=[User.__table__, Organization.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__, PlatformGlobalConfig.__table__],
     )
     return engine
 
@@ -148,6 +148,7 @@ def test_superadmin_legal_pdf_route_is_mounted():
 def test_published_brand_asset_snapshot_pins_uploaded_png_and_rejects_unpublished_asset():
     engine = _db()
     with Session(engine) as db:
+        admin = _admin(db)
         db.add(PlatformGlobalConfig(
             config_key="public_site_media:abc123",
             version=1,
@@ -160,6 +161,7 @@ def test_published_brand_asset_snapshot_pins_uploaded_png_and_rejects_unpublishe
             },
             reason="Uploaded brand artwork",
             is_current=True,
+            created_by_user_id=admin.id,
         ))
         db.commit()
         snapshot = _published_brand_asset_snapshot(db, "abc123")
