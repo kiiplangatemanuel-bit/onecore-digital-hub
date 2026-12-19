@@ -144,6 +144,7 @@ const PLATFORM_ROLES = new Set([
   "release_manager",
   "analytics_admin",
   "recruitment_admin",
+  "product_developer",
 ]);
 export function isPlatformAdministratorRole(role: unknown): boolean {
   return typeof role === "string" && PLATFORM_ROLES.has(role.trim().toLowerCase());
