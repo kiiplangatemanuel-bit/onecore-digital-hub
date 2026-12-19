@@ -23,12 +23,13 @@ type Theme = { font_family: string; heading_font: string; body_size: number; hea
 const defaultTheme: Theme = { font_family:"IBM Plex Sans", heading_font:"Space Grotesk", body_size:16, heading_scale:1, primary:"#ed7628", secondary:"#172b4d", accent:"#f28c28", background:"#fbfaf8", surface:"#ffffff", text:"#0f172a", muted_text:"#475569", header_background:"#ffffff", footer_background:"#1b2d3b", border:"#e2e8f0" };
 type Positioning = { position: string; fit: "cover" | "contain" | "fill"; overlay: number; scale: number };
 const defaultPositioning: Positioning = { position: "center", fit: "cover", overlay: 0, scale: 100 };
-type Appearance = { auth_background_settings?: Positioning; section_background_settings?: Record<string, Positioning>; theme: Theme; logo_media_id: string | null; logo_url: string | null; auth_background_media_id?: string | null; auth_background_url?: string | null; auth_background_content_type?: string | null; section_backgrounds: Record<string, string>; version: number };
+type Appearance = { auth_background_settings?: Positioning; section_background_settings?: Record<string, Positioning>; theme: Theme; logo_media_id: string | null; logo_url: string | null; stamp_media_id?: string | null; stamp_url?: string | null; auth_background_media_id?: string | null; auth_background_url?: string | null; auth_background_content_type?: string | null; section_backgrounds: Record<string, string>; version: number };
 type Uploaded = { media_id: string; filename: string; content_type: string };
 
 export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
   const qc = useQueryClient();
   const [logoFile, setLogoFile] = useState<File | null>(null);
+  const [stampFile, setStampFile] = useState<File | null>(null);
   const [authBackgroundFile, setAuthBackgroundFile] = useState<File | null>(null);
   const [files, setFiles] = useState<Partial<Record<Slot, File>>>({});
   const [theme, setTheme] = useState<Theme>(defaultTheme);
@@ -47,9 +48,11 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
       const current = appearance.data;
       if (!current) throw new Error("Current appearance settings are not available");
       let logoId = current.logo_media_id;
+      let stampId = current.stamp_media_id ?? null;
       let authBackgroundId = current.auth_background_media_id ?? null;
       if (authBackgroundFile) authBackgroundId = (await apiUpload<Uploaded>("/admin/public-site/media", authBackgroundFile)).media_id;
       if (logoFile) logoId = (await apiUpload<Uploaded>("/admin/public-site/media", logoFile)).media_id;
+      if (stampFile) stampId = (await apiUpload<Uploaded>("/admin/public-site/media", stampFile)).media_id;
       const backgrounds: Record<string, string> = {};
       for (const [key, value] of Object.entries(current.section_backgrounds ?? {})) {
         const match = value.match(/\/media\/([a-f0-9]+)$/i);
@@ -60,12 +63,13 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
       }
       return apiRequest<Appearance>("/admin/public-site/appearance", {
         method: "PUT",
-        body: { logo_media_id: logoId, auth_background_media_id: authBackgroundId, section_backgrounds: backgrounds, auth_background_settings: authPositioning, section_background_settings: sectionPositioning, theme, reason: "Updated public brand logo and section background images" },
+        body: { logo_media_id: logoId, stamp_media_id: stampId, auth_background_media_id: authBackgroundId, section_backgrounds: backgrounds, auth_background_settings: authPositioning, section_background_settings: sectionPositioning, theme, reason: "Updated public brand logo and section background images" },
       });
     },
     onSuccess: async () => {
       toast.success("Public website branding published");
       setLogoFile(null);
+      setStampFile(null);
       setAuthBackgroundFile(null);
       setFiles({});
       await qc.invalidateQueries({ queryKey: ["public-site-appearance-admin"] });
@@ -87,7 +91,7 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
     return () => Object.values(urls).forEach((url) => URL.revokeObjectURL(url));
   }, [files]);
   const imageUrl = (path?: string | null) => path && mediaBase ? mediaBase + path : null;
-  const canSave = !!logoFile || !!authBackgroundFile || Object.keys(files).length > 0 || JSON.stringify(theme) !== JSON.stringify({ ...defaultTheme, ...(appearance.data?.theme ?? {}) }) || JSON.stringify(authPositioning) !== JSON.stringify({ ...defaultPositioning, ...(appearance.data?.auth_background_settings ?? {}) }) || JSON.stringify(sectionPositioning) !== JSON.stringify(appearance.data?.section_background_settings ?? {});
+  const canSave = !!logoFile || !!stampFile || !!authBackgroundFile || Object.keys(files).length > 0 || JSON.stringify(theme) !== JSON.stringify({ ...defaultTheme, ...(appearance.data?.theme ?? {}) }) || JSON.stringify(authPositioning) !== JSON.stringify({ ...defaultPositioning, ...(appearance.data?.auth_background_settings ?? {}) }) || JSON.stringify(sectionPositioning) !== JSON.stringify(appearance.data?.section_background_settings ?? {});
   return (
     <section className="space-y-5 rounded-xl border bg-card p-5">
       <header className="flex items-start gap-3">
@@ -106,6 +110,21 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
             </div>
             {(previewLogo || imageUrl(appearance.data?.logo_url)) && <img src={previewLogo || imageUrl(appearance.data?.logo_url) || ""} alt="OneCore logo preview" className="max-h-20 max-w-64 rounded bg-muted p-2 object-contain" />}
             {canManage && <input aria-label="Upload OneCore public logo" type="file" accept="image/png,image/webp,image/jpeg" onChange={(event) => setLogoFile(event.target.files?.[0] ?? null)} className="block w-full text-sm" />}
+          </div>
+          <div className="space-y-3 rounded-lg border p-4">
+            <div>
+              <h3 className="font-medium">Official company stamp · document brand asset</h3>
+              <p className="text-xs text-muted-foreground">Upload a transparent PNG or WebP company stamp. It is stored in private managed media and becomes publicly retrievable only after you publish this appearance version. Use an authorized company stamp design.</p>
+            </div>
+            {(stampFile || imageUrl(appearance.data?.stamp_url)) && (
+              <img
+                src={stampFile ? URL.createObjectURL(stampFile) : imageUrl(appearance.data?.stamp_url) || ""}
+                alt="Company stamp preview"
+                className="max-h-36 max-w-56 rounded border bg-muted p-3 object-contain"
+              />
+            )}
+            {canManage && <input aria-label="Upload official company stamp" type="file" accept="image/png,image/webp" onChange={(event) => setStampFile(event.target.files?.[0] ?? null)} className="block w-full text-sm" />}
+            <p className="text-xs text-muted-foreground">Recommended: transparent PNG/WebP, square canvas, maximum 12 MB. This publishes the stamp artwork as a brand asset; it does not itself create a legally valid signature or authorize document signing.</p>
           </div>
           <div className="space-y-3 rounded-lg border p-4">
             <h3 className="font-medium">Sign-in page background</h3>
