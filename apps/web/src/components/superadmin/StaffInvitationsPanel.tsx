@@ -37,10 +37,6 @@ export function StaffInvitationsPanel() {
   const [error, setError] = useState("");
 
   const rolePermissions = useMemo(() => roles.find(item => item.code === role)?.permissions ?? [], [roles, role]);
-  const allResponsibilities = useMemo(
-    () => [...new Set(roles.flatMap(item => item.permissions))].sort(),
-    [roles],
-  );
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -150,7 +146,7 @@ export function StaffInvitationsPanel() {
             </div>
             <p className="mt-1 text-xs text-muted-foreground">These permissions define exactly which platform tasks this staff account can perform.</p>
             {!role ? <p className="mt-3 text-sm text-muted-foreground">Select a role first to load its default responsibilities.</p> : <div className="mt-3 grid gap-2 sm:grid-cols-2">
-              {allResponsibilities.map(permission => (
+              {rolePermissions.map(permission => (
                 <label key={permission} className="flex min-h-11 items-center gap-2 rounded-md border px-3 py-2 text-xs">
                   <input type="checkbox" checked={responsibilities.includes(permission)} onChange={event => setResponsibilities(current => event.target.checked ? [...new Set([...current, permission])] : current.filter(item => item !== permission))} />
                   <span>{responsibilityLabel(permission)}</span>
