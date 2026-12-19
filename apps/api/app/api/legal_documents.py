@@ -514,6 +514,9 @@ def _legal_document_signing_manifest(row: PortalWorkflowRecord, pdf_sha256: str)
     payload.pop("signed_pdf_sha256", None)
     payload.pop("signature_key_id", None)
     payload.pop("signature_algorithm", None)
+    # Publication/unpublication metadata is intentionally outside the signed content manifest.
+    for workflow_field in ("published_by_user_id", "published_at", "unpublished_at", "unpublished_by_user_id"):
+        payload.pop(workflow_field, None)
     manifest = {
         "document_type": "legal", "document_id": str(row.id),
         "document_version": int(payload.get("version") or 1),
@@ -779,7 +782,7 @@ def edit_legal_document(
         "version": latest_version + 1,
         "approved_by_user_id": None, "approved_at": None,
         "published_by_user_id": None, "published_at": None,
-        "unpublished_at": None,
+        "unpublished_at": None, "unpublished_by_user_id": None,
     })
     # Every new version starts unsigned and captures the then-current brand only
     # when the CEO signs it; never inherit the prior version's signature or stamp.
