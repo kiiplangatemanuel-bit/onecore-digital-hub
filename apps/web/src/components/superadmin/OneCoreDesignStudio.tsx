@@ -1,14 +1,50 @@
 import { useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Download, FileText, Palette, Save, Stamp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
+import { apiRequest, apiUpload, describeApiError } from "@/lib/api";
 
 type BrandDraft = { companyAddress: string; companyPhone: string; signatoryName: string; signatoryTitle: string; signatureImageDataUrl: string; documentKind: string; logoName: string; tagline: string; primary: string; accent: string; logoStyle: "round" | "square" | "wordmark"; stampText: string; stampNumber: string; stampColor: string; documentTitle: string; documentBody: string };
 const KEY = "onecore.superadmin.design-studio.v1";
 const defaults: BrandDraft = { companyAddress: "", companyPhone: "", signatoryName: "", signatoryTitle: "", signatureImageDataUrl: "", documentKind: "contract", logoName: "OneCore", tagline: "Digital Hub", primary: "#0757d8", accent: "#14a7ff", logoStyle: "round", stampText: "OFFICIAL", stampNumber: "OC-001", stampColor: "#0757d8", documentTitle: "Official OneCore Document", documentBody: "This document is issued by OneCore Solutions Ltd.\n\nPurpose:\n\nPrepared by:\n\nDate:" };
 const escapeXml = (value: string) => value.replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[char] || char);
 function saveBlob(name: string, content: string, type = "image/svg+xml") { const url = URL.createObjectURL(new Blob([content], { type })); const anchor = document.createElement("a"); anchor.href = url; anchor.download = name; anchor.click(); URL.revokeObjectURL(url); }
-export function OneCoreDesignStudio() {
+async function svgAsPngFile(svg: string, filename: string): Promise<File> {
+  const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+  try {
+    const image = new Image();
+    image.src = url;
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error("Artwork preview could not be rendered"));
+    });
+    const viewBox = svg.match(/viewBox="0 0 ([0-9.]+) ([0-9.]+)"/);
+    const width = Math.max(480, Number(viewBox?.[1] ?? image.naturalWidth) * 3);
+    const height = Math.max(480, Number(viewBox?.[2] ?? image.naturalHeight) * 3);
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Artwork canvas is unavailable");
+    context.drawImage(image, 0, 0, width, height);
+    const blob = await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob((value) => value ? resolve(value) : reject(new Error("PNG export failed")), "image/png"),
+    );
+    return new File([blob], filename, { type: "image/png" });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+type Appearance = {
+  logo_media_id: string | null; stamp_media_id?: string | null;
+  auth_background_media_id?: string | null; auth_background_settings?: Record<string, unknown>;
+  section_backgrounds: Record<string, string>; section_background_settings?: Record<string, Record<string, unknown>>;
+  theme: Record<string, unknown>;
+};
+export function OneCoreDesignStudio({ canManage }: { canManage: boolean }) {
+  const queryClient = useQueryClient();
+  const [publishing, setPublishing] = useState<"logo" | "stamp" | null>(null);
   const [draft, setDraft] = useState<BrandDraft>(defaults);
   const [saved, setSaved] = useState(false);
   useEffect(() => { try { const raw = localStorage.getItem(KEY); if (raw) setDraft({ ...defaults, ...JSON.parse(raw) as Partial<BrandDraft> }); } catch { /* ignore invalid local draft */ } }, []);
@@ -18,6 +54,41 @@ export function OneCoreDesignStudio() {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 90"><g fill="${draft.primary}">${mark}<text x="34" y="48" text-anchor="middle" font-family="Arial" font-size="42" font-weight="700" fill="#fff" ${draft.logoStyle === "wordmark" ? 'display="none"' : ""}>1</text></g><text x="82" y="42" font-family="Arial" font-size="34" font-weight="700" fill="${draft.primary}">${escapeXml(draft.logoName)}</text><text x="84" y="68" font-family="Arial" font-size="18" fill="#334155">${escapeXml(draft.tagline)}</text></svg>`;
   }, [draft.logoName, draft.tagline, draft.primary, draft.logoStyle]);
   const stampSvg = useMemo(() => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><circle cx="120" cy="120" r="104" fill="none" stroke="${draft.stampColor}" stroke-width="7"/><circle cx="120" cy="120" r="88" fill="none" stroke="${draft.stampColor}" stroke-width="2"/><text x="120" y="100" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="${draft.stampColor}">${escapeXml(draft.stampText.toUpperCase())}</text><text x="120" y="135" text-anchor="middle" font-family="Arial" font-size="15" fill="${draft.stampColor}">ONECORE SOLUTIONS</text><text x="120" y="163" text-anchor="middle" font-family="Arial" font-size="13" fill="${draft.stampColor}">${escapeXml(draft.stampNumber)}</text></svg>`, [draft.stampText, draft.stampNumber, draft.stampColor]);
+  const publishArtwork = async (kind: "logo" | "stamp") => {
+    if (!canManage || publishing) return;
+    setPublishing(kind);
+    try {
+      const artwork = await svgAsPngFile(kind === "logo" ? logoSvg : stampSvg, kind === "logo" ? "onecore-logo.png" : "onecore-company-stamp.png");
+      const uploaded = await apiUpload<{ media_id: string }>("/admin/public-site/media", artwork);
+      const current = await apiRequest<Appearance>("/admin/public-site/appearance");
+      const sectionBackgrounds: Record<string, string> = {};
+      for (const [slot, url] of Object.entries(current.section_backgrounds ?? {})) {
+        const match = url.match(/\\/media\\/([a-f0-9]+)$/i);
+        if (match) sectionBackgrounds[slot] = match[1];
+      }
+      await apiRequest("/admin/public-site/appearance", {
+        method: "PUT",
+        body: {
+          logo_media_id: kind === "logo" ? uploaded.media_id : current.logo_media_id,
+          stamp_media_id: kind === "stamp" ? uploaded.media_id : current.stamp_media_id ?? null,
+          auth_background_media_id: current.auth_background_media_id ?? null,
+          section_backgrounds: sectionBackgrounds,
+          auth_background_settings: current.auth_background_settings ?? {},
+          section_background_settings: current.section_background_settings ?? {},
+          theme: current.theme ?? {},
+          reason: kind === "logo" ? "Published logo artwork from OneCore Design Studio" : "Published company stamp artwork from OneCore Design Studio",
+        },
+      });
+      await queryClient.invalidateQueries({ queryKey: ["public-site-appearance-admin"] });
+      await queryClient.invalidateQueries({ queryKey: ["public-site-appearance"] });
+      toast.success(kind === "logo" ? "Logo artwork uploaded and published to the public website" : "Stamp artwork uploaded and published as a public brand asset");
+    } catch (error) {
+      toast.error(describeApiError(error));
+    } finally {
+      setPublishing(null);
+    }
+  };
+
   const uploadCeoSignature = (file?: File) => { if (!file) return; if (!file.type.startsWith("image/")) { toast.error("Choose an image file for the CEO-provided signature"); return; } const reader = new FileReader(); reader.onload = () => { update("signatureImageDataUrl", String(reader.result || "")); toast.success("CEO signature image added as an unapproved draft"); }; reader.readAsDataURL(file); };\n  const update = <K extends keyof BrandDraft>(key: K, value: BrandDraft[K]) => { setDraft(current => ({ ...current, [key]: value })); setSaved(false); };
   const save = () => { localStorage.setItem(KEY, JSON.stringify(draft)); setSaved(true); toast.success("Design draft saved in this browser"); };
   const applyDocumentTemplate = (kind: string) => {
@@ -46,14 +117,14 @@ export function OneCoreDesignStudio() {
         <label className="block text-sm">Logo layout<select value={draft.logoStyle} onChange={e=>update("logoStyle",e.target.value as BrandDraft["logoStyle"])} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="round">Round mark</option><option value="square">Square mark</option><option value="wordmark">Wordmark only</option></select></label>
         <label className="flex items-center justify-between rounded-md border p-2 text-sm">Primary colour<input aria-label="Logo primary colour" type="color" value={draft.primary} onChange={e=>update("primary",e.target.value)}/></label>
         <div className="rounded-lg bg-slate-50 p-5" dangerouslySetInnerHTML={{ __html: logoSvg }} />
-        <Button variant="outline" onClick={()=>saveBlob("onecore-logo.svg",logoSvg)}><Download className="mr-2 size-4"/>Download SVG logo</Button>
+        <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={()=>saveBlob("onecore-logo.svg",logoSvg)}><Download className="mr-2 size-4"/>Download SVG logo</Button><Button disabled={!canManage || publishing !== null} onClick={()=>publishArtwork("logo")}>{publishing === "logo" ? "Publishing…" : "Upload & publish logo"}</Button></div>
       </section>
       <section className="space-y-3 rounded-lg border p-4"><h3 className="flex items-center gap-2 font-semibold"><Stamp className="size-4"/> Official stamp designer</h3>
         <label className="block text-sm">Stamp heading<input value={draft.stampText} onChange={e=>update("stampText",e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
         <label className="block text-sm">Reference number<input value={draft.stampNumber} onChange={e=>update("stampNumber",e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
         <label className="flex items-center justify-between rounded-md border p-2 text-sm">Stamp ink colour<input aria-label="Stamp ink colour" type="color" value={draft.stampColor} onChange={e=>update("stampColor",e.target.value)}/></label>
         <div className="mx-auto aspect-square max-w-52" dangerouslySetInnerHTML={{ __html: stampSvg }}/>
-        <Button variant="outline" onClick={()=>saveBlob("onecore-official-stamp.svg",stampSvg)}><Download className="mr-2 size-4"/>Download stamp SVG</Button>
+        <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={()=>saveBlob("onecore-official-stamp.svg",stampSvg)}><Download className="mr-2 size-4"/>Download stamp SVG</Button><Button disabled={!canManage || publishing !== null} onClick={()=>publishArtwork("stamp")}>{publishing === "stamp" ? "Publishing…" : "Upload & publish stamp"}</Button></div><p className="text-xs text-muted-foreground">Publishing uploads a PNG export of this design and updates the versioned public brand settings. Stamp artwork is not a digital signature.</p>
       </section>
     </div>
     <section className="space-y-3 rounded-lg border p-4"><h3 className="flex items-center gap-2 font-semibold"><FileText className="size-4"/> Document designer & preview</h3>
