@@ -47,6 +47,7 @@ def test_corporate_management_routes_are_registered():
     assert "/api/v1/corporate/documents/{document_id}/approve" in paths
     assert "/api/v1/corporate/documents/{document_id}/sign" in paths
     assert "/api/v1/corporate/documents/{document_id}/verify" in paths
+    assert "/api/v1/corporate/documents/{document_id}/download" in paths
     assert "/api/v1/corporate/projects" in paths
     assert "/api/v1/corporate/projects/{project_id}/assignments" in paths
     assert "/api/v1/corporate/staff" in paths
