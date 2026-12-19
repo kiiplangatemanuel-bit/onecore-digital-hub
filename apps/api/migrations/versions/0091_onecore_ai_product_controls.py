@@ -24,6 +24,13 @@ FEATURES = (
 
 def upgrade():
     bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        # Trusted migration seed/update: bypass catalogue RLS only for this
+        # transaction, then restore the enforced runtime policies.
+        op.execute("ALTER TABLE public.platform_products NO FORCE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.platform_products DISABLE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.platform_modules NO FORCE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.platform_modules DISABLE ROW LEVEL SECURITY")
     products = sa.table(
         "platform_products",
         sa.column("id", sa.Integer),
@@ -82,6 +89,11 @@ def upgrade():
         "dependencies": ["ai"],
         "metadata": {"managed_by": "onecore_ai_product", "feature_entitlement": True},
     } for key, name in FEATURES if key not in existing])
+    if bind.dialect.name == "postgresql":
+        op.execute("ALTER TABLE public.platform_products ENABLE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.platform_products FORCE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.platform_modules ENABLE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.platform_modules FORCE ROW LEVEL SECURITY")
 
 
 def downgrade():
