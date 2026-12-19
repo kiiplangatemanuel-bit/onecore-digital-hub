@@ -41,6 +41,10 @@ def upgrade():
         sa.Column("storage_key", sa.String(500), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.UniqueConstraint("document_type", "document_id", "document_version", name="uq_platform_document_signature_version"),
+        sa.CheckConstraint("document_version > 0", name="ck_platform_document_signature_version"),
+        sa.CheckConstraint("length(document_sha256) = 64", name="ck_platform_document_signature_manifest_hash"),
+        sa.CheckConstraint("file_sha256 IS NULL OR length(file_sha256) = 64", name="ck_platform_document_signature_file_hash"),
+        sa.CheckConstraint("algorithm = 'Ed25519'", name="ck_platform_document_signature_algorithm"),
     )
     op.create_index("ix_platform_document_signature_hash", "platform_document_signatures", ["document_sha256"])
 
