@@ -349,6 +349,18 @@ export function SuperadminWorkspace() {
       activeTab={activeTab}
       onTabChange={setActiveTab}
       visibleTabs={tabs.map(({ id, label }) => ({ id, label }))}
+      workspaceTitle={
+        user.platform_role === "ceo" ? "CEO Executive Workspace" :
+        user.platform_role === "product_developer" ? "Staff Delivery Workspace" :
+        user.platform_role === "client_delivery_manager" ? "Client Delivery Workspace" :
+        "Superadmin Control Centre"
+      }
+      workspaceDescription={
+        user.platform_role === "ceo" ? "Executive operations, company publishing, recruitment and official documents." :
+        user.platform_role === "product_developer" ? "Your assigned client product deliveries, milestones and release evidence." :
+        user.platform_role === "client_delivery_manager" ? "Manage OneCore clients, quotations, product catalogue and delivery assignments." :
+        "Platform security, staff governance, public content and OneCore operations."
+      }
     >
       <section className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
