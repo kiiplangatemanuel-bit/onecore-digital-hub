@@ -83,8 +83,8 @@ describe("OneCore administration role access", () => {
 
   it("never selects a denied tab when a role's preferred tab is unavailable", () => {
     const allowed = visibleSuperadminTabs(["careers.read", "audit.read"]);
-    expect(preferredSuperadminTab("ceo", allowed)).toBe("audit");
-    expect(preferredSuperadminTab("product_developer", allowed)).toBe("audit");
+    expect(preferredSuperadminTab("ceo", allowed)).toBe("recruitment");
+    expect(preferredSuperadminTab("product_developer", allowed)).toBe("recruitment");
     expect(preferredSuperadminTab("ceo", [])).toBeUndefined();
   });
 
