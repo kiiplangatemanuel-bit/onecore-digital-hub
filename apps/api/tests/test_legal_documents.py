@@ -27,6 +27,21 @@ def _db():
 def _admin(db):
     user = User(email="root@example.test", full_name="Root Superadmin", password_hash="unused", platform_role="root_superadmin")
     db.add(user)
+    db.flush()
+    db.add(PlatformGlobalConfig(
+        config_key="legal_company_ceo_signature",
+        version=1,
+        value={
+            "object_key": "platform/legal/company-signatures/test-signature",
+            "sha256": "b" * 64,
+            "signer_name": "Authorised CEO",
+            "signer_title": "Chief Executive Officer",
+            "authorization_reference": "BOARD-RESOLUTION-001",
+        },
+        reason="Test fixture: authorised CEO signature",
+        is_current=True,
+        created_by_user_id=user.id,
+    ))
     db.commit()
     return user
 
