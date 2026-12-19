@@ -103,5 +103,9 @@ class PlatformDocumentSignature(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (
         UniqueConstraint("document_type", "document_id", "document_version", name="uq_platform_document_signature_version"),
+        CheckConstraint("document_version > 0", name="ck_platform_document_signature_version"),
+        CheckConstraint("length(document_sha256) = 64", name="ck_platform_document_signature_manifest_hash"),
+        CheckConstraint("file_sha256 IS NULL OR length(file_sha256) = 64", name="ck_platform_document_signature_file_hash"),
+        CheckConstraint("algorithm = 'Ed25519'", name="ck_platform_document_signature_algorithm"),
         Index("ix_platform_document_signature_hash", "document_sha256"),
     )
