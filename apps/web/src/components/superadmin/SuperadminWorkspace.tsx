@@ -26,6 +26,7 @@ import { ProductClientCentrePanel } from "@/components/superadmin/ProductClientC
 import { PlatformContactProfilePanel } from "@/components/superadmin/PlatformContactProfilePanel";
 import { ClientImplementationPanel } from "@/components/superadmin/ClientImplementationPanel";
 import { SuperadminDocumentsPanel } from "@/components/superadmin/SuperadminDocumentsPanel";
+import { StaffInvitationsPanel } from "@/components/superadmin/StaffInvitationsPanel";
 
 type PermissionSnapshot = { platform_role: string; permissions: string[]; root: boolean };
 type MfaSnapshot = {
@@ -85,6 +86,12 @@ export const SUPERADMIN_TABS: Tab[] = [
     label: "Organizations",
     permission: "organizations.read",
     endpoint: "/admin/platform/organizations",
+  },
+  {
+    id: "staff",
+    label: "Staff Invitations",
+    permission: "root.staff.manage",
+    endpoint: "/admin/platform/staff-invitations",
   },
   {
     id: "users",
@@ -421,6 +428,8 @@ export function SuperadminWorkspace() {
             canManage={canManagePlatformArea(permissions.permissions, "organizations.manage")}
             isRoot={permissions.root}
           />
+        ) : activeTab === "staff" ? (
+          <StaffInvitationsPanel />
         ) : activeTab === "users" ? (
           <UsersPanel
             canManage={canManagePlatformArea(permissions.permissions, "identity.users.manage")}
