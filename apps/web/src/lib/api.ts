@@ -425,6 +425,7 @@ function purgeLegacyAccessTokenStorage() {
 
 export function setAuthToken(token: string | null) {
   purgeLegacyAccessTokenStorage();
+  if (token) setMfaSetupToken(null);
   sessionState = { token, ready: true };
   notifySessionListeners();
 }
@@ -464,13 +465,64 @@ export function getActiveBranchId(): string | null {
   return activeBranchId;
 }
 
-let mfaSetupToken: string | null = null;
+const MFA_SETUP_TOKEN_STORAGE_KEY = "onecore_mfa_setup_token";
+
+function isUsableMfaSetupToken(token: string | null): token is string {
+  if (!token) return false;
+  try {
+    const payloadPart = token.split(".")[1];
+    if (!payloadPart) return false;
+    const normalized = payloadPart.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
+    const claims = JSON.parse(atob(padded)) as {
+      typ?: unknown;
+      mfa_setup_only?: unknown;
+      exp?: unknown;
+    };
+    return claims.typ === "mfa_setup"
+      && claims.mfa_setup_only === true
+      && typeof claims.exp === "number"
+      && claims.exp * 1000 > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+function readMfaSetupTokenFromSession(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const stored = window.sessionStorage.getItem(MFA_SETUP_TOKEN_STORAGE_KEY);
+    if (isUsableMfaSetupToken(stored)) return stored;
+    if (stored) window.sessionStorage.removeItem(MFA_SETUP_TOKEN_STORAGE_KEY);
+  } catch {
+    // Continue with the in-memory setup token when browser storage is unavailable.
+  }
+  return null;
+}
+
+// Unlike a normal access token, this narrowly-scoped, <=10-minute credential
+// may survive a same-tab reload so the first-login MFA enrollment can finish.
+// It is never written to localStorage and is only attached to MFA setup routes.
+let mfaSetupToken: string | null = readMfaSetupTokenFromSession();
 
 export function setMfaSetupToken(value: string | null) {
-  mfaSetupToken = value;
+  mfaSetupToken = isUsableMfaSetupToken(value) ? value : null;
+  if (typeof window === "undefined") return;
+  try {
+    if (mfaSetupToken) {
+      window.sessionStorage.setItem(MFA_SETUP_TOKEN_STORAGE_KEY, mfaSetupToken);
+    } else {
+      window.sessionStorage.removeItem(MFA_SETUP_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Keep the restricted token in memory if session storage is unavailable.
+  }
 }
 
 export function getMfaSetupToken() {
+  if (!isUsableMfaSetupToken(mfaSetupToken)) {
+    mfaSetupToken = readMfaSetupTokenFromSession();
+  }
   return mfaSetupToken;
 }
 
@@ -485,7 +537,7 @@ export function resetAuthSessionForTest(ready = true) {
   csrfToken = null;
   sessionInitPromise = null;
   refreshPromise = null;
-  mfaSetupToken = null;
+  setMfaSetupToken(null);
   notifySessionListeners();
 }
 
@@ -732,18 +784,19 @@ async function executeRequest<T>(
   if (!hasHeader(headers, "Accept")) {
     headers["Accept"] = "application/json";
   }
-  if (authenticated && sessionState.token) {
+  const normalizedPath = path.replace(/^\/api\/v1/, "").replace(/\/$/, "");
+  const isMfaSetupEndpoint = [
+    "/auth/mfa/status",
+    "/auth/mfa/enroll",
+    "/auth/mfa/confirm",
+  ].includes(normalizedPath);
+  const setupToken = authenticated && isMfaSetupEndpoint ? getMfaSetupToken() : null;
+  if (setupToken) {
+    // Prefer the restricted credential on enrollment routes, including when a
+    // stale normal token is present. Never attach it to unrelated API calls.
+    headers["Authorization"] = `Bearer ${setupToken}`;
+  } else if (authenticated && sessionState.token) {
     headers["Authorization"] = `Bearer ${sessionState.token}`;
-  } else if (
-    authenticated &&
-    mfaSetupToken &&
-    ["/auth/mfa/status", "/auth/mfa/enroll", "/auth/mfa/confirm"].includes(
-      path.replace(/^\/api\/v1/, "").replace(/\/$/, ""),
-    )
-  ) {
-    // The short-lived setup-only credential is accepted exclusively by MFA
-    // setup endpoints; never attach it to ordinary authenticated API calls.
-    headers["Authorization"] = `Bearer ${mfaSetupToken}`;
   }
   if (authenticated && activeOrganizationId) {
     headers["X-Organization-Id"] = activeOrganizationId;
@@ -1046,7 +1099,7 @@ export const api = {
     setActiveOrganizationId(null);
     setActiveBranchId(null);
     csrfToken = null;
-    mfaSetupToken = null;
+    setMfaSetupToken(null);
     await waitForApiReadiness(onStatus);
     const form = new URLSearchParams();
     form.set("username", email.trim().toLowerCase());
@@ -1364,6 +1417,9 @@ export const api = {
     apiRequest<{ status: string; recovery_codes: string[]; message: string }>("/auth/mfa/confirm", {
       method: "POST",
       body: { code },
+    }).then((result) => {
+      setMfaSetupToken(null);
+      return result;
     }),
   requestPasswordReset: (email: string) =>
     apiRequest<{ status: string; message: string }>("/auth/password-reset/request", {
