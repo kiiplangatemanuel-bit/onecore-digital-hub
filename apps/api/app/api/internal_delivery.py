@@ -4,6 +4,7 @@ These records are company-owned. They never provision customer organisations,
 tenant memberships, customer accounts, or hosted customer workspaces.
 """
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Literal
 import uuid
 
@@ -130,6 +131,7 @@ def _validate_payload(db: Session, kind: str, payload: dict):
         for key in ("name", "primary_contact", "email", "phone", "source_reference", "notes"):
             if key in payload and len(str(payload[key])) > 2000:
                 raise HTTPException(422, f"{key} is too long")
+        _validate_staff_assignment(db, payload, "assigned_staff_user_id")
     elif kind == "product":
         for key in ("frontend_repository", "backend_repository"):
             value = str(payload[key]).strip()
@@ -141,6 +143,16 @@ def _validate_payload(db: Session, kind: str, payload: dict):
             raise HTTPException(409, "Cannot create or update a quotation for an inactive client")
         if len(str(payload["request_summary"])) > 12000:
             raise HTTPException(422, "request_summary is too long")
+        _validate_staff_assignment(db, payload, "assigned_staff_user_id")
+        if payload.get("quoted_amount") not in (None, ""):
+            try:
+                amount = Decimal(str(payload["quoted_amount"]))
+                if not amount.is_finite() or amount < 0 or amount > Decimal("999999999999"):
+                    raise InvalidOperation()
+            except (InvalidOperation, ValueError):
+                raise HTTPException(422, "quoted_amount must be a valid non-negative amount")
+        if payload.get("currency") and not (len(str(payload["currency"])) == 3 and str(payload["currency"]).isalpha()):
+            raise HTTPException(422, "currency must be a three-letter code")
     elif kind == "delivery":
         client = _get(db, "client", _integer(payload, "client_id"))
         quote = _get(db, "quotation", _integer(payload, "quotation_id"))
@@ -162,24 +174,32 @@ def _validate_payload(db: Session, kind: str, payload: dict):
         payload["product"] = product_payload["name"]
         payload["frontend_repository"] = product_payload["frontend_repository"]
         payload["backend_repository"] = product_payload["backend_repository"]
-        if "assigned_developer_user_id" in payload and str(payload["assigned_developer_user_id"]).strip():
-            developer = _get_user(db, payload["assigned_developer_user_id"])
-            if developer.platform_role == "customer" or not developer.is_active:
-                raise HTTPException(422, "Assigned developer must be an active OneCore staff account")
+        _validate_staff_assignment(db, payload, "assigned_developer_user_id")
         for key in ("scope", "milestones", "acceptance_reference", "deployment_url", "environment", "version"):
             if key in payload and len(str(payload[key])) > 12000:
                 raise HTTPException(422, f"{key} is too long")
+        if payload.get("deployment_url") and not str(payload["deployment_url"]).startswith(("https://", "http://")):
+            raise HTTPException(422, "deployment_url must be an HTTP(S) URL")
 
 
 def _get_user(db: Session, value):
     try:
         user_id = int(value)
     except (TypeError, ValueError):
-        raise HTTPException(422, "assigned_developer_user_id must be a valid staff user ID")
+        raise HTTPException(422, "Staff assignment must use a valid OneCore user ID")
     user = db.query(User).filter_by(id=user_id).first()
     if not user:
         raise HTTPException(422, "Assigned staff account does not exist")
     return user
+
+
+def _validate_staff_assignment(db: Session, payload: dict, key: str):
+    value = payload.get(key)
+    if value in (None, ""):
+        return
+    user = _get_user(db, value)
+    if user.platform_role == "customer" or not user.is_active:
+        raise HTTPException(422, "Assigned person must be an active OneCore staff account")
 
 
 def _validate_status_readiness(row: PortalWorkflowRecord, status: str):
