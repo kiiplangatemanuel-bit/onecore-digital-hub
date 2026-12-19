@@ -11,6 +11,7 @@ import {
 } from "@/lib/api";
 import type { CurrentUser } from "@/lib/api";
 import { SuperadminWorkspaceShell } from "@/components/superadmin/SuperadminWorkspaceShell";
+import { SuperadminDashboardOverview } from "@/components/superadmin/SuperadminDashboardOverview";
 import {
   AuditPanel,
   OrganizationsPanel,
@@ -348,11 +349,11 @@ export function SuperadminWorkspace() {
       <section className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-primary">
+            <p className="text-[10px] font-bold uppercase tracking-[.16em] text-blue-700">
               Restricted platform environment
             </p>
-            <h2 className="text-2xl font-bold">{currentTab.label}</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
+            <h2 className="mt-1 text-2xl font-bold tracking-tight text-slate-950">{currentTab.label}</h2>
+            <p className="mt-1 text-sm text-slate-500">
               Signed in as {user.full_name} · {user.platform_role.replaceAll("_", " ")}
             </p>
           </div>
@@ -366,34 +367,19 @@ export function SuperadminWorkspace() {
           </button>
         </div>
         {mfa && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3 text-xs text-emerald-950">
             <ShieldCheck className="size-4 text-emerald-600" />
             <span>Privileged session verified by API</span>
-            <span className="text-muted-foreground">
+            <span className="text-emerald-800">
               · MFA {mfa.enabled ? "enabled" : "enrollment required"} ·{" "}
               {mfa.recovery_codes_remaining} recovery codes remaining
             </span>
           </div>
         )}
         {activeTab === "overview" && overview && (
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <Metric label="Registered users" value={overview.users} icon={Users} />
-            <Metric label="Active users" value={overview.active_users} icon={Activity} />
-            <Metric label="Organizations" value={overview.organizations} icon={Building2} />
-            <Metric
-              label="Active organizations"
-              value={overview.active_organizations}
-              icon={Building2}
-            />
-            <Metric label="Active memberships" value={overview.memberships} icon={Users} />
-            <Metric label="Enabled modules" value={overview.enabled_modules} icon={Activity} />
-            <Metric label="Products" value={overview.total_products} icon={Building2} />
-            <Metric
-              label="Audit events in range"
-              value={overview.recent_audit_events}
-              icon={ShieldCheck}
-            />
-          </div>
+          <SuperadminDashboardOverview
+            data={overview as Parameters<typeof SuperadminDashboardOverview>[0]["data"]}
+          />
         )}
         {dataError && (
           <div
