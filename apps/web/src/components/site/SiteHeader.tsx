@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import {
   LogOut,
@@ -23,9 +23,7 @@ import {
   ApiError,
   api,
   apiRequest,
-  getActiveOrganizationId,
   getApiBaseUrl,
-  setActiveOrganizationId,
   useAuthSession,
 } from "@/lib/api";
 import { offerings, primaryNav } from "@/lib/site";
@@ -40,33 +38,6 @@ import { ThemeToggle } from "./ThemeToggle";
 
 const linkBase =
   "rounded-md px-3 py-2 text-sm font-semibold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
-const moduleLabels: Record<string, string> = {
-  crm: "CRM & Sales",
-  billing: "Billing & Invoices",
-  finance: "Finance & Accounting",
-  hr: "HR & Payroll",
-  inventory: "Inventory",
-  procurement: "Procurement",
-  pos: "Point of Sale",
-  education: "University Management",
-  school: "School Management",
-  hospital: "Hospital Operations",
-  pharmacy: "Pharmacy",
-  laboratory: "Laboratory",
-  sacco: "SACCO Operations",
-  property: "Property Management",
-  hotel: "Hotel Operations",
-  restaurant: "Restaurant Operations",
-  industry: "Industry Operations",
-  documents: "Files & Documents",
-  developer: "Developer APIs",
-  reports: "Reports & Analytics",
-  workflows: "Approval Workflows",
-  ai: "AI Assistant",
-  "customer-admin": "Organization Settings",
-  permissions: "Permissions",
-  support: "Support",
-};
 type SiteNotice = {
   id: number;
   title: string;
@@ -100,9 +71,6 @@ export function SiteHeader() {
   const pathname = useLocation({ select: (location) => location.pathname });
   const navigate = useNavigate();
   const { token, ready } = useAuthSession();
-  const [organizationId, setOrganizationId] = useState<string | null>(() =>
-    getActiveOrganizationId(),
-  );
   const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
   const tenantHost = !!hostname && !isPlatformHostname(hostname);
   const publicAppearance = useQuery({
@@ -156,14 +124,6 @@ export function SiteHeader() {
     publicLogoUrl ? <a href="/" aria-label="OneCore home" className="inline-flex max-w-44 items-center justify-end"><img src={publicLogoUrl} alt="OneCore" className="max-h-11 max-w-40 object-contain" /></a> : <Logo />
   );
 
-  useEffect(() => {
-    if (!token) {
-      setOrganizationId(null);
-    } else {
-      setOrganizationId(getActiveOrganizationId());
-    }
-  }, [token]);
-
   const user = useQuery({
     queryKey: ["current-user", token],
     queryFn: api.me,
@@ -178,7 +138,6 @@ export function SiteHeader() {
       (user.error.status === 401 || user.error.status === 403)
     ) {
       void api.logout();
-      setOrganizationId(null);
     }
   }, [token, user.error]);
   const organizations = useQuery({
@@ -235,23 +194,7 @@ export function SiteHeader() {
     }
   }, [organizations.data, organizationId]);
 
-  const access = useQuery({
-    queryKey: ["workspace-access", organizationId],
-    queryFn: api.workspaceAccess,
-    enabled:
-      ready &&
-      !!token &&
-      user.isSuccess &&
-      !!organizationId &&
-      !privilegedRoles.has(user.data.platform_role),
-    retry: false,
-    staleTime: 30_000,
-  });
   const authenticated = !!token && user.isSuccess;
-  const selectedOrganizationRole = Array.isArray(organizations.data)
-    ? organizations.data.find((item) => String(item.id) === organizationId)?.role ?? ""
-    : "";
-  const isOrganizationAdmin = ["org_admin", "owner"].includes(selectedOrganizationRole);
   const role = user.data?.platform_role ?? "";
   const isPlatformAdmin = privilegedRoles.has(role);
   const platformPermissions = useQuery({
@@ -303,92 +246,11 @@ export function SiteHeader() {
     !isPlatformAdmin &&
     organizations.isSuccess &&
     (organizations.data?.length ?? 0) === 0;
-  const modules = useMemo(
-    () => (access.data?.modules ?? []).filter((key) => !!moduleLabels[key]),
-    [access.data?.modules],
-  );
-
   async function signOut() {
     await api.logout();
-    setOrganizationId(null);
     setOpen(false);
     await navigate({ to: "/" });
   }
-
-  const workspaceLinks = (
-    <>
-      <Link
-        to="/app"
-        onClick={() => setOpen(false)}
-        className="flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium hover:bg-muted"
-      >
-        <LayoutDashboard className="size-4" /> Dashboard
-      </Link>
-      {isOrganizationAdmin && (
-        <>
-          <Link to="/app/workflows" onClick={() => setOpen(false)} className="flex min-h-11 items-center rounded-lg px-3 py-2 text-sm font-medium hover:bg-muted">
-            Tasks & approvals
-          </Link>
-          <Link to="/app/customer-admin" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
-            Users, roles & permissions
-          </Link>
-          <Link to="/app/permissions" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
-            Permissions matrix
-          </Link>
-          <Link to="/app/customer-admin" hash="branches" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
-            Branches & departments
-          </Link>
-          <Link to="/app/reports" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
-            Reports & analytics
-          </Link>
-          <Link to="/app/customer-admin" hash="settings" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
-            Organisation settings
-          </Link>
-          <Link to="/app/support" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">
-            Support centre
-          </Link>
-        </>
-      )}
-      <Link
-        to="/account/security"
-        onClick={() => setOpen(false)}
-        className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"
-      >
-        <ShieldCheck className="size-4" /> Account security & devices
-      </Link>
-      {modules
-        .filter((key) => !isOrganizationAdmin || !["customer-admin", "permissions", "support", "reports"].includes(key))
-        .map((key) =>
-          key === "support" ? (
-            <Link
-              key={key}
-              to="/app/support"
-              onClick={() => setOpen(false)}
-              className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"
-            >
-              {moduleLabels[key]}
-            </Link>
-          ) : (
-            <Link
-              key={key}
-              to="/app/$module"
-              params={{ module: key }} search={{ section: undefined }}
-              onClick={() => setOpen(false)}
-              className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"
-            >
-              {moduleLabels[key]}
-            </Link>
-          ),
-        )}
-      <button
-        type="button"
-        onClick={() => void signOut()}
-        className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-destructive hover:bg-muted"
-      >
-        <LogOut className="size-4" /> Log out
-      </button>
-    </>
-  );
 
   const applicantLinks = (
     <>
