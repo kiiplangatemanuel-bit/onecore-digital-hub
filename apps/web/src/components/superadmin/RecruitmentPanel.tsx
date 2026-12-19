@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { apiRequest, describeApiError } from "@/lib/api";
 
 type Vacancy = { id:number; status:string; payload:Record<string,unknown>; created_at:string };
+type StaffUser = {id:number;name:string;email:string;platform_role:string};
 type Application = {
   id:number; status:string; payload:Record<string,unknown>; created_at:string;
   applicant:{user_id:number;name:string;email:string};
@@ -20,6 +21,7 @@ const nextApplicationStages: Record<string,string[]> = {
 export function RecruitmentPanel({canManage}:{canManage:boolean}) {
   const [vacancies,setVacancies]=useState<Vacancy[]>([]);
   const [applications,setApplications]=useState<Application[]>([]);
+  const [interviewers,setInterviewers]=useState<StaffUser[]>([]);
   const [selected,setSelected]=useState<Application|null>(null);
   const [title,setTitle]=useState("");
   const [description,setDescription]=useState("");
@@ -35,11 +37,12 @@ export function RecruitmentPanel({canManage}:{canManage:boolean}) {
   const load=useCallback(async()=>{
     setLoading(true);setError("");
     try{
-      const [v,a]=await Promise.all([
+      const [v,a,people]=await Promise.all([
         apiRequest<Vacancy[]>("/portals/careers/public/vacancy"),
         apiRequest<Application[]>("/portals/admin/careers/applications"),
+        apiRequest<StaffUser[]>("/portals/admin/careers/interviewers"),
       ]);
-      setVacancies(v);setApplications(a);
+      setVacancies(v);setApplications(a);setInterviewers(people);
     }catch(e){setError(describeApiError(e));}
     finally{setLoading(false);}
   },[]);
@@ -126,7 +129,7 @@ export function RecruitmentPanel({canManage}:{canManage:boolean}) {
         <div className="space-y-3 border-t pt-3">
           <div className="flex items-center gap-2"><CalendarClock className="size-4 text-primary"/><h5 className="font-semibold">Interview scheduling</h5></div>
           <label className="block space-y-1 text-sm"><span className="font-medium">Interview date and time</span><input type="datetime-local" value={interviewAt} onChange={e=>setInterviewAt(e.target.value)} className="min-h-11 w-full rounded-lg border bg-background px-3"/></label>
-          <label className="block space-y-1 text-sm"><span className="font-medium">Interviewer staff user ID</span><input inputMode="numeric" value={interviewerId} onChange={e=>setInterviewerId(e.target.value)} className="min-h-11 w-full rounded-lg border bg-background px-3"/></label>
+          <label className="block space-y-1 text-sm"><span className="font-medium">Interviewer</span><select value={interviewerId} onChange={e=>setInterviewerId(e.target.value)} className="min-h-11 w-full rounded-lg border bg-background px-3"><option value="">Select OneCore staff interviewer</option>{interviewers.map(person=><option key={person.id} value={person.id}>{person.name||person.email} · {person.platform_role.replaceAll("_"," ")}</option>)}</select></label>
           <label className="block space-y-1 text-sm"><span className="font-medium">Interview notes / outcome</span><textarea rows={3} value={interviewNotes} onChange={e=>setInterviewNotes(e.target.value)} className="w-full rounded-lg border bg-background px-3 py-2"/></label>
           <Button type="button" disabled={saving||!interviewAt||!interviewerId} onClick={()=>void saveInterview()}><Save className="mr-2 size-4"/>Save interview details</Button>
         </div>
