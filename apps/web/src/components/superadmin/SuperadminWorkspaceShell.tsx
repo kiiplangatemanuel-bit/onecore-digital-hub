@@ -38,8 +38,11 @@ const groups = [
     { label: "Subscriptions", tab: "subscriptions", icon: CreditCard },
     { label: "Integrations", tab: "integrations", icon: Plug },
     { label: "Support queue", tab: "support", icon: LifeBuoy },
+    { label: "Product releases", tab: "products", icon: Package },
+    { label: "Module releases", tab: "modules", icon: BookOpen },
   ]},
   { title: "Oversight", items: [
+    { label: "Maintenance windows", tab: "maintenance", icon: Gauge },
     { label: "Audit trail", tab: "audit", icon: Activity },
     { label: "Incidents & operations", tab: "operations", icon: Gauge },
   ]},
