@@ -11,6 +11,10 @@ type PlatformRole = {
   assignable: boolean;
   permissions: string[];
 };
+function responsibilityLabel(permission: string) {
+  return permission.split(".").map(part => part.replaceAll("_", " ").replace(/\\b\\w/g, letter => letter.toUpperCase())).join(" · ");
+}
+
 type PendingInvitation = {
   user_id: number;
   email: string;
@@ -144,6 +148,7 @@ export function StaffInvitationsPanel() {
               {roles.map(item => <option key={item.code} value={item.code}>{item.name}</option>)}
             </select>
           </label>
+          {roles.find(item => item.code === role)?.scope ? <p className="text-xs text-muted-foreground">{roles.find(item => item.code === role)?.scope}</p> : null}
           <div className="rounded-lg border p-3">
             <div className="flex items-center justify-between gap-2">
               <p className="text-sm font-semibold">Responsibilities & permissions</p>
@@ -154,7 +159,7 @@ export function StaffInvitationsPanel() {
               {allResponsibilities.map(permission => (
                 <label key={permission} className="flex min-h-11 items-center gap-2 rounded-md border px-3 py-2 text-xs">
                   <input type="checkbox" checked={responsibilities.includes(permission)} onChange={event => setResponsibilities(current => event.target.checked ? [...new Set([...current, permission])] : current.filter(item => item !== permission))} />
-                  <span className="break-all">{permission}</span>
+                  <span>{responsibilityLabel(permission)}</span>
                 </label>
               ))}
             </div>
