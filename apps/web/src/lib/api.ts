@@ -929,26 +929,74 @@ export async function apiDownloadAsset(path: string): Promise<Blob> {
 async function waitForApiReadiness(onStatus?: (message: string) => void): Promise<void> {
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
-  onStatus?.("Waking up OneCore API…");
-  for (let attempt = 0; attempt < 6; attempt += 1) {
+
+  // Render Free instances can take well over six seconds to resume after idle.
+  // Warm the process first, then require the full database/RLS readiness check.
+  // Never send credentials until both checks succeed.
+  const maxAttempts = 24;
+  const requestTimeoutMs = 8_000;
+  let apiResponded = false;
+  let readinessBlocked = false;
+  onStatus?.("Connecting to OneCore API. This can take up to two minutes after inactivity…");
+
+  const probe = async (path: "/health" | "/ready"): Promise<Response | null> => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), requestTimeoutMs);
     try {
-      const response = await fetch(`${base}/ready`, {
+      return await fetch(`${base}${path}`, {
         headers: { Accept: "application/json" },
         cache: "no-store",
+        signal: controller.signal,
       });
-      if (response.ok) {
-        const readiness = await response.json() as { status?: string };
-        if (readiness.status === "ready") {
-          onStatus?.("OneCore API is ready.");
-          return;
-        }
-      }
     } catch {
-      // Retry readiness only; credentials are never sent until the API is ready.
+      return null;
+    } finally {
+      clearTimeout(timeout);
     }
-    if (attempt < 5) await new Promise((resolve) => setTimeout(resolve, 1_000));
+  };
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const health = await probe("/health");
+    if (health?.ok) {
+      apiResponded = true;
+      onStatus?.("OneCore API is online. Checking database and security readiness…");
+      const ready = await probe("/ready");
+      if (ready?.ok) {
+        try {
+          const readiness = await ready.json() as { status?: string };
+          if (readiness.status === "ready") {
+            onStatus?.("OneCore API is ready.");
+            return;
+          }
+          readinessBlocked = true;
+        } catch {
+          readinessBlocked = true;
+        }
+      } else if (ready && ready.status !== 404) {
+        readinessBlocked = true;
+      }
+    }
+
+    if (attempt < maxAttempts - 1) {
+      onStatus?.(
+        apiResponded
+          ? "OneCore API is online but its services are still becoming ready…"
+          : "Waking up OneCore API…",
+      );
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
+    }
   }
-  throw new ApiError("OneCore API is still waking up. Please try again shortly.", 503);
+
+  if (apiResponded && readinessBlocked) {
+    throw new ApiError(
+      "OneCore API is running, but database or security readiness is failing. Please contact the platform administrator; sign-in has not been attempted.",
+      503,
+    );
+  }
+  throw new ApiError(
+    "OneCore API did not respond after two minutes. The hosting service may be starting or unavailable. Please try again shortly.",
+    503,
+  );
 }
 
 export const api = {
