@@ -132,6 +132,12 @@ export function CatalogControls({ tab, can, initialOrgId, isRoot = false }: Prop
     enabled: tab === "products" || tab === "modules" || tab === "entitlements",
     retry: false,
   });
+  const solutionGroups = useQuery({
+    queryKey: ["superadmin-solution-groups"],
+    queryFn: () => apiRequest<Row[]>("/admin/platform/solution-groups"),
+    enabled: tab === "products",
+    retry: false,
+  });
   const solutions = useQuery({
     queryKey: ["superadmin-solution-categories"],
     queryFn: () => apiRequest<Row[]>("/catalog/solutions"),
