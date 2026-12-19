@@ -1180,6 +1180,15 @@ class ProjectMilestoneIn(BaseModel):
     due_at: datetime | None = None
     sort_order: int = Field(default=100, ge=0, le=100000)
 
+class ProjectMilestonePatch(BaseModel):
+    title: str | None = Field(default=None, min_length=2, max_length=180)
+    description: str | None = Field(default=None, max_length=4000)
+    status: str | None = None
+    progress_percent: int | None = Field(default=None, ge=0, le=100)
+    starts_at: datetime | None = None
+    due_at: datetime | None = None
+    sort_order: int | None = Field(default=None, ge=0, le=100000)
+
 class ProjectProgressUpdateIn(BaseModel):
     title: str = Field(min_length=2, max_length=180)
     message: str = Field(min_length=2, max_length=8000)
@@ -1454,6 +1463,35 @@ def create_project_milestone(project_id: int, payload: ProjectMilestoneIn,
     _audit(db, user, "corporate.project.milestone_created", "corporate_project_milestone", row.id)
     db.commit(); db.refresh(row)
     return {"id": row.id, "title": row.title, "status": row.status, "progress_percent": row.progress_percent}
+
+@router.patch("/projects/{project_id}/milestones/{milestone_id}")
+def update_project_milestone(project_id: int, milestone_id: int, payload: ProjectMilestonePatch,
+        user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if not db.get(CorporateProject, project_id):
+        raise HTTPException(404, "Project not found")
+    _require_project_delivery_editor(user, db, project_id)
+    row = db.query(CorporateProjectMilestone).filter_by(
+        id=milestone_id, project_id=project_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Milestone not found")
+    changes = payload.model_dump(exclude_unset=True)
+    if "status" in changes and changes["status"] not in {"planned", "in_progress", "blocked", "completed"}:
+        raise HTTPException(422, "Invalid milestone status")
+    next_start = changes.get("starts_at", row.starts_at)
+    next_due = changes.get("due_at", row.due_at)
+    if next_start and next_due and next_due < next_start:
+        raise HTTPException(422, "Milestone due date must follow its start date")
+    for key, value in changes.items():
+        setattr(row, key, value)
+    if row.status == "completed" and row.completed_at is None:
+        row.completed_at = datetime.now(timezone.utc)
+    elif row.status != "completed":
+        row.completed_at = None
+    _audit(db, user, "corporate.project.milestone_updated", "corporate_project_milestone", row.id)
+    db.commit(); db.refresh(row)
+    return {"id": row.id, "title": row.title, "status": row.status,
+            "progress_percent": row.progress_percent,
+            "completed_at": row.completed_at.isoformat() if row.completed_at else None}
 
 @router.post("/projects/{project_id}/progress-updates", status_code=201)
 def create_project_progress_update(project_id: int, payload: ProjectProgressUpdateIn,
