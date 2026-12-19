@@ -691,7 +691,7 @@ def update_portal_record(
         if portal == "developers" and row.record_type == "webhook" and {"endpoint_url", "events"} & set(payload.payload):
             raise HTTPException(409, "Use the authenticated webhook endpoint configuration API to change its destination or subscriptions")
         if (portal in {"trust", "careers"} or (portal, row.record_type) in PERSONAL_TYPES):
-            if row.owner_user_id != user.id and not (portal == "careers" and row.record_type == "application" and user.platform_role in {"root_superadmin", "recruitment_admin"}):
+            if row.owner_user_id != user.id and not (portal == "careers" and row.record_type in {"application", "vacancy"} and user.platform_role in {"root_superadmin", "recruitment_admin"}):
                 raise HTTPException(404, "Portal record not found")
         _validate_payload(portal, row.record_type, {**row.payload, **payload.payload})
         row.payload = {**row.payload, **payload.payload}
@@ -764,6 +764,42 @@ def update_portal_record(
     db.refresh(row)
     return _out(row)
 
+
+
+@router.get("/admin/careers/applications")
+def list_career_applications(
+    limit: int = Query(default=100, ge=1, le=250),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Return applicant identity only to authorized recruitment administrators."""
+    if user.platform_role not in {"root_superadmin", "recruitment_admin"}:
+        raise HTTPException(403, "Recruitment administrator access is required")
+    rows = db.query(PortalWorkflowRecord).filter_by(
+        portal_key="careers", record_type="application"
+    ).order_by(PortalWorkflowRecord.updated_at.desc()).limit(limit).all()
+    result = []
+    for row in rows:
+        applicant = db.query(User).filter_by(id=row.owner_user_id).first()
+        payload = row.payload if isinstance(row.payload, dict) else {}
+        vacancy = db.query(PortalWorkflowRecord).filter_by(
+            id=int(payload.get("vacancy_id", 0)), portal_key="careers",
+            record_type="vacancy", organization_id=None,
+        ).first()
+        result.append({
+            "id": row.id, "status": row.status, "payload": payload,
+            "created_at": row.created_at.isoformat(),
+            "applicant": {
+                "user_id": applicant.id if applicant else None,
+                "name": applicant.full_name if applicant else "",
+                "email": applicant.email if applicant else "",
+            },
+            "vacancy": {
+                "id": vacancy.id if vacancy else 0,
+                "title": str((vacancy.payload or {}).get("title", "Vacancy no longer available")) if vacancy else "Vacancy no longer available",
+            },
+        })
+    return result
 
 @router.post("/admin/{portal}/public/{record_type}", status_code=201)
 def publish_public_portal_content(
