@@ -636,3 +636,200 @@ def export_ceo_report(format: str = Query(default="csv", pattern="^(csv|pdf)$"),
     return StreamingResponse(output, media_type="application/pdf",
         headers={"Content-Disposition": 'attachment; filename="onecore-executive-report.pdf"',
                  "Cache-Control": "private, no-store"})
+
+
+# Client project access: representatives are scoped to one project, never to a tenant.
+import hashlib as _hashlib
+import secrets as _secrets
+from datetime import timedelta as _timedelta
+from app.core.corporate_management_models import (
+    CorporateProjectClientContact, CorporateProjectMilestone, CorporateProjectProgressUpdate,
+)
+
+class ClientRepresentativeIn(BaseModel):
+    full_name: str = Field(min_length=2, max_length=180)
+    email: str = Field(min_length=5, max_length=320)
+    phone: str = Field(default="", max_length=40)
+
+class ClientRepresentativePatch(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=180)
+    phone: str | None = Field(default=None, max_length=40)
+    status: str | None = None
+
+class ClientInvitationAcceptIn(BaseModel):
+    token: str = Field(min_length=32, max_length=128)
+
+class ProjectMilestoneIn(BaseModel):
+    title: str = Field(min_length=2, max_length=180)
+    description: str = Field(default="", max_length=4000)
+    status: str = "planned"
+    progress_percent: int = Field(default=0, ge=0, le=100)
+    starts_at: datetime | None = None
+    due_at: datetime | None = None
+    sort_order: int = Field(default=100, ge=0, le=100000)
+
+class ProjectProgressUpdateIn(BaseModel):
+    title: str = Field(min_length=2, max_length=180)
+    message: str = Field(min_length=2, max_length=8000)
+    progress_percent: int = Field(ge=0, le=100)
+    visibility: str = "internal"
+
+def _require_project_admin(user):
+    _require_ceo_or_superadmin(user)
+
+def _representative_dict(row):
+    return {"id": row.id, "project_id": row.project_id, "full_name": row.full_name,
+            "email": row.email, "phone": row.phone, "status": row.status,
+            "user_id": row.user_id, "created_at": row.created_at.isoformat()}
+
+@router.get("/projects/{project_id}/client-representatives")
+def list_project_client_representatives(project_id: int, user: User = Depends(current_user),
+                                        db: Session = Depends(get_db)):
+    _require_project_admin(user)
+    if not db.get(CorporateProject, project_id):
+        raise HTTPException(404, "Project not found")
+    rows = db.query(CorporateProjectClientContact).filter_by(project_id=project_id).order_by(
+        CorporateProjectClientContact.created_at.asc()).all()
+    return [_representative_dict(row) for row in rows]
+
+@router.post("/projects/{project_id}/client-representatives", status_code=201)
+def invite_project_client_representative(project_id: int, payload: ClientRepresentativeIn,
+        user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _require_project_admin(user)
+    if not db.get(CorporateProject, project_id):
+        raise HTTPException(404, "Project not found")
+    email = payload.email.strip().lower()
+    import re
+    if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
+        raise HTTPException(422, "Enter a valid representative email address")
+    if db.query(CorporateProjectClientContact).filter_by(project_id=project_id, email=email).first():
+        raise HTTPException(409, "This email is already registered for the project")
+    token = _secrets.token_urlsafe(36)
+    row = CorporateProjectClientContact(project_id=project_id, full_name=payload.full_name.strip(),
+        email=email, phone=payload.phone.strip(), status="invited",
+        invitation_token_hash=_hashlib.sha256(token.encode()).hexdigest(),
+        invitation_expires_at=datetime.now(timezone.utc) + _timedelta(days=7), invited_by=user.id)
+    db.add(row); db.flush()
+    _audit(db, user, "corporate.project.client_contact_invited", "corporate_project_client_contact", row.id)
+    db.commit(); db.refresh(row)
+    # Return the one-time secret to the authorised inviter for secure delivery.
+    return {**_representative_dict(row), "invitation_token": token,
+            "expires_at": row.invitation_expires_at.isoformat(),
+            "delivery_note": "Send this one-time token to the exact email address through an approved secure channel."}
+
+@router.patch("/projects/{project_id}/client-representatives/{contact_id}")
+def update_project_client_representative(project_id: int, contact_id: int,
+        payload: ClientRepresentativePatch, user: User = Depends(current_user),
+        db: Session = Depends(get_db)):
+    _require_project_admin(user)
+    row = db.query(CorporateProjectClientContact).filter_by(id=contact_id, project_id=project_id).first()
+    if not row:
+        raise HTTPException(404, "Project representative not found")
+    if payload.full_name is not None: row.full_name = payload.full_name.strip()
+    if payload.phone is not None: row.phone = payload.phone.strip()
+    if payload.status is not None:
+        if payload.status not in {"active", "suspended", "revoked"}:
+            raise HTTPException(422, "Status must be active, suspended or revoked")
+        row.status = payload.status
+        if payload.status != "active":
+            row.invitation_token_hash = None
+            row.invitation_expires_at = None
+    _audit(db, user, "corporate.project.client_contact_updated", "corporate_project_client_contact", row.id)
+    db.commit(); db.refresh(row)
+    return _representative_dict(row)
+
+@router.post("/client/invitations/accept")
+def accept_project_client_invitation(payload: ClientInvitationAcceptIn,
+        user: User = Depends(current_user), db: Session = Depends(get_db)):
+    digest = _hashlib.sha256(payload.token.encode()).hexdigest()
+    row = db.query(CorporateProjectClientContact).filter_by(
+        invitation_token_hash=digest, status="invited").with_for_update().first()
+    if not row or not row.invitation_expires_at or row.invitation_expires_at <= datetime.now(timezone.utc):
+        raise HTTPException(410, "Invitation is invalid, expired or already used")
+    if (user.email or "").strip().lower() != row.email:
+        raise HTTPException(403, "Sign in with the exact email address this invitation was sent to")
+    if not user.is_active:
+        raise HTTPException(403, "This account is not active")
+    row.user_id = user.id
+    row.status = "active"
+    row.invitation_token_hash = None
+    row.invitation_expires_at = None
+    _audit(db, user, "corporate.project.client_contact_accepted", "corporate_project_client_contact", row.id)
+    db.commit()
+    return {"accepted": True, "project_id": row.project_id,
+            "message": "Project access activated. You can now view approved project progress."}
+
+def _client_project_access(db, user, project_id):
+    return db.query(CorporateProjectClientContact).filter_by(
+        project_id=project_id, user_id=user.id, status="active").first()
+
+@router.get("/client/projects")
+def list_client_projects(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    contacts = db.query(CorporateProjectClientContact).filter_by(user_id=user.id, status="active").all()
+    result = []
+    for contact in contacts:
+        project = db.get(CorporateProject, contact.project_id)
+        if project:
+            result.append({"id": project.id, "name": project.name, "status": project.status,
+                "start_date": project.start_date.isoformat() if project.start_date else None,
+                "due_date": project.due_date.isoformat() if project.due_date else None,
+                "client_contact_name": contact.full_name})
+    return result
+
+@router.get("/client/projects/{project_id}/progress")
+def get_client_project_progress(project_id: int, user: User = Depends(current_user),
+                                db: Session = Depends(get_db)):
+    if not _client_project_access(db, user, project_id):
+        raise HTTPException(404, "Project not found")
+    project = db.get(CorporateProject, project_id)
+    milestones = db.query(CorporateProjectMilestone).filter_by(project_id=project_id).order_by(
+        CorporateProjectMilestone.sort_order, CorporateProjectMilestone.id).all()
+    updates = db.query(CorporateProjectProgressUpdate).filter_by(
+        project_id=project_id, visibility="approved").order_by(
+        CorporateProjectProgressUpdate.published_at.desc()).limit(100).all()
+    progress = round(sum(item.progress_percent for item in milestones) / len(milestones)) if milestones else 0
+    return {"project": {"id": project.id, "name": project.name, "status": project.status,
+                "start_date": project.start_date.isoformat() if project.start_date else None,
+                "due_date": project.due_date.isoformat() if project.due_date else None,
+                "progress_percent": progress},
+        "milestones": [{"id": x.id, "title": x.title, "description": x.description,
+                "status": x.status, "progress_percent": x.progress_percent,
+                "starts_at": x.starts_at.isoformat() if x.starts_at else None,
+                "due_at": x.due_at.isoformat() if x.due_at else None,
+                "completed_at": x.completed_at.isoformat() if x.completed_at else None} for x in milestones],
+        "updates": [{"id": x.id, "title": x.title, "message": x.message,
+                "progress_percent": x.progress_percent,
+                "published_at": x.published_at.isoformat() if x.published_at else None} for x in updates]}
+
+@router.post("/projects/{project_id}/milestones", status_code=201)
+def create_project_milestone(project_id: int, payload: ProjectMilestoneIn,
+        user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _require_project_admin(user)
+    if not db.get(CorporateProject, project_id): raise HTTPException(404, "Project not found")
+    if payload.status not in {"planned", "in_progress", "blocked", "completed"}:
+        raise HTTPException(422, "Invalid milestone status")
+    if payload.due_at and payload.starts_at and payload.due_at < payload.starts_at:
+        raise HTTPException(422, "Milestone due date must follow its start date")
+    row = CorporateProjectMilestone(project_id=project_id, **payload.model_dump(), created_by=user.id,
+        completed_at=datetime.now(timezone.utc) if payload.status == "completed" else None)
+    db.add(row); db.flush()
+    _audit(db, user, "corporate.project.milestone_created", "corporate_project_milestone", row.id)
+    db.commit(); db.refresh(row)
+    return {"id": row.id, "title": row.title, "status": row.status, "progress_percent": row.progress_percent}
+
+@router.post("/projects/{project_id}/progress-updates", status_code=201)
+def create_project_progress_update(project_id: int, payload: ProjectProgressUpdateIn,
+        user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _require_project_admin(user)
+    if not db.get(CorporateProject, project_id): raise HTTPException(404, "Project not found")
+    if payload.visibility not in {"internal", "approved"}:
+        raise HTTPException(422, "Visibility must be internal or approved")
+    now = datetime.now(timezone.utc)
+    row = CorporateProjectProgressUpdate(project_id=project_id, **payload.model_dump(),
+        created_by=user.id, published_by=user.id if payload.visibility == "approved" else None,
+        published_at=now if payload.visibility == "approved" else None)
+    db.add(row); db.flush()
+    _audit(db, user, "corporate.project.progress_update_created", "corporate_project_progress_update", row.id)
+    db.commit(); db.refresh(row)
+    return {"id": row.id, "title": row.title, "visibility": row.visibility,
+            "progress_percent": row.progress_percent, "published_at": row.published_at.isoformat() if row.published_at else None}
