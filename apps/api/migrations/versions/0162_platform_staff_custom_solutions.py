@@ -29,8 +29,8 @@ def upgrade():
         sa.UniqueConstraint("token_hash", name="uq_platform_staff_invitation_token_hash"),
         sa.CheckConstraint("status IN ('pending','accepted','revoked','expired')", name="ck_platform_staff_invitation_status"),
     )
-    op.create_index("ix_platform_staff_invitation_email", "platform_staff_invitations", ["email"])
-    op.create_index("ix_platform_staff_invitation_email_status", "platform_staff_invitations", ["email", "status"])
+    op.create_index("ix_platform_staff_invitations_email", "platform_staff_invitations", ["email"])
+    op.create_index("ix_platform_staff_invitations_email_status", "platform_staff_invitations", ["email", "status"])
     op.add_column("platform_solution_categories", sa.Column("is_custom", sa.Boolean(), nullable=False, server_default=sa.false()))
     op.create_index("ix_solution_category_custom_status", "platform_solution_categories", ["is_custom", "status"])
 
@@ -38,6 +38,6 @@ def upgrade():
 def downgrade():
     op.drop_index("ix_solution_category_custom_status", table_name="platform_solution_categories")
     op.drop_column("platform_solution_categories", "is_custom")
-    op.drop_index("ix_platform_staff_invitation_email_status", table_name="platform_staff_invitations")
-    op.drop_index("ix_platform_staff_invitation_email", table_name="platform_staff_invitations")
+    op.drop_index("ix_platform_staff_invitations_email_status", table_name="platform_staff_invitations")
+    op.drop_index("ix_platform_staff_invitations_email", table_name="platform_staff_invitations")
     op.drop_table("platform_staff_invitations")
