@@ -23,7 +23,7 @@ def upgrade() -> None:
         ON portal_workflow_records
         FOR SELECT USING (
             (
-                portal_key = 'onecore_internal_delivery'
+                portal_key = 'onecore_delivery'
                 AND organization_id IS NULL
                 AND EXISTS (
                     SELECT 1 FROM users u
@@ -62,7 +62,7 @@ def upgrade() -> None:
             AND organization_id IS NULL
             AND (
                 (
-                    portal_key = 'onecore_internal_delivery'
+                    portal_key = 'onecore_delivery'
                     AND visibility = 'private'
                     AND EXISTS (
                         SELECT 1 FROM users u
@@ -103,7 +103,7 @@ def upgrade() -> None:
         FOR UPDATE
         USING (
             (
-                portal_key = 'onecore_internal_delivery'
+                portal_key = 'onecore_delivery'
                 AND organization_id IS NULL
                 AND visibility = 'private'
                 AND EXISTS (
@@ -135,7 +135,7 @@ def upgrade() -> None:
         )
         WITH CHECK (
             (
-                portal_key = 'onecore_internal_delivery'
+                portal_key = 'onecore_delivery'
                 AND organization_id IS NULL
                 AND visibility = 'private'
                 AND EXISTS (
