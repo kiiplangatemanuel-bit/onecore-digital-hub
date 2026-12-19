@@ -87,7 +87,7 @@ export function LegalDocumentsManager({enabled}:{enabled:boolean}) {
           <div className="flex flex-wrap gap-2">
             <Button type="button" size="sm" variant="outline" disabled={saving} onClick={()=>edit(doc)}><Pencil className="mr-1.5 size-3.5"/>Edit / new version</Button>
             {doc.status==="draft"&&<Button type="button" size="sm" variant="outline" disabled={saving} onClick={()=>void action(doc,"approve")}><CheckCircle2 className="mr-1.5 size-3.5"/>Approve</Button>}
-            {(doc.status==="draft"||doc.status==="approved")&&<Button type="button" size="sm" disabled={saving} onClick={()=>void action(doc,"publish")}><Send className="mr-1.5 size-3.5"/>Publish</Button>}
+            {doc.status==="approved"&&<Button type="button" size="sm" disabled={saving} onClick={()=>void action(doc,"publish")}><Send className="mr-1.5 size-3.5"/>Publish</Button>}
             {doc.status==="published"&&<Button type="button" size="sm" variant="outline" disabled={saving} onClick={()=>void action(doc,"unpublish")}><ShieldCheck className="mr-1.5 size-3.5"/>Unpublish</Button>}
             {doc.published_version&&<><a href={`/legal-documents/${doc.slug}`} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium"><Globe className="size-3.5"/>Public page</a><a href={`/legal-documents/${doc.slug}/pdf`} className="inline-flex min-h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium"><Download className="size-3.5"/>PDF</a></>}
           </div>
