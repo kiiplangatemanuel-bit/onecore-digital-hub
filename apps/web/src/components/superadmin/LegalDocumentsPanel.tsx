@@ -72,7 +72,7 @@ export function LegalDocumentsPanel() {
   const [editing, setEditing] = useState<LegalDocument | null>(null);
   const [preview, setPreview] = useState(false);
   const [historyFor, setHistoryFor] = useState<LegalDocument | null>(null);
-  const [reason, setReason] = useState("Approved and published by authorised OneCore Superadmin");
+  const [reason, setReason] = useState("Published by authorised OneCore executive");
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const documents = useQuery({
@@ -214,7 +214,7 @@ export function LegalDocumentsPanel() {
               <h2 className="text-lg font-semibold">Legal & Compliance</h2>
             </div>
             <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-              Create, edit, preview and publish OneCore contracts, agreements, policies, notices and master plans. Superadmin is the final publishing authority; downloaded PDFs use the official OneCore layout and authorised stamp.
+              Create, edit, preview and publish OneCore contracts, agreements, policies, notices and master plans. The CEO and Superadmin can publish official documents directly. Superadmin alone controls platform configuration and CEO signature settings.
             </p>
           </div>
           <Button onClick={startNew}>
@@ -364,7 +364,7 @@ export function LegalDocumentsPanel() {
                 : "Create legal document"}
             </h3>
             <p className="text-xs text-muted-foreground">
-              Saving keeps a private draft. Superadmin publishes the final version directly; no second approver is required.
+              Saving keeps a private draft. The CEO or Superadmin may publish the final version directly; no second approver is required.
             </p>
           </div>
           {editing && (
