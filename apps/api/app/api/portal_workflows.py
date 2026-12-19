@@ -686,6 +686,25 @@ def update_portal_record(
     if not row or not _can_manage(row, user, db):
         raise HTTPException(404, "Portal record not found")
     if payload.payload is not None:
+        if portal == "careers" and row.record_type == "application":
+            interview_fields = {"interview_at", "interviewer_user_id", "interview_notes"}
+            if interview_fields.intersection(payload.payload) and user.platform_role not in {"root_superadmin", "recruitment_admin"}:
+                raise HTTPException(403, "Only recruitment staff can edit interview details")
+            interviewer_id = payload.payload.get("interviewer_user_id")
+            if interviewer_id not in (None, ""):
+                try:
+                    interviewer_id = int(interviewer_id)
+                except (TypeError, ValueError):
+                    raise HTTPException(422, "Interviewer must be a valid OneCore staff user ID")
+                interviewer = db.query(User).filter_by(id=interviewer_id).first()
+                if interviewer is None or not interviewer.is_active or interviewer.platform_role == "customer":
+                    raise HTTPException(422, "Interviewer must be an active OneCore staff member")
+            interview_at = payload.payload.get("interview_at")
+            if interview_at:
+                try:
+                    datetime.fromisoformat(str(interview_at))
+                except ValueError:
+                    raise HTTPException(422, "Interview date and time must be a valid ISO date-time")
         if portal == "partners" and row.record_type in {"commission", "payout"}:
             raise HTTPException(403, "Partner financial records are immutable after submission")
         if portal == "developers" and row.record_type == "webhook" and {"endpoint_url", "events"} & set(payload.payload):
