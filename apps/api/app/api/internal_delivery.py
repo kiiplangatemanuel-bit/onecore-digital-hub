@@ -6,6 +6,7 @@ tenant memberships, customer accounts, or hosted customer workspaces.
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Literal
+import re
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -48,6 +49,12 @@ TRANSITIONS = {
     },
 }
 SECRET_KEY_PARTS = ("password", "secret", "token", "api_key", "private_key", "credential", "access_key")
+SECRET_VALUE_PATTERNS = (
+    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+    re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16})\b"),
+    re.compile(r"(?i)\b(?:password|api[_-]?key|access[_-]?token|client[_-]?secret)\s*[:=]\s*[^\s,;]{8,}"),
+    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]{20,}"),
+)
 
 
 class RecordIn(BaseModel):
@@ -99,6 +106,8 @@ def _reject_secrets(value, path="payload"):
     elif isinstance(value, list):
         for index, child in enumerate(value):
             _reject_secrets(child, f"{path}[{index}]")
+    elif isinstance(value, str) and any(pattern.search(value) for pattern in SECRET_VALUE_PATTERNS):
+        raise HTTPException(422, f"Potential credential material detected in {path}; use the approved secret manager")
 
 
 def _required(payload: dict, keys: tuple[str, ...]):
