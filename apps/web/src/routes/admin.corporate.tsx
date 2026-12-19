@@ -49,6 +49,8 @@ const columns: Record<Tab, string[]> = {
     "value",
     "currency",
     "end_date",
+    "approved_by_user_id",
+    "signature",
   ],
   projects: [
     "name",
@@ -68,6 +70,11 @@ const columns: Record<Tab, string[]> = {
     "project_id",
     "contract_id",
     "content_type",
+    "content_sha256",
+    "version",
+    "status",
+    "approved_by_user_id",
+    "signature",
     "created_at",
   ],
   support: [
@@ -143,6 +150,10 @@ function CorporateManagement() {
     description: "",
     budget: "0",
     currency: "KES",
+  });
+  const [documentForm, setDocumentForm] = useState({
+    customer_id: "", project_id: "", contract_id: "", name: "", category: "general",
+    private_storage_key: "", content_type: "application/pdf", content_sha256: "",
   });
   const queryClient = useQueryClient();
 
@@ -294,6 +305,46 @@ function CorporateManagement() {
       contract_id: projectForm.contract_id ? Number(projectForm.contract_id) : null,
       budget: Number(projectForm.budget),
     });
+  }
+
+  function submitDocument(event: FormEvent) {
+    event.preventDefault();
+    void createRecord("/corporate/documents", {
+      ...documentForm,
+      customer_id: documentForm.customer_id ? Number(documentForm.customer_id) : null,
+      project_id: documentForm.project_id ? Number(documentForm.project_id) : null,
+      contract_id: documentForm.contract_id ? Number(documentForm.contract_id) : null,
+      content_sha256: documentForm.content_sha256.trim().toLowerCase(),
+    });
+  }
+
+  async function governanceAction(path: string, reason: string) {
+    try {
+      await apiRequest(path, { method: "POST" });
+      await queryClient.invalidateQueries({ queryKey: ["corporate-suite"] });
+      toast.success("Governance action recorded");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Governance action was denied");
+    }
+  }
+
+  async function contractSend(id: unknown) {
+    try {
+      await apiRequest(`/corporate/contracts/${id}/status?status=sent`, { method: "PATCH" });
+      await queryClient.invalidateQueries({ queryKey: ["corporate-suite"] });
+      toast.success("Signed contract marked as sent");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Contract could not be sent");
+    }
+  }
+
+  async function verifyRecord(path: string) {
+    try {
+      const result = await apiRequest<{verified:boolean}>(path);
+      toast[result.verified ? "success" : "error"](result.verified ? "Digital signature verified" : "Signature verification failed");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Verification could not be completed");
+    }
   }
 
   const errorText =
@@ -514,6 +565,22 @@ function CorporateManagement() {
           </form>
         )}
 
+        {tab === "documents" && (
+          <form onSubmit={submitDocument} className="grid gap-3 rounded-xl border bg-white p-4 shadow-sm sm:grid-cols-3">
+            <h2 className="font-semibold sm:col-span-3">Register a private corporate document</h2>
+            {field("Document name", documentForm.name, value=>setDocumentForm({...documentForm,name:value}))}
+            {field("Category", documentForm.category, value=>setDocumentForm({...documentForm,category:value}))}
+            {field("Customer ID (optional)", documentForm.customer_id, value=>setDocumentForm({...documentForm,customer_id:value}),"number",false)}
+            {field("Project ID (optional)", documentForm.project_id, value=>setDocumentForm({...documentForm,project_id:value}),"number",false)}
+            {field("Contract ID (optional)", documentForm.contract_id, value=>setDocumentForm({...documentForm,contract_id:value}),"number",false)}
+            {field("Private object-storage key", documentForm.private_storage_key, value=>setDocumentForm({...documentForm,private_storage_key:value}))}
+            {field("Content type", documentForm.content_type, value=>setDocumentForm({...documentForm,content_type:value}))}
+            {field("File SHA-256 (64 hex characters)", documentForm.content_sha256, value=>setDocumentForm({...documentForm,content_sha256:value}))}
+            <p className="text-xs text-slate-500 sm:col-span-3">Register the exact file already stored under platform/corporate-documents/. The API verifies its bytes against this SHA-256 before CEO signing. Branding is snapshotted at registration.</p>
+            <button className="rounded-lg bg-rose-700 px-4 py-2 font-semibold text-white">Register document draft</button>
+          </form>
+        )}
+
         {tab === "projects" && (
           <form
             onSubmit={submitProject}
@@ -573,7 +640,7 @@ function CorporateManagement() {
                         {column.replaceAll("_", " ")}
                       </th>
                     ))}
-                    {(tab === "leads" || tab === "support" || tab === "followups") && (
+                    {(tab === "leads" || tab === "support" || tab === "followups" || tab === "contracts" || tab === "documents") && (
                       <th className="px-3 py-3">Action</th>
                     )}
                   </tr>
@@ -631,6 +698,21 @@ function CorporateManagement() {
                             Complete
                           </button>
                         </td>
+                      )}
+                      {tab === "contracts" && (
+                        <td className="px-3 py-3"><div className="flex flex-wrap gap-1">
+                          {row.status === "draft" && <button onClick={()=>void governanceAction(`/corporate/contracts/${row.id}/approve?reason=Independent%20contract%20review`,"review")} className="rounded border px-2 py-1 text-xs">Approve</button>}
+                          {row.status === "approved" && !row.signature && <button onClick={()=>void governanceAction(`/corporate/contracts/${row.id}/sign?reason=CEO%20authorised%20contract%20signature`,"sign")} className="rounded bg-rose-700 px-2 py-1 text-xs text-white">CEO sign</button>}
+                          {row.status === "approved" && !!row.signature && <button onClick={()=>void contractSend(row.id)} className="rounded bg-emerald-700 px-2 py-1 text-xs text-white">Mark sent</button>}
+                          {!!row.signature && <button onClick={()=>void verifyRecord(`/corporate/contracts/${row.id}/verify`)} className="rounded border px-2 py-1 text-xs">Verify</button>}
+                        </div></td>
+                      )}
+                      {tab === "documents" && (
+                        <td className="px-3 py-3"><div className="flex flex-wrap gap-1">
+                          {row.status === "draft" && <button onClick={()=>void governanceAction(`/corporate/documents/${row.id}/approve?reason=Independent%20document%20review`,"approve")} className="rounded border px-2 py-1 text-xs">Approve</button>}
+                          {row.status === "approved" && !row.signature && <button onClick={()=>void governanceAction(`/corporate/documents/${row.id}/sign?reason=CEO%20authorised%20document%20signature`,"sign")} className="rounded bg-rose-700 px-2 py-1 text-xs text-white">CEO sign</button>}
+                          {!!row.signature && <button onClick={()=>void verifyRecord(`/corporate/documents/${row.id}/verify`)} className="rounded border px-2 py-1 text-xs">Verify</button>}
+                        </div></td>
                       )}
                     </tr>
                   ))}
