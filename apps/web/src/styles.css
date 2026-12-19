@@ -381,3 +381,91 @@ main#main section:not(.surface-ink) select,
 :root[data-onecore-public-theme="true"] [data-onecore-public-mobile-menu="true"] .border-slate-200 { border-color: var(--border) !important; }
 :root[data-onecore-public-theme="true"] footer[data-onecore-public-footer="true"] .text-slate-300 { color: rgba(255,255,255,.82) !important; }
 :root[data-onecore-public-theme="true"] .public-theme-surface { background-color: var(--card) !important; color: var(--foreground) !important; }
+
+
+/* OneCore internal administration: blue identity, compact responsive navigation. */
+.onecore-admin-shell {
+  --onecore-admin-blue: #1557b7;
+  background: #f5f8fc;
+}
+.onecore-admin-shell .onecore-admin-sidebar {
+  background:
+    radial-gradient(ellipse at 10% 0%, rgba(37, 99, 235, .24), transparent 38%),
+    linear-gradient(165deg, #0b1d36 0%, #102b50 100%);
+}
+.onecore-admin-shell button:focus-visible,
+.onecore-admin-shell a:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 3px;
+}
+.onecore-admin-shell main > section {
+  min-width: 0;
+}
+@media (max-width: 1023px) {
+  .onecore-admin-shell .onecore-admin-sidebar {
+    max-height: 230px;
+    min-height: 0;
+  }
+  .onecore-admin-shell .onecore-admin-nav {
+    display: flex;
+    align-items: flex-start;
+    gap: .5rem;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 0 .75rem .75rem;
+    scrollbar-width: thin;
+  }
+  .onecore-admin-shell .onecore-admin-nav > button,
+  .onecore-admin-shell .onecore-admin-nav-group {
+    flex: 0 0 auto;
+    width: max-content;
+    max-width: 82vw;
+  }
+  .onecore-admin-shell .onecore-admin-nav-group h2 {
+    display: none;
+  }
+  .onecore-admin-shell .onecore-admin-nav-group > div {
+    display: flex;
+    gap: .35rem;
+  }
+  .onecore-admin-shell .onecore-admin-nav-group button {
+    width: auto;
+    min-height: 42px;
+    white-space: nowrap;
+    padding-inline: .8rem;
+  }
+  .onecore-admin-shell .onecore-admin-sidebar > div:last-child {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .onecore-admin-shell {
+    border-radius: .9rem;
+  }
+  .onecore-admin-shell .onecore-admin-sidebar {
+    max-height: 190px;
+  }
+  .onecore-admin-shell .onecore-admin-sidebar > div:first-child {
+    padding: .7rem 1rem;
+  }
+  .onecore-admin-shell .onecore-admin-sidebar > div:first-child > span:first-child {
+    width: 2.25rem;
+    height: 2.25rem;
+  }
+  .onecore-admin-shell .onecore-admin-nav {
+    gap: .35rem;
+    padding-bottom: .5rem;
+  }
+  .onecore-admin-shell .onecore-admin-nav > button,
+  .onecore-admin-shell .onecore-admin-nav-group button {
+    min-height: 40px;
+    font-size: 11px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .onecore-admin-shell * {
+    scroll-behavior: auto !important;
+    transition-duration: .01ms !important;
+    animation-duration: .01ms !important;
+  }
+}

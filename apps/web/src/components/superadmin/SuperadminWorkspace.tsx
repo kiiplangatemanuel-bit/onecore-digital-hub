@@ -117,6 +117,24 @@ export const SUPERADMIN_TABS: Tab[] = [
     permission: "integrations.read",
     endpoint: "/admin/platform/integrations/overview",
   },
+  {
+    id: "maintenance",
+    label: "Maintenance windows",
+    permission: "maintenance.read",
+    endpoint: "/admin/platform/maintenance-windows",
+  },
+  {
+    id: "products",
+    label: "Product releases",
+    permission: "products.read",
+    endpoint: "/admin/platform/products",
+  },
+  {
+    id: "modules",
+    label: "Module releases",
+    permission: "modules.read",
+    endpoint: "/admin/platform/modules",
+  },
   { id: "audit", label: "Audit Logs", permission: "audit.read", endpoint: "/admin/platform/audit" },
   {
     id: "operations",
@@ -167,6 +185,90 @@ export function visibleSuperadminTabs(permissions: string[]): Tab[] {
 }
 export function canManagePlatformArea(permissions: string[], permission: string): boolean {
   return permissions.includes("*") || permissions.includes(permission);
+}
+
+export function preferredSuperadminTab(role: string, allowedTabs: Tab[]): string | undefined {
+  const normalizedRole = role.trim().toLowerCase();
+  const roleLandingTabs: Record<string, string> = {
+    root_superadmin: "overview",
+    platform_admin: "overview",
+    ceo: "overview",
+    product_developer: "myDeliveries",
+    client_delivery_manager: "productCentre",
+    recruitment_admin: "recruitment",
+    cms_admin: "website",
+    support_admin: "support",
+    security_admin: "security",
+    developer_api_admin: "integrations",
+    maintenance_admin: "maintenance",
+    incident_commander: "operations",
+    release_manager: "products",
+    analytics_admin: "overview",
+  };
+  const preferred = roleLandingTabs[normalizedRole] ?? "overview";
+  return allowedTabs.find((tab) => tab.id === preferred)?.id ?? allowedTabs[0]?.id;
+}
+
+export function getWorkspaceIdentity(role: string): { title: string; description: string } {
+  const identities: Record<string, { title: string; description: string }> = {
+    root_superadmin: {
+      title: "Root Superadmin Control Centre",
+      description: "Platform authority, staff governance, security and complete operational oversight.",
+    },
+    platform_admin: {
+      title: "Superadmin Control Centre",
+      description: "Manage OneCore platform operations, staff access, services and governance.",
+    },
+    ceo: {
+      title: "CEO Executive Workspace",
+      description: "Executive operations, company publishing, recruitment and official documents.",
+    },
+    product_developer: {
+      title: "Staff Delivery Workspace",
+      description: "Your assigned client product deliveries, milestones and release evidence.",
+    },
+    client_delivery_manager: {
+      title: "Client Delivery Workspace",
+      description: "Manage manually recorded clients, submitted quotations, product catalogue and assignments.",
+    },
+    recruitment_admin: {
+      title: "Recruitment Workspace",
+      description: "Manage vacancies, applications, candidate reviews and recruitment activity.",
+    },
+    cms_admin: {
+      title: "Website Publishing Workspace",
+      description: "Manage OneCore public pages, notices, media and published company information.",
+    },
+    support_admin: {
+      title: "Support Operations Workspace",
+      description: "Coordinate support requests, responses and service follow-up.",
+    },
+    security_admin: {
+      title: "Security Operations Workspace",
+      description: "Review access controls, MFA posture, security events and platform safeguards.",
+    },
+    developer_api_admin: {
+      title: "Developer Platform Workspace",
+      description: "Manage developer access, API operations and product delivery infrastructure.",
+    },
+    maintenance_admin: {
+      title: "Maintenance Workspace",
+      description: "Coordinate platform maintenance and operational readiness.",
+    },
+    incident_commander: {
+      title: "Incident Operations Workspace",
+      description: "Coordinate incidents, response actions and operational recovery.",
+    },
+    release_manager: {
+      title: "Release Management Workspace",
+      description: "Coordinate release readiness, deployment approvals and release evidence.",
+    },
+    analytics_admin: {
+      title: "Analytics Workspace",
+      description: "Review platform reporting, usage trends and operational performance.",
+    },
+  };
+  return identities[role.trim().toLowerCase()] ?? identities.platform_admin;
 }
 
 function errorMessage(error: unknown): string {
@@ -273,11 +375,11 @@ export function SuperadminWorkspace() {
           return;
         }
         setUser(identity);
-        setActiveTab(identity.platform_role === "product_developer" ? "myDeliveries" : identity.platform_role === "client_delivery_manager" ? "productCentre" : "overview");
         setPermissions(access);
         setMfa(mfaStatus);
         const allowed = visibleSuperadminTabs(access.permissions);
-        if (allowed.length) setActiveTab(allowed[0].id);
+        const initialTab = preferredSuperadminTab(identity.platform_role, allowed);
+        if (initialTab) setActiveTab(initialTab);
         else setError("This administrator account has no Superadmin workspace permissions.");
       })
       .catch(async (cause: unknown) => {
@@ -343,12 +445,15 @@ export function SuperadminWorkspace() {
   const onRefresh = () => {
     if (currentTab) void loadTab(currentTab);
   };
+  const workspaceIdentity = getWorkspaceIdentity(user.platform_role);
 
   return (
     <SuperadminWorkspaceShell
       activeTab={activeTab}
       onTabChange={setActiveTab}
       visibleTabs={tabs.map(({ id, label }) => ({ id, label }))}
+      workspaceTitle={workspaceIdentity.title}
+      workspaceDescription={workspaceIdentity.description}
     >
       <section className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">

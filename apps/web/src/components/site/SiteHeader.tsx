@@ -24,6 +24,7 @@ import {
   api,
   apiRequest,
   getApiBaseUrl,
+  setActiveOrganizationId,
   useAuthSession,
 } from "@/lib/api";
 import { offerings, primaryNav } from "@/lib/site";
@@ -70,6 +71,7 @@ export function SiteHeader() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [expandedMenu, setExpandedMenu] = useState<string | null>(null);
+  const [organizationId, setOrganizationId] = useState<string | null>(null);
   const pathname = useLocation({ select: (location) => location.pathname });
   const navigate = useNavigate();
   const { token, ready } = useAuthSession();
@@ -186,7 +188,18 @@ export function SiteHeader() {
       /* Keep unread notices visible if the bulk read state was not persisted. */
     }
   }
+  const authenticated = !!token && user.isSuccess;
+  const role = user.data?.platform_role ?? "";
+  const isPlatformAdmin = privilegedRoles.has(role);
+
+  // OneCore staff operate in the platform context, never inside a customer's
+  // organisation. Only ordinary organisation members inherit a tenant scope.
   useEffect(() => {
+    if (isPlatformAdmin) {
+      setOrganizationId(null);
+      setActiveOrganizationId(null);
+      return;
+    }
     if (!organizations.data?.length) return;
     const valid = organizations.data.some((item) => String(item.id) === organizationId);
     if (!organizationId || !valid) {
@@ -194,11 +207,7 @@ export function SiteHeader() {
       setOrganizationId(first);
       setActiveOrganizationId(first);
     }
-  }, [organizations.data, organizationId]);
-
-  const authenticated = !!token && user.isSuccess;
-  const role = user.data?.platform_role ?? "";
-  const isPlatformAdmin = privilegedRoles.has(role);
+  }, [isPlatformAdmin, organizations.data, organizationId]);
   const platformPermissions = useQuery({
     queryKey: ["superadmin-platform-permissions"],
     queryFn: () => apiRequest<{ permissions?: string[] }>("/admin/platform/permissions/me"),

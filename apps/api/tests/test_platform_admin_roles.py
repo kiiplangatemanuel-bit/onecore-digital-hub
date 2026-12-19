@@ -146,7 +146,8 @@ def test_platform_role_permissions_are_explicit_and_least_privilege():
     grants = {role: platform_permissions_for_role(role) for role in (
         "root_superadmin", "platform_admin", "security_admin", "cms_admin",
         "support_admin", "developer_api_admin", "maintenance_admin",
-        "incident_commander", "release_manager", "analytics_admin", "recruitment_admin", "product_developer",
+        "incident_commander", "release_manager", "analytics_admin", "recruitment_admin",
+        "product_developer", "client_delivery_manager", "ceo",
     )}
     assert grants["root_superadmin"] == {"*"}
     assert "identity.roles.manage" not in grants["security_admin"]
@@ -160,6 +161,11 @@ def test_platform_role_permissions_are_explicit_and_least_privilege():
     assert "careers.manage" in grants["recruitment_admin"]
     assert "internal_deliveries.assigned.read" in grants["product_developer"]
     assert "internal_clients.read" not in grants["product_developer"]
+    assert "internal_clients.manage" in grants["client_delivery_manager"]
+    assert "security.manage" not in grants["client_delivery_manager"]
+    assert "legal_documents.manage" in grants["ceo"]
+    assert "notices.publish" in grants["ceo"]
+    assert "security.manage" not in grants["ceo"]
     assert {"internal_clients.read", "internal_clients.manage", "identity.users.read"}.issubset(grants["client_delivery_manager"])
     assert "security.manage" not in grants["client_delivery_manager"]
     assert platform_permissions_for_role("unknown_role") == set()
