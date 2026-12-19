@@ -1,0 +1,76 @@
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+
+from app.api.internal_delivery import (
+    KINDS,
+    STATUSES,
+    TRANSITIONS,
+    _reject_secrets,
+    _validate_status_readiness,
+)
+from app.core.security import platform_permissions_for_role
+from app.main import app
+
+
+def test_internal_workflow_routes_are_registered():
+    paths = app.openapi()["paths"]
+    assert "/api/v1/admin/internal-delivery" in paths
+    assert "/api/v1/admin/internal-delivery/{record_id}" in paths
+    assert "/api/v1/portals/admin/careers/applications" in paths
+
+
+def test_internal_workflow_has_client_product_quote_and_delivery_records():
+    assert KINDS == {"client", "product", "quotation", "delivery"}
+    assert set(STATUSES) == KINDS
+    assert "accepted" in STATUSES["quotation"]
+    assert "ready_for_deployment" in STATUSES["delivery"]
+
+
+def test_internal_client_permissions_are_separate_from_tenant_permissions():
+    grants = platform_permissions_for_role("platform_admin")
+    assert {"internal_clients.read", "internal_clients.manage"}.issubset(grants)
+    assert "*" in platform_permissions_for_role("root_superadmin")
+
+
+def test_workflow_transitions_require_quote_acceptance_before_delivery():
+    assert "accepted" in TRANSITIONS["quotation"]["submitted"]
+    assert TRANSITIONS["quotation"]["received"] == {"reviewing", "cancelled"}
+    assert "deployed" in TRANSITIONS["delivery"]["ready_for_deployment"]
+
+
+def test_nested_secrets_are_rejected_from_internal_records():
+    with pytest.raises(HTTPException) as exc:
+        _reject_secrets({"release": {"deployment_token": "do-not-store"}})
+    assert exc.value.status_code == 422
+
+
+def test_delivery_cannot_be_marked_ready_without_release_evidence():
+    row = SimpleNamespace(record_type="delivery", status="testing", payload={})
+    with pytest.raises(HTTPException) as exc:
+        _validate_status_readiness(row, "ready_for_deployment")
+    assert exc.value.status_code == 409
+
+
+def test_deployed_delivery_requires_independent_deployment_url():
+    row = SimpleNamespace(
+        record_type="delivery",
+        status="ready_for_deployment",
+        payload={
+            "assigned_developer_user_id": 7,
+            "version": "1.0.0",
+            "environment": "production",
+            "acceptance_reference": "UAT-001",
+        },
+    )
+    with pytest.raises(HTTPException) as exc:
+        _validate_status_readiness(row, "deployed")
+    assert exc.value.status_code == 409
+
+
+def test_only_submitted_quotation_can_be_accepted():
+    row = SimpleNamespace(record_type="quotation", status="drafting", payload={})
+    with pytest.raises(HTTPException) as exc:
+        _validate_status_readiness(row, "accepted")
+    assert exc.value.status_code == 409
