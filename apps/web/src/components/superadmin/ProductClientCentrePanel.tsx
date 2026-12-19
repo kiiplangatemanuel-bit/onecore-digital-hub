@@ -53,6 +53,21 @@ const statusOptions: Record<Kind,string[]> = {
   quotation:["received","reviewing","drafting","submitted","accepted","declined","cancelled"],
   delivery:["planned","repository_selected","customizing","testing","ready_for_deployment","deployed","handed_over","support","blocked"],
 };
+const allowedNext: Record<Kind,Record<string,string[]>> = {
+  client:{active:["inactive"],inactive:["active"]},
+  product:{active:["inactive"],inactive:["active"]},
+  quotation:{
+    received:["reviewing","cancelled"],reviewing:["drafting","declined","cancelled"],
+    drafting:["submitted","declined","cancelled"],submitted:["accepted","declined","cancelled"],
+    accepted:[],declined:[],cancelled:[],
+  },
+  delivery:{
+    planned:["repository_selected","blocked"],repository_selected:["customizing","blocked"],
+    customizing:["testing","blocked"],testing:["customizing","ready_for_deployment","blocked"],
+    ready_for_deployment:["deployed","blocked"],deployed:["handed_over","support"],
+    handed_over:["support"],support:["support"],blocked:["planned","customizing","testing"],
+  },
+};
 export function ProductClientCentrePanel({canManage}:{canManage:boolean}) {
   const [kind,setKind]=useState<Kind>("client");
   const [records,setRecords]=useState<RecordItem[]>([]);
@@ -125,7 +140,7 @@ export function ProductClientCentrePanel({canManage}:{canManage:boolean}) {
         <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">{creating?`New ${kind}`:selected?`Edit record #${selected.id}`:"Select a record"}</h3>{selected&&<span className="rounded-full bg-muted px-2 py-1 text-xs capitalize">{selected.status.replaceAll("_"," ")}</span>}</div>
         {(creating||selected)?<>
           {fields[kind].map(f=><label key={f.key} className="block space-y-1 text-sm"><span className="font-medium">{f.label}{f.required?" *":""}</span>{f.key==="client_id"?<select required={f.required} value={draft[f.key]??""} onChange={e=>setDraft(d=>({...d,[f.key]:e.target.value}))} className="min-h-11 w-full rounded-lg border bg-background px-3"><option value="">Select internal client</option>{clients.filter(x=>x.status==="active").map(x=><option key={x.id} value={x.id}>{String(x.payload.name)} · #{x.id}</option>)}</select>:f.key==="product_id"?<select required={f.required} value={draft[f.key]??""} onChange={e=>setDraft(d=>({...d,[f.key]:e.target.value}))} className="min-h-11 w-full rounded-lg border bg-background px-3"><option value="">Select product</option>{products.filter(x=>x.status==="active").map(x=><option key={x.id} value={x.id}>{String(x.payload.name)} · #{x.id}</option>)}</select>:f.key==="quotation_id"?<select required={f.required} value={draft[f.key]??""} onChange={e=>setDraft(d=>({...d,[f.key]:e.target.value}))} className="min-h-11 w-full rounded-lg border bg-background px-3"><option value="">Select accepted quotation</option>{quotations.filter(x=>x.status==="accepted"&&String(x.payload.client_id)===String(draft.client_id??"")).map(x=><option key={x.id} value={x.id}>Quote #{x.id} · {String(x.payload.product)}</option>)}</select>:kind==="quotation"&&f.key==="product"?<select required={f.required} value={draft[f.key]??""} onChange={e=>setDraft(d=>({...d,[f.key]:e.target.value}))} className="min-h-11 w-full rounded-lg border bg-background px-3"><option value="">Select requested product</option>{products.filter(x=>x.status==="active").map(x=><option key={x.id} value={String(x.payload.name)}>{String(x.payload.name)}</option>)}</select>:f.key==="request_summary"||f.key==="scope"||f.key==="notes"||f.key==="commercial_notes"||f.key==="milestones"?<textarea required={f.required} value={draft[f.key]??""} onChange={e=>setDraft(d=>({...d,[f.key]:e.target.value}))} rows={3} className="w-full rounded-lg border bg-background px-3 py-2" />:<input required={f.required} value={draft[f.key]??""} onChange={e=>setDraft(d=>({...d,[f.key]:e.target.value}))} className="min-h-11 w-full rounded-lg border bg-background px-3 py-2" />}</label>)}
-          {selected&&<label className="block space-y-1 text-sm"><span className="font-medium">Workflow status</span><select value={selected.status} disabled={!canManage||saving} onChange={e=>void changeStatus(e.target.value)} className="min-h-11 w-full rounded-lg border bg-background px-3"><option value={selected.status}>{selected.status.replaceAll("_"," ")}</option>{statusOptions[kind].filter(s=>s!==selected.status).map(s=><option key={s} value={s}>{s.replaceAll("_"," ")}</option>)}</select></label>}
+          {selected&&<label className="block space-y-1 text-sm"><span className="font-medium">Workflow status</span><select value={selected.status} disabled={!canManage||saving} onChange={e=>void changeStatus(e.target.value)} className="min-h-11 w-full rounded-lg border bg-background px-3"><option value={selected.status}>{selected.status.replaceAll("_"," ")}</option>{(allowedNext[kind][selected.status]??[]).map(s=><option key={s} value={s}>{s.replaceAll("_"," ")}</option>)}</select></label>}
           {canManage&&<Button type="button" onClick={()=>void save()} disabled={saving}><Save className="mr-2 size-4"/>{saving?"Saving…":creating?"Create record":"Save changes"}</Button>}
         </>:<p className="text-sm text-muted-foreground">Choose a record to review or create a new internal record. Source documents should be referenced by secure file ID; do not paste confidential document contents or credentials here.</p>}
       </section>
