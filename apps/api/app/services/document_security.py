@@ -124,6 +124,25 @@ def activate_signing_key(db: Session, user, reason: str) -> dict:
     return {"key_id": key_id, "version": version, "algorithm": "Ed25519", "activated_at": now}
 
 
+def require_active_signing_key(db: Session, expected_key_id: str | None = None) -> str:
+    active = db.query(PlatformGlobalConfig).filter_by(
+        config_key="legal_company_ceo_signature", is_current=True
+    ).first()
+    if (active is None or not isinstance(active.value, dict)
+            or active.value.get("active") is not True
+            or not active.value.get("activated_at")):
+        raise HTTPException(409, "The CEO signature has been revoked or is not active")
+    key_row = db.query(PlatformGlobalConfig).filter_by(
+        config_key=SIGNING_KEY_CONFIG, is_current=True
+    ).first()
+    key_id = key_row.value.get("key_id") if key_row and isinstance(key_row.value, dict) else None
+    if not key_id or active.value.get("activation_key_id") != key_id:
+        raise HTTPException(409, "The active CEO signature is not bound to the current signing key")
+    if expected_key_id and expected_key_id != key_id:
+        raise HTTPException(409, "This document was signed under a superseded CEO signing key; reissue and sign a new version")
+    return key_id
+
+
 def current_signing_key(db: Session):
     row = db.query(PlatformGlobalConfig).filter_by(
         config_key=SIGNING_KEY_CONFIG, is_current=True
@@ -151,13 +170,7 @@ def sign_document_bytes(
     file_sha256: str | None = None,
 ) -> PlatformDocumentSignature:
     require_ceo_mfa(db, user)
-    active_signature = db.query(PlatformGlobalConfig).filter_by(
-        config_key="legal_company_ceo_signature", is_current=True
-    ).first()
-    if (active_signature is None or not isinstance(active_signature.value, dict)
-            or active_signature.value.get("active") is not True
-            or not active_signature.value.get("activated_at")):
-        raise HTTPException(409, "The CEO must activate the company signature before signing documents")
+    active_key_id = require_active_signing_key(db)
     if not raw:
         raise HTTPException(422, "An empty document cannot be signed")
     duplicate = db.query(PlatformDocumentSignature).filter_by(
@@ -167,7 +180,7 @@ def sign_document_bytes(
     if duplicate:
         raise HTTPException(409, "This exact document version has already been digitally signed")
     key_row, private, public_raw = current_signing_key(db)
-    if active_signature.value.get("activation_key_id") != key_row.value.get("key_id"):
+    if active_key_id != key_row.value.get("key_id"):
         raise HTTPException(409, "The active CEO signature is not bound to the current signing key")
     digest = hashlib.sha256(raw).hexdigest()
     signature = private.sign(bytes.fromhex(digest))
