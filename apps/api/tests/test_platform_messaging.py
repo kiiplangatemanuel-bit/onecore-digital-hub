@@ -87,8 +87,13 @@ def test_non_members_cannot_read_or_send_messages_and_members_can_mention_member
 def test_staff_without_message_permissions_cannot_read_or_send():
     engine, db, client, users, actor = _client()
     try:
+        actor["user"] = users["alice"]
+        created = client.post("/api/v1/platform/messages/conversations", json={"recipient_user_ids": [users["bob"].id]})
+        conversation_id = created.json()["id"]
         actor["user"] = users["unprivileged"]
         assert client.get("/api/v1/platform/messages/staff").status_code == 403
+        assert client.get(f"/api/v1/platform/messages/conversations/{conversation_id}/messages").status_code == 403
+        assert client.post(f"/api/v1/platform/messages/conversations/{conversation_id}/messages", json={"body": "Denied"}).status_code == 403
         assert client.post("/api/v1/platform/messages/conversations", json={"recipient_user_ids": [users["alice"].id]}).status_code == 403
     finally:
         client.close(); db.close(); engine.dispose()
