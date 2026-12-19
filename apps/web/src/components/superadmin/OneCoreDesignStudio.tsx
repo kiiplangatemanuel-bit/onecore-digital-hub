@@ -20,8 +20,8 @@ async function svgAsPngFile(svg: string, filename: string): Promise<File> {
       image.onerror = () => reject(new Error("Artwork preview could not be rendered"));
     });
     const viewBox = svg.match(/viewBox="0 0 ([0-9.]+) ([0-9.]+)"/);
-    const width = Math.max(480, Number(viewBox?.[1] ?? image.naturalWidth) * 3);
-    const height = Math.max(480, Number(viewBox?.[2] ?? image.naturalHeight) * 3);
+    const width = Math.max(1, Number(viewBox?.[1] ?? image.naturalWidth) * 3);
+    const height = Math.max(1, Number(viewBox?.[2] ?? image.naturalHeight) * 3);
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
