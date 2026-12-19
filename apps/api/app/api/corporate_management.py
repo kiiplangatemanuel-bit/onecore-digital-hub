@@ -469,6 +469,8 @@ def sign_corporate_contract(contract_id: int, reason: str = Query(min_length=3, 
     if row is None: raise HTTPException(404, "Contract not found")
     if row.status != "approved" or not row.approved_by_user_id:
         raise HTTPException(409, "Only independently approved contracts can be signed")
+    if not isinstance(row.branding_snapshot, dict) or row.branding_snapshot.get("schema_version") != 1:
+        raise HTTPException(409, "This legacy contract has no immutable creation-time branding snapshot; reissue it before signing")
     output = _build_corporate_contract_pdf(row, db)
     raw = output.getvalue()
     import hashlib
