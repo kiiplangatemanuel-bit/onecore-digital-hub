@@ -14,7 +14,7 @@ def test_platform_role_catalog_contains_all_privileged_operations_roles():
         "root_superadmin", "platform_admin", "security_admin", "cms_admin",
         "support_admin", "developer_api_admin", "maintenance_admin",
         "incident_commander", "release_manager", "analytics_admin",
-        "recruitment_admin", "product_developer",
+        "recruitment_admin", "product_developer", "client_delivery_manager",
     }
     assert all(role["name"] and role["scope"] for role in PLATFORM_ROLE_CATALOG)
     assignable = {role["code"] for role in PLATFORM_ROLE_CATALOG if role["assignable"]}
@@ -160,6 +160,8 @@ def test_platform_role_permissions_are_explicit_and_least_privilege():
     assert "careers.manage" in grants["recruitment_admin"]
     assert "internal_deliveries.assigned.read" in grants["product_developer"]
     assert "internal_clients.read" not in grants["product_developer"]
+    assert {"internal_clients.read", "internal_clients.manage", "identity.users.read"}.issubset(grants["client_delivery_manager"])
+    assert "security.manage" not in grants["client_delivery_manager"]
     assert platform_permissions_for_role("unknown_role") == set()
 
 def test_platform_permission_guard_denies_ungranted_roles_and_allows_explicit_grants():
