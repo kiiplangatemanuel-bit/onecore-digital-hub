@@ -67,7 +67,7 @@ export const SUPERADMIN_TABS: Tab[] = [
     id: "recruitment",
     label: "Recruitment & Vacancies",
     permission: "careers.read",
-    endpoint: "/portals/careers/records?record_type=application&limit=100",
+    endpoint: "",
   },
   {
     id: "companyProfile",
