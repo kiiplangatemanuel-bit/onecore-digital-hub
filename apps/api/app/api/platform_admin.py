@@ -4012,7 +4012,11 @@ def delete_platform_solution_group(
     row = db.query(PlatformSolutionCategory).filter_by(id=group_id, is_custom=True).with_for_update().first()
     if not row:
         raise HTTPException(404, "Custom Solutions group not found.")
+    product_rows = db.query(PlatformProduct.id).filter(PlatformProduct.category == row.category_key).all()
+    product_ids = [item[0] for item in product_rows]
     dependencies = {
+        "products": len(product_ids),
+        "modules": db.query(PlatformModule).filter(PlatformModule.product_id.in_(product_ids)).count() if product_ids else 0,
         "capabilities": db.query(PlatformSolutionCapability).filter_by(category_id=row.id).count(),
         "prices": db.query(PlatformSolutionCategoryPrice).filter_by(category_id=row.id).count(),
         "packages": db.query(PlatformPackageCategory).filter_by(category_id=row.id).count(),
