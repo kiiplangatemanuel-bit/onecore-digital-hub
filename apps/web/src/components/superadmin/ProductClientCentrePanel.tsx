@@ -47,12 +47,6 @@ const fields: Record<Kind,Array<{key:string;label:string;required?:boolean;place
     {key:"milestones",label:"Milestones and acceptance notes"},
   ],
 };
-const statusOptions: Record<Kind,string[]> = {
-  client:["active","inactive"],
-  product:["active","inactive"],
-  quotation:["received","reviewing","drafting","submitted","accepted","declined","cancelled"],
-  delivery:["planned","repository_selected","customizing","testing","ready_for_deployment","deployed","handed_over","support","blocked"],
-};
 const allowedNext: Record<Kind,Record<string,string[]>> = {
   client:{active:["inactive"],inactive:["active"]},
   product:{active:["inactive"],inactive:["active"]},
