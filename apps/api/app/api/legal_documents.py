@@ -520,6 +520,7 @@ def _legal_document_signing_manifest(row: PortalWorkflowRecord, pdf_sha256: str)
     manifest = {
         "document_type": "legal", "document_id": str(row.id),
         "document_version": int(payload.get("version") or 1),
+        "created_by_user_id": row.owner_user_id,
         "pdf_sha256": pdf_sha256, "payload": payload,
     }
     return json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str).encode("utf-8")
