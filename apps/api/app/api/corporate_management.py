@@ -10,7 +10,7 @@ from app.core.models import User, SupportTicket, AuditEvent
 from app.core.security import current_user, require_platform_admin, MFA_REQUIRED_PLATFORM_ROLES
 from app.core.platform_catalog_models import PlatformDocumentSignature
 from app.services.document_security import (
-    capture_branding_snapshot, require_ceo_mfa, sign_document_bytes,
+    capture_branding_snapshot, require_ceo_mfa, require_active_signing_key, sign_document_bytes,
     verify_document_bytes, signature_summary,
 )
 from app.core.corporate_management_models import (
@@ -549,6 +549,7 @@ def contract_status(contract_id:int,status:str,user:User=Depends(require_platfor
         ).first()
         if signature is None:
             raise HTTPException(409,"A contract must be independently approved and digitally signed before it can be sent or activated")
+        require_active_signing_key(db, signature.key_id)
         _signed_contract_pdf(db, signature)
     row.status=status;_audit(db,user,"corporate.contract.status_changed","corporate_contract",row.id);db.commit()
     return {"id":row.id,"status":row.status}
