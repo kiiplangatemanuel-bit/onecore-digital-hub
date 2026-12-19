@@ -587,8 +587,8 @@ def publish_legal_document(
     row = _query(db).filter_by(id=document_id).with_for_update().first()
     if not row:
         raise HTTPException(404, "Legal document version not found")
-    if row.status not in {"draft", "approved"}:
-        raise HTTPException(409, "Only draft documents can be published by Superadmin")
+    if row.status != "approved":
+        raise HTTPException(409, "A document must be reviewed and approved before publication")
     p = _payload(row)
     stamp = _stamp_snapshot(db)
     document_key = str(p.get("document_key"))
