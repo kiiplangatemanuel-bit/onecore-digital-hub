@@ -335,7 +335,7 @@ export function LoginForm({
     const safeNext =
       requestedNext && requestedNext.startsWith("/") && !requestedNext.startsWith("//")
         ? requestedNext
-        : "/app";
+        : clientMode ? "/client/portal" : "/app";
     if (safeNext === "/app") void navigate({ to: "/app" });
     else window.location.assign(safeNext);
   }, [
@@ -571,7 +571,7 @@ export function LoginForm({
           aria-busy={login.isPending}
           className="space-y-4"
         >
-          {!adminMode && !superadminMode && !staffMode && !developerMode && !applicantMode && !partnerMode && (
+          {!adminMode && !superadminMode && !staffMode && !developerMode && !applicantMode && !partnerMode && !clientMode && (
             <Button
               type="button"
               variant="outline"
@@ -656,7 +656,7 @@ export function LoginForm({
               Trouble signing in? Contact support
             </Link>
           </p>
-          {!adminMode && !superadminMode && !staffMode && !developerMode && !applicantMode && !partnerMode && (
+          {!adminMode && !superadminMode && !staffMode && !developerMode && !applicantMode && !partnerMode && !clientMode && (
             <p className="text-center text-xs text-muted-foreground">
               <a href="/developers/login" className="underline">
                 Developer sign in
