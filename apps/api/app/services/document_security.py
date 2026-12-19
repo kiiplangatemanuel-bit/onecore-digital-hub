@@ -90,14 +90,7 @@ def _fernet() -> Fernet:
 def activate_signing_key(db: Session, user, reason: str) -> dict:
     """Create or reuse a versioned Ed25519 key; private bytes are Fernet-encrypted at rest."""
     require_ceo_mfa(db, user)
-    existing = db.query(PlatformGlobalConfig).filter_by(
-        config_key=SIGNING_KEY_CONFIG, is_current=True
-    ).first()
-    if existing and isinstance(existing.value, dict):
-        value = existing.value
-        return {"key_id": value.get("key_id"), "version": existing.version,
-                "algorithm": "Ed25519", "activated_at": value.get("activated_at")}
-
+    # Every activation rotates the signing key. Historical signatures retain their own public key.
     versions = db.query(PlatformGlobalConfig).filter_by(config_key=SIGNING_KEY_CONFIG).with_for_update().all()
     version = max((item.version for item in versions), default=0) + 1
     private = Ed25519PrivateKey.generate()
