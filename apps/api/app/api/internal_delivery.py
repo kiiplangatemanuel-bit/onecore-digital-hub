@@ -299,6 +299,21 @@ def _validate_status_readiness(row: PortalWorkflowRecord, status: str):
                 raise HTTPException(422, "The independent deployment URL must use HTTPS")
 
 
+@router.get("/api/v1/admin/internal-delivery/staff")
+def list_internal_delivery_staff(
+    limit: int = Query(default=250, ge=1, le=500),
+    user: User = Depends(require_platform_permission("internal_clients.read")),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(User).filter(
+        User.is_active.is_(True), User.platform_role != "customer"
+    ).order_by(User.full_name.asc()).limit(limit).all()
+    return [
+        {"id": person.id, "full_name": person.full_name, "email": person.email, "platform_role": person.platform_role}
+        for person in rows
+    ]
+
+
 @router.get("/api/v1/admin/internal-delivery/assigned")
 def list_assigned_internal_deliveries(
     limit: int = Query(default=100, ge=1, le=250),
