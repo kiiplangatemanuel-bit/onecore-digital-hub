@@ -133,12 +133,12 @@ function CeoQuotationInbox() {
   const [nextCalls,setNextCalls] = useState<Record<number,string>>({});
   const rows = useQuery({
     queryKey:["ceo-project-quotations"],
-    queryFn:()=>apiRequest<Quotation[]>("/quotations/executive"),
+    queryFn:()=>apiRequest<Quotation[]>("/corporate/ceo/quotations"),
     retry:false,
   });
   const saveCall = useMutation({
     mutationFn:({id,call_status,call_notes,next_call_at}:{id:number;call_status:string;call_notes:string;next_call_at:string|null})=>
-      apiRequest<{reference:string;status:string}>(`/quotations/${id}/log-call`,{method:"POST",body:{outcome:`${call_status}: ${call_notes}`,next_action:next_call_at?`Next call: ${next_call_at}`:""}}),
+      apiRequest<Quotation>(`/corporate/ceo/quotations/${id}/call`,{method:"PATCH",body:{call_status,call_notes,next_call_at}}),
     onSuccess:async()=>{toast.success("Client call outcome saved");await qc.invalidateQueries({queryKey:["ceo-project-quotations"]});},
     onError:e=>toast.error(e instanceof Error?e.message:"Call outcome could not be saved"),
   });
