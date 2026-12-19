@@ -47,6 +47,17 @@ def _member(db: Session, conversation_id: int, user_id: int):
         conversation_id=conversation_id, user_id=user_id
     ).first()
 
+
+def _after_read_cursor(created_at: datetime, read_at: datetime | None) -> bool:
+    if read_at is None:
+        return True
+    # SQLite test databases return naive datetimes; PostgreSQL returns aware ones.
+    if created_at.tzinfo is None and read_at.tzinfo is not None:
+        read_at = read_at.replace(tzinfo=None)
+    elif created_at.tzinfo is not None and read_at.tzinfo is None:
+        read_at = read_at.replace(tzinfo=created_at.tzinfo)
+    return created_at > read_at
+
 def _conversation_out(db: Session, row: PlatformConversation, user_id: int):
     own = _member(db, row.id, user_id)
     member_ids = [item[0] for item in db.query(PlatformConversationMember.user_id).filter_by(conversation_id=row.id).all()]
@@ -159,7 +170,7 @@ def message_notifications(user: User = Depends(require_platform_permission("mess
     ).order_by(PlatformMessage.created_at.desc()).limit(100).all()
     unread_mentions = [
         (mention, message) for mention, message in mentions
-        if message.created_at > (read_cursors.get(message.conversation_id) or datetime.min.replace(tzinfo=timezone.utc))
+        if _after_read_cursor(message.created_at, read_cursors.get(message.conversation_id))
     ][:20]
     return {"unread_count": unread_count, "mentions": [
         {"message_id": mention.id, "conversation_id": message.conversation_id, "body": message.body,
