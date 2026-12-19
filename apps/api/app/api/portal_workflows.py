@@ -4,7 +4,7 @@ This API intentionally keeps public discovery separate from authenticated write 
 Every organization record is selected through an active membership; confidential trust
 and applicant records are always private to their owner.
 """
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import secrets
 from decimal import Decimal, ROUND_HALF_UP
@@ -425,6 +425,15 @@ def _validate_payload(portal: str, record_type: str, payload: dict):
         raise HTTPException(422, {"message": "Required portal fields are missing", "fields": missing})
     if len(str(payload).encode("utf-8")) > 48_000:
         raise HTTPException(413, "Portal record payload exceeds 48 KB")
+    if portal == "careers" and record_type == "vacancy":
+        for key, maximum in (("title", 200), ("description", 24000), ("location", 500)):
+            if len(str(payload.get(key, ""))) > maximum:
+                raise HTTPException(422, f"Vacancy {key} exceeds the allowed length")
+        if payload.get("closing_date"):
+            try:
+                date.fromisoformat(str(payload["closing_date"]))
+            except ValueError:
+                raise HTTPException(422, "Vacancy closing_date must be a valid ISO date")
     if portal == "developers" and record_type == "webhook":
         endpoint = str(payload.get("endpoint_url", ""))
         if not endpoint.startswith("https://") or len(endpoint) > 2048:
@@ -876,6 +885,9 @@ def update_admin_career_vacancy(
         }
         if data.status not in allowed.get(row.status, set()):
             raise HTTPException(409, f"Invalid vacancy transition: {row.status} -> {data.status}")
+        if data.status == "published" and row.payload.get("closing_date"):
+            if date.fromisoformat(str(row.payload["closing_date"])) < date.today():
+                raise HTTPException(409, "A vacancy with a past closing date cannot be published or reopened")
         row.status = data.status
         row.visibility = "public" if data.status in {"published", "closed"} else "private"
     row.updated_at = datetime.now(timezone.utc)
