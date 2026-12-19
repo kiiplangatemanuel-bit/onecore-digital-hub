@@ -751,7 +751,7 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
     story = [
         Paragraph(_pdf_escape(payload.get("title") or "Legal Document"), title_style),
         Paragraph(
-            _pdf_escape(f"ONECORE OFFICIAL DOCUMENT  |  {DOCUMENT_TYPES.get(payload.get('document_type'), str(payload.get('document_type', 'DOCUMENT')).replace('_', ' ').upper())}  |  VERSION {payload.get('version', 1)}"),
+            _pdf_escape(f"ONECORE OFFICIAL DOCUMENT  |  REF {str(payload.get('slug') or payload.get('document_key') or 'DOCUMENT').upper()}-V{payload.get('version', 1)}  |  {DOCUMENT_TYPES.get(payload.get('document_type'), str(payload.get('document_type', 'DOCUMENT')).replace('_', ' ').upper())}"),
             meta_style,
         ),
     ]
