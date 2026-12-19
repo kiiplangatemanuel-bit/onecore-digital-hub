@@ -83,6 +83,25 @@ def test_deployed_delivery_requires_independent_deployment_url():
     assert exc.value.status_code == 409
 
 
+def test_internal_delivery_storage_key_fits_existing_schema():
+    from app.api.internal_delivery import PORTAL
+    assert len(PORTAL) <= 24
+    assert PORTAL == "onecore_delivery"
+
+
+def test_internal_workflow_rls_migration_is_linked_and_role_restricted():
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0185_onecore_internal_workflow_rls.py"
+    source = path.read_text(encoding="utf-8")
+    assert 'revision = "0185_onecore_internal_workflow_rls"' in source
+    assert 'down_revision = "0184_client_implementation_workflow"' in source
+    assert "portal_workflow_onecore_admin_select" in source
+    assert "portal_workflow_onecore_admin_insert" in source
+    assert "portal_workflow_onecore_admin_update" in source
+    assert "'root_superadmin', 'platform_admin', 'ceo'" in source
+    assert "def downgrade()" in source
+
+
 def test_only_submitted_quotation_can_be_accepted():
     row = SimpleNamespace(record_type="quotation", status="drafting", payload={})
     with pytest.raises(HTTPException) as exc:
