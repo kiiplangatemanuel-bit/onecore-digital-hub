@@ -747,6 +747,11 @@ def edit_legal_document(
         "published_by_user_id": None, "published_at": None,
         "unpublished_at": None,
     })
+    # Every new version starts unsigned and captures the then-current brand only
+    # when the CEO signs it; never inherit the prior version's signature or stamp.
+    for signed_field in ("corporate_stamp", "signed_at", "signed_by_user_id",
+                         "signed_pdf_sha256", "signature_key_id", "signature_algorithm"):
+        new_payload.pop(signed_field, None)
     row = PortalWorkflowRecord(
         portal_key="legal", record_type="document_version", organization_id=None,
         owner_user_id=user.id, visibility="private", status="draft", payload=new_payload,
