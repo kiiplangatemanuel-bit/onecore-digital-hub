@@ -155,6 +155,7 @@ function CeoDashboard() {
             <div className="mt-3 flex gap-2"><button disabled={decision.isPending} onClick={()=>decision.mutate({id:row.id,decision:"approve",comment:comments[row.id]??""})} className="rounded-lg bg-emerald-300 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50">Approve</button><button disabled={decision.isPending || !(comments[row.id]??"").trim()} onClick={()=>decision.mutate({id:row.id,decision:"reject",comment:comments[row.id]??""})} className="rounded-lg border border-rose-400/50 px-4 py-2 text-sm font-semibold text-rose-200 disabled:opacity-50">Reject</button></div>
           </div>)}</div>}
       </section>
+      <CeoCorporateDocumentDesk />
       <CeoQuotationInbox />
       <footer className="flex flex-wrap justify-between gap-3 border-t border-white/10 pt-4 text-xs text-slate-500"><span>Executive data is read from the existing OneCore database.</span><span>Updated {dashboard.data?.generated_at ? new Date(dashboard.data.generated_at).toLocaleString() : "—"}</span></footer>
     </div>
@@ -201,5 +202,88 @@ function CeoQuotationInbox() {
       <div className="mt-3 flex flex-wrap gap-2"><a href={`tel:${q.client_phone}`} className="rounded-lg bg-cyan-300 px-4 py-2 text-sm font-semibold text-slate-950">Call client</a><a href={`mailto:${q.client_email}?subject=${encodeURIComponent("OneCore project enquiry "+q.reference)}`} className="rounded-lg border border-white/20 px-4 py-2 text-sm">Email client</a><button disabled={saveCall.isPending} onClick={()=>saveCall.mutate({id:q.id,call_status:outcomes[q.id]??"called",call_notes:notes[q.id]??q.call_notes??"",next_call_at:nextCalls[q.id]?new Date(nextCalls[q.id]).toISOString():null})} className="rounded-lg border border-emerald-300/50 px-4 py-2 text-sm font-semibold text-emerald-200 disabled:opacity-50">Save call outcome</button></div>
       {q.last_called_at&&<p className="mt-2 text-xs text-slate-500">Last call logged: {new Date(q.last_called_at).toLocaleString()} · {q.call_status.replaceAll("_"," ")}</p>}
     </article>)}</div>}
+  </section>;
+}
+
+
+type CorporateSignature = { sha256:string; algorithm:string; key_id:string; signer_user_id:number; signed_at:string };
+type CorporateGovernanceRow = {
+  id:number; title?:string; name?:string; contract_number?:string; document_key?:string;
+  status:string; created_by?:number; uploaded_by?:number; approved_by_user_id?:number|null;
+  approved_at?:string|null; signature?:CorporateSignature|null; content_sha256?:string|null;
+};
+
+function CeoCorporateDocumentDesk() {
+  const qc = useQueryClient();
+  const contracts = useQuery({
+    queryKey:["ceo-corporate-contracts"],
+    queryFn:()=>apiRequest<CorporateGovernanceRow[]>("/corporate/contracts"),
+    retry:false,
+  });
+  const documents = useQuery({
+    queryKey:["ceo-corporate-documents"],
+    queryFn:()=>apiRequest<CorporateGovernanceRow[]>("/corporate/documents"),
+    retry:false,
+  });
+  const [busy,setBusy] = useState<string|null>(null);
+
+  async function action(path:string, key:string, method:"POST"|"GET"="POST") {
+    setBusy(key);
+    try {
+      if(method==="GET") {
+        const result = await apiRequest<{verified:boolean}>(path);
+        if(!result.verified) throw new Error("The stored file does not match its digital signature");
+        toast.success("Digital signature verified against the stored document bytes");
+      } else {
+        await apiRequest(path,{method:"POST"});
+        toast.success("Document governance action recorded");
+      }
+      await Promise.all([
+        qc.invalidateQueries({queryKey:["ceo-corporate-contracts"]}),
+        qc.invalidateQueries({queryKey:["ceo-corporate-documents"]}),
+      ]);
+    } catch(error) {
+      toast.error(error instanceof Error?error.message:"Document action could not be completed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const contractRows=contracts.data??[];
+  const documentRows=documents.data??[];
+  return <section className="rounded-2xl border border-violet-300/20 bg-violet-300/[.04] p-5">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div><h2 className="text-lg font-semibold">Corporate document approvals & signing</h2><p className="mt-1 text-xs text-slate-400">Review independently prepared contracts and private corporate documents. CEO signing requires an active signature and an MFA-verified session.</p></div>
+      <span className="rounded-full bg-violet-300/15 px-3 py-1 text-xs text-violet-200">{contractRows.filter(x=>x.status==="draft").length+documentRows.filter(x=>x.status==="draft").length} drafts awaiting review</span>
+    </div>
+    {(contracts.error||documents.error)&&<p role="alert" className="mt-4 text-sm text-amber-200">{contracts.error instanceof Error?contracts.error.message:documents.error instanceof Error?documents.error.message:"Corporate document inbox unavailable"}</p>}
+    {contracts.isLoading||documents.isLoading?<p className="mt-4 text-sm text-slate-400">Loading corporate document records…</p>:(
+      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        <div className="space-y-2">
+          <h3 className="text-sm font-semibold text-violet-200">Contracts</h3>
+          {contractRows.length===0?<p className="rounded-lg bg-white/5 p-3 text-xs text-slate-400">No corporate contracts.</p>:contractRows.map(row=><article key={row.id} className="rounded-lg border border-white/10 bg-slate-950/60 p-3">
+            <div className="flex flex-wrap justify-between gap-2"><div><p className="text-xs text-violet-200">{row.contract_number}</p><p className="font-medium">{row.title}</p></div><span className="text-xs capitalize text-slate-400">{row.status}</span></div>
+            {row.signature&&<p className="mt-2 break-all text-[10px] text-emerald-200">Ed25519 · {row.signature.sha256} · {new Date(row.signature.signed_at).toLocaleString()}</p>}
+            <div className="mt-3 flex flex-wrap gap-2">
+              {row.status==="draft"&&<button disabled={!!busy} onClick={()=>void action(`/corporate/contracts/${row.id}/approve?reason=Independent%20CEO%20review`,`contract-approve-${row.id}`)} className="rounded border border-white/20 px-3 py-1.5 text-xs disabled:opacity-50">Approve</button>}
+              {row.status==="approved"&&!row.signature&&<button disabled={!!busy} onClick={()=>void action(`/corporate/contracts/${row.id}/sign?reason=CEO%20authorised%20contract%20signature`,`contract-sign-${row.id}`)} className="rounded bg-violet-300 px-3 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-50">CEO sign</button>}
+              {row.signature&&<button disabled={!!busy} onClick={()=>void action(`/corporate/contracts/${row.id}/verify`,`contract-verify-${row.id}`,"GET")} className="rounded border border-emerald-300/50 px-3 py-1.5 text-xs text-emerald-200 disabled:opacity-50">Verify signature</button>}
+            </div>
+          </article>)}
+        </div>
+        <div className="space-y-2">
+          <h3 className="text-sm font-semibold text-violet-200">Registered corporate documents</h3>
+          {documentRows.length===0?<p className="rounded-lg bg-white/5 p-3 text-xs text-slate-400">No registered corporate documents.</p>:documentRows.map(row=><article key={row.id} className="rounded-lg border border-white/10 bg-slate-950/60 p-3">
+            <div className="flex flex-wrap justify-between gap-2"><div><p className="font-medium">{row.name}</p><p className="text-[10px] text-slate-500">Document #{row.id} · Version {row.status==="draft"?1:1}</p></div><span className="text-xs capitalize text-slate-400">{row.status}</span></div>
+            {row.signature&&<p className="mt-2 break-all text-[10px] text-emerald-200">Ed25519 · {row.signature.sha256} · {new Date(row.signature.signed_at).toLocaleString()}</p>}
+            <div className="mt-3 flex flex-wrap gap-2">
+              {row.status==="draft"&&<button disabled={!!busy} onClick={()=>void action(`/corporate/documents/${row.id}/approve?reason=Independent%20document%20review`,`document-approve-${row.id}`)} className="rounded border border-white/20 px-3 py-1.5 text-xs disabled:opacity-50">Approve</button>}
+              {row.status==="approved"&&!row.signature&&<button disabled={!!busy} onClick={()=>void action(`/corporate/documents/${row.id}/sign?reason=CEO%20authorised%20document%20signature`,`document-sign-${row.id}`)} className="rounded bg-violet-300 px-3 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-50">CEO sign</button>}
+              {row.signature&&<button disabled={!!busy} onClick={()=>void action(`/corporate/documents/${row.id}/verify`,`document-verify-${row.id}`,"GET")} className="rounded border border-emerald-300/50 px-3 py-1.5 text-xs text-emerald-200 disabled:opacity-50">Verify signature</button>}
+            </div>
+          </article>)}
+        </div>
+      </div>
+    )}
   </section>;
 }
