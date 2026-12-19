@@ -49,7 +49,7 @@ def upgrade() -> None:
                 AND EXISTS (
                     SELECT 1 FROM users u
                     WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
-                      AND u.platform_role IN ('ceo', 'recruitment_admin')
+                      AND u.platform_role IN ('root_superadmin', 'ceo', 'recruitment_admin')
                       AND u.is_active = true
                 )
             )
@@ -142,7 +142,7 @@ def upgrade() -> None:
                     AND EXISTS (
                         SELECT 1 FROM users u
                         WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
-                          AND u.platform_role IN ('ceo', 'recruitment_admin')
+                          AND u.platform_role IN ('root_superadmin', 'ceo', 'recruitment_admin')
                           AND u.is_active = true
                     )
                 )
@@ -155,7 +155,7 @@ def upgrade() -> None:
                     AND EXISTS (
                         SELECT 1 FROM users u
                         WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
-                          AND u.platform_role IN ('ceo', 'recruitment_admin')
+                          AND u.platform_role IN ('root_superadmin', 'ceo', 'recruitment_admin')
                           AND u.is_active = true
                     )
                 )
@@ -214,7 +214,7 @@ def upgrade() -> None:
                 AND EXISTS (
                     SELECT 1 FROM users u
                     WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
-                      AND u.platform_role IN ('ceo', 'recruitment_admin')
+                      AND u.platform_role IN ('root_superadmin', 'ceo', 'recruitment_admin')
                       AND u.is_active = true
                 )
             )
@@ -248,7 +248,7 @@ def upgrade() -> None:
                 AND EXISTS (
                     SELECT 1 FROM users u
                     WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
-                      AND u.platform_role IN ('ceo', 'recruitment_admin')
+                      AND u.platform_role IN ('root_superadmin', 'ceo', 'recruitment_admin')
                       AND u.is_active = true
                 )
             )
