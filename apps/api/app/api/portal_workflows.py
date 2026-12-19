@@ -690,8 +690,8 @@ def update_portal_record(
             raise HTTPException(403, "Partner financial records are immutable after submission")
         if portal == "developers" and row.record_type == "webhook" and {"endpoint_url", "events"} & set(payload.payload):
             raise HTTPException(409, "Use the authenticated webhook endpoint configuration API to change its destination or subscriptions")
-        if (portal, row.record_type) in PERSONAL_TYPES or portal in {"trust", "careers"}:
-            if row.owner_user_id != user.id:
+        if (portal in {"trust", "careers"} or (portal, row.record_type) in PERSONAL_TYPES):
+            if row.owner_user_id != user.id and not (portal == "careers" and row.record_type == "application" and user.platform_role in {"root_superadmin", "recruitment_admin"}):
                 raise HTTPException(404, "Portal record not found")
         _validate_payload(portal, row.record_type, {**row.payload, **payload.payload})
         row.payload = {**row.payload, **payload.payload}
