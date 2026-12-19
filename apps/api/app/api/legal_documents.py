@@ -957,8 +957,9 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
             signature_bytes = remote["Body"].read(MAX_SIGNATURE_BYTES + 1)
         except Exception as exc:
             raise HTTPException(503, "The authorised CEO signature is temporarily unavailable") from exc
-        if not signature_bytes.startswith(PNG_SIGNATURE) or len(signature_bytes) > MAX_SIGNATURE_BYTES:
-            raise HTTPException(502, "The stored CEO signature failed image validation")
+        if (not signature_bytes.startswith(PNG_SIGNATURE) or len(signature_bytes) > MAX_SIGNATURE_BYTES
+                or hashlib.sha256(signature_bytes).hexdigest() != stamp.get("signature_sha256")):
+            raise HTTPException(502, "The stored CEO signature failed image integrity validation")
 
     # Keep a compact official stamp in the lower-right corner on every page.
     # The document body remains clear and never flows underneath the stamp.
