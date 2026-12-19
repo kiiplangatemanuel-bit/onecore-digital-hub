@@ -250,8 +250,18 @@ def _validate_staff_assignment(db: Session, payload: dict, key: str):
 
 def _validate_status_readiness(row: PortalWorkflowRecord, status: str):
     payload = row.payload if isinstance(row.payload, dict) else {}
-    if row.record_type == "quotation" and status == "accepted" and row.status != "submitted":
-        raise HTTPException(409, "Only a submitted quotation can be accepted")
+    if row.record_type == "quotation" and status == "accepted":
+        if row.status != "submitted":
+            raise HTTPException(409, "Only a submitted quotation can be accepted")
+        if not payload.get("quote_reference") or payload.get("quoted_amount") in (None, "") or not payload.get("currency"):
+            raise HTTPException(409, "Record the issued quotation reference, amount and currency before accepting the quotation")
+        valid_until = payload.get("valid_until")
+        if valid_until:
+            try:
+                if date.fromisoformat(str(valid_until)[:10]) < date.today():
+                    raise HTTPException(409, "An expired quotation cannot be accepted")
+            except ValueError:
+                raise HTTPException(422, "valid_until must be a valid ISO date")
     if row.record_type == "delivery":
         if status in {"ready_for_deployment", "deployed", "handed_over", "support"}:
             if not payload.get("assigned_developer_user_id") or not payload.get("version") or not payload.get("environment") or not payload.get("acceptance_reference"):
