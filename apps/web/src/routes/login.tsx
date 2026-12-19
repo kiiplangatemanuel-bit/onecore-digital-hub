@@ -249,6 +249,7 @@ export function LoginForm({
     "analytics_admin",
     "recruitment_admin",
     "product_developer",
+    "client_delivery_manager",
   ];
   const privileged = privilegedRoles.includes(role);
   const canOpenAdmin = superadminMode
