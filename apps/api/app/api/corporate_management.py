@@ -691,7 +691,10 @@ def _corporate_document_signing_bytes(row):
         "category": row.category, "content_type": row.content_type,
         "file_sha256": (row.content_sha256 or "").lower(),
         "customer_id": row.customer_id, "project_id": row.project_id,
-        "contract_id": row.contract_id, "branding_snapshot": row.branding_snapshot,
+        "contract_id": row.contract_id, "uploaded_by": row.uploaded_by,
+        "approved_by_user_id": row.approved_by_user_id,
+        "approved_at": row.approved_at.isoformat() if row.approved_at else None,
+        "branding_snapshot": row.branding_snapshot,
     }
     return __import__("json").dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
