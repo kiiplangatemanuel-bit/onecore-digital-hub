@@ -114,6 +114,7 @@ class Settings(BaseSettings):
     crm_delivery_callback_secret: str = ""
     healthcare_phi_encryption_key: str = ""
     mfa_encryption_key: str = ""
+    document_signing_encryption_key: str = ""  # Dedicated Fernet key protecting the CEO Ed25519 private key at rest.
     integration_worker_token: str = ""
     integration_worker_api_base_url: str = ""
 
