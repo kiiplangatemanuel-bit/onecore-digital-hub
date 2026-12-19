@@ -23,10 +23,11 @@ def test_internal_workflow_routes_are_registered():
 
 
 def test_internal_workflow_has_client_product_quote_and_delivery_records():
-    assert KINDS == {"client", "product", "quotation", "delivery"}
+    assert KINDS == {"client", "product", "quotation", "delivery", "activity"}
     assert set(STATUSES) == KINDS
     assert "accepted" in STATUSES["quotation"]
     assert "ready_for_deployment" in STATUSES["delivery"]
+    assert STATUSES["activity"] == {"logged"}
 
 
 def test_internal_client_permissions_are_separate_from_tenant_permissions():
