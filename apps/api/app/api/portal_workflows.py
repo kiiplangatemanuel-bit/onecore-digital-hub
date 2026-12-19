@@ -948,6 +948,8 @@ def publish_public_portal_content(
         raise HTTPException(403, "Platform administrator access is required")
     if portal not in PORTALS or record_type not in PUBLIC_TYPES.get(portal, set()):
         raise HTTPException(404, "Public portal resource not found")
+    if portal == "careers" and record_type == "vacancy":
+        raise HTTPException(409, "Use the recruitment vacancy draft and approval workflow to publish vacancies")
     _validate_payload(portal, record_type, payload.payload)
     row = PortalWorkflowRecord(
         portal_key=portal, record_type=record_type, organization_id=None,
