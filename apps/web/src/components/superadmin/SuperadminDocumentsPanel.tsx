@@ -26,9 +26,14 @@ type SignatureRecord = {
   signer_title: string;
   authorization_reference: string;
   created_at: string;
+  active: boolean;
+  activated_by_user_id: number | null;
+  activated_at: string | null;
+  deactivated_at: string | null;
+  activation_key_id: string | null;
 };
 
-export function SuperadminDocumentsPanel({ canManageDocuments = false, canManageSignature = false }: { canManageDocuments?: boolean; canManageSignature?: boolean }) {
+export function SuperadminDocumentsPanel({ canManageDocuments = false, canManageSignature = false, canViewSignature = false, canActivateSignature = false, canSignDocuments = false }: { canManageDocuments?: boolean; canManageSignature?: boolean; canViewSignature?: boolean; canActivateSignature?: boolean; canSignDocuments?: boolean }) {
   const queryClient = useQueryClient();
   const [file, setFile] = useState<File | null>(null);
   const [signerName, setSignerName] = useState("");
@@ -36,10 +41,13 @@ export function SuperadminDocumentsPanel({ canManageDocuments = false, canManage
   const [authorizationReference, setAuthorizationReference] = useState("");
   const [authorizationConfirmed, setAuthorizationConfirmed] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [activationReason, setActivationReason] = useState("CEO confirms authority under the recorded board or company authorisation");
+  const [activationConfirmed, setActivationConfirmed] = useState(false);
+  const [activating, setActivating] = useState(false);
   const signature = useQuery({
     queryKey: ["superadmin-company-signature"],
     queryFn: () => apiRequest<SignatureRecord | null>("/api/v1/admin/legal-documents/company-signature"),
-    enabled: canManageSignature,
+    enabled: canViewSignature || canManageSignature,
     retry: false,
   });
 
@@ -65,7 +73,7 @@ export function SuperadminDocumentsPanel({ canManageDocuments = false, canManage
         method: "POST",
         body,
       });
-      toast.success("Authorised CEO signature saved. New official document publications will use this signature.");
+      toast.success("CEO signature asset saved as pending activation. The CEO must activate it before signing or publication.");
       setFile(null);
       setAuthorizationReference("");
       setAuthorizationConfirmed(false);
@@ -74,6 +82,42 @@ export function SuperadminDocumentsPanel({ canManageDocuments = false, canManage
       toast.error(describeApiError(error));
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function activateSignature() {
+    if (!activationConfirmed || !activationReason.trim()) {
+      toast.error("The CEO must confirm the written authority and provide an activation reason.");
+      return;
+    }
+    setActivating(true);
+    try {
+      await apiRequest("/api/v1/admin/legal-documents/company-signature/activate", {
+        method: "POST", body: { reason: activationReason.trim(), confirm_authority: true },
+      });
+      toast.success("CEO signature activated. The Ed25519 signing key is now ready for signed document versions.");
+      setActivationConfirmed(false);
+      await queryClient.invalidateQueries({ queryKey: ["superadmin-company-signature"] });
+    } catch (error) {
+      toast.error(describeApiError(error));
+    } finally {
+      setActivating(false);
+    }
+  }
+
+  async function revokeSignature() {
+    if (!window.confirm("Revoke the active CEO signature? New document signing will stop immediately.")) return;
+    setActivating(true);
+    try {
+      await apiRequest("/api/v1/admin/legal-documents/company-signature/revoke", {
+        method: "POST", body: { reason: "CEO revoked active company signature" },
+      });
+      toast.success("CEO signature revoked. New document signing is blocked.");
+      await queryClient.invalidateQueries({ queryKey: ["superadmin-company-signature"] });
+    } catch (error) {
+      toast.error(describeApiError(error));
+    } finally {
+      setActivating(false);
     }
   }
 
@@ -109,25 +153,46 @@ export function SuperadminDocumentsPanel({ canManageDocuments = false, canManage
         ))}
       </section>
 
-      <LegalDocumentsManager enabled={canManageDocuments} />
+      <LegalDocumentsManager enabled={canManageDocuments} canSignDocuments={canSignDocuments} />
 
-      {canManageSignature && (
+      {(canViewSignature || canManageSignature || canActivateSignature) && (
         <section className="space-y-4 rounded-xl border bg-card p-5">
           <div className="flex items-center gap-2"><ShieldCheck className="size-5 text-primary" /><h3 className="text-lg font-semibold">Official CEO signature</h3></div>
-          <p className="text-sm text-muted-foreground">Upload the real, authorised CEO signature. It is stored in private object storage; its version and SHA-256 digest are recorded in the platform audit trail. New official legal-document publications capture the current signature version and company stamp. Existing published versions remain unchanged.</p>
+          <p className="text-sm text-muted-foreground">The Superadmin uploads the authorised signature artwork. Only the CEO can activate it from an MFA-verified session. Activation creates or reuses a versioned Ed25519 key whose private bytes are encrypted at rest. Publishing remains blocked until the exact document version has a verifiable detached signature.</p>
           {signature.isPending ? <p className="text-sm text-muted-foreground">Checking signature configuration…</p> :
             signature.isError ? <p role="alert" className="text-sm text-destructive">{describeApiError(signature.error)}</p> :
             signature.data ? (
               <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4 text-sm">
-                <p className="font-semibold">Signature configured · Version {signature.data.version}</p>
+                <p className="font-semibold">Signature asset · Version {signature.data.version} · {signature.data.active ? "Active" : "Pending activation / revoked"}</p>
                 <p className="mt-1 text-muted-foreground">{signature.data.signer_name} · {signature.data.signer_title}</p>
                 <p className="mt-1 text-xs text-muted-foreground">File: {signature.data.filename} · Saved: {new Date(signature.data.created_at).toLocaleString()}</p>
-                <p className="mt-1 break-all font-mono text-[11px] text-muted-foreground">SHA-256: {signature.data.sha256}</p>
+                <p className="mt-1 break-all font-mono text-[11px] text-muted-foreground">Asset SHA-256: {signature.data.sha256}</p>
+                {signature.data.activated_at && <p className="mt-1 text-xs text-emerald-700">Activated {new Date(signature.data.activated_at).toLocaleString()} · Key {signature.data.activation_key_id}</p>}
+                {signature.data.deactivated_at && <p className="mt-1 text-xs text-destructive">Revoked {new Date(signature.data.deactivated_at).toLocaleString()}</p>}
               </div>
             ) : (
               <p className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-4 text-sm">No CEO signature has been uploaded. Official document publishing will remain blocked until an authorised signature is configured.</p>
             )}
-          <form onSubmit={uploadSignature} className="grid gap-3 md:grid-cols-2">
+          {canActivateSignature && signature.data && !signature.data.active && (
+            <div className="space-y-3 rounded-lg border border-amber-500/30 p-4">
+              <p className="text-sm font-semibold">CEO activation — MFA required</p>
+              <label className="grid gap-1 text-sm">Activation reason
+                <input value={activationReason} onChange={event=>setActivationReason(event.target.value)} minLength={8} maxLength={500} className="h-10 rounded-lg border bg-background px-3"/>
+              </label>
+              <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" checked={activationConfirmed} onChange={event=>setActivationConfirmed(event.target.checked)} className="mt-1 size-4"/>
+                <span>I am the CEO, I have reviewed the uploaded signature and confirm the referenced written authority. I understand activation enables cryptographic signing of official document versions.</span>
+              </label>
+              <Button type="button" disabled={activating || !activationConfirmed} onClick={()=>void activateSignature()}>{activating?"Activating…":"Activate CEO signature"}</Button>
+            </div>
+          )}
+          {canActivateSignature && signature.data?.active && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-500/30 p-4">
+              <p className="text-sm text-emerald-700">The CEO signature is active. Every new signing action still requires a fresh MFA-verified CEO session.</p>
+              <Button type="button" variant="destructive" disabled={activating} onClick={()=>void revokeSignature()}>Revoke signature</Button>
+            </div>
+          )}
+          {canManageSignature && <form onSubmit={uploadSignature} className="grid gap-3 md:grid-cols-2">
             <label className="grid gap-1 text-sm font-medium">CEO signature image (PNG, maximum 2 MB)
               <input type="file" accept="image/png,.png" onChange={event=>setFile(event.target.files?.[0]??null)} required className="min-w-0 rounded-lg border bg-background p-2 text-sm"/>
             </label>
@@ -144,8 +209,8 @@ export function SuperadminDocumentsPanel({ canManageDocuments = false, canManage
               <input type="checkbox" checked={authorizationConfirmed} onChange={event=>setAuthorizationConfirmed(event.target.checked)} className="mt-1 size-4"/>
               <span>I confirm that written authorisation exists to use this CEO signature on OneCore's official documents.</span>
             </label>
-            <div className="md:col-span-2"><Button type="submit" disabled={uploading || !file || !authorizationConfirmed}><UploadCloud className="mr-2 size-4"/>{uploading?"Saving signature…": "Save authorised CEO signature"}</Button></div>
-          </form>
+            <div className="md:col-span-2"><Button type="submit" disabled={uploading || !file || !authorizationConfirmed}><UploadCloud className="mr-2 size-4"/>{uploading?"Saving signature…": "Save signature for CEO activation"}</Button></div>
+          </form>}
         </section>
       )}
       <p className="border-t pt-4 text-xs text-muted-foreground">Internal documents must be handled according to their classification. Never add passwords, API keys, private keys, access tokens, patient/student records or other sensitive personal data to downloadable plans.</p>
