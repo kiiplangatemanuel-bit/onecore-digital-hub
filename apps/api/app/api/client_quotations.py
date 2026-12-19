@@ -37,7 +37,7 @@ class QuotationSubmit(BaseModel):
 class CallRequest(BaseModel):
     note: str = Field(default="", max_length=2000)
 
-class CallLog(BaseModel):
+class LegacyCallLog(BaseModel):\n    call_status: str = Field(min_length=2, max_length=32)\n    call_notes: str = Field(default="", max_length=2000)\n    next_call_at: datetime | None = None\n\nclass CallLog(BaseModel):
     outcome: str = Field(min_length=3, max_length=2000)
     next_action: str = Field(default="", max_length=1000)
 
@@ -57,7 +57,7 @@ def submit_quotation(payload: QuotationSubmit, db: Session = Depends(get_db)):
     db.commit()
     return {"reference": row.reference, "status": row.status, "message": "Your project request has been received. OneCore will contact you."}
 
-@router.get("/executive")
+@router.get("/corporate/ceo/quotations")\n@router.get("/executive")
 def executive_inbox(status: str | None = Query(default=None, max_length=32),
                     user: User = Depends(current_user), db: Session = Depends(get_db)):
     _executive(user)
@@ -65,7 +65,7 @@ def executive_inbox(status: str | None = Query(default=None, max_length=32),
     if status:
         query = query.filter(CorporateQuotationRequest.status == status)
     rows = query.order_by(CorporateQuotationRequest.created_at.desc()).limit(500).all()
-    return [_view(row) for row in rows]
+    return [{**_view(row), "project_name": row.project_title, "project_description": row.project_description, "client_email": row.email, "client_phone": row.phone, "call_status": row.status, "call_notes": "", "next_call_at": None, "last_called_at": None} for row in rows]
 
 @router.get("/{quotation_id}/activity")
 def quotation_activity(quotation_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -116,3 +116,28 @@ def log_client_call(quotation_id: int, payload: CallLog,
         resource_type="corporate_quotation_request", resource_id=str(row.id), detail=row.reference))
     db.commit()
     return {"reference": row.reference, "status": row.status}
+
+
+@router.patch("/corporate/ceo/quotations/{quotation_id}/call")
+def legacy_call_log(quotation_id: int, payload: LegacyCallLog,
+                    user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _executive(user)
+    row = db.query(CorporateQuotationRequest).filter_by(id=quotation_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Quotation request not found")
+    if payload.call_status not in {"called", "no_answer", "left_message", "follow_up"}:
+        raise HTTPException(422, "Unsupported call outcome")
+    row.status = "contacted" if payload.call_status == "called" else "call_requested"
+    row.assigned_ceo_id = user.id
+    row.updated_at = datetime.now(timezone.utc)
+    db.add(CorporateQuotationActivity(quotation_id=row.id, actor_user_id=user.id,
+        action="call_" + payload.call_status, notes=payload.call_notes.strip()))
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=None, action="corporate.quotation.call_logged",
+        resource_type="corporate_quotation_request", resource_id=str(row.id), detail=row.reference))
+    db.commit()
+    result = _view(row)
+    result.update({"project_name": row.project_title, "project_description": row.project_description,
+        "client_email": row.email, "client_phone": row.phone, "call_status": payload.call_status,
+        "call_notes": payload.call_notes, "next_call_at": payload.next_call_at.isoformat() if payload.next_call_at else None,
+        "last_called_at": row.updated_at.isoformat()})
+    return result
