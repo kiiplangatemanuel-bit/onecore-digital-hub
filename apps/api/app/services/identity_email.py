@@ -184,11 +184,15 @@ def queue_organization_invitation_email(
     token: str,
     token_hash: str,
     expires_at: datetime,
+    accept_path: str = "/accept-invitation",
 ) -> IdentityEmailDelivery:
-    """Queue an encrypted, single-use organization invitation email."""
+    """Queue an encrypted, single-use invitation email."""
+    if not accept_path.startswith("/") or "://" in accept_path:
+        raise ValueError("Invitation acceptance path must be a local application path")
     invite_url = (
         settings.public_site_url.rstrip("/")
-        + "/accept-invitation?token="
+        + accept_path
+        + "?token="
         + quote(token, safe="")
     )
     body = (
