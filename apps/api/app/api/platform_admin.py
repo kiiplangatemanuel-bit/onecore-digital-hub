@@ -3309,13 +3309,15 @@ def _safe_config_value(value: dict):
 
 @router.get("/global-config")
 def list_global_config(user: User = Depends(require_platform_permission("global_config.read")), db: Session = Depends(get_db)):
-    rows = db.query(PlatformGlobalConfig).filter_by(is_current=True).order_by(PlatformGlobalConfig.config_key).all()
+    rows = db.query(PlatformGlobalConfig).filter(PlatformGlobalConfig.is_current.is_(True), PlatformGlobalConfig.config_key != "onecore_document_signing_key").order_by(PlatformGlobalConfig.config_key).all()
     return [{"config_key": row.config_key, "version": row.version, "value": row.value,
              "reason": row.reason, "created_at": row.created_at.isoformat()} for row in rows]
 
 
 @router.get("/global-config/{config_key}/history")
 def global_config_history(config_key: str, user: User = Depends(require_platform_permission("global_config.read")), db: Session = Depends(get_db)):
+    if config_key == "onecore_document_signing_key":
+        raise HTTPException(404, "Configuration history not found")
     rows = db.query(PlatformGlobalConfig).filter_by(config_key=config_key).order_by(PlatformGlobalConfig.version.desc()).all()
     return [{"id": row.id, "config_key": row.config_key, "version": row.version, "value": row.value,
              "reason": row.reason, "is_current": row.is_current, "created_at": row.created_at.isoformat()} for row in rows]
@@ -3325,6 +3327,8 @@ def global_config_history(config_key: str, user: User = Depends(require_platform
 def set_global_config(config_key: str, payload: GlobalConfigIn, user: User = Depends(require_platform_permission("global_config.manage")), db: Session = Depends(get_db)):
     if not config_key or len(config_key) > 120 or not all(ch.isalnum() or ch in "._-" for ch in config_key):
         raise HTTPException(422, "Invalid configuration key")
+    if config_key == "onecore_document_signing_key":
+        raise HTTPException(403, "The CEO signing key is managed only by the signature activation workflow")
     _safe_config_value(payload.value)
     latest = db.query(func.max(PlatformGlobalConfig.version)).filter_by(config_key=config_key).scalar() or 0
     db.query(PlatformGlobalConfig).filter_by(config_key=config_key, is_current=True).update({"is_current": False})
@@ -3340,6 +3344,8 @@ def set_global_config(config_key: str, payload: GlobalConfigIn, user: User = Dep
 @router.post("/global-config/{config_key}/rollback/{version}")
 def rollback_global_config(config_key: str, version: int, payload: GlobalConfigIn,
                            user: User = Depends(require_platform_permission("global_config.manage")), db: Session = Depends(get_db)):
+    if config_key == "onecore_document_signing_key":
+        raise HTTPException(403, "The CEO signing key cannot be rolled back through global configuration")
     source = db.query(PlatformGlobalConfig).filter_by(config_key=config_key, version=version).first()
     if not source:
         raise HTTPException(404, "Configuration version not found")
