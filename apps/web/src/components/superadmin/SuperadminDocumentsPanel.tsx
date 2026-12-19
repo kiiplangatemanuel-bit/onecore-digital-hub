@@ -4,6 +4,7 @@ import { Download, FileText, ShieldCheck, UploadCloud } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiRequest, describeApiError } from "@/lib/api";
 import { toast } from "sonner";
+import { LegalDocumentsManager } from "@/components/superadmin/LegalDocumentsManager";
 
 const documents = [
   {
@@ -107,6 +108,8 @@ export function SuperadminDocumentsPanel({ canManageSignature = false }: { canMa
           </article>
         ))}
       </section>
+
+      <LegalDocumentsManager enabled={canManageSignature} />
 
       {canManageSignature && (
         <section className="space-y-4 rounded-xl border bg-card p-5">
