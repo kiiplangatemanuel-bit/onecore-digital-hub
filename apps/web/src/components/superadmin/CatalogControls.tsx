@@ -135,7 +135,7 @@ export function CatalogControls({ tab, can, initialOrgId, isRoot = false }: Prop
   const solutions = useQuery({
     queryKey: ["superadmin-solution-categories"],
     queryFn: () => apiRequest<Row[]>("/catalog/solutions"),
-    enabled: tab === "modules" || tab === "entitlements",
+    enabled: tab === "products" || tab === "modules" || tab === "entitlements",
     retry: false,
   });
   const companyVerifications = useQuery({
@@ -603,11 +603,19 @@ export function CatalogControls({ tab, can, initialOrgId, isRoot = false }: Prop
                 value={product.name}
                 onChange={(v) => setProduct({ ...product, name: v })}
               />
-              <Field
-                label="Category"
-                value={product.category}
-                onChange={(v) => setProduct({ ...product, category: v })}
-              />
+              <label className="text-sm">
+                Solutions group
+                <select
+                  className={input}
+                  value={product.category}
+                  onChange={(e) => setProduct({ ...product, category: e.target.value })}
+                >
+                  <option value="business">General / business</option>
+                  {(solutions.data ?? []).map((row: Row) => (
+                    <option key={String(row.key)} value={String(row.key)}>{String(row.name)}</option>
+                  ))}
+                </select>
+              </label>
               <Field
                 label="Version"
                 value={product.current_version}
