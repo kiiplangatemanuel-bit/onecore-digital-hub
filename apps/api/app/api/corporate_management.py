@@ -317,6 +317,18 @@ def approve_corporate_contract(contract_id: int, reason: str = Query(min_length=
             "approved_at": row.approved_at.isoformat(), "branding_snapshot": row.branding_snapshot}
 
 
+def _corporate_contract_signed_bytes(row):
+    payload = {
+        "contract_id": row.id, "version": 1, "contract_number": row.contract_number,
+        "title": row.title, "customer_id": row.customer_id, "value": str(row.value),
+        "currency": row.currency, "start_date": row.start_date.isoformat() if row.start_date else None,
+        "end_date": row.end_date.isoformat() if row.end_date else None,
+        "renewal_date": row.renewal_date.isoformat() if row.renewal_date else None,
+        "terms_summary": row.terms_summary, "branding_snapshot": row.branding_snapshot,
+    }
+    return __import__("json").dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
 @router.post("/contracts/{contract_id}/sign")
 def sign_corporate_contract(contract_id: int, reason: str = Query(min_length=3, max_length=500),
                              user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -326,15 +338,7 @@ def sign_corporate_contract(contract_id: int, reason: str = Query(min_length=3, 
     if row.status != "approved" or not row.approved_by_user_id:
         raise HTTPException(409, "Only independently approved contracts can be signed")
     if row.created_by == user.id: raise HTTPException(403, "The contract author cannot sign their own contract")
-    payload = {
-        "contract_id": row.id, "version": 1, "contract_number": row.contract_number,
-        "title": row.title, "customer_id": row.customer_id, "value": str(row.value),
-        "currency": row.currency, "start_date": row.start_date.isoformat() if row.start_date else None,
-        "end_date": row.end_date.isoformat() if row.end_date else None,
-        "renewal_date": row.renewal_date.isoformat() if row.renewal_date else None,
-        "terms_summary": row.terms_summary, "branding_snapshot": row.branding_snapshot,
-    }
-    raw = __import__("json").dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    raw = _corporate_contract_signed_bytes(row)
     signature = sign_document_bytes(db, user, document_type="corporate_contract",
         document_id=str(row.id), document_version=1, raw=raw)
     _audit(db, user, "corporate.contract.cryptographically_signed", "corporate_contract", row.id)
@@ -343,6 +347,21 @@ def sign_corporate_contract(contract_id: int, reason: str = Query(min_length=3, 
         resource_id=str(row.id), detail=reason[:400]))
     db.commit()
     return {"id": row.id, "status": row.status, "signature": signature_summary(signature)}
+
+@router.get("/contracts/{contract_id}/verify")
+def verify_corporate_contract(contract_id: int, user: User = Depends(current_user),
+                              db: Session = Depends(get_db)):
+    _require_ceo_or_superadmin(user)
+    row = db.get(CorporateContract, contract_id)
+    if row is None: raise HTTPException(404, "Contract not found")
+    signature = db.query(PlatformDocumentSignature).filter_by(
+        document_type="corporate_contract", document_id=str(row.id), document_version=1
+    ).first()
+    if signature is None: raise HTTPException(404, "Digital signature not found")
+    valid = verify_document_bytes(signature, _corporate_contract_signed_bytes(row))
+    return {"verified": valid, "signature": signature_summary(signature)}
+
+
 
 
 @router.patch("/contracts/{contract_id}/status")
@@ -354,8 +373,8 @@ def contract_status(contract_id:int,status:str,user:User=Depends(require_platfor
         signature = db.query(PlatformDocumentSignature).filter_by(
             document_type="corporate_contract", document_id=str(row.id), document_version=1
         ).first()
-        if row.status != "approved" or signature is None:
-            raise HTTPException(409,"A contract must be independently approved and digitally signed before it can be sent or activated")
+        if row.status != "approved" or signature is None or not verify_document_bytes(signature, _corporate_contract_signed_bytes(row)):
+            raise HTTPException(409,"A contract must be independently approved and its digital signature must verify before it can be sent or activated")
     row.status=status;_audit(db,user,"corporate.contract.status_changed","corporate_contract",row.id);db.commit()
     return {"id":row.id,"status":row.status}
 
