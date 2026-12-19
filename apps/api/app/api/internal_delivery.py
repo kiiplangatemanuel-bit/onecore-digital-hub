@@ -3,7 +3,7 @@
 These records are company-owned. They never provision customer organisations,
 tenant memberships, customer accounts, or hosted customer workspaces.
 """
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Literal
 import re
@@ -179,6 +179,16 @@ def _validate_payload(db: Session, kind: str, payload: dict):
             quote = _get(db, "quotation", _integer(payload, "quotation_id"))
             if _integer(quote.payload or {}, "client_id") != client.id:
                 raise HTTPException(422, "Activity quotation does not belong to the selected client")
+        if payload.get("occurred_at"):
+            try:
+                datetime.fromisoformat(str(payload["occurred_at"]))
+            except ValueError:
+                raise HTTPException(422, "occurred_at must be a valid ISO date-time")
+        if payload.get("follow_up_at"):
+            try:
+                date.fromisoformat(str(payload["follow_up_at"])[:10])
+            except ValueError:
+                raise HTTPException(422, "follow_up_at must be a valid ISO date")
         _validate_staff_assignment(db, payload, "assigned_staff_user_id")
     elif kind == "delivery":
         client = _get(db, "client", _integer(payload, "client_id"))
