@@ -148,6 +148,7 @@ def current_signing_key(db: Session):
 def sign_document_bytes(
     db: Session, user, *, document_type: str, document_id: str,
     document_version: int, raw: bytes, storage_key: str | None = None,
+    file_sha256: str | None = None,
 ) -> PlatformDocumentSignature:
     require_ceo_mfa(db, user)
     active_signature = db.query(PlatformGlobalConfig).filter_by(
@@ -166,11 +167,14 @@ def sign_document_bytes(
     if duplicate:
         raise HTTPException(409, "This exact document version has already been digitally signed")
     key_row, private, public_raw = current_signing_key(db)
+    if active_signature.value.get("activation_key_id") != key_row.value.get("key_id"):
+        raise HTTPException(409, "The active CEO signature is not bound to the current signing key")
     digest = hashlib.sha256(raw).hexdigest()
     signature = private.sign(bytes.fromhex(digest))
     row = PlatformDocumentSignature(
         document_type=document_type, document_id=str(document_id),
         document_version=document_version, document_sha256=digest,
+        file_sha256=(file_sha256 or digest),
         signature_b64=base64.b64encode(signature).decode("ascii"),
         public_key_b64=base64.b64encode(public_raw).decode("ascii"),
         key_id=key_row.value["key_id"], algorithm="Ed25519",
@@ -202,6 +206,7 @@ def signature_summary(row: PlatformDocumentSignature | None) -> dict | None:
     return {
         "document_type": row.document_type, "document_id": row.document_id,
         "document_version": row.document_version, "sha256": row.document_sha256,
+        "file_sha256": row.file_sha256,
         "algorithm": row.algorithm, "key_id": row.key_id,
         "public_key_b64": row.public_key_b64, "signature_b64": row.signature_b64,
         "signer_user_id": row.signer_user_id, "signed_at": row.signed_at.isoformat(),
