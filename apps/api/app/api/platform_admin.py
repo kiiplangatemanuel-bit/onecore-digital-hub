@@ -1789,6 +1789,14 @@ def set_user_status(user_id: int, payload: UserStatusIn,
     if row.is_active != payload.is_active:
         row.is_active = payload.is_active
         row.auth_version = (row.auth_version or 0) + 1
+        if not payload.is_active:
+            now = datetime.now(timezone.utc)
+            pending_invites = db.query(PlatformStaffInvitation).filter_by(
+                user_id=row.id, status="pending"
+            ).with_for_update().all()
+            for invitation in pending_invites:
+                invitation.status = "revoked"
+                invitation.revoked_at = now
         _audit(db, user, None, "platform.user_status_changed", "user", row.id,
                f"is_active={payload.is_active};reason={payload.reason.strip()}")
         db.commit(); db.refresh(row)
@@ -3766,7 +3774,11 @@ def create_platform_staff_invitation(
     if existing and existing.platform_role == "root_superadmin":
         raise HTTPException(409, "Root Superadmin identities cannot be modified through invitations.")
     if existing and not existing.is_active:
-        raise HTTPException(409, "This email belongs to an inactive account. Restore it through account governance before inviting.")
+        latest_invitation = db.query(PlatformStaffInvitation).filter_by(user_id=existing.id).order_by(
+            PlatformStaffInvitation.created_at.desc(), PlatformStaffInvitation.id.desc()
+        ).first()
+        if not latest_invitation or latest_invitation.status == "accepted":
+            raise HTTPException(409, "This email belongs to an inactive account. Restore it through account governance before inviting again.")
     if existing and existing.platform_role not in ("customer", "none", ""):
         # Existing platform staff must use the audited role-change workflow instead.
         raise HTTPException(409, "This email already belongs to a platform staff account. Use role management.")
