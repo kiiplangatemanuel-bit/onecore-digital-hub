@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import AuditEvent, PortalWorkflowRecord, User
 from app.core.platform_catalog_models import PlatformGlobalConfig
-from app.core.security import require_platform_permission
+from app.core.security import require_platform_permission, current_user, platform_permissions_for_user
 
 router = APIRouter(tags=["legal documents"])
 COMPANY_SIGNATURE_CONFIG_KEY = "legal_company_ceo_signature"
@@ -149,6 +149,16 @@ class LegalDocumentPatch(BaseModel):
 def _pdf_escape(value):
     safe = str(value or "").encode("latin-1", "replace").decode("latin-1")
     return escape(safe)
+
+
+def _require_legal_document_editor(user: User = Depends(current_user), db: Session = Depends(get_db)) -> User:
+    """CEO may manage executive legal documents; platform controls remain Superadmin-only."""
+    if str(getattr(user, "platform_role", "") or "").strip().lower() == "ceo":
+        return user
+    grants = platform_permissions_for_user(user, db)
+    if "*" not in grants and "legal_documents.manage" not in grants:
+        raise HTTPException(status_code=403, detail="Insufficient platform permission")
+    return user
 
 
 def _query(db: Session):
@@ -448,7 +458,7 @@ def create_legal_starter_drafts(
 
 @router.get("/api/v1/admin/legal-documents")
 def list_legal_documents(
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(_require_legal_document_editor),
     db: Session = Depends(get_db),
 ):
     rows = _query(db).order_by(PortalWorkflowRecord.updated_at.desc()).limit(1000).all()
@@ -798,6 +808,22 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
     document.build(story, onFirstPage=draw_page, onLaterPages=draw_page)
     output.seek(0)
     return output
+
+
+@router.get("/api/v1/legal-documents")
+def list_published_legal_documents(db: Session = Depends(get_db)):
+    """Expose only minimal metadata for currently published public legal documents."""
+    rows = _query(db).filter_by(status="published", visibility="public").order_by(
+        PortalWorkflowRecord.updated_at.desc()
+    ).limit(100).all()
+    return [{
+        "title": _payload(row).get("title"),
+        "slug": _payload(row).get("slug"),
+        "summary": _payload(row).get("summary", ""),
+        "version": _payload(row).get("version", 1),
+        "effective_at": _payload(row).get("effective_at"),
+        "published_at": _payload(row).get("published_at"),
+    } for row in rows]
 
 
 @router.get("/api/v1/legal-documents/{slug}/pdf")
