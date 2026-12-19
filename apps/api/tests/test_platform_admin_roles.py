@@ -11,7 +11,7 @@ from app.core.security import platform_role_requires_mfa, require_root_superadmi
 def test_platform_role_catalog_contains_all_privileged_operations_roles():
     codes = {role["code"] for role in PLATFORM_ROLE_CATALOG}
     assert codes == {
-        "root_superadmin", "platform_admin", "security_admin", "cms_admin",
+        "root_superadmin", "ceo", "platform_admin", "security_admin", "cms_admin",
         "support_admin", "developer_api_admin", "maintenance_admin",
         "incident_commander", "release_manager", "analytics_admin",
         "recruitment_admin",
@@ -144,11 +144,12 @@ def test_root_role_assignment_cannot_change_self_or_another_root():
 
 def test_platform_role_permissions_are_explicit_and_least_privilege():
     grants = {role: platform_permissions_for_role(role) for role in (
-        "root_superadmin", "platform_admin", "security_admin", "cms_admin",
+        "root_superadmin", "ceo", "platform_admin", "security_admin", "cms_admin",
         "support_admin", "developer_api_admin", "maintenance_admin",
         "incident_commander", "release_manager", "analytics_admin", "recruitment_admin",
     )}
     assert grants["root_superadmin"] == {"*"}
+    assert grants["ceo"] == {"dashboard.read", "legal_documents.manage"}
     assert "identity.roles.manage" not in grants["security_admin"]
     assert "notices.publish" in grants["cms_admin"]
     assert "support.manage" in grants["support_admin"]
