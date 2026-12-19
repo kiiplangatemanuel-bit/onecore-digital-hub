@@ -1,6 +1,6 @@
 """Internal OneCore corporate operations; deliberately separate from tenant CRM."""
 from datetime import datetime, timezone
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, JSON, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
@@ -69,6 +69,9 @@ class CorporateContract(Base):
     renewal_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     document_key: Mapped[str] = mapped_column(String(500), default="")
     terms_summary: Mapped[str] = mapped_column(Text, default="")
+    branding_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    approved_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     __table_args__ = (CheckConstraint("value >= 0", name="ck_corporate_contract_value"),)
@@ -128,8 +131,18 @@ class CorporateDocument(Base):
     category: Mapped[str] = mapped_column(String(40), default="general")
     private_storage_key: Mapped[str] = mapped_column(String(500))
     content_type: Mapped[str] = mapped_column(String(120), default="application/octet-stream")
+    content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    version: Mapped[int] = mapped_column(default=1)
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    branding_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    approved_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    __table_args__ = (
+        CheckConstraint("status IN ('draft','approved','archived')", name="ck_corporate_document_status"),
+        CheckConstraint("content_sha256 IS NULL OR length(content_sha256) = 64", name="ck_corporate_document_sha256"),
+    )
 
 
 class CorporateQuotation(Base):
