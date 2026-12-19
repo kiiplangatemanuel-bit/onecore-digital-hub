@@ -3,6 +3,12 @@
 ## Purpose
 OneCore Digital Hub is the central internal company-management, governance and public-marketing platform for OneCore Solutions Ltd. It is not a customer organization portal and does not host customer-facing operational workspaces for OneCore products.
 
+## Governance and authority separation
+- Root Superadmin retains platform-wide control: identity and role governance, security policy, infrastructure/integration controls and emergency platform authority.
+- The assignable CEO role manages executive operations: company profile and public content, recruitment, internal clients and quotations, product delivery oversight, audit visibility and authorized official documents/signatures.
+- CEO access does not include platform security administration or role-governance privileges. Root Superadmin assigns the CEO role and retains the ability to review/revoke it.
+- Other staff receive only the responsibilities and permissions assigned to their platform role; all privileged actions remain auditable.
+
 ## What this platform manages
 - Public company website and pages, service/product marketing, SEO, announcements, media and public content publishing.
 - Recruitment: create and publish vacancies, receive applications, review candidates, manage interviews and hiring decisions, and communicate with applicants.
