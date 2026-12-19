@@ -94,10 +94,10 @@ export function WorkspaceSidebar() {
   }));
 
   return (
-    <nav aria-label="Workspace navigation" className="workspace-sidebar rounded-2xl border border-border/80 bg-card/95 p-3 shadow-elevated">
-      <a href="/app" className="block rounded-xl px-3 py-3 text-sm font-semibold transition-colors hover:bg-muted">Workspace overview</a>
+    <nav aria-label="Workspace navigation" className="workspace-sidebar min-w-0 rounded-2xl border border-slate-200 bg-[#0d1b32] p-2.5 text-slate-100 shadow-lg sm:p-3">
+      <a href="/app" className="flex min-h-11 items-center rounded-xl bg-blue-600 px-3 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-700">Workspace overview</a>
       {!organizationId ? (
-        <p className="px-3 py-2 text-xs text-muted-foreground">Select an organization to load its assigned modules.</p>
+        <p className="px-3 py-2 text-xs text-slate-400">Select an organization to load its assigned modules.</p>
       ) : access.isPending ? (
         <p className="px-3 py-2 text-xs text-muted-foreground">Loading assigned modules…</p>
       ) : access.isError ? (
@@ -106,21 +106,21 @@ export function WorkspaceSidebar() {
         <div className="mt-2 space-y-2">
           {catalog.isPending && <p className="px-3 py-2 text-xs text-muted-foreground">Loading module catalogue…</p>}
           {groups.map((group) => (
-            <details key={group.id} className="group overflow-hidden rounded-xl border border-border/80 bg-background/60">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-3 py-3 text-sm font-semibold transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+            <details key={group.id} className="group overflow-hidden rounded-xl border border-white/10 bg-white/5">
+              <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-100 transition-colors hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400">
                 <span>{group.label}</span>
-                <span className="text-xs font-normal text-muted-foreground">{group.modules.length} available</span>
+                <span className="text-xs font-normal text-slate-400">{group.modules.length} available</span>
               </summary>
-              <div className="grid gap-1 border-t p-2">
+              <div className="grid gap-1 border-t border-white/10 p-2">
                 {group.modules.map((item) => (
-                  <a key={item.key} href={item.href} className="block rounded-lg px-3 py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+                  <a key={item.key} href={item.href} className="flex min-h-10 items-center rounded-lg px-3 py-2 text-sm font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400">
                     {item.label}
                   </a>
                 ))}
               </div>
             </details>
           ))}
-          {!groups.length && <p className="px-2 py-2 text-xs text-muted-foreground">No modules are assigned to this organization.</p>}
+          {!groups.length && <p className="px-2 py-2 text-xs text-slate-400">No modules are assigned to this organization.</p>}
         </div>
       )}
     </nav>
