@@ -174,6 +174,8 @@ def test_client_project_portal_models_and_routes_are_registered():
     assert "/api/v1/corporate/client/invitations/activate" in paths
     assert "/api/v1/corporate/projects/client-portal" in paths
     assert "/api/v1/corporate/projects/{project_id}/milestones" in paths
+    assert "/api/v1/corporate/projects/{project_id}/milestones/{milestone_id}" in paths
+    assert "/api/v1/corporate/staff/project-delivery/projects" in paths
     assert "/api/v1/corporate/projects/{project_id}/progress-updates" in paths
     assert "/api/v1/corporate/client/projects" in paths
     assert "/api/v1/corporate/client/projects/{project_id}/progress" in paths
