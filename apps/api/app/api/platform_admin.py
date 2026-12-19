@@ -3764,7 +3764,9 @@ def create_platform_staff_invitation(
     existing = db.query(User).filter(func.lower(User.email) == email).with_for_update().first()
     if existing and existing.platform_role == "root_superadmin":
         raise HTTPException(409, "Root Superadmin identities cannot be modified through invitations.")
-    if existing and existing.is_active and existing.platform_role not in ("customer", "none", ""):
+    if existing and not existing.is_active:
+        raise HTTPException(409, "This email belongs to an inactive account. Restore it through account governance before inviting.")
+    if existing and existing.platform_role not in ("customer", "none", ""):
         # Existing platform staff must use the audited role-change workflow instead.
         raise HTTPException(409, "This email already belongs to a platform staff account. Use role management.")
     now = datetime.now(timezone.utc)
