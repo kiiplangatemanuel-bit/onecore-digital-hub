@@ -484,7 +484,7 @@ def list_legal_documents(
 @router.post("/api/v1/admin/legal-documents", status_code=201)
 def create_legal_document(
     data: LegalDocumentIn,
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(_require_legal_document_editor),
     db: Session = Depends(get_db),
 ):
     rows = _query(db).all()
@@ -509,7 +509,7 @@ def create_legal_document(
 def edit_legal_document(
     document_key: str,
     data: LegalDocumentPatch,
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(_require_legal_document_editor),
     db: Session = Depends(get_db),
 ):
     versions = _query(db).filter(
@@ -554,7 +554,7 @@ def edit_legal_document(
 @router.get("/api/v1/admin/legal-documents/{document_key}/versions")
 def legal_document_versions(
     document_key: str,
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(_require_legal_document_editor),
     db: Session = Depends(get_db),
 ):
     rows = _query(db).filter(PortalWorkflowRecord.payload["document_key"].as_string() == document_key).order_by(
@@ -569,7 +569,7 @@ def legal_document_versions(
 def approve_legal_document(
     document_id: int,
     data: LegalDocumentAction,
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(_require_legal_document_editor),
     db: Session = Depends(get_db),
 ):
     row = _query(db).filter_by(id=document_id).with_for_update().first()
@@ -591,7 +591,7 @@ def approve_legal_document(
 def publish_legal_document(
     document_id: int,
     data: LegalDocumentAction,
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(_require_legal_document_editor),
     db: Session = Depends(get_db),
 ):
     row = _query(db).filter_by(id=document_id).with_for_update().first()
@@ -630,7 +630,7 @@ def publish_legal_document(
 def unpublish_legal_document(
     document_id: int,
     data: LegalDocumentAction,
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(_require_legal_document_editor),
     db: Session = Depends(get_db),
 ):
     row = _query(db).filter_by(id=document_id).with_for_update().first()
@@ -651,7 +651,7 @@ def unpublish_legal_document(
 @router.get("/api/v1/admin/legal-documents/{document_id}/pdf")
 def download_legal_document_pdf(
     document_id: int,
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(_require_legal_document_editor),
     db: Session = Depends(get_db),
 ):
     """Download a Superadmin legal document with OneCore-only platform branding."""
