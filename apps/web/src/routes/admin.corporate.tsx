@@ -341,7 +341,8 @@ function CorporateManagement() {
   async function verifyRecord(path: string) {
     try {
       const result = await apiRequest<{verified:boolean}>(path);
-      toast[result.verified ? "success" : "error"](result.verified ? "Digital signature verified" : "Signature verification failed");
+      if (result.verified) toast.success("Digital signature verified");
+      else toast.error("Signature verification failed");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Verification could not be completed");
     }
