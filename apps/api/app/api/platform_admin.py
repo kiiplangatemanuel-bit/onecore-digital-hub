@@ -3798,12 +3798,17 @@ def create_platform_staff_invitation(
         expires_at=expires_at, created_by_user_id=user.id,
     )
     db.add(invitation)
-    queue_organization_invitation_email(
-        db, user_id=existing.id, email=email, full_name=existing.full_name,
-        organization_name="OneCore platform staff",
-        token=token, token_hash=invitation.token_hash, expires_at=expires_at,
-        accept_path="/accept-invitation?kind=platform",
-    )
+    db.flush()
+    try:
+        queue_organization_invitation_email(
+            db, user_id=existing.id, email=email, full_name=existing.full_name,
+            organization_name="OneCore platform staff",
+            token=token, token_hash=invitation.token_hash, expires_at=expires_at,
+            accept_path="/accept-invitation?kind=platform",
+        )
+    except RuntimeError as exc:
+        db.rollback()
+        raise HTTPException(503, "Transactional email delivery is not configured. No invitation was created.") from exc
     _audit(db, user, None, "platform.staff_invitation.created", "platform_staff_invitation",
            invitation.id, f"email={email};role={payload.platform_role};reason={payload.reason.strip()}")
     db.commit()
