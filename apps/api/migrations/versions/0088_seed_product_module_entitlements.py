@@ -50,6 +50,16 @@ MODULES = (
 
 def upgrade():
     bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        # This migration seeds trusted catalogue defaults. The tables were
+        # created with FORCE RLS in 0087, whose admin-only write policy is
+        # intended for runtime requests, not this deployment-time seed.
+        # Temporarily disable RLS inside this migration transaction, then
+        # restore it before the migration commits.
+        op.execute("ALTER TABLE public.platform_products NO FORCE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.platform_products DISABLE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.platform_modules NO FORCE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.platform_modules DISABLE ROW LEVEL SECURITY")
     products = sa.table(
         "platform_products",
         sa.column("id", sa.Integer),
@@ -87,6 +97,10 @@ def upgrade():
     ])
 
     if bind.dialect.name == "postgresql":
+        op.execute("ALTER TABLE public.platform_products ENABLE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.platform_products FORCE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.platform_modules ENABLE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.platform_modules FORCE ROW LEVEL SECURITY")
         # The runtime reads the catalogue and the current tenant's override
         # during active_membership. These are SELECT-only policies; writes
         # remain restricted to platform administrators by revision 0087.
