@@ -507,9 +507,9 @@ export function LoginForm({
       ) : login.data?.mfa_enrollment_required ? (
         <div role="status" className="rounded-lg border p-4 text-sm">
           Privileged accounts must enrol in multi-factor authentication before accessing OneCore.
-          <a href="/mfa-setup" className="mt-3 block font-semibold text-primary underline">
+          <Link to="/mfa-setup" className="mt-3 block font-semibold text-primary underline">
             Set up MFA →
-          </a>
+          </Link>
         </div>
       ) : signedIn ? (
         <div
