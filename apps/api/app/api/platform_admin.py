@@ -20,7 +20,7 @@ from app.core.identity_models import PlatformPermissionOverride, PlatformStaffIn
 from app.core.platform_control_models import PlatformFeatureFlag
 from app.core.platform_operations_models import PlatformMaintenanceWindow, PlatformIncident
 from app.core.platform_catalog_models import PlatformProduct, PlatformModule, PlatformGlobalConfig, TenantEntitlement
-from app.core.platform_solution_models import (PlatformSolutionCapability, PlatformSolutionCategoryPrice, PlatformSolutionCategory, PlatformPackageCategory, PlatformCommercialPackage)
+from app.core.platform_solution_models import (PlatformSolutionCapability, PlatformSolutionCategoryPrice, PlatformSolutionCategory, PlatformPackageCategory)
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan, SubscriptionChangeRequest, OrganizationRegistrationOrder
 from app.core.models import EmailVerification
 from app.core.security import (current_user, require_root_superadmin, require_platform_permission, require_any_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
