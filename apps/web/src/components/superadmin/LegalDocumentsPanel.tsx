@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiDownloadAsset, apiRequest, describeApiError } from "@/lib/api";
+import { CompanySignatureSettings } from "@/components/superadmin/CompanySignatureSettings";
 import { toast } from "sonner";
 
 type LegalDocument = {
@@ -66,7 +67,7 @@ function statusClass(status: string) {
   return "border-border bg-muted text-muted-foreground";
 }
 
-export function LegalDocumentsPanel() {
+export function LegalDocumentsPanel({ isRootSuperadmin }: { isRootSuperadmin: boolean }) {
   const client = useQueryClient();
   const [form, setForm] = useState(emptyForm);
   const [editing, setEditing] = useState<LegalDocument | null>(null);
@@ -241,6 +242,8 @@ export function LegalDocumentsPanel() {
           </div>
         </div>
       </section>
+
+      {isRootSuperadmin && <CompanySignatureSettings />}
 
       <section className="space-y-3">
         <div className="flex items-center justify-between">
