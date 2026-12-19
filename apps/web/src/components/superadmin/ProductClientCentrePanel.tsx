@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
-import { RefreshCw, Plus, Save, FolderKanban, Building2, FileText, Rocket } from "lucide-react";
+import { RefreshCw, Plus, Save, FolderKanban, Building2, FileText, Rocket, MessageSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiRequest, describeApiError } from "@/lib/api";
 
-type Kind = "client" | "product" | "quotation" | "delivery";
+type Kind = "client" | "product" | "quotation" | "delivery" | "activity";
 type RecordItem = { id:number; kind:Kind; status:string; payload:Record<string, unknown>; created_at:string; updated_at:string };
 const tabs: Array<{id:Kind;label:string;icon:typeof Building2}> = [
   {id:"client",label:"Internal clients",icon:Building2},
   {id:"product",label:"Product catalogue",icon:FolderKanban},
   {id:"quotation",label:"Quotation intake",icon:FileText},
   {id:"delivery",label:"Product delivery",icon:Rocket},
+  {id:"activity",label:"Correspondence & follow-up",icon:MessageSquare},
 ];
 const fields: Record<Kind,Array<{key:string;label:string;required?:boolean;placeholder?:string}>> = {
   client:[
@@ -46,10 +47,20 @@ const fields: Record<Kind,Array<{key:string;label:string;required?:boolean;place
     {key:"deployment_url",label:"Deployment URL"},{key:"environment",label:"Target environment"},
     {key:"milestones",label:"Milestones and acceptance notes"},
   ],
+  activity:[
+    {key:"client_id",label:"Internal client record ID",required:true},
+    {key:"quotation_id",label:"Related quotation (optional)"},
+    {key:"activity_type",label:"Contact method / activity type",required:true},
+    {key:"summary",label:"Correspondence summary and outcome",required:true},
+    {key:"occurred_at",label:"Date and time"},
+    {key:"follow_up_at",label:"Next follow-up date"},
+    {key:"assigned_staff_user_id",label:"Responsible OneCore staff user ID"},
+  ],
 };
 const allowedNext: Record<Kind,Record<string,string[]>> = {
   client:{active:["inactive"],inactive:["active"]},
   product:{active:["inactive"],inactive:["active"]},
+  activity:{logged:[]},
   quotation:{
     received:["reviewing","cancelled"],reviewing:["drafting","declined","cancelled"],
     drafting:["submitted","declined","cancelled"],submitted:["accepted","declined","cancelled"],
@@ -128,15 +139,15 @@ export function ProductClientCentrePanel({canManage}:{canManage:boolean}) {
     <div className="grid gap-4 lg:grid-cols-[minmax(220px,0.8fr)_minmax(0,1.5fr)]">
       <section className="space-y-2">
         <h3 className="text-sm font-semibold">{tabs.find(t=>t.id===kind)?.label} ({records.length})</h3>
-        {loading?<p className="rounded-lg border p-4 text-sm text-muted-foreground">Loading records…</p>:records.length===0?<p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">No internal records yet. Create one from a real client request.</p>:records.map(item=><button key={item.id} type="button" onClick={()=>selectRecord(item)} className={`block w-full rounded-lg border p-3 text-left hover:border-primary ${selected?.id===item.id?"border-primary bg-primary/5":""}`}><span className="block text-sm font-semibold">{String(item.payload.name??item.payload.product??item.payload.scope??`Record #${item.id}`)}</span><span className="mt-1 block text-xs text-muted-foreground">#{item.id} · {item.status.replaceAll("_"," ")} · {new Date(item.updated_at).toLocaleDateString()}</span></button>)}
+        {loading?<p className="rounded-lg border p-4 text-sm text-muted-foreground">Loading records…</p>:records.length===0?<p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">No internal records yet. Create one from a real client request.</p>:records.map(item=><button key={item.id} type="button" onClick={()=>selectRecord(item)} className={`block w-full rounded-lg border p-3 text-left hover:border-primary ${selected?.id===item.id?"border-primary bg-primary/5":""}`}><span className="block text-sm font-semibold">{String(item.payload.name??item.payload.product??item.payload.scope??item.payload.summary??`Record #${item.id}`)}</span><span className="mt-1 block text-xs text-muted-foreground">#{item.id} · {item.status.replaceAll("_"," ")} · {new Date(item.updated_at).toLocaleDateString()}</span></button>)}
       </section>
       <section className="space-y-4 rounded-xl border bg-card p-4">
         <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">{creating?`New ${kind}`:selected?`Edit record #${selected.id}`:"Select a record"}</h3>{selected&&<span className="rounded-full bg-muted px-2 py-1 text-xs capitalize">{selected.status.replaceAll("_"," ")}</span>}</div>
         {selected?.kind==="delivery"&&<div className="grid gap-2 rounded-lg bg-muted/40 p-3 text-xs sm:grid-cols-2"><div><span className="font-semibold">Frontend repository</span><p className="mt-1 break-all">{String(selected.payload.frontend_repository??"Not selected")}</p></div><div><span className="font-semibold">Backend repository</span><p className="mt-1 break-all">{String(selected.payload.backend_repository??"Not selected")}</p></div><div><span className="font-semibold">Deployment URL</span><p className="mt-1 break-all">{String(selected.payload.deployment_url??"Not deployed")}</p></div><div><span className="font-semibold">Assigned developer</span><p className="mt-1">{String(selected.payload.assigned_developer_user_id??"Not assigned")}</p></div></div>}
         {(creating||selected)?<>
-          {fields[kind].map(f=><label key={f.key} className="block space-y-1 text-sm"><span className="font-medium">{f.label}{f.required?" *":""}</span>{f.key==="client_id"?<select required={f.required} value={draft[f.key]??""} onChange={e=>setDraft(d=>({...d,[f.key]:e.target.value,...(kind==="delivery"?{quotation_id:""}:{})}))} className="min-h-11 w-full rounded-lg border bg-background px-3"><option value="">Select internal client</option>{clients.filter(x=>x.status==="active").map(x=><option key={x.id} value={x.id}>{String(x.payload.name)} · #{x.id}</option>)}</select>:f.key==="product_id"?<select required={f.required} value={draft[f.key]??""} onChange={e=>setDraft(d=>({...d,[f.key]:e.target.value}))} className="min-h-11 w-full rounded-lg border bg-background px-3"><option value="">Select product</option>{products.filter(x=>x.status==="active").map(x=><option key={x.id} value={x.id}>{String(x.payload.name)} · #{x.id}</option>)}</select>:f.key==="quotation_id"?<select required={f.required} value={draft[f.key]??""} onChange={e=>setDraft(d=>({...d,[f.key]:e.target.value}))} className="min-h-11 w-full rounded-lg border bg-background px-3"><option value="">Select accepted quotation</option>{quotations.filter(x=>x.status==="accepted"&&String(x.payload.client_id)===String(draft.client_id??"")).map(x=><option key={x.id} value={x.id}>Quote #{x.id} · {String(x.payload.product)}</option>)}</select>:kind==="quotation"&&f.key==="product"?<select required={f.required} value={draft[f.key]??""} onChange={e=>setDraft(d=>({...d,[f.key]:e.target.value}))} className="min-h-11 w-full rounded-lg border bg-background px-3"><option value="">Select requested product</option>{products.filter(x=>x.status==="active").map(x=><option key={x.id} value={String(x.payload.name)}>{String(x.payload.name)}</option>)}</select>:f.key==="request_summary"||f.key==="scope"||f.key==="notes"||f.key==="commercial_notes"||f.key==="milestones"?<textarea required={f.required} value={draft[f.key]??""} onChange={e=>setDraft(d=>({...d,[f.key]:e.target.value}))} rows={3} className="w-full rounded-lg border bg-background px-3 py-2" />:<input required={f.required} value={draft[f.key]??""} onChange={e=>setDraft(d=>({...d,[f.key]:e.target.value}))} className="min-h-11 w-full rounded-lg border bg-background px-3 py-2" />}</label>)}
-          {selected&&<label className="block space-y-1 text-sm"><span className="font-medium">Workflow status</span><select value={selected.status} disabled={!canManage||saving} onChange={e=>void changeStatus(e.target.value)} className="min-h-11 w-full rounded-lg border bg-background px-3"><option value={selected.status}>{selected.status.replaceAll("_"," ")}</option>{(allowedNext[kind][selected.status]??[]).map(s=><option key={s} value={s}>{s.replaceAll("_"," ")}</option>)}</select></label>}
-          {canManage&&<Button type="button" onClick={()=>void save()} disabled={saving}><Save className="mr-2 size-4"/>{saving?"Saving…":creating?"Create record":"Save changes"}</Button>}
+          {fields[kind].map(f=><label key={f.key} className="block space-y-1 text-sm"><span className="font-medium">{f.label}{f.required?" *":""}</span>{f.key==="client_id"?<select required={f.required} value={draft[f.key]??""} onChange={e=>setDraft(d=>({...d,[f.key]:e.target.value,...(kind==="delivery"?{quotation_id:""}:{})}))} className="min-h-11 w-full rounded-lg border bg-background px-3"><option value="">Select internal client</option>{clients.filter(x=>x.status==="active").map(x=><option key={x.id} value={x.id}>{String(x.payload.name)} · #{x.id}</option>)}</select>:f.key==="product_id"?<select required={f.required} value={draft[f.key]??""} onChange={e=>setDraft(d=>({...d,[f.key]:e.target.value}))} className="min-h-11 w-full rounded-lg border bg-background px-3"><option value="">Select product</option>{products.filter(x=>x.status==="active").map(x=><option key={x.id} value={x.id}>{String(x.payload.name)} · #{x.id}</option>)}</select>:f.key==="quotation_id"?<select required={f.required} value={draft[f.key]??""} onChange={e=>setDraft(d=>({...d,[f.key]:e.target.value}))} className="min-h-11 w-full rounded-lg border bg-background px-3"><option value="">{kind==="delivery"?"Select accepted quotation":"No linked quotation"}</option>{quotations.filter(x=>String(x.payload.client_id)===String(draft.client_id??"")&&(kind!=="delivery"||x.status==="accepted")).map(x=><option key={x.id} value={x.id}>Quote #{x.id} · {String(x.payload.product)} · {x.status}</option>)}</select>:kind==="quotation"&&f.key==="product"?<select required={f.required} value={draft[f.key]??""} onChange={e=>setDraft(d=>({...d,[f.key]:e.target.value}))} className="min-h-11 w-full rounded-lg border bg-background px-3"><option value="">Select requested product</option>{products.filter(x=>x.status==="active").map(x=><option key={x.id} value={String(x.payload.name)}>{String(x.payload.name)}</option>)}</select>:f.key==="request_summary"||f.key==="scope"||f.key==="notes"||f.key==="commercial_notes"||f.key==="milestones"?<textarea required={f.required} value={draft[f.key]??""} onChange={e=>setDraft(d=>({...d,[f.key]:e.target.value}))} rows={3} className="w-full rounded-lg border bg-background px-3 py-2" />:<input required={f.required} value={draft[f.key]??""} onChange={e=>setDraft(d=>({...d,[f.key]:e.target.value}))} className="min-h-11 w-full rounded-lg border bg-background px-3 py-2" />}</label>)}
+          {selected&&<label className="block space-y-1 text-sm"><span className="font-medium">Workflow status</span><select value={selected.status} disabled={!canManage||saving||selected.kind==="activity"} onChange={e=>void changeStatus(e.target.value)} className="min-h-11 w-full rounded-lg border bg-background px-3"><option value={selected.status}>{selected.status.replaceAll("_"," ")}</option>{(allowedNext[kind][selected.status]??[]).map(s=><option key={s} value={s}>{s.replaceAll("_"," ")}</option>)}</select></label>}
+          {canManage&&selected?.kind!=="activity"&&<Button type="button" onClick={()=>void save()} disabled={saving}><Save className="mr-2 size-4"/>{saving?"Saving…":creating?"Create record":"Save changes"}</Button>}
         </>:<p className="text-sm text-muted-foreground">Choose a record to review or create a new internal record. Source documents should be referenced by secure file ID; do not paste confidential document contents or credentials here.</p>}
       </section>
     </div>
