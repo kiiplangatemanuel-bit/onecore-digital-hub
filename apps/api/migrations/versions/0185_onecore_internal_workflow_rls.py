@@ -57,6 +57,56 @@ def upgrade() -> None:
     """)
 
     op.execute("""
+        CREATE POLICY portal_workflow_assigned_developer_select
+        ON portal_workflow_records
+        FOR SELECT USING (
+            portal_key = 'onecore_delivery'
+            AND record_type = 'delivery'
+            AND organization_id IS NULL
+            AND visibility = 'private'
+            AND payload ->> 'assigned_developer_user_id' = current_setting('app.user_id', true)
+            AND EXISTS (
+                SELECT 1 FROM users u
+                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                  AND u.platform_role = 'product_developer'
+                  AND u.is_active = true
+            )
+        )
+    """)
+
+    op.execute("""
+        CREATE POLICY portal_workflow_assigned_developer_update
+        ON portal_workflow_records
+        FOR UPDATE
+        USING (
+            portal_key = 'onecore_delivery'
+            AND record_type = 'delivery'
+            AND organization_id IS NULL
+            AND visibility = 'private'
+            AND payload ->> 'assigned_developer_user_id' = current_setting('app.user_id', true)
+            AND EXISTS (
+                SELECT 1 FROM users u
+                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                  AND u.platform_role = 'product_developer'
+                  AND u.is_active = true
+            )
+        )
+        WITH CHECK (
+            portal_key = 'onecore_delivery'
+            AND record_type = 'delivery'
+            AND organization_id IS NULL
+            AND visibility = 'private'
+            AND payload ->> 'assigned_developer_user_id' = current_setting('app.user_id', true)
+            AND EXISTS (
+                SELECT 1 FROM users u
+                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                  AND u.platform_role = 'product_developer'
+                  AND u.is_active = true
+            )
+        )
+    """)
+
+    op.execute("""
         CREATE POLICY portal_workflow_onecore_admin_insert
         ON portal_workflow_records
         FOR INSERT WITH CHECK (
@@ -196,6 +246,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     if op.get_bind().dialect.name != "postgresql":
         return
+    op.execute("DROP POLICY IF EXISTS portal_workflow_assigned_developer_update ON portal_workflow_records")
+    op.execute("DROP POLICY IF EXISTS portal_workflow_assigned_developer_select ON portal_workflow_records")
     op.execute("DROP POLICY IF EXISTS portal_workflow_onecore_admin_update ON portal_workflow_records")
     op.execute("DROP POLICY IF EXISTS portal_workflow_recruitment_publish ON portal_workflow_records")
     op.execute("DROP POLICY IF EXISTS portal_workflow_onecore_admin_insert ON portal_workflow_records")
