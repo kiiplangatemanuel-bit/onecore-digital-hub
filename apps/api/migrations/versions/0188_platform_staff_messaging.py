@@ -63,9 +63,7 @@ def upgrade():
         """)
         op.execute("""
             CREATE POLICY platform_member_read ON platform_conversation_members FOR SELECT
-            USING (user_id = NULLIF(current_setting('app.user_id', true), '')::integer OR EXISTS (
-              SELECT 1 FROM platform_conversation_members own WHERE own.conversation_id = platform_conversation_members.conversation_id
-              AND own.user_id = NULLIF(current_setting('app.user_id', true), '')::integer))
+            USING (user_id = NULLIF(current_setting('app.user_id', true), '')::integer)
         """)
         op.execute("""
             CREATE POLICY platform_member_write ON platform_conversation_members FOR INSERT
