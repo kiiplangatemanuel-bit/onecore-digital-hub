@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { CalendarClock, FileText, Plus, RefreshCw, Save, Users } from "lucide-react";
+import { CalendarClock, Plus, RefreshCw, Save, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiRequest, describeApiError } from "@/lib/api";
 
