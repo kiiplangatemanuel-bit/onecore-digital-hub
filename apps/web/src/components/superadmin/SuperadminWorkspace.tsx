@@ -419,7 +419,7 @@ export function SuperadminWorkspace() {
           </div>
         )}
         {activeTab === "legalDocuments" ? (
-          <LegalDocumentsPanel />
+          <LegalDocumentsPanel isRootSuperadmin={permissions.root} />
         ) : activeTab === "documents" ? (
           <SuperadminDocumentsPanel />
         ) : activeTab === "productCentre" ? (
