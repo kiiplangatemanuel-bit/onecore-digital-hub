@@ -375,6 +375,7 @@ APPEARANCE_SLOTS = {"hero", "platform", "products", "solutions", "services", "se
 
 class PublicAppearanceIn(BaseModel):
     logo_media_id: str | None = Field(default=None, max_length=64)
+    stamp_media_id: str | None = Field(default=None, max_length=64)
     auth_background_media_id: str | None = Field(default=None, max_length=64)
     section_backgrounds: dict[str, str] = Field(default_factory=dict)
     auth_background_settings: dict = Field(default_factory=dict)
@@ -406,6 +407,7 @@ def _appearance_value(db: Session) -> dict:
     row = db.query(PlatformGlobalConfig).filter_by(config_key=PUBLIC_APPEARANCE_KEY, is_current=True).first()
     value = row.value if row and isinstance(row.value, dict) else {}
     logo_id = value.get("logo_media_id")
+    stamp_id = value.get("stamp_media_id")
     backgrounds = value.get("section_backgrounds") or {}
     def safe_positioning(settings):
         settings = settings if isinstance(settings, dict) else {}
@@ -424,6 +426,8 @@ def _appearance_value(db: Session) -> dict:
     return {
         "logo_url": "/api/v1/public-site/media/" + logo_id if logo_id else None,
         "logo_media_id": logo_id,
+        "stamp_url": "/api/v1/public-site/media/" + stamp_id if stamp_id else None,
+        "stamp_media_id": stamp_id,
         "auth_background_url": ("/api/v1/public-site/media/" + value["auth_background_media_id"]) if value.get("auth_background_media_id") else None,
         "auth_background_media_id": value.get("auth_background_media_id"),
         "auth_background_content_type": (db.query(PlatformGlobalConfig).filter_by(config_key="public_site_media:" + value["auth_background_media_id"], is_current=True).first().value or {}).get("content_type") if value.get("auth_background_media_id") and db.query(PlatformGlobalConfig).filter_by(config_key="public_site_media:" + value["auth_background_media_id"], is_current=True).first() else None,
@@ -450,6 +454,8 @@ def save_public_site_appearance(payload: PublicAppearanceIn, user: User = Depend
     media_ids = list(payload.section_backgrounds.values())
     if payload.logo_media_id:
         media_ids.append(payload.logo_media_id)
+    if payload.stamp_media_id:
+        media_ids.append(payload.stamp_media_id)
     if payload.auth_background_media_id:
         media_ids.append(payload.auth_background_media_id)
     for media_id in media_ids:
@@ -458,12 +464,12 @@ def save_public_site_appearance(payload: PublicAppearanceIn, user: User = Depend
     version = (latest.version if latest else 0) + 1
     db.query(PlatformGlobalConfig).filter_by(config_key=PUBLIC_APPEARANCE_KEY, is_current=True).update({"is_current": False})
     row = PlatformGlobalConfig(config_key=PUBLIC_APPEARANCE_KEY, version=version,
-        value={"logo_media_id": payload.logo_media_id, "auth_background_media_id": payload.auth_background_media_id, "section_backgrounds": payload.section_backgrounds, "auth_background_settings": payload.auth_background_settings, "section_background_settings": payload.section_background_settings, "theme": _safe_theme(payload.theme)},
+        value={"logo_media_id": payload.logo_media_id, "stamp_media_id": payload.stamp_media_id, "auth_background_media_id": payload.auth_background_media_id, "section_backgrounds": payload.section_backgrounds, "auth_background_settings": payload.auth_background_settings, "section_background_settings": payload.section_background_settings, "theme": _safe_theme(payload.theme)},
         reason=payload.reason.strip(), is_current=True, created_by_user_id=user.id)
     db.add(row)
     db.add(AuditEvent(organization_id=None, actor_user_id=user.id, action="public_site.appearance.updated",
         resource_type="global_config", resource_id=PUBLIC_APPEARANCE_KEY,
-        detail=f"version={version};logo_set={bool(payload.logo_media_id)};background_slots={len(payload.section_backgrounds)};reason={payload.reason.strip()}"))
+        detail=f"version={version};logo_set={bool(payload.logo_media_id)};stamp_set={bool(payload.stamp_media_id)};background_slots={len(payload.section_backgrounds)};reason={payload.reason.strip()}"))
     db.commit()
     db.refresh(row)
     return _appearance_value(db)
@@ -585,7 +591,7 @@ def public_site_media(media_id: str, db: Session = Depends(get_db)):
         raise HTTPException(404, "Website media not found")
     appearance = db.query(PlatformGlobalConfig).filter_by(config_key=PUBLIC_APPEARANCE_KEY, is_current=True).first()
     appearance_value = appearance.value if appearance and isinstance(appearance.value, dict) else {}
-    referenced_ids = {appearance_value.get("logo_media_id"), appearance_value.get("auth_background_media_id")}
+    referenced_ids = {appearance_value.get("logo_media_id"), appearance_value.get("stamp_media_id"), appearance_value.get("auth_background_media_id")}
     referenced_ids.update((appearance_value.get("section_backgrounds") or {}).values())
     is_public = media_id in referenced_ids
     linked = db.query(PortalWorkflowRecord).filter(
