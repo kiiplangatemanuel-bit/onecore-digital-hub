@@ -594,7 +594,7 @@ def sign_legal_document(
             pass
         raise
     return {"document": _out(row), "signature": signature_summary(signature),
-            "verification": "The detached Ed25519 signature is bound to the exact stored PDF bytes."}
+            "verification": "The detached Ed25519 signature binds the exact PDF SHA-256, immutable document payload, version and branding snapshot."}
 
 
 
@@ -1122,7 +1122,8 @@ def verify_published_legal_document(slug: str, db: Session = Depends(get_db)):
         raise HTTPException(404, "Digital signature record not found")
     _signed_pdf_bytes(db, signature)
     return {"verified": True, "document_title": _payload(row).get("title"),
-            "version": signature.document_version, "sha256": signature.document_sha256,
+            "version": signature.document_version, "manifest_sha256": signature.document_sha256,
+            "pdf_sha256": signature.file_sha256,
             "algorithm": signature.algorithm, "key_id": signature.key_id,
             "signer_user_id": signature.signer_user_id, "signed_at": signature.signed_at.isoformat(),
             "public_key_b64": signature.public_key_b64, "signature_b64": signature.signature_b64}
