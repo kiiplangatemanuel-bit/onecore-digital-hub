@@ -11,6 +11,7 @@ from app.api.internal_delivery import (
     TRANSITIONS,
     _reject_secrets,
     _validate_status_readiness,
+    _validate_delivery_scope_immutable,
 )
 from app.core.security import platform_permissions_for_role, platform_role_requires_mfa
 from app.api.platform_admin import PLATFORM_ROLE_CATALOG
@@ -213,3 +214,22 @@ def test_ceo_can_manage_recruitment_records():
     ceo = SimpleNamespace(id=10, platform_role="ceo")
     assert _can_manage(row, ceo, None) is True
     assert _can_read(row, ceo, None) is True
+
+
+def test_delivery_scope_and_product_repository_snapshots_are_immutable():
+    row = SimpleNamespace(payload={
+        "client_id": 1,
+        "quotation_id": 2,
+        "product_id": 3,
+        "scope": "Approved scope",
+        "frontend_repository": "https://github.com/example/frontend",
+        "backend_repository": "https://github.com/example/backend",
+        "milestones": "Sprint 1",
+    })
+    _validate_delivery_scope_immutable(row, {"milestones": "Sprint 1 complete"})
+    with pytest.raises(HTTPException) as exc:
+        _validate_delivery_scope_immutable(row, {"scope": "Unapproved extra features"})
+    assert exc.value.status_code == 409
+    with pytest.raises(HTTPException) as repository_exc:
+        _validate_delivery_scope_immutable(row, {"backend_repository": "https://github.com/example/other"})
+    assert repository_exc.value.status_code == 409
