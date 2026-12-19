@@ -143,3 +143,57 @@ def test_public_quotation_contact_validation_rejects_malformed_email_and_phone()
     with pytest.raises(HTTPException) as invalid_phone:
         _normalize_public_quotation_contact("client@example.co.ke", "call-me-please")
     assert invalid_phone.value.status_code == 422
+
+
+def test_client_project_portal_models_and_routes_are_registered():
+    from app.core.corporate_management_models import (
+        CorporateProjectClientContact, CorporateProjectMilestone, CorporateProjectProgressUpdate,
+    )
+    assert CorporateProjectClientContact.__tablename__ == "corporate_project_client_contacts"
+    assert CorporateProjectMilestone.__tablename__ == "corporate_project_milestones"
+    assert CorporateProjectProgressUpdate.__tablename__ == "corporate_project_progress_updates"
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/corporate/projects/{project_id}/client-representatives" in paths
+    assert "/api/v1/corporate/projects/{project_id}/client-representatives/{contact_id}" in paths
+    assert "/api/v1/corporate/client/invitations/accept" in paths
+    assert "/api/v1/corporate/client/projects" in paths
+    assert "/api/v1/corporate/client/projects/{project_id}/progress" in paths
+    assert "/api/v1/corporate/projects/{project_id}/milestones" in paths
+    assert "/api/v1/corporate/projects/{project_id}/progress-updates" in paths
+
+
+def test_client_portal_admin_gate_rejects_non_ceo_roles():
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
+    from app.api.corporate_management import _require_project_admin
+    with pytest.raises(HTTPException) as error:
+        _require_project_admin(SimpleNamespace(platform_role="client_delivery_manager"))
+    assert error.value.status_code == 403
+
+
+def test_client_project_progress_requires_project_specific_active_contact():
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
+    from app.api.corporate_management import get_client_project_progress
+    class NoAccessDb:
+        def query(self, model):
+            class Query:
+                def filter_by(self, **kwargs): return self
+                def first(self): return None
+            return Query()
+    with pytest.raises(HTTPException) as error:
+        get_client_project_progress(999, user=SimpleNamespace(id=123), db=NoAccessDb())
+    assert error.value.status_code == 404
+
+
+def test_client_portal_migration_is_additive_and_has_scoped_constraints():
+    from pathlib import Path
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0163_client_project_portal.py"
+    source = migration.read_text(encoding="utf-8")
+    assert 'down_revision = "0162_staff_solution_groups"' in source
+    assert "uq_corporate_project_client_email" in source
+    assert "invitation_token_hash" in source
+    assert "visibility IN ('internal','approved')" in source
+    assert "ondelete='CASCADE'" in source or 'ondelete="CASCADE"' in source
