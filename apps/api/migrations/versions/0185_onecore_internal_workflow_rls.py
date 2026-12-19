@@ -25,6 +25,7 @@ def upgrade() -> None:
             (
                 portal_key = 'onecore_delivery'
                 AND organization_id IS NULL
+                AND visibility = 'private'
                 AND EXISTS (
                     SELECT 1 FROM users u
                     WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
