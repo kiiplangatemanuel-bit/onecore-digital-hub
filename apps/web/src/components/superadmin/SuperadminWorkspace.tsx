@@ -58,9 +58,9 @@ export const SUPERADMIN_TABS: Tab[] = [
   },
   {
     id: "productCentre",
-    label: "Product & Client Centre",
+    label: "Internal Clients & Products",
     permission: "organizations.read",
-    endpoint: "/admin/platform/product-centre/catalog",
+    endpoint: "/admin/internal-delivery?kind=client",
   },
   {
     id: "companyProfile",
@@ -70,9 +70,9 @@ export const SUPERADMIN_TABS: Tab[] = [
   },
   {
     id: "clientImplementation",
-    label: "Client Implementation",
+    label: "Quotation & Delivery Tracking",
     permission: "organizations.read",
-    endpoint: "/admin/platform/product-centre/clients",
+    endpoint: "/admin/internal-delivery?kind=quotation",
   },
   {
     id: "documents",
