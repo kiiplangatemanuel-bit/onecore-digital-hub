@@ -102,6 +102,7 @@ def test_internal_workflow_rls_migration_is_linked_and_role_restricted():
     assert "portal_workflow_onecore_admin_select" in source
     assert "portal_workflow_onecore_admin_insert" in source
     assert "portal_workflow_onecore_admin_update" in source
+    assert "portal_workflow_recruitment_publish" in source
     assert "'root_superadmin', 'platform_admin', 'ceo'" in source
     assert "def downgrade()" in source
 
