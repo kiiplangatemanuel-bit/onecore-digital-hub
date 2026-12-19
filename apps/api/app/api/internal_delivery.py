@@ -265,6 +265,8 @@ def update_internal_delivery(
     if not row:
         raise HTTPException(404, "Internal OneCore record not found")
     if data.payload is not None:
+        if row.record_type == "quotation" and row.status == "accepted":
+            raise HTTPException(409, "Accepted quotations are immutable; create a formally revised quotation record instead")
         if "status" in data.payload:
             raise HTTPException(422, "Use the status field for workflow transitions")
         current = row.payload if isinstance(row.payload, dict) else {}
