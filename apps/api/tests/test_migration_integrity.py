@@ -8,7 +8,7 @@ import pytest
 
 API_ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS_DIR = API_ROOT / "migrations" / "versions"
-EXPECTED_HEAD = "0162_staff_solution_groups"
+EXPECTED_HEAD = "0165_doc_signing_lifecycle"
 
 
 def _migration_paths():
