@@ -555,7 +555,7 @@ def download_signed_corporate_contract(contract_id: int, user: User = Depends(cu
     if signature is None: raise HTTPException(404, "Signed contract PDF not found")
     from io import BytesIO
     from fastapi.responses import StreamingResponse
-    return StreamingResponse(BytesIO(_signed_contract_pdf(db, signature)), media_type="application/pdf",
+    return StreamingResponse(BytesIO(_signed_contract_pdf(db, signature, row)), media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="onecore-contract-{row.contract_number}.pdf"',
                  "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
