@@ -915,7 +915,7 @@ def download_legal_document_pdf(
     if not row:
         raise HTTPException(404, "Legal document version not found")
     signature = db.query(PlatformDocumentSignature).filter_by(document_type="legal", document_id=str(row.id), document_version=int(_payload(row).get("version") or 1)).first()
-    output = BytesIO(_signed_pdf_bytes(db, signature)) if signature is not None else _build_legal_pdf(row, db)
+    output = BytesIO(_signed_pdf_bytes(db, signature, row)) if signature is not None else _build_legal_pdf(row, db)
     if row.status == "published" and signature is None:
         raise HTTPException(409, "Published document is missing its digital signature record")
     _audit(db, user, row, "legal_document.pdf_exported", "Cryptographically verified PDF export")
