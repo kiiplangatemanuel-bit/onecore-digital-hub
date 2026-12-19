@@ -16,7 +16,7 @@ def test_alembic_migrations_have_one_merged_head():
     assert len(bases) == 1
     heads = script.get_heads()
     assert len(heads) == 1
-    assert heads == ["0180_transcript_composite_index"]
+    assert heads == ["0165_doc_signing_lifecycle"]
 
     corporate = script.get_revision("0071_corporate_management_suite")
     assert set(corporate.down_revision) == {
@@ -65,6 +65,12 @@ def test_alembic_migrations_have_one_merged_head():
     assert product_centre.down_revision == "0178_website_reviews"
     transcript_index = script.get_revision("0180_transcript_composite_index")
     assert transcript_index.down_revision == "0179_product_client_provisioning"
+
+    client_portal = script.get_revision("0163_client_project_portal")
+    assert client_portal.down_revision == "0162_staff_solution_groups"
+    document_signing = script.get_revision("0165_doc_signing_lifecycle")
+    assert document_signing.down_revision == "0163_client_project_portal"
+
 
     hr_onboarding = script.get_revision("0160_hr_offer_and_employee_onboarding")
     assert hr_onboarding.down_revision == "0159_bos_category_core_requirements"
