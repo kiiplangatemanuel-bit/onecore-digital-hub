@@ -49,7 +49,7 @@ def upgrade() -> None:
                 AND EXISTS (
                     SELECT 1 FROM users u
                     WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
-                      AND u.platform_role = 'ceo'
+                      AND u.platform_role IN ('ceo', 'recruitment_admin')
                       AND u.is_active = true
                 )
             )
@@ -135,6 +135,19 @@ def upgrade() -> None:
                 )
                 OR (
                     portal_key = 'careers'
+                    AND record_type = 'vacancy'
+                    AND organization_id IS NULL
+                    AND visibility = 'private'
+                    AND status = 'draft'
+                    AND EXISTS (
+                        SELECT 1 FROM users u
+                        WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                          AND u.platform_role IN ('ceo', 'recruitment_admin')
+                          AND u.is_active = true
+                    )
+                )
+                OR (
+                    portal_key = 'careers'
                     AND record_type IN ('vacancy', 'company_information')
                     AND organization_id IS NULL
                     AND visibility = 'public'
@@ -142,7 +155,7 @@ def upgrade() -> None:
                     AND EXISTS (
                         SELECT 1 FROM users u
                         WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
-                          AND u.platform_role = 'ceo'
+                          AND u.platform_role IN ('ceo', 'recruitment_admin')
                           AND u.is_active = true
                     )
                 )
