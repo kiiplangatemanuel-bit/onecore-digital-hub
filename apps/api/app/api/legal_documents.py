@@ -555,7 +555,9 @@ def sign_legal_document(
     if row.status != "approved":
         raise HTTPException(409, "Only independently approved document versions can be signed")
     stamp = _stamp_snapshot(db)
-    signing_at = datetime.now(timezone.utc).isoformat()
+    signing_at_dt = datetime.now(timezone.utc)
+    signing_at = signing_at_dt.isoformat()
+    stamp["document_signed_at"] = signing_at
     row.payload = {**_payload(row), "corporate_stamp": stamp,
                    "signed_at": signing_at, "signed_by_user_id": user.id}
     db.flush()
@@ -577,7 +579,7 @@ def sign_legal_document(
         raise HTTPException(502, "Private storage rejected the signed legal document") from exc
     try:
         signature = sign_document_bytes(db, user, document_type="legal",
-            document_id=str(row.id), document_version=version, raw=manifest, storage_key=storage_key, file_sha256=digest)
+            document_id=str(row.id), document_version=version, raw=manifest, storage_key=storage_key, file_sha256=digest, signed_at=signing_at_dt)
         row.payload = {**_payload(row), "signed_at": signature.signed_at.isoformat(),
                        "signed_by_user_id": user.id, "signed_pdf_sha256": digest,
                        "signature_key_id": signature.key_id, "signature_algorithm": signature.algorithm}
@@ -1043,7 +1045,7 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
         pdf_canvas.setFillColor(colors.HexColor("#475569"))
         pdf_canvas.setFont("Helvetica", 5.5)
         pdf_canvas.drawString(x + 3 * mm, y + box_height - 8 * mm,
-                              _pdf_escape(f"Generated: {datetime.now(timezone.utc).strftime('%d %b %Y %H:%M UTC')}"))
+                              _pdf_escape(f"Generated: {datetime.fromisoformat(stamp.get("document_signed_at")).astimezone(timezone.utc).strftime('%d %b %Y %H:%M UTC') if stamp.get("document_signed_at") else datetime.now(timezone.utc).strftime('%d %b %Y %H:%M UTC')}"))
         if contact.get("phone"):
             pdf_canvas.drawString(x + 3 * mm, y + box_height - 11 * mm,
                                   _pdf_escape(f"Tel: {contact['phone']}")[:90])
