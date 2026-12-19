@@ -1019,6 +1019,17 @@ class ProjectProgressUpdateIn(BaseModel):
 def _require_project_admin(user):
     _require_ceo_or_superadmin(user)
 
+def _require_project_delivery_editor(user, db, project_id):
+    role = str(user.platform_role or '').strip().lower()
+    if role in {'ceo', 'root_superadmin', 'client_delivery_manager'}:
+        return
+    if role == 'product_developer':
+        assigned = db.query(CorporateProjectAssignment).filter_by(
+            project_id=project_id, staff_user_id=user.id, status='active').first()
+        if assigned:
+            return
+    raise HTTPException(403, 'You must be assigned to this project to manage delivery progress')
+
 def _representative_dict(row):
     return {"id": row.id, "project_id": row.project_id, "full_name": row.full_name,
             "email": row.email, "phone": row.phone, "status": row.status,
@@ -1216,12 +1227,27 @@ def get_client_project_progress(project_id: int, user: User = Depends(current_us
                 "progress_percent": x.progress_percent,
                 "published_at": x.published_at.isoformat() if x.published_at else None} for x in updates]}
 
+@router.get("/staff/project-delivery/projects")
+def list_staff_delivery_projects(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    role = str(user.platform_role or '').strip().lower()
+    if role not in {'ceo', 'root_superadmin', 'client_delivery_manager', 'product_developer'}:
+        raise HTTPException(403, 'Project delivery workspace access required')
+    query = db.query(CorporateProject)
+    if role == 'product_developer':
+        assigned_ids = db.query(CorporateProjectAssignment.project_id).filter_by(
+            staff_user_id=user.id, status='active').subquery()
+        query = query.filter(CorporateProject.id.in_(assigned_ids))
+    rows = query.order_by(CorporateProject.created_at.desc()).limit(500).all()
+    return [{'id': x.id, 'name': x.name, 'status': x.status,
+        'start_date': x.start_date.isoformat() if x.start_date else None,
+        'due_date': x.due_date.isoformat() if x.due_date else None} for x in rows]
+
 @router.get("/projects/{project_id}/milestones")
 def list_project_milestones(project_id: int, user: User = Depends(current_user),
                             db: Session = Depends(get_db)):
-    _require_project_admin(user)
     if not db.get(CorporateProject, project_id):
         raise HTTPException(404, "Project not found")
+    _require_project_delivery_editor(user, db, project_id)
     rows = db.query(CorporateProjectMilestone).filter_by(project_id=project_id).order_by(
         CorporateProjectMilestone.sort_order, CorporateProjectMilestone.id).all()
     return [{"id": x.id, "title": x.title, "description": x.description, "status": x.status,
@@ -1233,9 +1259,9 @@ def list_project_milestones(project_id: int, user: User = Depends(current_user),
 @router.get("/projects/{project_id}/progress-updates")
 def list_project_progress_updates(project_id: int, user: User = Depends(current_user),
                                   db: Session = Depends(get_db)):
-    _require_project_admin(user)
     if not db.get(CorporateProject, project_id):
         raise HTTPException(404, "Project not found")
+    _require_project_delivery_editor(user, db, project_id)
     rows = db.query(CorporateProjectProgressUpdate).filter_by(project_id=project_id).order_by(
         CorporateProjectProgressUpdate.created_at.desc()).limit(200).all()
     return [{"id": x.id, "title": x.title, "message": x.message,
@@ -1246,8 +1272,8 @@ def list_project_progress_updates(project_id: int, user: User = Depends(current_
 @router.post("/projects/{project_id}/milestones", status_code=201)
 def create_project_milestone(project_id: int, payload: ProjectMilestoneIn,
         user: User = Depends(current_user), db: Session = Depends(get_db)):
-    _require_project_admin(user)
     if not db.get(CorporateProject, project_id): raise HTTPException(404, "Project not found")
+    _require_project_delivery_editor(user, db, project_id)
     if payload.status not in {"planned", "in_progress", "blocked", "completed"}:
         raise HTTPException(422, "Invalid milestone status")
     if payload.due_at and payload.starts_at and payload.due_at < payload.starts_at:
@@ -1262,8 +1288,11 @@ def create_project_milestone(project_id: int, payload: ProjectMilestoneIn,
 @router.post("/projects/{project_id}/progress-updates", status_code=201)
 def create_project_progress_update(project_id: int, payload: ProjectProgressUpdateIn,
         user: User = Depends(current_user), db: Session = Depends(get_db)):
-    _require_project_admin(user)
     if not db.get(CorporateProject, project_id): raise HTTPException(404, "Project not found")
+    _require_project_delivery_editor(user, db, project_id)
+    role = str(user.platform_role or "").strip().lower()
+    if role not in {"ceo", "root_superadmin"} and payload.visibility == "approved":
+        raise HTTPException(403, "Only the CEO or Root Superadmin can publish a client-visible progress update")
     if payload.visibility not in {"internal", "approved"}:
         raise HTTPException(422, "Visibility must be internal or approved")
     now = datetime.now(timezone.utc)
