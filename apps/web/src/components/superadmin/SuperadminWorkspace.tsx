@@ -475,7 +475,7 @@ export function SuperadminWorkspace() {
         ) : activeTab === "website" ? (
           <div className="space-y-6">
             <PublicAppearancePanel canManage={canManagePlatformArea(permissions.permissions, "global_config.manage")} />
-            <OneCoreDesignStudio />
+            <OneCoreDesignStudio canManage={canManagePlatformArea(permissions.permissions, "global_config.manage")} />
             <HomepageMediaPanel
               canManage={canManagePlatformArea(permissions.permissions, "global_config.manage")}
             />
