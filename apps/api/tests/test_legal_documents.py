@@ -46,6 +46,18 @@ def _admin(db):
     return user
 
 
+def _reviewer(db):
+    reviewer = User(
+        email="ceo-reviewer@example.test",
+        full_name="Independent CEO Reviewer",
+        password_hash="unused",
+        platform_role="ceo",
+    )
+    db.add(reviewer)
+    db.commit()
+    return reviewer
+
+
 def _terms():
     return LegalDocumentIn(
         document_type="terms",
@@ -60,11 +72,12 @@ def test_superadmin_can_create_approve_publish_and_unpublish_document():
     engine = _db()
     with Session(engine) as db:
         admin = _admin(db)
+        reviewer = _reviewer(db)
         draft = create_legal_document(_terms(), admin, db)
         assert draft["status"] == "draft"
         assert draft["version"] == 1
 
-        approved = approve_legal_document(draft["id"], LegalDocumentAction(reason="Reviewed by Superadmin"), admin, db)
+        approved = approve_legal_document(draft["id"], LegalDocumentAction(reason="Independent CEO review"), reviewer, db)
         assert approved["status"] == "approved"
         assert approved["approved_by_user_id"] == admin.id
 
@@ -87,8 +100,9 @@ def test_editing_published_document_creates_new_version_without_replacing_live_c
     engine = _db()
     with Session(engine) as db:
         admin = _admin(db)
+        reviewer = _reviewer(db)
         first = create_legal_document(_terms(), admin, db)
-        approve_legal_document(first["id"], LegalDocumentAction(reason="Approve v1"), admin, db)
+        approve_legal_document(first["id"], LegalDocumentAction(reason="Independent CEO review v1"), reviewer, db)
         publish_legal_document(first["id"], LegalDocumentAction(reason="Publish v1"), admin, db)
 
         second = edit_legal_document(
@@ -101,7 +115,7 @@ def test_editing_published_document_creates_new_version_without_replacing_live_c
         assert second["status"] == "draft"
         assert get_published_legal_document("terms", db)["version"] == 1
 
-        approve_legal_document(second["id"], LegalDocumentAction(reason="Approve v2"), admin, db)
+        approve_legal_document(second["id"], LegalDocumentAction(reason="Independent CEO review v2"), reviewer, db)
         publish_legal_document(second["id"], LegalDocumentAction(reason="Publish v2"), admin, db)
         assert get_published_legal_document("terms", db)["version"] == 2
 
@@ -115,6 +129,7 @@ def test_unapproved_versions_cannot_be_published_and_public_read_is_published_on
     engine = _db()
     with Session(engine) as db:
         admin = _admin(db)
+        reviewer = _reviewer(db)
         draft = create_legal_document(_terms(), admin, db)
         with pytest.raises(HTTPException) as denied:
             publish_legal_document(draft["id"], LegalDocumentAction(reason="Attempt early publication"), admin, db)
@@ -129,6 +144,7 @@ def test_legal_document_slug_cannot_be_reused_while_document_exists():
     engine = _db()
     with Session(engine) as db:
         admin = _admin(db)
+        reviewer = _reviewer(db)
         create_legal_document(_terms(), admin, db)
         duplicate = _terms().model_copy(update={"title": "Replacement terms"})
         with pytest.raises(HTTPException) as conflict:
@@ -141,6 +157,7 @@ def test_superadmin_legal_pdf_uses_platform_download_response():
     engine = _db()
     with Session(engine) as db:
         admin = _admin(db)
+        reviewer = _reviewer(db)
         draft = create_legal_document(_terms(), admin, db)
         response = download_legal_document_pdf(draft["id"], admin, db)
         assert response.media_type == "application/pdf"
@@ -164,6 +181,7 @@ def test_published_brand_asset_snapshot_pins_uploaded_png_and_rejects_unpublishe
     engine = _db()
     with Session(engine) as db:
         admin = _admin(db)
+        reviewer = _reviewer(db)
         db.add(PlatformGlobalConfig(
             config_key="public_site_media:abc123",
             version=1,
@@ -192,4 +210,31 @@ def test_published_brand_asset_snapshot_pins_uploaded_png_and_rejects_unpublishe
         with pytest.raises(HTTPException) as missing:
             _published_brand_asset_snapshot(db, "def456")
         assert missing.value.status_code == 409
+    engine.dispose()
+
+
+def test_document_author_cannot_approve_their_own_draft():
+    engine = _db()
+    with Session(engine) as db:
+        author = _admin(db)
+        reviewer = _reviewer(db)
+        draft = create_legal_document(_terms(), author, db)
+
+        with pytest.raises(HTTPException) as denied:
+            approve_legal_document(
+                draft["id"],
+                LegalDocumentAction(reason="Self-approval attempt"),
+                author,
+                db,
+            )
+        assert denied.value.status_code == 403
+
+        approved = approve_legal_document(
+            draft["id"],
+            LegalDocumentAction(reason="Independent review"),
+            reviewer,
+            db,
+        )
+        assert approved["status"] == "approved"
+        assert approved["approved_by_user_id"] == reviewer.id
     engine.dispose()
