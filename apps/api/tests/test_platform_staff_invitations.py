@@ -1,5 +1,3 @@
-from datetime import datetime, timezone, timedelta
-
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import create_engine
