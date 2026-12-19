@@ -45,6 +45,7 @@ def upgrade() -> None:
             )
             OR (
                 portal_key = 'careers'
+                AND organization_id IS NULL
                 AND EXISTS (
                     SELECT 1 FROM users u
                     WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
@@ -145,6 +146,7 @@ def upgrade() -> None:
             )
             OR (
                 portal_key = 'careers'
+                AND organization_id IS NULL
                 AND EXISTS (
                     SELECT 1 FROM users u
                     WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
@@ -178,6 +180,7 @@ def upgrade() -> None:
             )
             OR (
                 portal_key = 'careers'
+                AND organization_id IS NULL
                 AND EXISTS (
                     SELECT 1 FROM users u
                     WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
