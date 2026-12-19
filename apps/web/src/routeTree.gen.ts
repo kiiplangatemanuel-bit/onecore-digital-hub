@@ -27,6 +27,8 @@ import { Route as MfaSetupRouteImport } from './routes/mfa-setup'
 import { Route as NewsRouteImport } from './routes/news'
 import { Route as PartnersRouteImport } from './routes/partners'
 import { Route as PricingRouteImport } from './routes/pricing'
+import { Route as PoliciesRouteImport } from './routes/policies'
+import { Route as StaffsAcceptInvitationRouteImport } from './routes/staffs.accept-invitation'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as ProductsRouteImport } from './routes/products'
 import { Route as RegisterRouteImport } from './routes/register'
@@ -170,6 +172,11 @@ const PricingRoute = PricingRouteImport.update({
   path: '/pricing',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PoliciesRoute = PoliciesRouteImport.update({
+  id: '/policies',
+  path: '/policies',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PrivacyRoute = PrivacyRouteImport.update({
   id: '/privacy',
   path: '/privacy',
@@ -279,6 +286,11 @@ const AdminLoginRoute = AdminLoginRouteImport.update({
 const StaffsLoginRoute = StaffsLoginRouteImport.update({
   id: '/staffs/login',
   path: '/staffs/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const StaffsAcceptInvitationRoute = StaffsAcceptInvitationRouteImport.update({
+  id: '/staffs/accept-invitation',
+  path: '/staffs/accept-invitation',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppModuleRoute = AppModuleRouteImport.update({
@@ -451,6 +463,7 @@ export interface FileRoutesByFullPath {
   '/news': typeof NewsRouteWithChildren
   '/partners': typeof PartnersRouteWithChildren
   '/pricing': typeof PricingRoute
+  '/policies': typeof PoliciesRoute
   '/privacy': typeof PrivacyRoute
   '/products': typeof ProductsRouteWithChildren
   '/register': typeof RegisterRoute
@@ -472,6 +485,7 @@ export interface FileRoutesByFullPath {
   '/admin/corporate': typeof AdminCorporateRoute
   '/admin/login': typeof AdminLoginRoute
   '/staffs/login': typeof StaffsLoginRoute
+  '/staffs/accept-invitation': typeof StaffsAcceptInvitationRoute
   '/app/$module': typeof AppModuleRoute
   '/app/ai': typeof AppAiRoute
   '/app/billing': typeof AppBillingRoute
@@ -1544,6 +1558,7 @@ const rootRouteChildren: RootRouteChildren = {
   NewsRoute: NewsRouteWithChildren,
   PartnersRoute: PartnersRouteWithChildren,
   PricingRoute: PricingRoute,
+  PoliciesRoute: PoliciesRoute,
   PrivacyRoute: PrivacyRoute,
   ProductsRoute: ProductsRouteWithChildren,
   RegisterRoute: RegisterRoute,
@@ -1564,6 +1579,7 @@ const rootRouteChildren: RootRouteChildren = {
   AccountSecurityRoute: AccountSecurityRoute,
   RegistrationRecoverRoute: RegistrationRecoverRoute,
   StaffsLoginRoute: StaffsLoginRoute,
+  StaffsAcceptInvitationRoute: StaffsAcceptInvitationRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
