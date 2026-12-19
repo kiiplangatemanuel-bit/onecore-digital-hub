@@ -29,7 +29,12 @@ const fields: Record<Kind,Array<{key:string;label:string;required?:boolean;place
     {key:"product",label:"Requested product or service",required:true},
     {key:"request_summary",label:"Requested scope / requirements",required:true},
     {key:"source_reference",label:"Source document reference (secure file ID or reference)",required:true},
-    {key:"requested_timeline",label:"Requested timeline"},{key:"commercial_notes",label:"Commercial notes"},
+    {key:"requested_timeline",label:"Requested timeline"},
+    {key:"quote_reference",label:"Quotation reference"},
+    {key:"quoted_amount",label:"Quoted amount"},{key:"currency",label:"Currency (e.g. KES)"},
+    {key:"valid_until",label:"Quotation valid until"},{key:"follow_up_at",label:"Next follow-up date"},
+    {key:"assigned_staff_user_id",label:"Assigned OneCore staff user ID"},
+    {key:"commercial_notes",label:"Commercial notes"},
   ],
   delivery:[
     {key:"client_id",label:"Internal client record ID",required:true},
