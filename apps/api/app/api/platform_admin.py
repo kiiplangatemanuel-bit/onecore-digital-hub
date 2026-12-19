@@ -43,6 +43,7 @@ PLATFORM_ROLE_CATALOG = [
     {"code": "release_manager", "name": "Release Manager", "scope": "Release coordination, approvals and rollout governance.", "assignable": True},
     {"code": "analytics_admin", "name": "Analytics Admin", "scope": "Privacy-preserving platform analytics and reporting.", "assignable": True},
     {"code": "recruitment_admin", "name": "Recruitment Admin", "scope": "Careers and recruitment portal workflow administration.", "assignable": True},
+    {"code": "product_developer", "name": "Product Delivery Developer", "scope": "Only assigned client delivery tasks; no client register, quotation, role, or platform administration.", "assignable": True},
 ]
 PLATFORM_ROLE_CODES = tuple(role["code"] for role in PLATFORM_ROLE_CATALOG)
 
@@ -51,7 +52,7 @@ class PlatformRoleIn(BaseModel):
     platform_role: Literal[
         "platform_admin", "ceo", "security_admin", "cms_admin", "support_admin",
         "developer_api_admin", "maintenance_admin", "incident_commander",
-        "release_manager", "analytics_admin", "recruitment_admin",
+        "release_manager", "analytics_admin", "recruitment_admin", "product_developer",
     ]
     reason: str = Field(min_length=3, max_length=500)
 
