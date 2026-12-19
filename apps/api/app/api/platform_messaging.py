@@ -90,7 +90,7 @@ def create_conversation(payload: ConversationCreate, user: User = Depends(requir
     staff = db.query(User).filter(User.id.in_(recipient_ids), User.is_active.is_(True), User.platform_role.notin_(["customer", ""])).all()
     if {row.id for row in staff} != recipient_ids:
         raise HTTPException(404, "One or more OneCore staff recipients were not found")
-    row = PlatformConversation(created_by_user_id=user.id, title=payload.title.strip(), is_group=len(recipient_ids) > 1)
+    names = [item.full_name.strip() or item.email for item in staff]\n    default_title = ", ".join(names[:3]) + (f" +{len(names) - 3}" if len(names) > 3 else "")\n    row = PlatformConversation(created_by_user_id=user.id, title=payload.title.strip() or default_title, is_group=len(recipient_ids) > 1)
     db.add(row); db.flush()
     db.add(PlatformConversationMember(conversation_id=row.id, user_id=user.id))
     for recipient_id in sorted(recipient_ids):
