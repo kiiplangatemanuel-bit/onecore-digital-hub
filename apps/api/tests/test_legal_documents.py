@@ -109,7 +109,7 @@ def test_superadmin_can_create_approve_publish_and_unpublish_document(monkeypatc
         approved = approve_legal_document(draft["id"], LegalDocumentAction(reason="Independent CEO review"), reviewer, db)
         assert approved["status"] == "approved"
         _signed_fixture(db, db.get(PortalWorkflowRecord, draft["id"]), reviewer)
-        monkeypatch.setattr("app.api.legal_documents._signed_pdf_bytes", lambda _db, _signature: b"%PDF signed test bytes")
+        monkeypatch.setattr("app.api.legal_documents._signed_pdf_bytes", lambda _db, _signature, _row: b"%PDF signed test bytes")
         monkeypatch.setattr("app.api.legal_documents.require_active_signing_key", lambda _db, key_id: "test-key")
         assert approved["approved_by_user_id"] == reviewer.id
 
