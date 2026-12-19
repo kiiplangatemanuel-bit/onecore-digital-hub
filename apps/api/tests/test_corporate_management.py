@@ -21,6 +21,8 @@ def test_corporate_management_tables_are_registered():
 def test_corporate_management_routes_are_registered():
     paths = set(app.openapi()["paths"])
     assert "/api/v1/corporate/dashboard" in paths
+    assert "/api/v1/corporate/ceo/dashboard" in paths
+    assert "/api/v1/corporate/ceo/trends" in paths
     assert "/api/v1/corporate/leads" in paths
     assert "/api/v1/corporate/leads/{lead_id}/convert-to-customer" in paths
     assert "/api/v1/corporate/customers" in paths
@@ -42,3 +44,39 @@ def test_corporate_management_migration_is_additive_and_platform_restricted():
     assert "FORCE ROW LEVEL SECURITY" in source
     assert "root_superadmin" in source and "platform_admin" in source
     assert "op.drop_table(table)" in source
+
+
+
+def test_ceo_dashboard_rejects_non_ceo_roles_before_querying_data():
+    from types import SimpleNamespace
+
+    import pytest
+    from fastapi import HTTPException
+
+    from app.api.corporate_management import ceo_executive_dashboard
+
+    with pytest.raises(HTTPException) as error:
+        ceo_executive_dashboard(
+            user=SimpleNamespace(platform_role="product_developer"),
+            db=None,
+        )
+    assert error.value.status_code == 403
+
+
+def test_ceo_dashboard_allows_ceo_identity_to_pass_role_gate():
+    from types import SimpleNamespace
+
+    from app.api.corporate_management import ceo_executive_dashboard
+
+    # The role check runs before any database access. A sentinel DB confirms
+    # the CEO identity passes that guard and reaches the aggregation layer.
+    class QuerySentinel:
+        def query(self, *args, **kwargs):
+            raise RuntimeError("CEO role gate passed; aggregation requires a database fixture")
+
+    try:
+        ceo_executive_dashboard(user=SimpleNamespace(platform_role="ceo"), db=QuerySentinel())
+    except RuntimeError as error:
+        assert "role gate passed" in str(error)
+    else:
+        raise AssertionError("Expected the aggregation layer to be reached")

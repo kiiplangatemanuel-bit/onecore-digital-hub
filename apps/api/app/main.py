@@ -41,6 +41,7 @@ from app.core import tax_models  # noqa: F401 - register Stage 19 tax and eTIMS 
 from app.core import website_review_models  # noqa: F401 - register customer website reviews and reports tables
 from app.core import platform_product_models  # noqa: F401 - register product packages, profiles and provisioning jobs
 from app.core import client_implementation_models  # noqa: F401 - register Superadmin client implementation tasks
+from app.core import platform_messaging_models  # noqa: F401 - register OneCore internal staff messaging
 from app.core.security import hash_password, set_verified_user_context
 from app.api.routes import router
 from app.api.inventory_completion import router as inventory_completion_router
@@ -97,6 +98,7 @@ from app.api.developer_access import router as developer_access_router
 from app.api.developer_webhooks import router as developer_webhooks_router
 from app.api.platform_commerce import router as platform_commerce_router
 from app.api.platform_admin import router as platform_admin_router
+from app.api.platform_messaging import router as platform_messaging_router
 from app.api.product_centre import router as product_centre_router
 from app.api.client_implementation import router as client_implementation_router
 from app.api.catalogue_price_approvals import router as catalogue_price_approvals_router
@@ -450,6 +452,7 @@ app.include_router(developer_access_router)
 app.include_router(developer_webhooks_router)
 app.include_router(platform_commerce_router)
 app.include_router(platform_admin_router)
+app.include_router(platform_messaging_router)
 app.include_router(product_centre_router)
 app.include_router(client_implementation_router)
 app.include_router(catalogue_price_approvals_router)

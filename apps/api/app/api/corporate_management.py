@@ -120,6 +120,89 @@ def dashboard(user: User = Depends(require_platform_admin), db: Session = Depend
         "open_support_tickets": db.query(func.count(SupportTicket.id)).filter(SupportTicket.status.notin_(["resolved","closed"])).scalar() or 0,
     }
 
+@router.get("/ceo/dashboard")
+def ceo_executive_dashboard(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """CEO-only executive summary; root superadmin retains break-glass visibility."""
+    role = str(user.platform_role or "").strip().lower()
+    if role not in {"ceo", "root_superadmin"}:
+        raise HTTPException(403, "CEO executive workspace access required")
+
+    now = datetime.now(timezone.utc)
+    stage_counts = {
+        stage: db.query(func.count(CorporateLead.id)).filter_by(stage=stage).scalar() or 0
+        for stage in sorted(STAGES)
+    }
+    open_pipeline = db.query(func.coalesce(func.sum(CorporateLead.estimated_value), 0)).filter(
+        CorporateLead.stage.notin_(["won", "lost"])
+    ).scalar()
+    won_value = db.query(func.coalesce(func.sum(CorporateLead.estimated_value), 0)).filter_by(stage="won").scalar()
+    active_contract_value = db.query(func.coalesce(func.sum(CorporateContract.value), 0)).filter(
+        CorporateContract.status == "active"
+    ).scalar()
+    project_statuses = ("planned", "active", "on_hold", "completed", "cancelled")
+    project_counts = {
+        status: db.query(func.count(CorporateProject.id)).filter_by(status=status).scalar() or 0
+        for status in project_statuses
+    }
+    overdue_followups = db.query(func.count(CorporateFollowUp.id)).filter(
+        CorporateFollowUp.status == "pending",
+        CorporateFollowUp.due_at < now,
+    ).scalar() or 0
+
+    return {
+        "generated_at": now.isoformat(),
+        "kpis": {
+            "leads": db.query(func.count(CorporateLead.id)).scalar() or 0,
+            "customers": db.query(func.count(CorporateCustomer.id)).scalar() or 0,
+            "active_contracts": db.query(func.count(CorporateContract.id)).filter_by(status="active").scalar() or 0,
+            "active_projects": project_counts["active"],
+            "active_staff": db.query(func.count(CorporateStaff.id)).filter_by(is_active=True).scalar() or 0,
+            "open_support_tickets": db.query(func.count(SupportTicket.id)).filter(
+                SupportTicket.status.notin_(["resolved", "closed"])
+            ).scalar() or 0,
+            "overdue_followups": overdue_followups,
+        },
+        "pipeline": {
+            "stage_counts": stage_counts,
+            "open_value_kes": str(open_pipeline or 0),
+            "won_value_kes": str(won_value or 0),
+        },
+        "contracts": {"active_value_kes": str(active_contract_value or 0)},
+        "projects": {"status_counts": project_counts},
+    }
+
+
+@router.get("/ceo/trends")
+def ceo_executive_trends(months: int = Query(default=12, ge=1, le=36),
+                         user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Monthly executive activity counts, limited to the CEO and root superadmin."""
+    role = str(user.platform_role or "").strip().lower()
+    if role not in {"ceo", "root_superadmin"}:
+        raise HTTPException(403, "CEO executive workspace access required")
+    from dateutil.relativedelta import relativedelta
+    now = datetime.now(timezone.utc)
+    first_month = (now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+                   - relativedelta(months=months - 1))
+    def monthly_counts(model):
+        rows = db.query(
+            func.date_trunc("month", model.created_at).label("month"),
+            func.count(model.id).label("total"),
+        ).filter(model.created_at >= first_month).group_by(
+            func.date_trunc("month", model.created_at)
+        ).all()
+        return {row.month.strftime("%Y-%m"): int(row.total) for row in rows if row.month}
+    leads = monthly_counts(CorporateLead)
+    contracts = monthly_counts(CorporateContract)
+    projects = monthly_counts(CorporateProject)
+    result = []
+    for offset in range(months):
+        month = first_month + relativedelta(months=offset)
+        key = month.strftime("%Y-%m")
+        result.append({"month": key, "leads": leads.get(key, 0),
+                       "contracts": contracts.get(key, 0), "projects": projects.get(key, 0)})
+    return {"generated_at": now.isoformat(), "months": result}
+
+
 @router.get("/leads")
 def list_leads(stage: str | None = None, q: str | None = Query(default=None, max_length=120),
                user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):

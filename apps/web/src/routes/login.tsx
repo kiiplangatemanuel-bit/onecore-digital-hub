@@ -250,6 +250,7 @@ export function LoginForm({
     "recruitment_admin",
     "product_developer",
     "client_delivery_manager",
+    "ceo",
   ];
   const privileged = privilegedRoles.includes(role);
   const canOpenAdmin = superadminMode
@@ -288,7 +289,7 @@ export function LoginForm({
       return;
     }
     if (staffMode) {
-      if (privileged && role !== "root_superadmin") void navigate({ to: "/admin" });
+      if (privileged && role !== "root_superadmin") void navigate({ to: role === "ceo" ? "/ceo" : "/staffs/messages" });
       else {
         api.logout();
         setAccessMessage("This account does not have an authorized OneCore staff administration role.");

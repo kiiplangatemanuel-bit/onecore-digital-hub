@@ -1,4 +1,6 @@
 import { Link } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { isApiConfigured, publicApiRequest } from "@/lib/api";
 import { COMPANY, offerings, type NavLink } from "@/lib/site";
 import { PublicContactDetails } from "./PublicContactDetails";
 
@@ -62,13 +64,29 @@ function FooterLinks({ links }: { links: { label: string; to: string; slug?: str
   );
 }
 
+function FooterCopyright() {
+  const configured = isApiConfigured();
+  const query = useQuery({
+    queryKey: ["onecore-public-contact"],
+    queryFn: () => publicApiRequest<{ copyright_text?: string; copyright_year_mode?: "automatic" | "fixed"; copyright_year?: number | null; powered_by_text?: string }>("/public-site/profile"),
+    enabled: configured,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+  const settings = query.data;
+  const year = settings?.copyright_year_mode === "fixed" && settings.copyright_year
+    ? settings.copyright_year : new Date().getFullYear();
+  const statement = settings?.copyright_text || "All rights reserved.";
+  const poweredBy = settings?.powered_by_text || "Powered by OneCore";
+  return <><span>© {year} {COMPANY}. {statement}</span><span className="font-semibold tracking-wide">{poweredBy}</span></>;
+}
+
 export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
   if (minimal) {
     return (
       <footer data-onecore-public-footer="true" className="border-t border-white/10 bg-[#1b2d3b]">
         <div className="container-page flex flex-col items-center gap-1 py-5 text-center text-xs text-slate-300">
-          <span>© {new Date().getFullYear()} {COMPANY}</span>
-          <span className="font-semibold tracking-wide">Powered by OneCore</span>
+          <FooterCopyright />
         </div>
       </footer>
     );
@@ -111,7 +129,7 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
       </div>
       <div className="border-t border-white/10">
         <div className="container-page flex flex-col items-center justify-center py-8 text-center text-xs text-slate-300">
-          <p>© {new Date().getFullYear()} {COMPANY}. All rights reserved.</p>
+          <FooterCopyright />
         </div>
       </div>
     </footer>

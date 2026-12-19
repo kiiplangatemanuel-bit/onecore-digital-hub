@@ -6,6 +6,7 @@ from sqlalchemy import engine_from_config, pool, text
 from app.core.config import settings
 from app.core.database import Base, normalized_database_url
 from app.core import models  # noqa: F401 - register all mapped tables
+from app.core import platform_messaging_models  # noqa: F401 - register private staff messaging tables
 from app.core import education_models  # noqa: F401 - register higher-education tables
 from app.core import education_academic_models  # noqa: F401 - register university academic tables
 from app.core import education_exam_models  # noqa: F401 - register university examination tables
