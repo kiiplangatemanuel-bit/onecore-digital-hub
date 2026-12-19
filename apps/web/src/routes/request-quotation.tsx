@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/api";
+import { publicApiRequest } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
@@ -21,7 +21,7 @@ function RequestQuotation() {
   const [form,setForm] = useState<FormState>(initial);
   const [reference,setReference] = useState("");
   const submit = useMutation({
-    mutationFn: () => apiRequest<{accepted:boolean;reference?:string;message:string}>("/corporate/public/quotations",{method:"POST",body:form}),
+    mutationFn: () => publicApiRequest<{accepted:boolean;reference?:string;message:string}>("/corporate/public/quotations",{method:"POST",body:form}),
     onSuccess: (result) => { setReference(result.reference ?? ""); setForm(initial); toast.success("Project request received"); },
     onError: (error) => toast.error(error instanceof Error ? error.message : "Unable to submit request"),
   });
