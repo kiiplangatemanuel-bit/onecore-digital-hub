@@ -21,6 +21,7 @@ def test_corporate_management_tables_are_registered():
     assert hasattr(CorporateDocument, "approved_by_user_id")
     assert hasattr(CorporateDocument, "content_sha256")
     assert hasattr(CorporateContract, "branding_snapshot")
+    assert hasattr(CorporateContract, "customer_snapshot")
     assert hasattr(CorporateContract, "approved_by_user_id")
     assert CorporateQuotation.__tablename__ == "corporate_quotations"
     assert PlatformDocumentSignature.__tablename__ == "platform_document_signatures"
