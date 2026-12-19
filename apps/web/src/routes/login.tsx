@@ -16,32 +16,26 @@ import {
 } from "@/lib/api";
 import { loginSchema } from "@/lib/validation";
 import { pageHead } from "@/lib/site";
-import { isPlatformHostname } from "@/lib/tenant-branding";
 
 export const Route = createFileRoute("/login")({
   head: () =>
-    pageHead({ title: "Log in", description: "Log in to your organisation workspace.", path: "/login" }),
+    pageHead({ title: "Log in", description: "Client access and project enquiries for OneCore services.", path: "/login" }),
   component: Login,
 });
 
 function Login() {
-  const platformHost =
-    typeof window !== "undefined" && isPlatformHostname(window.location.hostname);
-  useEffect(() => {
-    if (platformHost) window.location.replace("/support");
-  }, [platformHost]);
-  if (platformHost) {
-    return (
-      <AuthShell
-        title="Sign in through your organisation portal"
-        subtitle="Customer access is provided through the school, company or institution domain configured by OneCore."
-        footer={<>Need a new organisation portal? <Link to="/support" className="font-medium text-primary hover:underline">Request a consultation or quotation</Link>.</>}
-      >
-        <p className="text-sm text-muted-foreground">Opening the OneCore enquiry page…</p>
-      </AuthShell>
-    );
-  }
-  return <LoginForm />;
+  return (
+    <AuthShell
+      title="Client access is arranged by OneCore"
+      subtitle="OneCore Digital Hub is the private workspace for OneCore staff. Client solutions are delivered through their own applications, with access details provided by the OneCore delivery team."
+      footer={<>Planning a project? <Link to="/support" className="font-medium text-primary hover:underline">Contact OneCore or request a quotation</Link>.</>}
+    >
+      <p className="text-sm text-muted-foreground">
+        There are no client or organisation accounts in this portal. For assistance with an active
+        client solution, contact your OneCore account or delivery contact.
+      </p>
+    </AuthShell>
+  );
 }
 
 export function LoginForm({
