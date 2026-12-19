@@ -172,6 +172,37 @@ def ceo_executive_dashboard(user: User = Depends(current_user), db: Session = De
     }
 
 
+@router.get("/ceo/trends")
+def ceo_executive_trends(months: int = Query(default=12, ge=1, le=36),
+                         user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Monthly executive activity counts, limited to the CEO and root superadmin."""
+    role = str(user.platform_role or "").strip().lower()
+    if role not in {"ceo", "root_superadmin"}:
+        raise HTTPException(403, "CEO executive workspace access required")
+    from dateutil.relativedelta import relativedelta
+    now = datetime.now(timezone.utc)
+    first_month = (now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+                   - relativedelta(months=months - 1))
+    def monthly_counts(model):
+        rows = db.query(
+            func.date_trunc("month", model.created_at).label("month"),
+            func.count(model.id).label("total"),
+        ).filter(model.created_at >= first_month).group_by(
+            func.date_trunc("month", model.created_at)
+        ).all()
+        return {row.month.strftime("%Y-%m"): int(row.total) for row in rows if row.month}
+    leads = monthly_counts(CorporateLead)
+    contracts = monthly_counts(CorporateContract)
+    projects = monthly_counts(CorporateProject)
+    result = []
+    for offset in range(months):
+        month = first_month + relativedelta(months=offset)
+        key = month.strftime("%Y-%m")
+        result.append({"month": key, "leads": leads.get(key, 0),
+                       "contracts": contracts.get(key, 0), "projects": projects.get(key, 0)})
+    return {"generated_at": now.isoformat(), "months": result}
+
+
 @router.get("/leads")
 def list_leads(stage: str | None = None, q: str | None = Query(default=None, max_length=120),
                user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
