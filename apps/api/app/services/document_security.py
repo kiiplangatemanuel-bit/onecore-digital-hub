@@ -221,7 +221,7 @@ def signature_summary(row: PlatformDocumentSignature | None) -> dict | None:
     return {
         "document_type": row.document_type, "document_id": row.document_id,
         "document_version": row.document_version, "sha256": row.document_sha256,
-        "file_sha256": row.file_sha256,
+        "document_sha256": row.document_sha256, "file_sha256": row.file_sha256,
         "algorithm": row.algorithm, "key_id": row.key_id,
         "public_key_b64": row.public_key_b64, "signature_b64": row.signature_b64,
         "signer_user_id": row.signer_user_id, "signed_at": row.signed_at.isoformat(),
