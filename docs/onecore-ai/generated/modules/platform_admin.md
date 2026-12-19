@@ -348,6 +348,7 @@
 - `apps/web/src/components/superadmin/PublicAppearancePanel.tsx`
 - `apps/web/src/components/superadmin/PublicWebsitePanel.tsx`
 - `apps/web/src/components/superadmin/ReviewModerationPanel.tsx`
+- `apps/web/src/components/superadmin/SuperadminDashboardOverview.tsx`
 - `apps/web/src/components/superadmin/SuperadminDocumentsPanel.tsx`
 - `apps/web/src/components/superadmin/SuperadminManagement.tsx`
 - `apps/web/src/components/superadmin/SuperadminWorkspace.tsx`
@@ -367,6 +368,7 @@
 - `apps/web/src/test/superadmin-workspace.test.ts`
 - `docs/FINANCIAL_INSTITUTIONS_PLATFORM_INTELLIGENCE_INTEGRITY.md`
 - `docs/INDUSTRY_PLATFORM_WORKFLOWS.md`
+- `docs/ONECORE_PLATFORM_SCOPE.md`
 - `docs/ONECORE_UNIFIED_PLATFORM_IMPLEMENTATION_PLAN.md`
 - `docs/ORGANIZATION_DEPARTMENT_OPERATIONS.md`
 - `docs/PLATFORM_ADMIN_ROLES.md`

@@ -316,6 +316,8 @@
 - `0183_healthcare_product_profile_types`
 - `0184_client_implementation_workflow`
 - `0185_portal_workflow_runtime_grants`
+- `0186_restore_identity_and_client_workflow_rls`
+- `0187_alembic_version_outside_rls`
 
 ## Permission references
 - `has_effective_permission(db, membership, "finance", "read"):`
@@ -1286,6 +1288,7 @@
 - `apps/api/migrations/versions/0179_product_client_provisioning.py`
 - `apps/api/migrations/versions/0184_client_implementation_workflow.py`
 - `apps/api/migrations/versions/0185_portal_workflow_runtime_grants.py`
+- `apps/api/migrations/versions/0187_alembic_version_outside_rls.py`
 - `apps/api/onecore.manifest.json`
 - `apps/api/requirements.txt`
 - `apps/api/scripts/__init__.py`
