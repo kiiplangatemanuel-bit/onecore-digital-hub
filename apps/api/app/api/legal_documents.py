@@ -187,6 +187,11 @@ def _out(row: PortalWorkflowRecord) -> dict:
         "published_by_user_id": p.get("published_by_user_id"),
         "published_at": p.get("published_at"),
         "unpublished_at": p.get("unpublished_at"),
+        "signed_at": p.get("signed_at"),
+        "signed_by_user_id": p.get("signed_by_user_id"),
+        "signed_pdf_sha256": p.get("signed_pdf_sha256"),
+        "signature_key_id": p.get("signature_key_id"),
+        "signature_algorithm": p.get("signature_algorithm"),
     }
 
 
