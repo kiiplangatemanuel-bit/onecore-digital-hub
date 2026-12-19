@@ -2,16 +2,20 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
+from datetime import datetime, timezone
 
 from app.core.database import Base
 from app.core.models import AuditEvent, Organization, PortalWorkflowRecord, User
-from app.core.platform_catalog_models import PlatformGlobalConfig
+from app.core.platform_catalog_models import PlatformGlobalConfig, PlatformDocumentSignature
+from app.core.config import settings
+from cryptography.fernet import Fernet
 from app.api.legal_documents import (
     LegalDocumentAction, LegalDocumentIn, LegalDocumentPatch,
     create_legal_document, edit_legal_document, approve_legal_document,
     _published_brand_asset_snapshot,
     publish_legal_document, unpublish_legal_document,
     legal_document_versions, get_published_legal_document, download_legal_document_pdf,
+    SignatureActivationIn, activate_company_signature, sign_legal_document, verify_published_legal_document,
 )
 
 
@@ -19,7 +23,7 @@ def _db():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(
         engine,
-        tables=[User.__table__, Organization.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__, PlatformGlobalConfig.__table__],
+        tables=[User.__table__, Organization.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__, PlatformGlobalConfig.__table__, PlatformDocumentSignature.__table__],
     )
     return engine
 
@@ -58,6 +62,31 @@ def _reviewer(db):
     return reviewer
 
 
+def _signed_fixture(db, row, signer):
+    payload = dict(row.payload)
+    payload["corporate_stamp"] = {
+        "signature_version": 2,
+        "signature_object_key": "platform/legal/company-signatures/test-signature",
+        "signature_sha256": "b" * 64,
+        "signer_name": "Authorised CEO",
+        "signer_title": "Chief Executive Officer",
+        "authorization_reference": "BOARD-RESOLUTION-001",
+        "signature_activated_at": "2026-12-19T00:00:00+00:00",
+        "signature_activation_key_id": "test-key",
+        "logo": None, "company_stamp": None, "contact": {},
+    }
+    row.payload = payload
+    db.add(PlatformDocumentSignature(
+        document_type="legal", document_id=str(row.id),
+        document_version=int(payload.get("version") or 1),
+        document_sha256="a" * 64, signature_b64="AA==",
+        public_key_b64="AA==", key_id="test-key", algorithm="Ed25519",
+        signer_user_id=signer.id, signed_at=datetime.now(timezone.utc),
+        storage_key="platform/legal/signed-documents/test.pdf",
+    ))
+    db.flush()
+
+
 def _terms():
     return LegalDocumentIn(
         document_type="terms",
@@ -68,7 +97,7 @@ def _terms():
     )
 
 
-def test_superadmin_can_create_approve_publish_and_unpublish_document():
+def test_superadmin_can_create_approve_publish_and_unpublish_document(monkeypatch):
     engine = _db()
     with Session(engine) as db:
         admin = _admin(db)
@@ -79,6 +108,8 @@ def test_superadmin_can_create_approve_publish_and_unpublish_document():
 
         approved = approve_legal_document(draft["id"], LegalDocumentAction(reason="Independent CEO review"), reviewer, db)
         assert approved["status"] == "approved"
+        _signed_fixture(db, db.get(PortalWorkflowRecord, draft["id"]), reviewer)
+        monkeypatch.setattr("app.api.legal_documents._signed_pdf_bytes", lambda _db, _signature: b"%PDF signed test bytes")
         assert approved["approved_by_user_id"] == reviewer.id
 
         published = publish_legal_document(draft["id"], LegalDocumentAction(reason="Publish official terms"), admin, db)
@@ -96,13 +127,15 @@ def test_superadmin_can_create_approve_publish_and_unpublish_document():
     engine.dispose()
 
 
-def test_editing_published_document_creates_new_version_without_replacing_live_copy():
+def test_editing_published_document_creates_new_version_without_replacing_live_copy(monkeypatch):
     engine = _db()
     with Session(engine) as db:
         admin = _admin(db)
         reviewer = _reviewer(db)
         first = create_legal_document(_terms(), admin, db)
         approve_legal_document(first["id"], LegalDocumentAction(reason="Independent CEO review v1"), reviewer, db)
+        _signed_fixture(db, db.get(PortalWorkflowRecord, first["id"]), reviewer)
+        monkeypatch.setattr("app.api.legal_documents._signed_pdf_bytes", lambda _db, _signature: b"%PDF signed test bytes")
         publish_legal_document(first["id"], LegalDocumentAction(reason="Publish v1"), admin, db)
 
         second = edit_legal_document(
@@ -116,6 +149,7 @@ def test_editing_published_document_creates_new_version_without_replacing_live_c
         assert get_published_legal_document("terms", db)["version"] == 1
 
         approve_legal_document(second["id"], LegalDocumentAction(reason="Independent CEO review v2"), reviewer, db)
+        _signed_fixture(db, db.get(PortalWorkflowRecord, second["id"]), reviewer)
         publish_legal_document(second["id"], LegalDocumentAction(reason="Publish v2"), admin, db)
         assert get_published_legal_document("terms", db)["version"] == 2
 
@@ -237,4 +271,99 @@ def test_document_author_cannot_approve_their_own_draft():
         )
         assert approved["status"] == "approved"
         assert approved["approved_by_user_id"] == reviewer.id
+    engine.dispose()
+
+
+def test_ceo_signature_activation_requires_mfa_and_confirmation(monkeypatch):
+    engine = _db()
+    with Session(engine) as db:
+        _admin(db)
+        ceo = _reviewer(db)
+        monkeypatch.setattr(settings, "document_signing_encryption_key", Fernet.generate_key().decode("ascii"))
+        with pytest.raises(HTTPException) as no_mfa:
+            activate_company_signature(
+                SignatureActivationIn(reason="Board approval confirmed", confirm_authority=True), ceo, db,
+            )
+        assert no_mfa.value.status_code == 403
+
+        db.info["onecore_mfa_verified"] = True
+        with pytest.raises(HTTPException) as no_confirmation:
+            activate_company_signature(
+                SignatureActivationIn(reason="Board approval confirmed", confirm_authority=False), ceo, db,
+            )
+        assert no_confirmation.value.status_code == 422
+
+        activated = activate_company_signature(
+            SignatureActivationIn(reason="Board approval confirmed", confirm_authority=True), ceo, db,
+        )
+        assert activated["active"] is True
+        assert activated["activated_by_user_id"] == ceo.id
+        assert activated["signing_key"]["algorithm"] == "Ed25519"
+        assert activated["signing_key"]["key_id"]
+    engine.dispose()
+
+
+def test_ceo_signs_exact_legal_pdf_and_signature_detects_tampering(monkeypatch):
+    from io import BytesIO
+
+    class FakeS3:
+        objects = {}
+        def put_object(self, Bucket, Key, Body, **kwargs):
+            self.objects[Key] = Body
+        def get_object(self, Bucket, Key):
+            return {"Body": BytesIO(self.objects[Key])}
+        def delete_object(self, Bucket, Key):
+            self.objects.pop(Key, None)
+
+    fake_s3 = FakeS3()
+    engine = _db()
+    with Session(engine) as db:
+        author = _admin(db)
+        ceo = _reviewer(db)
+        monkeypatch.setattr(settings, "document_signing_encryption_key", Fernet.generate_key().decode("ascii"))
+        monkeypatch.setattr("app.api.platform_commerce._s3", lambda: fake_s3)
+        monkeypatch.setattr("app.api.legal_documents._build_legal_pdf", lambda _row, _db: BytesIO(b"%PDF-1.7 exact immutable bytes"))
+        db.info["onecore_mfa_verified"] = True
+        activate_company_signature(
+            SignatureActivationIn(reason="CEO authority confirmed", confirm_authority=True), ceo, db,
+        )
+        draft = create_legal_document(_terms(), author, db)
+        approve_legal_document(draft["id"], LegalDocumentAction(reason="Independent reviewer approval"), ceo, db)
+
+        signed = sign_legal_document(
+            draft["id"], LegalDocumentAction(reason="CEO digitally signed approved PDF"), ceo, db,
+        )
+        assert signed["signature"]["algorithm"] == "Ed25519"
+        assert signed["signature"]["document_sha256"]
+        assert signed["signature"]["signer_user_id"] == ceo.id
+
+        signature = db.query(PlatformDocumentSignature).filter_by(
+            document_type="legal", document_id=str(draft["id"]), document_version=1
+        ).one()
+        from app.services.document_security import verify_document_bytes
+        assert verify_document_bytes(signature, b"%PDF-1.7 exact immutable bytes") is True
+        assert verify_document_bytes(signature, b"%PDF-1.7 tampered bytes") is False
+
+        published = publish_legal_document(
+            draft["id"], LegalDocumentAction(reason="Publish signed version"), author, db,
+        )
+        assert published["status"] == "published"
+        verified = verify_published_legal_document("terms", db)
+        assert verified["verified"] is True
+        assert verified["signer_user_id"] == ceo.id
+    engine.dispose()
+
+
+def test_legal_document_publication_requires_ceo_signature_for_exact_version():
+    engine = _db()
+    with Session(engine) as db:
+        author = _admin(db)
+        reviewer = _reviewer(db)
+        draft = create_legal_document(_terms(), author, db)
+        approve_legal_document(draft["id"], LegalDocumentAction(reason="Independent approval"), reviewer, db)
+        with pytest.raises(HTTPException) as denied:
+            publish_legal_document(
+                draft["id"], LegalDocumentAction(reason="Attempt unsigned publication"), author, db,
+            )
+        assert denied.value.status_code == 409
     engine.dispose()
