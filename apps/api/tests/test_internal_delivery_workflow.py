@@ -56,6 +56,7 @@ def test_ceo_role_is_executive_not_platform_security_authority():
     }.issubset(grants)
     assert "identity.roles.manage" not in grants
     assert "security.manage" not in grants
+    assert "legal_signature.manage" not in grants
     assert any(role["code"] == "ceo" for role in PLATFORM_ROLE_CATALOG)
     assert platform_role_requires_mfa("ceo") is True
 
