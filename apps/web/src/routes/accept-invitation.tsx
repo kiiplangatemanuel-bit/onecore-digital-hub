@@ -23,9 +23,10 @@ function InvitedRegistration({token,onComplete}:{token:string;onComplete:(messag
 }
 
 function AcceptInvitation() {
-  const params = new URLSearchParams(typeof window==="undefined"?"":window.location.search);
-  const token = params.get("token") ?? "";
-  const platformInvite = params.get("kind") === "platform";
+  const searchParams = new URLSearchParams(typeof window==="undefined"?"":window.location.search);
+  const hashParams = new URLSearchParams(typeof window==="undefined"?"":window.location.hash.replace(/^#/,""));
+  const platformInvite = hashParams.get("kind") === "platform" || searchParams.get("kind") === "platform";
+  const token = platformInvite ? (hashParams.get("token") ?? searchParams.get("token") ?? "") : (searchParams.get("token") ?? "");
   const signedIn = !!getAccessToken();
   const [fullName,setFullName] = useState("");
   const [password,setPassword] = useState("");
@@ -52,7 +53,7 @@ function AcceptInvitation() {
           <label className="block text-sm font-medium">Create password<input required type="password" minLength={12} maxLength={128} value={password} onChange={e=>setPassword(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
           <Button type="submit" className="w-full" disabled={platformAccept.isPending}>{platformAccept.isPending?"Accepting invitation…":"Create account and accept invitation"}</Button>
         </form>
-        <p className="text-xs text-muted-foreground">Already have a OneCore account? <a className="font-semibold text-primary underline" href={`/admin/login?next=${encodeURIComponent(`/accept-invitation?kind=platform&token=${token}`)}`}>Sign in first</a>, then reopen this invitation link.</p>
+        <p className="text-xs text-muted-foreground">Already have a OneCore account? <a className="font-semibold text-primary underline" href={`/admin/login?next=${encodeURIComponent(`/accept-invitation#kind=platform&token=${token}`)}`}>Sign in first</a>, then reopen this invitation link.</p>
       </div>:<div className="space-y-3">
         <p className="text-sm text-muted-foreground">You are signed in. Accept this invitation only if this account uses the invited email address.</p>
         <Button className="w-full" disabled={platformAccept.isPending||platformAccept.isSuccess} onClick={()=>platformAccept.mutate()}>{platformAccept.isPending?"Accepting…":"Accept staff invitation"}</Button>
