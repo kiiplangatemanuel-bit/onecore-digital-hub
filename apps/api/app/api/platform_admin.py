@@ -16,11 +16,11 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.config import settings
 from app.core.models import (AuditEvent, Membership, Organization, User, OrganizationInvitation, Branch, SystemNotice, Record, SupportTicket, SupportMessage, DeveloperApiKey, DeveloperApiKeyUsage)
-from app.core.identity_models import PlatformPermissionOverride
+from app.core.identity_models import PlatformPermissionOverride, PlatformStaffInvitation
 from app.core.platform_control_models import PlatformFeatureFlag
 from app.core.platform_operations_models import PlatformMaintenanceWindow, PlatformIncident
 from app.core.platform_catalog_models import PlatformProduct, PlatformModule, PlatformGlobalConfig, TenantEntitlement
-from app.core.platform_solution_models import PlatformSolutionCapability, PlatformSolutionCategoryPrice
+from app.core.platform_solution_models import (PlatformSolutionCapability, PlatformSolutionCategoryPrice, PlatformSolutionCategory, PlatformPackageCategory, PlatformCommercialPackage)
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan, SubscriptionChangeRequest, OrganizationRegistrationOrder
 from app.core.models import EmailVerification
 from app.core.security import (current_user, require_root_superadmin, require_platform_permission, require_any_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
@@ -3692,3 +3692,328 @@ def page_platform_organizations(
     return {"items": [_org(item, member_counts.get(item.id, 0)) for item in rows],
             "total": total, "limit": limit, "offset": offset,
             "has_more": offset + len(rows) < total}
+
+# Root-only staff invitations. Privileged roles are applied only after proof of mailbox
+# ownership via a single-use, expiring invitation token.
+class PlatformStaffInviteIn(BaseModel):
+    email: EmailStr
+    platform_role: Literal[
+        "platform_admin", "ceo", "security_admin", "cms_admin", "support_admin",
+        "developer_api_admin", "maintenance_admin", "incident_commander",
+        "release_manager", "analytics_admin", "recruitment_admin", "product_developer",
+        "client_delivery_manager",
+    ]
+    reason: str = Field(min_length=5, max_length=500)
+
+
+class PlatformStaffAcceptIn(BaseModel):
+    token: str = Field(min_length=30, max_length=200)
+    full_name: str = Field(min_length=2, max_length=180)
+    password: str = Field(min_length=12, max_length=128)
+
+
+class PlatformStaffAcceptExistingIn(BaseModel):
+    token: str = Field(min_length=30, max_length=200)
+
+
+def _platform_invitation_digest(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _platform_invitation_state(row: PlatformStaffInvitation) -> dict:
+    return {
+        "id": row.id, "email": row.email, "user_id": row.user_id,
+        "platform_role": row.platform_role, "status": row.status,
+        "expires_at": row.expires_at.isoformat(),
+        "accepted_at": row.accepted_at.isoformat() if row.accepted_at else None,
+        "created_at": row.created_at.isoformat(),
+    }
+
+
+@router.get("/staff-invitations")
+def list_platform_staff_invitations(
+    status: Literal["pending", "accepted", "revoked", "expired"] | None = "pending",
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    query = db.query(PlatformStaffInvitation)
+    if status:
+        query = query.filter(PlatformStaffInvitation.status == status)
+    rows = query.order_by(PlatformStaffInvitation.created_at.desc()).limit(200).all()
+    now = datetime.now(timezone.utc)
+    result = []
+    for row in rows:
+        expiry = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
+        if row.status == "pending" and expiry <= now:
+            row.status = "expired"
+        result.append(_platform_invitation_state(row))
+    db.commit()
+    return result
+
+
+@router.post("/staff-invitations", status_code=201)
+def create_platform_staff_invitation(
+    payload: PlatformStaffInviteIn,
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    email = str(payload.email).strip().lower()
+    role = next((item for item in PLATFORM_ROLE_CATALOG if item["code"] == payload.platform_role), None)
+    if not role or not role["assignable"] or payload.platform_role == "root_superadmin":
+        raise HTTPException(422, "Select an assignable platform role; Root Superadmin cannot be invited.")
+    existing = db.query(User).filter(func.lower(User.email) == email).with_for_update().first()
+    if existing and existing.platform_role == "root_superadmin":
+        raise HTTPException(409, "Root Superadmin identities cannot be modified through invitations.")
+    if existing and existing.is_active and existing.platform_role not in ("customer", "none", ""):
+        # Existing platform staff must use the audited role-change workflow instead.
+        raise HTTPException(409, "This email already belongs to a platform staff account. Use role management.")
+    now = datetime.now(timezone.utc)
+    pending = db.query(PlatformStaffInvitation).filter(
+        func.lower(PlatformStaffInvitation.email) == email,
+        PlatformStaffInvitation.status == "pending",
+    ).with_for_update().all()
+    for prior in pending:
+        prior.status = "revoked"
+        prior.revoked_at = now
+    from app.core.security import hash_password
+    from app.services.identity_email import queue_organization_invitation_email
+    token = secrets.token_urlsafe(48)
+    expires_at = now + timedelta(days=7)
+    if existing is None:
+        existing = User(
+            email=email,
+            full_name=email.split("@", 1)[0][:180],
+            phone="",
+            password_hash=hash_password(secrets.token_urlsafe(48)),
+            is_active=False,
+            platform_role="customer",
+        )
+        db.add(existing)
+        db.flush()
+    invitation = PlatformStaffInvitation(
+        email=email, user_id=existing.id, platform_role=payload.platform_role,
+        token_hash=_platform_invitation_digest(token), status="pending",
+        expires_at=expires_at, created_by_user_id=user.id,
+    )
+    db.add(invitation)
+    queue_organization_invitation_email(
+        db, user_id=existing.id, email=email, full_name=existing.full_name,
+        organization_name="OneCore platform staff",
+        token=token, token_hash=invitation.token_hash, expires_at=expires_at,
+    )
+    _audit(db, user, None, "platform.staff_invitation.created", "platform_staff_invitation",
+           invitation.id, f"email={email};role={payload.platform_role};reason={payload.reason.strip()}")
+    db.commit()
+    db.refresh(invitation)
+    return _platform_invitation_state(invitation)
+
+
+@router.post("/staff-invitations/{invitation_id}/revoke")
+def revoke_platform_staff_invitation(
+    invitation_id: int,
+    payload: AuditEventDeleteIn,
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    row = db.query(PlatformStaffInvitation).filter_by(id=invitation_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Staff invitation not found")
+    if row.status != "pending":
+        raise HTTPException(409, "Only pending invitations can be revoked")
+    row.status = "revoked"
+    row.revoked_at = datetime.now(timezone.utc)
+    _audit(db, user, None, "platform.staff_invitation.revoked", "platform_staff_invitation",
+           row.id, payload.reason.strip())
+    db.commit()
+    return _platform_invitation_state(row)
+
+
+@router.post("/staff-invitations/accept")
+def accept_new_platform_staff_invitation(
+    payload: PlatformStaffAcceptIn,
+    db: Session = Depends(get_db),
+):
+    """Accept an email-bound invite and activate the account only after mailbox proof."""
+    digest = _platform_invitation_digest(payload.token)
+    row = db.query(PlatformStaffInvitation).filter_by(token_hash=digest).with_for_update().first()
+    now = datetime.now(timezone.utc)
+    if not row or row.status != "pending":
+        raise HTTPException(404, "Invitation is invalid, already used, or revoked.")
+    expiry = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
+    if expiry <= now:
+        row.status = "expired"
+        db.commit()
+        raise HTTPException(410, "Invitation has expired. Ask a Root Superadmin to send another.")
+    account = db.query(User).filter_by(id=row.user_id).with_for_update().first()
+    if not account or account.is_active:
+        raise HTTPException(409, "This invitation is linked to an existing account. Sign in and accept it.")
+    from app.core.security import hash_password
+    account.full_name = payload.full_name.strip()
+    account.password_hash = hash_password(payload.password)
+    account.platform_role = row.platform_role
+    account.is_active = True
+    account.must_change_password = False
+    account.auth_version = (account.auth_version or 0) + 1
+    row.status = "accepted"
+    row.accepted_at = now
+    db.add(AuditEvent(actor_user_id=account.id, action="platform.staff_invitation.accepted",
+                      resource_type="platform_staff_invitation", resource_id=str(row.id),
+                      detail=f"role={row.platform_role};mailbox_verified_by_single_use_token=true"))
+    db.commit()
+    return {"status": "accepted", "email": account.email, "platform_role": account.platform_role,
+            "message": "Invitation accepted. Sign in and complete MFA setup to access OneCore."}
+
+
+@router.post("/staff-invitations/accept-authenticated")
+def accept_existing_platform_staff_invitation(
+    payload: PlatformStaffAcceptExistingIn,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    digest = _platform_invitation_digest(payload.token)
+    row = db.query(PlatformStaffInvitation).filter_by(token_hash=digest).with_for_update().first()
+    now = datetime.now(timezone.utc)
+    if not row or row.status != "pending":
+        raise HTTPException(404, "Invitation is invalid, already used, or revoked.")
+    expiry = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
+    if expiry <= now:
+        row.status = "expired"
+        db.commit()
+        raise HTTPException(410, "Invitation has expired. Ask a Root Superadmin to send another.")
+    if row.user_id != user.id or row.email.lower() != user.email.lower():
+        raise HTTPException(403, "Sign in using the exact email address that received this invitation.")
+    if user.platform_role == "root_superadmin":
+        raise HTTPException(409, "Root Superadmin role cannot be changed by invitation.")
+    user.platform_role = row.platform_role
+    user.auth_version = (user.auth_version or 0) + 1
+    row.status = "accepted"
+    row.accepted_at = now
+    _audit(db, user, None, "platform.staff_invitation.accepted", "platform_staff_invitation",
+           row.id, f"role={row.platform_role};existing_account=true")
+    db.commit()
+    return {"status": "accepted", "platform_role": user.platform_role,
+            "message": "Invitation accepted. Sign in again and complete MFA if prompted."}
+
+
+class SolutionGroupIn(BaseModel):
+    category_key: str = Field(min_length=2, max_length=80, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    name: str = Field(min_length=2, max_length=160)
+    description: str = Field(default="", max_length=2000)
+    workflow: str = Field(default="", max_length=2000)
+    status: Literal["draft", "active", "disabled", "deprecated"] = "draft"
+    sort_order: int = Field(default=100, ge=0, le=100000)
+
+
+class SolutionGroupUpdateIn(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=160)
+    description: str | None = Field(default=None, max_length=2000)
+    workflow: str | None = Field(default=None, max_length=2000)
+    status: Literal["draft", "active", "disabled", "deprecated"] | None = None
+    sort_order: int | None = Field(default=None, ge=0, le=100000)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.get("/solution-groups")
+def list_platform_solution_groups(
+    user: User = Depends(require_platform_permission("products.read")),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(PlatformSolutionCategory).order_by(
+        PlatformSolutionCategory.sort_order, PlatformSolutionCategory.name
+    ).all()
+    return [{
+        "id": row.id, "category_key": row.category_key, "name": row.name,
+        "description": row.description, "workflow": row.workflow,
+        "status": row.status, "is_custom": row.is_custom, "sort_order": row.sort_order,
+    } for row in rows]
+
+
+@router.post("/solution-groups", status_code=201)
+def create_platform_solution_group(
+    payload: SolutionGroupIn,
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    key = payload.category_key.strip().lower()
+    if db.query(PlatformSolutionCategory).filter_by(category_key=key).first():
+        raise HTTPException(409, "That Solutions group key already exists.")
+    row = PlatformSolutionCategory(
+        category_key=key, name=payload.name.strip(), description=payload.description.strip(),
+        workflow=payload.workflow.strip(), status=payload.status, is_custom=True,
+        shared_engines=[], sort_order=payload.sort_order,
+    )
+    db.add(row)
+    db.flush()
+    _audit(db, user, None, "platform.solution_group.created", "solution_group", row.id,
+           f"key={key};status={row.status}")
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "category_key": row.category_key, "name": row.name,
+            "description": row.description, "workflow": row.workflow, "status": row.status,
+            "is_custom": row.is_custom, "sort_order": row.sort_order}
+
+
+@router.patch("/solution-groups/{group_id}")
+def update_platform_solution_group(
+    group_id: int,
+    payload: SolutionGroupUpdateIn,
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    row = db.query(PlatformSolutionCategory).filter_by(id=group_id, is_custom=True).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Custom Solutions group not found.")
+    for field in ("name", "description", "workflow", "status", "sort_order"):
+        value = getattr(payload, field)
+        if value is not None:
+            setattr(row, field, value.strip() if isinstance(value, str) else value)
+    _audit(db, user, None, "platform.solution_group.updated", "solution_group", row.id,
+           payload.reason.strip())
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "category_key": row.category_key, "name": row.name,
+            "description": row.description, "workflow": row.workflow, "status": row.status,
+            "is_custom": row.is_custom, "sort_order": row.sort_order}
+
+
+@router.post("/solution-groups/{group_id}/archive")
+def archive_platform_solution_group(
+    group_id: int,
+    payload: AuditEventDeleteIn,
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    row = db.query(PlatformSolutionCategory).filter_by(id=group_id, is_custom=True).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Custom Solutions group not found.")
+    if row.status != "deprecated":
+        row.status = "deprecated"
+        _audit(db, user, None, "platform.solution_group.archived", "solution_group", row.id,
+               payload.reason.strip())
+        db.commit()
+    return {"id": row.id, "status": row.status, "archived": True}
+
+
+@router.delete("/solution-groups/{group_id}")
+def delete_platform_solution_group(
+    group_id: int,
+    payload: AuditEventDeleteIn,
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    row = db.query(PlatformSolutionCategory).filter_by(id=group_id, is_custom=True).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Custom Solutions group not found.")
+    dependencies = {
+        "capabilities": db.query(PlatformSolutionCapability).filter_by(category_id=row.id).count(),
+        "prices": db.query(PlatformSolutionCategoryPrice).filter_by(category_id=row.id).count(),
+        "packages": db.query(PlatformPackageCategory).filter_by(category_id=row.id).count(),
+    }
+    if any(dependencies.values()):
+        raise HTTPException(409, detail={"message": "This group has dependent records. Archive it instead of deleting it.", "dependencies": dependencies})
+    _audit(db, user, None, "platform.solution_group.deleted", "solution_group", row.id,
+           payload.reason.strip())
+    db.delete(row)
+    db.commit()
+    return {"id": group_id, "deleted": True}
+
