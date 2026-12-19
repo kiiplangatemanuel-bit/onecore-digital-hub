@@ -155,6 +155,13 @@ def sign_document_bytes(
     document_version: int, raw: bytes, storage_key: str | None = None,
 ) -> PlatformDocumentSignature:
     require_ceo_mfa(db, user)
+    active_signature = db.query(PlatformGlobalConfig).filter_by(
+        config_key="legal_company_ceo_signature", is_current=True
+    ).first()
+    if (active_signature is None or not isinstance(active_signature.value, dict)
+            or active_signature.value.get("active") is not True
+            or not active_signature.value.get("activated_at")):
+        raise HTTPException(409, "The CEO must activate the company signature before signing documents")
     if not raw:
         raise HTTPException(422, "An empty document cannot be signed")
     duplicate = db.query(PlatformDocumentSignature).filter_by(
