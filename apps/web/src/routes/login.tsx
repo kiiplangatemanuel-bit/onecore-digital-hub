@@ -45,6 +45,7 @@ export function LoginForm({
   developerMode = false,
   applicantMode = false,
   partnerMode = false,
+  clientMode = false,
 }: {
   adminMode?: boolean;
   superadminMode?: boolean;
@@ -52,6 +53,7 @@ export function LoginForm({
   developerMode?: boolean;
   applicantMode?: boolean;
   partnerMode?: boolean;
+  clientMode?: boolean;
 }) {
   const configured = isApiConfigured();
   const navigate = useNavigate();
@@ -368,7 +370,9 @@ export function LoginForm({
               ? "Applicant sign in"
               : partnerMode
                 ? "Partner sign in"
-                : "Customer sign in"
+                : clientMode
+                  ? "Client project sign in"
+                  : "Customer sign in"
       }
       subtitle={
         superadminMode
@@ -383,7 +387,9 @@ export function LoginForm({
               ? "Sign in to manage your OneCore job applications."
               : partnerMode
                 ? "Sign in to access your OneCore partner account."
-                : "Access your organisation workspace."
+                : clientMode
+                  ? "Sign in to view approved progress on your OneCore project."
+                  : "Access your organisation workspace."
       }
       footer={
         superadminMode || staffMode || adminMode ? (
