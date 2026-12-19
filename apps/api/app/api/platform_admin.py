@@ -32,7 +32,8 @@ router = APIRouter(prefix="/api/v1/admin/platform", tags=["platform administrati
 # permission overrides are persisted in the identity schema and are separately audited.
 PLATFORM_ROLE_CATALOG = [
     {"code": "root_superadmin", "name": "Root Superadmin", "scope": "Platform-wide governance and emergency authority; assigned only through secure bootstrap.", "assignable": False},
-    {"code": "platform_admin", "name": "Platform Admin", "scope": "General platform operations, customer lifecycle and commercial administration.", "assignable": True},
+    {"code": "platform_admin", "name": "Platform Admin", "scope": "Platform governance, identity and technical platform administration.", "assignable": True},
+    {"code": "ceo", "name": "Chief Executive Officer", "scope": "Executive operations, recruitment, company content, client engagements and authorized official documents; no platform security or role governance.", "assignable": True},
     {"code": "security_admin", "name": "Security Admin", "scope": "Trust and security portal review workflows and security governance.", "assignable": True},
     {"code": "cms_admin", "name": "CMS Admin", "scope": "Platform notices, announcements and two-person publishing workflows.", "assignable": True},
     {"code": "support_admin", "name": "Support Admin", "scope": "Support queue administration within support-specific authorization boundaries.", "assignable": True},
@@ -48,7 +49,7 @@ PLATFORM_ROLE_CODES = tuple(role["code"] for role in PLATFORM_ROLE_CATALOG)
 
 class PlatformRoleIn(BaseModel):
     platform_role: Literal[
-        "platform_admin", "security_admin", "cms_admin", "support_admin",
+        "platform_admin", "ceo", "security_admin", "cms_admin", "support_admin",
         "developer_api_admin", "maintenance_admin", "incident_commander",
         "release_manager", "analytics_admin", "recruitment_admin",
     ]
