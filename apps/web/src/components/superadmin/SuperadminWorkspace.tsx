@@ -169,6 +169,79 @@ export function canManagePlatformArea(permissions: string[], permission: string)
   return permissions.includes("*") || permissions.includes(permission);
 }
 
+export function preferredSuperadminTab(role: string, allowedTabs: Tab[]): string | undefined {
+  const normalizedRole = role.trim().toLowerCase();
+  const preferred =
+    normalizedRole === "product_developer"
+      ? "myDeliveries"
+      : normalizedRole === "client_delivery_manager"
+        ? "productCentre"
+        : "overview";
+  return allowedTabs.find((tab) => tab.id === preferred)?.id ?? allowedTabs[0]?.id;
+}
+
+export function getWorkspaceIdentity(role: string): { title: string; description: string } {
+  const identities: Record<string, { title: string; description: string }> = {
+    root_superadmin: {
+      title: "Root Superadmin Control Centre",
+      description: "Platform authority, staff governance, security and complete operational oversight.",
+    },
+    platform_admin: {
+      title: "Superadmin Control Centre",
+      description: "Manage OneCore platform operations, staff access, services and governance.",
+    },
+    ceo: {
+      title: "CEO Executive Workspace",
+      description: "Executive operations, company publishing, recruitment and official documents.",
+    },
+    product_developer: {
+      title: "Staff Delivery Workspace",
+      description: "Your assigned client product deliveries, milestones and release evidence.",
+    },
+    client_delivery_manager: {
+      title: "Client Delivery Workspace",
+      description: "Manage manually recorded clients, submitted quotations, product catalogue and assignments.",
+    },
+    recruitment_admin: {
+      title: "Recruitment Workspace",
+      description: "Manage vacancies, applications, candidate reviews and recruitment activity.",
+    },
+    cms_admin: {
+      title: "Website Publishing Workspace",
+      description: "Manage OneCore public pages, notices, media and published company information.",
+    },
+    support_admin: {
+      title: "Support Operations Workspace",
+      description: "Coordinate support requests, responses and service follow-up.",
+    },
+    security_admin: {
+      title: "Security Operations Workspace",
+      description: "Review access controls, MFA posture, security events and platform safeguards.",
+    },
+    developer_api_admin: {
+      title: "Developer Platform Workspace",
+      description: "Manage developer access, API operations and product delivery infrastructure.",
+    },
+    maintenance_admin: {
+      title: "Maintenance Workspace",
+      description: "Coordinate platform maintenance and operational readiness.",
+    },
+    incident_commander: {
+      title: "Incident Operations Workspace",
+      description: "Coordinate incidents, response actions and operational recovery.",
+    },
+    release_manager: {
+      title: "Release Management Workspace",
+      description: "Coordinate release readiness, deployment approvals and release evidence.",
+    },
+    analytics_admin: {
+      title: "Analytics Workspace",
+      description: "Review platform reporting, usage trends and operational performance.",
+    },
+  };
+  return identities[role.trim().toLowerCase()] ?? identities.platform_admin;
+}
+
 function errorMessage(error: unknown): string {
   if (error instanceof ApiNotConfiguredError)
     return "The OneCore API is not connected. Configure VITE_ONECORE_API_URL to enable administration.";
@@ -273,11 +346,11 @@ export function SuperadminWorkspace() {
           return;
         }
         setUser(identity);
-        setActiveTab(identity.platform_role === "product_developer" ? "myDeliveries" : identity.platform_role === "client_delivery_manager" ? "productCentre" : "overview");
         setPermissions(access);
         setMfa(mfaStatus);
         const allowed = visibleSuperadminTabs(access.permissions);
-        if (allowed.length) setActiveTab(allowed[0].id);
+        const initialTab = preferredSuperadminTab(identity.platform_role, allowed);
+        if (initialTab) setActiveTab(initialTab);
         else setError("This administrator account has no Superadmin workspace permissions.");
       })
       .catch(async (cause: unknown) => {
@@ -343,24 +416,15 @@ export function SuperadminWorkspace() {
   const onRefresh = () => {
     if (currentTab) void loadTab(currentTab);
   };
+  const workspaceIdentity = getWorkspaceIdentity(user.platform_role);
 
   return (
     <SuperadminWorkspaceShell
       activeTab={activeTab}
       onTabChange={setActiveTab}
       visibleTabs={tabs.map(({ id, label }) => ({ id, label }))}
-      workspaceTitle={
-        user.platform_role === "ceo" ? "CEO Executive Workspace" :
-        user.platform_role === "product_developer" ? "Staff Delivery Workspace" :
-        user.platform_role === "client_delivery_manager" ? "Client Delivery Workspace" :
-        "Superadmin Control Centre"
-      }
-      workspaceDescription={
-        user.platform_role === "ceo" ? "Executive operations, company publishing, recruitment and official documents." :
-        user.platform_role === "product_developer" ? "Your assigned client product deliveries, milestones and release evidence." :
-        user.platform_role === "client_delivery_manager" ? "Manage OneCore clients, quotations, product catalogue and delivery assignments." :
-        "Platform security, staff governance, public content and OneCore operations."
-      }
+      workspaceTitle={workspaceIdentity.title}
+      workspaceDescription={workspaceIdentity.description}
     >
       <section className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
