@@ -678,7 +678,7 @@ export function SiteHeader() {
                     Account security
                   </Link>
                 </Button>
-              )}}
+              )}
               <Button variant="ghost" onClick={() => void signOut()}>
                 <LogOut className="mr-2 size-4" />
                 Log out
