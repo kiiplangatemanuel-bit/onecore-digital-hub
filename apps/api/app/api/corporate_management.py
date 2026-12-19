@@ -497,6 +497,9 @@ def sign_corporate_contract(contract_id: int, reason: str = Query(min_length=3, 
         raise
     _audit(db, user, "corporate.contract.cryptographically_signed", "corporate_contract", row.id)
     db.add(AuditEvent(actor_user_id=user.id, organization_id=None,
+        action="corporate.contract.signature_recorded", resource_type="corporate_contract",
+        resource_id=str(row.id), detail=f"sha256={signature.document_sha256};file_sha256={signature.file_sha256};key_id={signature.key_id};signed_at={signature.signed_at.isoformat()}"))
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=None,
         action="corporate.contract.signature_reason", resource_type="corporate_contract",
         resource_id=str(row.id), detail=reason[:400]))
     db.commit()
@@ -700,6 +703,9 @@ def sign_corporate_document(document_id: int, reason: str = Query(min_length=3, 
         document_id=str(row.id), document_version=row.version, raw=manifest,
         storage_key=row.private_storage_key, file_sha256=row.content_sha256.lower())
     _audit(db, user, "corporate.document.cryptographically_signed", "corporate_document", row.id)
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=None,
+        action="corporate.document.signature_recorded", resource_type="corporate_document",
+        resource_id=str(row.id), detail=f"manifest_sha256={signature.document_sha256};file_sha256={signature.file_sha256};key_id={signature.key_id};signed_at={signature.signed_at.isoformat()}"))
     db.add(AuditEvent(actor_user_id=user.id, organization_id=None,
         action="corporate.document.signature_reason", resource_type="corporate_document",
         resource_id=str(row.id), detail=reason[:400]))
