@@ -175,3 +175,62 @@ class CorporateStaffSchedule(Base):
         CheckConstraint("schedule_type IN ('task', 'meeting', 'milestone', 'leave', 'reminder')", name="ck_corporate_schedule_type"),
         CheckConstraint("status IN ('scheduled', 'completed', 'cancelled')", name="ck_corporate_schedule_status"),
     )
+
+
+class CorporateProjectClientContact(Base):
+    """A named external representative explicitly authorised for one project."""
+    __tablename__ = "corporate_project_client_contacts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("corporate_projects.id", ondelete="CASCADE"), index=True)
+    full_name: Mapped[str] = mapped_column(String(180))
+    email: Mapped[str] = mapped_column(String(320), index=True)
+    phone: Mapped[str] = mapped_column(String(40), default="")
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(20), default="invited", index=True)
+    invitation_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    invitation_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    invited_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+    __table_args__ = (
+        UniqueConstraint("project_id", "email", name="uq_corporate_project_client_email"),
+        CheckConstraint("status IN ('invited','active','suspended','revoked')", name="ck_corporate_project_client_status"),
+    )
+
+
+class CorporateProjectMilestone(Base):
+    __tablename__ = "corporate_project_milestones"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("corporate_projects.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(180))
+    description: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="planned", index=True)
+    progress_percent: Mapped[int] = mapped_column(default=0)
+    starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sort_order: Mapped[int] = mapped_column(default=100)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    __table_args__ = (
+        CheckConstraint("status IN ('planned','in_progress','blocked','completed')", name="ck_corporate_project_milestone_status"),
+        CheckConstraint("progress_percent BETWEEN 0 AND 100", name="ck_corporate_project_milestone_progress"),
+    )
+
+
+class CorporateProjectProgressUpdate(Base):
+    __tablename__ = "corporate_project_progress_updates"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("corporate_projects.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(180))
+    message: Mapped[str] = mapped_column(Text)
+    progress_percent: Mapped[int] = mapped_column(default=0)
+    visibility: Mapped[str] = mapped_column(String(16), default="internal", index=True)
+    published_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    __table_args__ = (
+        CheckConstraint("progress_percent BETWEEN 0 AND 100", name="ck_corporate_project_update_progress"),
+        CheckConstraint("visibility IN ('internal','approved')", name="ck_corporate_project_update_visibility"),
+    )
