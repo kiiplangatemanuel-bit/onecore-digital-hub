@@ -398,7 +398,6 @@ export function SuperadminWorkspace() {
         ) : activeTab === "clientImplementation" ? (
           <ClientImplementationPanel canManage={canManagePlatformArea(permissions.permissions, "organizations.manage")} />
         ) : activeTab === "users" ? (
-        ) : activeTab === "users" ? (
           <UsersPanel
             canManage={canManagePlatformArea(permissions.permissions, "identity.users.manage")}
             isRoot={permissions.root}
