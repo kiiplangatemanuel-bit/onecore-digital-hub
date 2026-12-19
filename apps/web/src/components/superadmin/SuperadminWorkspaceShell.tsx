@@ -8,7 +8,9 @@ import {
   Building2,
   ChartNoAxesCombined,
   ClipboardCheck,
+  FileText,
   LogOut,
+  Mail,
   Package,
   ShieldCheck,
   Users,
@@ -30,6 +32,7 @@ const groups = [
       { label: "Company Profile & Contacts", tab: "companyProfile", icon: Building2 },
       { label: "Organizations", tab: "organizations", icon: Building2 },
       { label: "Client Implementation", tab: "clientImplementation", icon: ClipboardCheck },
+      { label: "Legal & Compliance", tab: "legalDocuments", icon: FileText },
       { label: "Documents & Master Plans", tab: "documents", icon: BookOpen },
       { label: "Subscriptions & Billing", tab: "subscriptions", icon: CreditCard },
     ],
@@ -37,6 +40,7 @@ const groups = [
   {
     title: "User & Access Management",
     items: [
+      { label: "Staff Invitations", tab: "staff", icon: Mail },
       { label: "Users", tab: "users", icon: Users },
       { label: "Roles & Permissions", tab: "roles", icon: ShieldCheck },
       { label: "Security & MFA", tab: "security", icon: ShieldCheck },

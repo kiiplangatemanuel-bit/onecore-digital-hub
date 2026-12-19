@@ -440,6 +440,7 @@ export function OrganizationsPanel({ canManage, isRoot }: { canManage: boolean; 
 }
 
 const roleOptions = [
+  "ceo",
   "platform_admin",
   "security_admin",
   "cms_admin",

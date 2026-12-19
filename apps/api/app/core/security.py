@@ -18,6 +18,7 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 # sessions to these roles; enrollment tokens are restricted to MFA setup routes.
 MFA_REQUIRED_PLATFORM_ROLES = frozenset({
     "root_superadmin",
+    "ceo",
     "platform_admin",
     "security_admin",
     "cms_admin",
@@ -344,6 +345,7 @@ def require_platform_roles(*additional_roles: str):
 # The map is deliberately allow-list based: unknown permissions and roles deny by default.
 PLATFORM_ROLE_PERMISSIONS = {
     "root_superadmin": {"*"},
+    "ceo": {"dashboard.read", "legal_documents.manage"},
     "platform_admin": {
         "dashboard.read", "identity.users.read", "identity.users.manage",
         "identity.roles.read", "organizations.read", "organizations.manage",

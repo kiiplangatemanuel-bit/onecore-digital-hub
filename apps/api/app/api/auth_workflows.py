@@ -584,6 +584,57 @@ def recover_organization_registration(payload: OrganizationRegistrationRecoveryI
     return generic
 
 
+class CompletePlatformStaffInvitationIn(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+    full_name: str = Field(min_length=2, max_length=180)
+    password: str = Field(min_length=12, max_length=128)
+
+
+@router.post("/complete-platform-staff-invitation")
+def complete_platform_staff_invitation(
+    payload: CompletePlatformStaffInvitationIn,
+    db: Session = Depends(get_db),
+):
+    """Verify the invited address and activate a pre-authorized platform staff account."""
+    if not any(char.isalpha() for char in payload.password) or not any(char.isdigit() for char in payload.password):
+        raise HTTPException(422, "Password must contain at least one letter and one number.")
+    verification = db.query(EmailVerification).filter_by(
+        token_hash=_token_hash(payload.token)
+    ).with_for_update().first()
+    if not verification or verification.consumed_at is not None:
+        raise HTTPException(400, "Staff invitation is invalid or has already been used.")
+    expires_at = verification.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at <= datetime.now(timezone.utc):
+        raise HTTPException(400, "Staff invitation has expired. Ask the Superadmin to send a new invitation.")
+    account = db.get(User, verification.user_id)
+    if not account or account.is_active or account.platform_role in {"customer", "root_superadmin"}:
+        raise HTTPException(409, "This invitation is not for a pending platform staff account.")
+    from app.core.security import PLATFORM_ROLE_PERMISSIONS
+    if account.platform_role not in PLATFORM_ROLE_PERMISSIONS:
+        raise HTTPException(409, "The assigned platform role is no longer valid.")
+    set_verified_user_context(db, account.id)
+    account.full_name = payload.full_name.strip()
+    account.password_hash = hash_password(payload.password)
+    account.is_active = True
+    account.auth_version = (account.auth_version or 0) + 1
+    verification.consumed_at = datetime.now(timezone.utc)
+    db.add(AuditEvent(
+        actor_user_id=account.id,
+        action="platform.staff_invitation.accepted",
+        resource_type="user",
+        resource_id=str(account.id),
+        detail=f"email={account.email};role={account.platform_role}",
+    ))
+    db.commit()
+    return {
+        "status": "verified",
+        "message": "Your OneCore staff account is verified and ready. Sign in through the Staff Portal.",
+        "staff_login_url": "/staffs/login",
+    }
+
+
 @router.post("/verify-email")
 def verify_email(payload: EmailVerificationIn, db: Session = Depends(get_db)):
     verification = db.query(EmailVerification).filter_by(

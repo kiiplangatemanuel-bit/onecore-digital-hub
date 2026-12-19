@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import AuditEvent, PortalWorkflowRecord, User
 from app.core.platform_catalog_models import PlatformGlobalConfig
-from app.core.security import require_platform_permission
+from app.core.security import require_platform_permission, current_user, platform_permissions_for_user, require_root_superadmin
 
 router = APIRouter(tags=["legal documents"])
 COMPANY_SIGNATURE_CONFIG_KEY = "legal_company_ceo_signature"
@@ -149,6 +149,14 @@ class LegalDocumentPatch(BaseModel):
 def _pdf_escape(value):
     safe = str(value or "").encode("latin-1", "replace").decode("latin-1")
     return escape(safe)
+
+
+def _require_legal_document_editor(user: User = Depends(current_user), db: Session = Depends(get_db)) -> User:
+    """CEO and Root Superadmin may manage executive legal documents by effective permission."""
+    grants = platform_permissions_for_user(user, db)
+    if "*" not in grants and "legal_documents.manage" not in grants:
+        raise HTTPException(403, "Insufficient platform permission")
+    return user
 
 
 def _query(db: Session):
@@ -346,7 +354,7 @@ def _save_company_signature(
 
 @router.get("/api/v1/admin/legal-documents/company-signature")
 def get_company_signature(
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(require_root_superadmin),
     db: Session = Depends(get_db),
 ):
     return _signature_out(_signature_row(db))
@@ -359,7 +367,7 @@ async def upload_company_signature(
     signer_title: str = Form(default="Chief Executive Officer", min_length=2, max_length=120),
     authorization_reference: str = Form(..., min_length=3, max_length=180),
     authorization_confirmed: bool = Form(...),
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(require_root_superadmin),
     db: Session = Depends(get_db),
 ):
     if not authorization_confirmed:
@@ -385,7 +393,7 @@ async def upload_company_signature(
 
 @router.get("/api/v1/admin/legal-documents/company-signature/preview")
 def preview_company_signature(
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(require_root_superadmin),
     db: Session = Depends(get_db),
 ):
     row = _signature_row(db)
@@ -448,7 +456,7 @@ def create_legal_starter_drafts(
 
 @router.get("/api/v1/admin/legal-documents")
 def list_legal_documents(
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(_require_legal_document_editor),
     db: Session = Depends(get_db),
 ):
     rows = _query(db).order_by(PortalWorkflowRecord.updated_at.desc()).limit(1000).all()
@@ -474,7 +482,7 @@ def list_legal_documents(
 @router.post("/api/v1/admin/legal-documents", status_code=201)
 def create_legal_document(
     data: LegalDocumentIn,
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(_require_legal_document_editor),
     db: Session = Depends(get_db),
 ):
     rows = _query(db).all()
@@ -499,7 +507,7 @@ def create_legal_document(
 def edit_legal_document(
     document_key: str,
     data: LegalDocumentPatch,
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(_require_legal_document_editor),
     db: Session = Depends(get_db),
 ):
     versions = _query(db).filter(
@@ -544,7 +552,7 @@ def edit_legal_document(
 @router.get("/api/v1/admin/legal-documents/{document_key}/versions")
 def legal_document_versions(
     document_key: str,
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(_require_legal_document_editor),
     db: Session = Depends(get_db),
 ):
     rows = _query(db).filter(PortalWorkflowRecord.payload["document_key"].as_string() == document_key).order_by(
@@ -559,7 +567,7 @@ def legal_document_versions(
 def approve_legal_document(
     document_id: int,
     data: LegalDocumentAction,
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(_require_legal_document_editor),
     db: Session = Depends(get_db),
 ):
     row = _query(db).filter_by(id=document_id).with_for_update().first()
@@ -581,7 +589,7 @@ def approve_legal_document(
 def publish_legal_document(
     document_id: int,
     data: LegalDocumentAction,
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(_require_legal_document_editor),
     db: Session = Depends(get_db),
 ):
     row = _query(db).filter_by(id=document_id).with_for_update().first()
@@ -620,7 +628,7 @@ def publish_legal_document(
 def unpublish_legal_document(
     document_id: int,
     data: LegalDocumentAction,
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(_require_legal_document_editor),
     db: Session = Depends(get_db),
 ):
     row = _query(db).filter_by(id=document_id).with_for_update().first()
@@ -641,7 +649,7 @@ def unpublish_legal_document(
 @router.get("/api/v1/admin/legal-documents/{document_id}/pdf")
 def download_legal_document_pdf(
     document_id: int,
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(_require_legal_document_editor),
     db: Session = Depends(get_db),
 ):
     """Download a Superadmin legal document with OneCore-only platform branding."""
@@ -798,6 +806,22 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
     document.build(story, onFirstPage=draw_page, onLaterPages=draw_page)
     output.seek(0)
     return output
+
+
+@router.get("/api/v1/legal-documents")
+def list_published_legal_documents(db: Session = Depends(get_db)):
+    """Expose only minimal metadata for currently published public legal documents."""
+    rows = _query(db).filter_by(status="published", visibility="public").order_by(
+        PortalWorkflowRecord.updated_at.desc()
+    ).limit(100).all()
+    return [{
+        "title": _payload(row).get("title"),
+        "slug": _payload(row).get("slug"),
+        "summary": _payload(row).get("summary", ""),
+        "version": _payload(row).get("version", 1),
+        "effective_at": _payload(row).get("effective_at"),
+        "published_at": _payload(row).get("published_at"),
+    } for row in rows]
 
 
 @router.get("/api/v1/legal-documents/{slug}/pdf")

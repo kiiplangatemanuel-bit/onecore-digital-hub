@@ -174,6 +174,44 @@ def queue_verification_email(
     )
 
 
+def queue_platform_staff_invitation_email(
+    db,
+    *,
+    delivery_owner_user_id: int,
+    email: str,
+    full_name: str,
+    platform_role: str,
+    responsibilities: list[str],
+    token: str,
+    token_hash: str,
+    expires_at: datetime,
+) -> IdentityEmailDelivery:
+    """Queue a single-use invitation for a OneCore internal platform staff account."""
+    invite_url = (
+        settings.public_site_url.rstrip("/")
+        + "/staffs/accept-invitation?token="
+        + quote(token, safe="")
+    )
+    body = (
+        f"Hello {full_name or 'there'},\n\n"
+        "You have been invited to join the OneCore platform staff team.\n"
+        f"Assigned role: {platform_role.replace('_', ' ').title()}\n"
+        f"Responsibilities: {', '.join(responsibilities)}\n\n"
+        "Verify this invitation and create your password to activate your account. "
+        "The invitation expires in seven days.\n\n"
+        f"Accept your staff invitation: {invite_url}\n\n"
+        "After completing setup, sign in at "
+        + settings.public_site_url.rstrip("/") + "/staffs/login.\n\n"
+        "If you were not expecting this invitation, ignore this email."
+    )
+    return _enqueue(
+        db, user_id=delivery_owner_user_id, purpose="email_verification",
+        token_hash=token_hash, recipient_email=email,
+        subject="OneCore platform staff invitation",
+        body=body, expires_at=expires_at,
+    )
+
+
 def queue_organization_invitation_email(
     db,
     *,

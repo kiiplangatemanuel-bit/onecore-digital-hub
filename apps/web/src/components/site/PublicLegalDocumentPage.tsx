@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { FileText } from "lucide-react";
+import { Download, FileText } from "lucide-react";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { Section, PageHero } from "@/components/site/blocks";
-import { publicApiRequest } from "@/lib/api";
+import { publicApiRequest, getApiBaseUrl } from "@/lib/api";
 import { describeApiError } from "@/lib/api";
 
 type PublicLegalDocument = {
@@ -47,6 +47,15 @@ export function PublicLegalDocumentPage({ slug }: { slug: string }) {
               title={query.data.title}
               intro={query.data.summary || "Official OneCore platform policy."}
             />
+            <div className="mx-auto mb-4 flex max-w-4xl justify-end">
+              <a
+                href={`${getApiBaseUrl()}/api/v1/legal-documents/${encodeURIComponent(slug)}/pdf`}
+                className="inline-flex min-h-11 items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
+                download
+              >
+                <Download className="size-4" /> Download PDF
+              </a>
+            </div>
             <article className="mx-auto max-w-4xl rounded-xl border bg-card p-5 shadow-sm sm:p-8">
               <div className="mb-5 flex flex-wrap items-center justify-between gap-2 border-b pb-4 text-xs text-muted-foreground">
                 <span>Version {query.data.version}</span>

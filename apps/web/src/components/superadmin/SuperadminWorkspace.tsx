@@ -26,6 +26,8 @@ import { ProductClientCentrePanel } from "@/components/superadmin/ProductClientC
 import { PlatformContactProfilePanel } from "@/components/superadmin/PlatformContactProfilePanel";
 import { ClientImplementationPanel } from "@/components/superadmin/ClientImplementationPanel";
 import { SuperadminDocumentsPanel } from "@/components/superadmin/SuperadminDocumentsPanel";
+import { LegalDocumentsPanel } from "@/components/superadmin/LegalDocumentsPanel";
+import { StaffInvitationsPanel } from "@/components/superadmin/StaffInvitationsPanel";
 
 type PermissionSnapshot = { platform_role: string; permissions: string[]; root: boolean };
 type MfaSnapshot = {
@@ -75,6 +77,12 @@ export const SUPERADMIN_TABS: Tab[] = [
     endpoint: "/admin/platform/product-centre/clients",
   },
   {
+    id: "legalDocuments",
+    label: "Legal & Compliance",
+    permission: "legal_documents.manage",
+    endpoint: "/admin/legal-documents",
+  },
+  {
     id: "documents",
     label: "Documents & Master Plans",
     permission: "organizations.read",
@@ -85,6 +93,12 @@ export const SUPERADMIN_TABS: Tab[] = [
     label: "Organizations",
     permission: "organizations.read",
     endpoint: "/admin/platform/organizations",
+  },
+  {
+    id: "staff",
+    label: "Staff Invitations",
+    permission: "root.staff.manage",
+    endpoint: "/admin/platform/staff-invitations",
   },
   {
     id: "users",
@@ -139,6 +153,7 @@ export const SUPERADMIN_TABS: Tab[] = [
 
 const PLATFORM_ROLES = new Set([
   "root_superadmin",
+  "ceo",
   "platform_admin",
   "security_admin",
   "cms_admin",
@@ -403,7 +418,9 @@ export function SuperadminWorkspace() {
             {dataError}
           </div>
         )}
-        {activeTab === "documents" ? (
+        {activeTab === "legalDocuments" ? (
+          <LegalDocumentsPanel />
+        ) : activeTab === "documents" ? (
           <SuperadminDocumentsPanel />
         ) : activeTab === "productCentre" ? (
           <ProductClientCentrePanel
@@ -421,6 +438,8 @@ export function SuperadminWorkspace() {
             canManage={canManagePlatformArea(permissions.permissions, "organizations.manage")}
             isRoot={permissions.root}
           />
+        ) : activeTab === "staff" ? (
+          <StaffInvitationsPanel />
         ) : activeTab === "users" ? (
           <UsersPanel
             canManage={canManagePlatformArea(permissions.permissions, "identity.users.manage")}

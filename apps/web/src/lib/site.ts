@@ -59,6 +59,17 @@ export const companyNav: NavLink[] = [
     to: "/trust",
     description: "Our approach to protecting systems and data",
   },
+  {
+    label: "Staff Portal",
+    to: "/staffs/login",
+    description: "Secure sign in for authorised OneCore staff",
+  },
+];
+
+export const legalNav: NavLink[] = [
+  { label: "Terms & Conditions", to: "/terms", description: "Read OneCore terms of service" },
+  { label: "Privacy Policy", to: "/privacy", description: "Read how OneCore handles personal information" },
+  { label: "Company policies", to: "/policies", description: "Browse current published company policies" },
 ];
 
 export type Offering = {

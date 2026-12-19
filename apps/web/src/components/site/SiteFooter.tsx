@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { COMPANY, offerings, type NavLink } from "@/lib/site";
+import { COMPANY, offerings, legalNav, type NavLink } from "@/lib/site";
 import { PublicContactDetails } from "./PublicContactDetails";
 
 const exploreLinks = [
@@ -101,6 +101,10 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
 
         <FooterSection title="Company">
           <FooterLinks links={companyLinks} />
+        </FooterSection>
+
+        <FooterSection title="Legal & policies">
+          <FooterLinks links={legalNav} />
         </FooterSection>
 
         <FooterSection title="Contact">
