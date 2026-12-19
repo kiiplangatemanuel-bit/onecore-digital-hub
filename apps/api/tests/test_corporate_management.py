@@ -2,7 +2,7 @@ from pathlib import Path
 
 from app.core.corporate_management_models import (
     CorporateStaff, CorporateLead, CorporateCustomer, CorporateContract,
-    CorporateProject, CorporateProjectAssignment, CorporateFollowUp, CorporateDocument,
+    CorporateProject, CorporateProjectAssignment, CorporateFollowUp, CorporateDocument, CorporateQuotation,
 )
 from app.main import app
 
@@ -16,6 +16,7 @@ def test_corporate_management_tables_are_registered():
     assert CorporateProjectAssignment.__tablename__ == "corporate_project_assignments"
     assert CorporateFollowUp.__tablename__ == "corporate_followups"
     assert CorporateDocument.__tablename__ == "corporate_documents"
+    assert CorporateQuotation.__tablename__ == "corporate_quotations"
 
 
 def test_corporate_management_routes_are_registered():
@@ -23,6 +24,9 @@ def test_corporate_management_routes_are_registered():
     assert "/api/v1/corporate/dashboard" in paths
     assert "/api/v1/corporate/ceo/dashboard" in paths
     assert "/api/v1/corporate/ceo/trends" in paths
+    assert "/api/v1/corporate/public/quotations" in paths
+    assert "/api/v1/corporate/ceo/quotations" in paths
+    assert "/api/v1/corporate/ceo/quotations/{quotation_id}/call" in paths
     assert "/api/v1/corporate/leads" in paths
     assert "/api/v1/corporate/leads/{lead_id}/convert-to-customer" in paths
     assert "/api/v1/corporate/customers" in paths
