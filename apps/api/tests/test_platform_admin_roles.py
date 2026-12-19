@@ -38,6 +38,7 @@ def test_role_assignment_payload_rejects_root_role_and_requires_reason():
     assert PlatformRoleIn(
         platform_role="security_admin", reason="Approved access change"
     ).platform_role == "security_admin"
+    assert PlatformRoleIn(platform_role="ceo", reason="Executive document authority").platform_role == "ceo"
     with pytest.raises(ValidationError):
         PlatformRoleIn(platform_role="root_superadmin", reason="Not assignable")
     assert PlatformRoleIn(platform_role="support_admin", reason="Support workflow access approved").platform_role == "support_admin"
