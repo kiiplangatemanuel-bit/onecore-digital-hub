@@ -23,7 +23,7 @@ from app.core.platform_catalog_models import PlatformProduct, PlatformModule, Pl
 from app.core.platform_solution_models import PlatformSolutionCapability, PlatformSolutionCategoryPrice
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan, SubscriptionChangeRequest, OrganizationRegistrationOrder
 from app.core.models import EmailVerification
-from app.core.security import (current_user, require_root_superadmin, require_platform_permission, require_any_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
+from app.core.security import (current_user, require_root_superadmin, require_platform_permission, require_any_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG, hash_password)
 
 router = APIRouter(prefix="/api/v1/admin/platform", tags=["platform administration"])
 
@@ -1717,6 +1717,137 @@ def set_organization_status(organization_id: int, payload: OrganizationStatusIn,
            f"is_active={payload.is_active};reason={payload.reason.strip()}")
     db.commit(); db.refresh(row)
     return _org(row)
+
+
+class PlatformStaffInvitationIn(BaseModel):
+    email: EmailStr
+    full_name: str = Field(min_length=2, max_length=180)
+    platform_role: str = Field(min_length=2, max_length=40)
+    responsibilities: list[str] = Field(default_factory=list, max_length=200)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.get("/staff-invitations")
+def list_platform_staff_invitations(
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    rows = db.query(User, EmailVerification).join(
+        EmailVerification, EmailVerification.user_id == User.id
+    ).filter(
+        User.platform_role.in_(PLATFORM_ROLE_CODES),
+        User.is_active.is_(False),
+        EmailVerification.consumed_at.is_(None),
+        EmailVerification.expires_at > now,
+    ).order_by(EmailVerification.created_at.desc()).limit(200).all()
+    return [{
+        "user_id": person.id,
+        "email": person.email,
+        "full_name": person.full_name,
+        "platform_role": person.platform_role,
+        "expires_at": verification.expires_at.isoformat(),
+    } for person, verification in rows]
+
+
+@router.post("/staff-invitations", status_code=201)
+def create_platform_staff_invitation(
+    payload: PlatformStaffInvitationIn,
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    email = str(payload.email).strip().lower()
+    role = payload.platform_role.strip().lower()
+    if role not in PLATFORM_ROLE_CODES or role == "root_superadmin":
+        raise HTTPException(422, "Select an assignable OneCore platform staff role; Root Superadmin cannot be invited.")
+    existing = db.query(User).filter(func.lower(User.email) == email).first()
+    if existing:
+        raise HTTPException(409, "An account with this email already exists. Manage its role in the Users section instead.")
+    selected = {str(item).strip().lower() for item in payload.responsibilities}
+    if not selected.issubset(PLATFORM_PERMISSION_CATALOG):
+        raise HTTPException(422, "One or more selected responsibilities are not recognized platform permissions.")
+    defaults = platform_permissions_for_role(role)
+    token = secrets.token_urlsafe(36)
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+    temporary_password = secrets.token_urlsafe(48)
+    row = User(
+        email=email,
+        full_name=payload.full_name.strip(),
+        phone="",
+        password_hash=hash_password(temporary_password),
+        is_active=False,
+        platform_role=role,
+    )
+    try:
+        db.add(row)
+        db.flush()
+        db.add(EmailVerification(
+            user_id=row.id,
+            token_hash=token_hash,
+            expires_at=expires_at,
+        ))
+        for permission in sorted(PLATFORM_PERMISSION_CATALOG):
+            if permission in selected and permission not in defaults:
+                db.add(PlatformPermissionOverride(
+                    user_id=row.id, permission=permission, effect="grant",
+                    reason=payload.reason.strip(), granted_by_user_id=user.id,
+                ))
+            elif permission in defaults and permission not in selected:
+                db.add(PlatformPermissionOverride(
+                    user_id=row.id, permission=permission, effect="revoke",
+                    reason=payload.reason.strip(), granted_by_user_id=user.id,
+                ))
+        from app.services.identity_email import queue_platform_staff_invitation_email
+        queue_platform_staff_invitation_email(
+            db, user_id=row.id, email=email, full_name=row.full_name,
+            token=token, token_hash=token_hash, expires_at=expires_at,
+        )
+        _audit(
+            db, user, None, "platform.staff_invitation.created", "user", row.id,
+            f"email={email};role={role};responsibilities={','.join(sorted(selected))};reason={payload.reason.strip()}",
+        )
+        db.commit()
+    except RuntimeError as exc:
+        db.rollback()
+        raise HTTPException(503, "Staff invitation email delivery is not configured. Configure the OneCore transactional email provider and retry.") from exc
+    except Exception:
+        db.rollback()
+        raise
+    return {
+        "user_id": row.id,
+        "email": email,
+        "platform_role": role,
+        "responsibilities": sorted(selected),
+        "expires_at": expires_at.isoformat(),
+        "delivery": "queued",
+    }
+
+
+@router.delete("/staff-invitations/{user_id}", status_code=204)
+def revoke_platform_staff_invitation(
+    user_id: int,
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    row = db.query(User).filter_by(id=user_id).with_for_update().first()
+    if not row or row.platform_role not in PLATFORM_ROLE_CODES or row.platform_role == "root_superadmin":
+        raise HTTPException(404, "Pending platform staff invitation not found")
+    if row.is_active:
+        raise HTTPException(409, "An activated staff account cannot be revoked as an invitation; suspend it from Users.")
+    pending = db.query(EmailVerification).filter_by(
+        user_id=row.id, consumed_at=None
+    ).with_for_update().all()
+    if not pending:
+        raise HTTPException(404, "No active invitation exists for this account")
+    now = datetime.now(timezone.utc)
+    for item in pending:
+        item.consumed_at = now
+    row.auth_version = (row.auth_version or 0) + 1
+    _audit(db, user, None, "platform.staff_invitation.revoked", "user", row.id,
+           f"email={row.email};role={row.platform_role}")
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.get("/users")
