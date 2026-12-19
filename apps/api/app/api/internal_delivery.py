@@ -6,6 +6,7 @@ tenant memberships, customer accounts, or hosted customer workspaces.
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Literal
+import json
 import re
 import uuid
 
@@ -129,6 +130,8 @@ def _integer(payload: dict, key: str) -> int:
 
 
 def _validate_payload(db: Session, kind: str, payload: dict):
+    if len(json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")) > 48_000:
+        raise HTTPException(413, "Internal workflow record exceeds 48 KB")
     _reject_secrets(payload)
     required = {
         "client": ("name", "primary_contact"),
