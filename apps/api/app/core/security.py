@@ -19,6 +19,7 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 MFA_REQUIRED_PLATFORM_ROLES = frozenset({
     "root_superadmin",
     "platform_admin",
+    "ceo",
     "security_admin",
     "cms_admin",
     "support_admin",
