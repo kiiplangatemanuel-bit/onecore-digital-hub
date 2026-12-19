@@ -143,10 +143,13 @@ def message_notifications(user: User = Depends(require_platform_permission("mess
     conversation_ids = [item.conversation_id for item in memberships]
     if not conversation_ids:
         return {"unread_count": 0, "mentions": []}
-    unread_count = db.query(func.count(PlatformMessage.id)).filter(
-        PlatformMessage.conversation_id.in_(conversation_ids),
-        PlatformMessage.sender_user_id != user.id,
-    ).scalar() or 0
+    unread_count = 0
+    for membership in memberships:
+        unread_count += db.query(func.count(PlatformMessage.id)).filter(
+            PlatformMessage.conversation_id == membership.conversation_id,
+            PlatformMessage.sender_user_id != user.id,
+            PlatformMessage.created_at > (membership.last_read_at if membership.last_read_at else datetime.min.replace(tzinfo=timezone.utc)),
+        ).scalar() or 0
     mentions = db.query(PlatformMessageMention, PlatformMessage).join(
         PlatformMessage, PlatformMessage.id == PlatformMessageMention.message_id
     ).filter(
