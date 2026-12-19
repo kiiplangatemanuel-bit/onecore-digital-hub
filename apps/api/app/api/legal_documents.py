@@ -529,8 +529,6 @@ def sign_legal_document(
         raise HTTPException(404, "Legal document version not found")
     if row.status != "approved":
         raise HTTPException(409, "Only independently approved document versions can be signed")
-    if row.owner_user_id == user.id:
-        raise HTTPException(403, "The document author cannot sign their own version")
     stamp = _stamp_snapshot(db)
     row.payload = {**_payload(row), "corporate_stamp": stamp}
     db.flush()
