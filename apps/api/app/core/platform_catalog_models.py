@@ -92,6 +92,7 @@ class PlatformDocumentSignature(Base):
     document_id: Mapped[str] = mapped_column(String(100), nullable=False)
     document_version: Mapped[int] = mapped_column(Integer, nullable=False)
     document_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    file_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     signature_b64: Mapped[str] = mapped_column(Text, nullable=False)
     public_key_b64: Mapped[str] = mapped_column(Text, nullable=False)
     key_id: Mapped[str] = mapped_column(String(64), nullable=False)
