@@ -380,6 +380,20 @@ export function CatalogControls({ tab, can, initialOrgId, isRoot = false }: Prop
       toast.error(describeApiError(err));
     }
   }
+  async function unpublishModuleSafely(row: Row) {
+    const reason = window.prompt("Reason for removing this module from the active catalogue:");
+    if (!reason || reason.trim().length < 3) return;
+    try {
+      await apiRequest(`/admin/platform/modules/${Number(row.id)}/unpublish`, {
+        method: "POST",
+        body: { reason: reason.trim() },
+      });
+      toast.success("Module unpublished. Existing tenant entitlements are not silently changed.");
+      await refresh(["superadmin-modules", "superadmin-products", "superadmin-solution-categories"]);
+    } catch (err) {
+      toast.error(describeApiError(err));
+    }
+  }
   async function directPublishModule(row: Row) {
     const reason = window.prompt("Reason for publishing this module directly:");
     if (!reason || reason.trim().length < 3) return;
@@ -568,7 +582,7 @@ export function CatalogControls({ tab, can, initialOrgId, isRoot = false }: Prop
                   <div className="flex shrink-0 gap-2">{can("products.manage") && <Button size="sm" variant="outline" onClick={() => setProduct({id:String(p.id),product_key:String(p.product_key),name:String(p.name),description:String(p.description??""),category:String(p.category??"business"),status:String(p.status),current_version:String(p.current_version),metadata:JSON.stringify(p.metadata??{},null,2)})}>Edit</Button>}{isRoot && can("products.publish") && p.status !== "active" && <Button size="sm" onClick={() => void directPublishProduct(p)}>Publish</Button>}</div>
                 </div>
                 <div className="p-4"><div className="mb-2 flex items-center justify-between"><h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Included modules & capabilities</h4><span className="text-xs text-muted-foreground">{children.length} modules</span></div>
-                  {children.length ? <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{children.map((m: Row) => <div key={String(m.id)} className="min-w-0 rounded-lg border p-3"><div className="flex items-center justify-between gap-2"><strong className="truncate text-sm">{String(m.name)}</strong><span className="shrink-0 text-[10px] capitalize text-muted-foreground">{String(m.status)}</span></div><p className="mt-1 break-all text-[11px] text-muted-foreground">{String(m.module_key)}</p><p className="mt-2 text-xs text-muted-foreground">{String(m.description || "Capability module")}</p></div>)}</div> : <p className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">No modules attached. Add capabilities from the module management section.</p>}
+                  {children.length ? <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{children.map((m: Row) => <div key={String(m.id)} className="min-w-0 rounded-lg border p-3"><div className="flex items-center justify-between gap-2"><strong className="truncate text-sm">{String(m.name)}</strong><span className="shrink-0 text-[10px] capitalize text-muted-foreground">{String(m.status)}</span></div><p className="mt-1 break-all text-[11px] text-muted-foreground">{String(m.module_key)}</p><p className="mt-2 text-xs text-muted-foreground">{String(m.description || "Capability module")}</p>{can("modules.publish") && (m.status === "active" || m.status === "beta") && <Button size="sm" variant="outline" className="mt-3 w-full" onClick={() => void unpublishModuleSafely(m)}>Remove from active catalogue</Button>}</div>)}</div> : <p className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">No modules attached. Add capabilities from the module management section.</p>}
                 </div>
               </article>;
             })}
