@@ -11,7 +11,7 @@ const exploreLinks = [
   { label: "Support centre", to: "/support" },
 ];
 
-const companyLinks = [
+const legalLinks = [\n  { label: "Terms & Conditions", to: "/terms" },\n  { label: "Privacy Policy", to: "/privacy" },\n  { label: "Company policies", to: "/terms" },\n];\n\nconst companyLinks = [
   { label: "About OneCore", to: "/about" },
   { label: "Insights", to: "/insights" },
   { label: "Careers", to: "/careers" },
@@ -103,7 +103,7 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
           <FooterLinks links={companyLinks} />
         </FooterSection>
 
-        <FooterSection title="Contact">
+        <FooterSection title="Legal & policies">\n          <FooterLinks links={legalLinks} />\n        </FooterSection>\n\n        <FooterSection title="Contact">
           <div className="flex w-full flex-col items-center justify-center text-center text-sm text-slate-300 [&>div]:!mx-auto [&>div]:!flex [&>div]:!w-full [&>div]:!flex-col [&>div]:!items-center [&_a]:!justify-center [&_li]:!flex-col [&_li]:!items-center [&_*]:!text-center">
             <PublicContactDetails compact />
           </div>
