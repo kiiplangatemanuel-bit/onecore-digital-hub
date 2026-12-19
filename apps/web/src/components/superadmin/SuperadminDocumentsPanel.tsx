@@ -158,7 +158,7 @@ export function SuperadminDocumentsPanel({ canManageDocuments = false, canManage
       {(canViewSignature || canManageSignature || canActivateSignature) && (
         <section className="space-y-4 rounded-xl border bg-card p-5">
           <div className="flex items-center gap-2"><ShieldCheck className="size-5 text-primary" /><h3 className="text-lg font-semibold">Official CEO signature</h3></div>
-          <p className="text-sm text-muted-foreground">The Superadmin uploads the authorised signature artwork. Only the CEO can activate it from an MFA-verified session. Activation creates or reuses a versioned Ed25519 key whose private bytes are encrypted at rest. Publishing remains blocked until the exact document version has a verifiable detached signature.</p>
+          <p className="text-sm text-muted-foreground">The Superadmin uploads the authorised signature artwork. Only the CEO can activate it from an MFA-verified session. Activation creates and rotates a versioned Ed25519 key whose private bytes are encrypted at rest. Publishing remains blocked until the exact document version has a verifiable detached signature.</p>
           {signature.isPending ? <p className="text-sm text-muted-foreground">Checking signature configuration…</p> :
             signature.isError ? <p role="alert" className="text-sm text-destructive">{describeApiError(signature.error)}</p> :
             signature.data ? (
