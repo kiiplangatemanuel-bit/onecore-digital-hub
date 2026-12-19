@@ -99,11 +99,12 @@ def test_contact_profile_validates_emails_and_multiple_offices():
 
 
 def test_public_contact_profile_is_empty_until_an_admin_configures_it():
-    assert _public_contact_profile(_DB(None)) == {
-        "phone": "",
-        "email": None,
-        "offices": [],
-    }
+    profile = _public_contact_profile(_DB(None))
+    assert profile["phone"] == ""
+    assert profile["email"] is None
+    assert profile["offices"] == []
+    assert profile["copyright_year_mode"] == "automatic"
+    assert profile["copyright_text"] == "All rights reserved."
 
 
 def test_public_contact_profile_returns_only_public_fields():
@@ -141,7 +142,20 @@ def test_admin_contact_profile_save_is_versioned_and_audited():
     assert result == {
         "profile": {
             "phone": "+254700000000",
+            "alternate_phone": "",
+            "whatsapp": "",
             "email": "hello@onecore.co.ke",
+            "whatsapp_url": None,
+            "facebook_url": None,
+            "x_url": None,
+            "tiktok_url": None,
+            "website_url": None,
+            "map_url": None,
+            "postal_address": "",
+            "copyright_text": "All rights reserved.",
+            "copyright_year_mode": "automatic",
+            "copyright_year": None,
+            "powered_by_text": "Powered by OneCore",
             "offices": [],
         },
         "version": 1,
