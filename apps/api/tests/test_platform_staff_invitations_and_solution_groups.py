@@ -9,6 +9,8 @@ from app.api.platform_admin import router, PlatformStaffInviteIn
 
 
 def test_platform_invitation_token_is_unique_and_stored_as_digest_only():
+    assert "token" not in PlatformStaffInvitation.__table__.columns
+    assert "token_hash" in PlatformStaffInvitation.__table__.columns
     engine = create_engine("sqlite://")
     User.__table__.create(engine)
     PlatformStaffInvitation.__table__.create(engine)
