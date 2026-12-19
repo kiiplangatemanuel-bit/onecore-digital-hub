@@ -141,9 +141,11 @@ def _membership(db: Session, user: User, organization_id: int) -> Membership:
 
 def _validate_recruitment_application_patch(payload: dict, user: User) -> None:
     """Recruiters may update interview workflow metadata, never applicant-submitted data."""
-    if user.platform_role not in {"root_superadmin", "recruitment_admin", "ceo"}:
-        return
     allowed = {"interview_at", "interviewer_user_id", "interview_notes", "interview_outcome"}
+    if user.platform_role not in {"root_superadmin", "recruitment_admin", "ceo"}:
+        if set(payload) & allowed:
+            raise HTTPException(403, "Only authorized recruitment staff can edit interview metadata")
+        return
     unexpected = set(payload) - allowed
     if unexpected:
         raise HTTPException(
