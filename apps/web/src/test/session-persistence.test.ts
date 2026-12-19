@@ -106,6 +106,7 @@ describe("browser session persistence (in-memory token + HttpOnly refresh + CSRF
     expect(reloadedClient.getMfaSetupToken()).toBe(setupToken);
 
     await reloadedClient.api.startMfaEnrollment("StrongPass!2026");
+    reloadedClient.setMfaSetupToken(null);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://127.0.0.1:8000/api/v1/auth/mfa/enroll",
       expect.objectContaining({ method: "POST" }),
