@@ -239,7 +239,7 @@ def test_corporate_document_signing_requires_ceo_mfa_and_immutable_file_hash():
     assert "The contract author cannot approve their own contract" in source
     assert "_corporate_document_signing_bytes(row)" in source
     assert "file_sha256=row.content_sha256.lower()" in source
-    assert "_build_corporate_contract_pdf(row, db)" in source
+    assert "_build_corporate_contract_pdf(row, db, signing_at)" in source
 
 
 def test_project_invitation_email_uses_encrypted_outbox_and_fragment_token(monkeypatch):
