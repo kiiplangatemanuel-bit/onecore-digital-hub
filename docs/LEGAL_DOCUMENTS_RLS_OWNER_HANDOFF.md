@@ -185,28 +185,26 @@ USING (
     FROM public.users AS actor
     WHERE actor.id = NULLIF(current_setting('app.user_id', true), '')::integer
       AND actor.is_active IS TRUE
-      AND actor.platform_role = 'ceo'
-      AND NOT EXISTS (
-        SELECT 1
-        FROM public.platform_permission_overrides AS revoked
-        WHERE revoked.user_id = actor.id
-          AND revoked.permission = 'legal_documents.manage'
-          AND revoked.effect = 'revoke'
-      )
       AND (
-        NOT EXISTS (
-          SELECT 1
-          FROM public.platform_permission_overrides AS granted
-          WHERE granted.user_id = actor.id
-            AND granted.permission = 'legal_documents.manage'
-            AND granted.effect = 'grant'
-        )
-        OR EXISTS (
-          SELECT 1
-          FROM public.platform_permission_overrides AS granted
-          WHERE granted.user_id = actor.id
-            AND granted.permission = 'legal_documents.manage'
-            AND granted.effect = 'grant'
+        actor.platform_role = 'root_superadmin'
+        OR (
+          NOT EXISTS (
+            SELECT 1
+            FROM public.platform_permission_overrides AS revoked
+            WHERE revoked.user_id = actor.id
+              AND revoked.permission = 'legal_documents.manage'
+              AND revoked.effect = 'revoke'
+          )
+          AND (
+            actor.platform_role = 'ceo'
+            OR EXISTS (
+              SELECT 1
+              FROM public.platform_permission_overrides AS granted
+              WHERE granted.user_id = actor.id
+                AND granted.permission = 'legal_documents.manage'
+                AND granted.effect = 'grant'
+            )
+          )
         )
       )
   )
