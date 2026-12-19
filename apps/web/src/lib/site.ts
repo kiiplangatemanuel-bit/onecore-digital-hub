@@ -61,6 +61,12 @@ export const companyNav: NavLink[] = [
   },
 ];
 
+export const legalNav: NavLink[] = [
+  { label: "Terms & Conditions", to: "/terms", description: "Read OneCore terms of service" },
+  { label: "Privacy Policy", to: "/privacy", description: "Read how OneCore handles personal information" },
+  { label: "Company policies", to: "/policies", description: "Browse current published company policies" },
+];
+
 export type Offering = {
   slug: string;
   name: string;
