@@ -86,6 +86,7 @@ def upgrade() -> None:
                 OR (
                     portal_key = 'careers'
                     AND record_type IN ('vacancy', 'company_information')
+                    AND organization_id IS NULL
                     AND visibility = 'public'
                     AND status = 'published'
                     AND EXISTS (
