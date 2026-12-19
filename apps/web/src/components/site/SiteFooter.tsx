@@ -11,7 +11,7 @@ const exploreLinks = [
   { label: "Support centre", to: "/support" },
 ];
 
-const legalLinks = [\n  { label: "Terms & Conditions", to: "/terms" },\n  { label: "Privacy Policy", to: "/privacy" },\n  { label: "Company policies", to: "/terms" },\n];\n\nconst companyLinks = [
+const legalLinks = [\n  { label: "Terms & Conditions", to: "/terms" },\n  { label: "Privacy Policy", to: "/privacy" },\n  { label: "All company policies", to: "/policies" },\n];\n\nconst companyLinks = [
   { label: "About OneCore", to: "/about" },
   { label: "Insights", to: "/insights" },
   { label: "Careers", to: "/careers" },
