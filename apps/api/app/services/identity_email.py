@@ -177,7 +177,7 @@ def queue_verification_email(
 def queue_platform_staff_invitation_email(
     db,
     *,
-    user_id: int,
+    delivery_owner_user_id: int,
     email: str,
     full_name: str,
     platform_role: str,
@@ -205,7 +205,7 @@ def queue_platform_staff_invitation_email(
         "If you were not expecting this invitation, ignore this email."
     )
     return _enqueue(
-        db, user_id=user_id, purpose="email_verification",
+        db, user_id=delivery_owner_user_id, purpose="email_verification",
         token_hash=token_hash, recipient_email=email,
         subject="OneCore platform staff invitation",
         body=body, expires_at=expires_at,
