@@ -150,14 +150,19 @@ def message_notifications(user: User = Depends(require_platform_permission("mess
             PlatformMessage.sender_user_id != user.id,
             PlatformMessage.created_at > (membership.last_read_at if membership.last_read_at else datetime.min.replace(tzinfo=timezone.utc)),
         ).scalar() or 0
+    read_cursors = {item.conversation_id: item.last_read_at for item in memberships}
     mentions = db.query(PlatformMessageMention, PlatformMessage).join(
         PlatformMessage, PlatformMessage.id == PlatformMessageMention.message_id
     ).filter(
         PlatformMessageMention.mentioned_user_id == user.id,
         PlatformMessage.conversation_id.in_(conversation_ids),
-    ).order_by(PlatformMessage.created_at.desc()).limit(20).all()
+    ).order_by(PlatformMessage.created_at.desc()).limit(100).all()
+    unread_mentions = [
+        (mention, message) for mention, message in mentions
+        if message.created_at > (read_cursors.get(message.conversation_id) or datetime.min.replace(tzinfo=timezone.utc))
+    ][:20]
     return {"unread_count": unread_count, "mentions": [
         {"message_id": mention.id, "conversation_id": message.conversation_id, "body": message.body,
          "sender_user_id": message.sender_user_id, "created_at": message.created_at.isoformat()}
-        for mention, message in mentions
+        for mention, message in unread_mentions
     ]}
