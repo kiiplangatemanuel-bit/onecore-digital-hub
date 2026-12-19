@@ -115,6 +115,15 @@ STATUS_TRANSITIONS = {
 }
 
 
+class CareerVacancyCreate(BaseModel):
+    payload: dict[str, Any] = Field(min_length=1, max_length=80)
+
+
+class CareerVacancyPatch(BaseModel):
+    payload: dict[str, Any] | None = Field(default=None, max_length=80)
+    status: str | None = Field(default=None, pattern=r"^(published|closed|archived)$")
+
+
 class PortalRecordCreate(BaseModel):
     organization_id: int | None = Field(default=None, gt=0)
     payload: dict[str, Any] = Field(min_length=1, max_length=80)
@@ -802,6 +811,78 @@ def update_portal_record(
     db.refresh(row)
     return _out(row)
 
+
+
+@router.get("/admin/careers/vacancies")
+def list_admin_career_vacancies(
+    limit: int = Query(default=100, ge=1, le=250),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    if user.platform_role not in {"root_superadmin", "recruitment_admin", "ceo"}:
+        raise HTTPException(403, "Recruitment administrator access is required")
+    rows = db.query(PortalWorkflowRecord).filter_by(
+        portal_key="careers", record_type="vacancy", organization_id=None
+    ).order_by(PortalWorkflowRecord.updated_at.desc()).limit(limit).all()
+    return [_out(row) for row in rows]
+
+
+@router.post("/admin/careers/vacancies", status_code=201)
+def create_admin_career_vacancy(
+    data: CareerVacancyCreate,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    if user.platform_role not in {"root_superadmin", "recruitment_admin", "ceo"}:
+        raise HTTPException(403, "Recruitment administrator access is required")
+    _validate_payload("careers", "vacancy", data.payload)
+    row = PortalWorkflowRecord(
+        portal_key="careers", record_type="vacancy", organization_id=None,
+        owner_user_id=user.id, visibility="private", status="draft", payload=data.payload,
+    )
+    db.add(row)
+    db.flush()
+    _audit(db, user, row, "portal.careers.vacancy.draft_created")
+    db.commit()
+    db.refresh(row)
+    return _out(row)
+
+
+@router.patch("/admin/careers/vacancies/{vacancy_id}")
+def update_admin_career_vacancy(
+    vacancy_id: int,
+    data: CareerVacancyPatch,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    if user.platform_role not in {"root_superadmin", "recruitment_admin", "ceo"}:
+        raise HTTPException(403, "Recruitment administrator access is required")
+    row = db.query(PortalWorkflowRecord).filter_by(
+        id=vacancy_id, portal_key="careers", record_type="vacancy", organization_id=None
+    ).with_for_update().first()
+    if row is None:
+        raise HTTPException(404, "Vacancy not found")
+    if data.payload is not None:
+        if row.status != "draft":
+            raise HTTPException(409, "Published vacancy content is immutable; close it and create a replacement draft")
+        _validate_payload("careers", "vacancy", data.payload)
+        row.payload = data.payload
+    if data.status is not None:
+        allowed = {
+            "draft": {"published", "archived"},
+            "published": {"closed"},
+            "closed": {"published", "archived"},
+            "archived": set(),
+        }
+        if data.status not in allowed.get(row.status, set()):
+            raise HTTPException(409, f"Invalid vacancy transition: {row.status} -> {data.status}")
+        row.status = data.status
+        row.visibility = "public" if data.status in {"published", "closed"} else "private"
+    row.updated_at = datetime.now(timezone.utc)
+    _audit(db, user, row, "portal.careers.vacancy.updated", f"status={row.status}")
+    db.commit()
+    db.refresh(row)
+    return _out(row)
 
 
 @router.get("/admin/careers/interviewers")
