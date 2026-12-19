@@ -29,6 +29,8 @@ import { SuperadminDocumentsPanel } from "@/components/superadmin/SuperadminDocu
 import { RecruitmentPanel } from "@/components/superadmin/RecruitmentPanel";
 import { AssignedDeliveriesPanel } from "@/components/superadmin/AssignedDeliveriesPanel";
 import { CatalogControls } from "@/components/superadmin/CatalogControls";
+import { StaffInvitationsPanel } from "@/components/superadmin/StaffInvitationsPanel";
+import { SolutionGroupsPanel } from "@/components/superadmin/SolutionGroupsPanel";
 
 type PermissionSnapshot = { platform_role: string; permissions: string[]; root: boolean };
 type MfaSnapshot = {
@@ -431,6 +433,7 @@ export function SuperadminWorkspace() {
           <AssignedDeliveriesPanel />
         ) : activeTab === "productCentre" ? (
           <div className="space-y-6">
+            <SolutionGroupsPanel isRoot={permissions.root} />
             <CatalogControls
               tab="products"
               can={(permission) => canManagePlatformArea(permissions.permissions, permission)}
@@ -453,11 +456,14 @@ export function SuperadminWorkspace() {
             canManage={canManagePlatformArea(permissions.permissions, "global_config.manage")}
           />
         ) : activeTab === "users" ? (
-          <UsersPanel
-            canManage={canManagePlatformArea(permissions.permissions, "identity.users.manage")}
-            isRoot={permissions.root}
-            currentUserId={user.id}
-          />
+          <div className="space-y-6">
+            <StaffInvitationsPanel isRoot={permissions.root} />
+            <UsersPanel
+              canManage={canManagePlatformArea(permissions.permissions, "identity.users.manage")}
+              isRoot={permissions.root}
+              currentUserId={user.id}
+            />
+          </div>
         ) : activeTab === "roles" ? (
           <RolesPanel />
         ) : activeTab === "audit" ? (
