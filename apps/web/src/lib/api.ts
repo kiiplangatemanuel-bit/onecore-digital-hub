@@ -533,6 +533,9 @@ function isAuthCredentialRoute(path: string): boolean {
     normalized === "/auth/refresh" ||
     normalized === "/auth/logout" ||
     normalized === "/auth/mfa/challenge" ||
+    normalized === "/auth/mfa/status" ||
+    normalized === "/auth/mfa/enroll" ||
+    normalized === "/auth/mfa/confirm" ||
     normalized === "/auth/session/csrf"
   );
 }
@@ -731,6 +734,16 @@ async function executeRequest<T>(
   }
   if (authenticated && sessionState.token) {
     headers["Authorization"] = `Bearer ${sessionState.token}`;
+  } else if (
+    authenticated &&
+    mfaSetupToken &&
+    ["/auth/mfa/status", "/auth/mfa/enroll", "/auth/mfa/confirm"].includes(
+      path.replace(/^\/api\/v1/, "").replace(/\/$/, ""),
+    )
+  ) {
+    // The short-lived setup-only credential is accepted exclusively by MFA
+    // setup endpoints; never attach it to ordinary authenticated API calls.
+    headers["Authorization"] = `Bearer ${mfaSetupToken}`;
   }
   if (authenticated && activeOrganizationId) {
     headers["X-Organization-Id"] = activeOrganizationId;
@@ -1048,7 +1061,13 @@ export const api = {
     if (result.organization_id !== undefined) {
       setActiveOrganizationId(String(result.organization_id));
     }
-    if (result.access_token && !result.mfa_required) {
+    if (result.mfa_enrollment_required && result.access_token) {
+      // Privileged users receive a restricted token before MFA enrollment.
+      // Keep it separate from the normal session token and use it only on
+      // /auth/mfa/{status,enroll,confirm}.
+      setMfaSetupToken(result.access_token);
+    } else if (result.access_token && !result.mfa_required) {
+      setMfaSetupToken(null);
       setAuthToken(result.access_token);
     }
     return result;
