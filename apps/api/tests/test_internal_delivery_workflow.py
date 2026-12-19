@@ -114,6 +114,9 @@ def test_internal_workflow_rls_migration_is_linked_and_role_restricted():
     assert "portal_workflow_recruitment_publish" in source
     assert "portal_workflow_assigned_developer_select" in source
     assert "portal_workflow_assigned_developer_update" in source
+    assert "visibility = 'private'" in source
+    assert "status = 'draft'" in source
+    assert "u.platform_role IN ('ceo', 'recruitment_admin')" in source
     assert "'client_delivery_manager'" in source
     assert "'root_superadmin', 'platform_admin', 'ceo'" in source
     assert "def downgrade()" in source
