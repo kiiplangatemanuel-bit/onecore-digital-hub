@@ -1,13 +1,13 @@
-"""Internal OneCore client intake, quotations and independent delivery tracking.
+"""OneCore-owned client, product catalogue, quotation and delivery workflows.
 
-These records are company-owned workflow records. They never create customer
-organisations, tenant memberships, or customer portal accounts.
+These records are company-owned. They never provision customer organisations,
+tenant memberships, customer accounts, or hosted customer workspaces.
 """
 from datetime import datetime, timezone
 from typing import Literal
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -17,16 +17,40 @@ from app.core.security import require_platform_permission
 
 router = APIRouter(tags=["OneCore internal client delivery"])
 PORTAL = "onecore_internal_delivery"
-KINDS = {"client", "quotation", "delivery"}
+KINDS = {"client", "product", "quotation", "delivery"}
 STATUSES = {
     "client": {"active", "inactive"},
+    "product": {"active", "inactive"},
     "quotation": {"received", "reviewing", "drafting", "submitted", "accepted", "declined", "cancelled"},
     "delivery": {"planned", "repository_selected", "customizing", "testing", "ready_for_deployment", "deployed", "handed_over", "support", "blocked"},
 }
+TRANSITIONS = {
+    "client": {"active": {"inactive"}, "inactive": {"active"}},
+    "product": {"active": {"inactive"}, "inactive": {"active"}},
+    "quotation": {
+        "received": {"reviewing", "cancelled"},
+        "reviewing": {"drafting", "declined", "cancelled"},
+        "drafting": {"submitted", "declined", "cancelled"},
+        "submitted": {"accepted", "declined", "cancelled"},
+        "accepted": set(), "declined": set(), "cancelled": set(),
+    },
+    "delivery": {
+        "planned": {"repository_selected", "blocked"},
+        "repository_selected": {"customizing", "blocked"},
+        "customizing": {"testing", "blocked"},
+        "testing": {"customizing", "ready_for_deployment", "blocked"},
+        "ready_for_deployment": {"deployed", "blocked"},
+        "deployed": {"handed_over", "support"},
+        "handed_over": {"support"},
+        "support": {"support"},
+        "blocked": {"planned", "customizing", "testing"},
+    },
+}
+SECRET_KEY_PARTS = ("password", "secret", "token", "api_key", "private_key", "credential", "access_key")
 
 
 class RecordIn(BaseModel):
-    kind: Literal["client", "quotation", "delivery"]
+    kind: Literal["client", "product", "quotation", "delivery"]
     payload: dict = Field(min_length=1)
 
 
@@ -36,10 +60,15 @@ class RecordPatch(BaseModel):
 
 
 def _query(db: Session, kind: str | None = None):
-    q = db.query(PortalWorkflowRecord).filter_by(
-        portal_key=PORTAL, organization_id=None
-    )
+    q = db.query(PortalWorkflowRecord).filter_by(portal_key=PORTAL, organization_id=None)
     return q.filter_by(record_type=kind) if kind else q
+
+
+def _get(db: Session, kind: str, record_id: int):
+    row = _query(db, kind).filter_by(id=record_id).first()
+    if not row:
+        raise HTTPException(422, f"Referenced {kind} record {record_id} does not exist")
+    return row
 
 
 def _out(row: PortalWorkflowRecord):
@@ -59,48 +88,138 @@ def _audit(db: Session, user: User, row: PortalWorkflowRecord, action: str, deta
     ))
 
 
-def _validate_payload(kind: str, payload: dict):
-    required = {
-        "client": ("name", "primary_contact"),
-        "quotation": ("client_id", "product", "request_summary", "source_reference"),
-        "delivery": ("client_id", "quotation_id", "product", "scope", "frontend_repository", "backend_repository"),
-    }[kind]
-    missing = [key for key in required if not str(payload.get(key, "")).strip()]
+def _reject_secrets(value, path="payload"):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            normalized = str(key).lower().replace("-", "_")
+            if any(part in normalized for part in SECRET_KEY_PARTS):
+                raise HTTPException(422, f"Do not store secrets or credentials ({path}.{key})")
+            _reject_secrets(child, f"{path}.{key}")
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            _reject_secrets(child, f"{path}[{index}]")
+
+
+def _required(payload: dict, keys: tuple[str, ...]):
+    missing = [key for key in keys if not str(payload.get(key, "")).strip()]
     if missing:
         raise HTTPException(422, f"Missing required fields: {', '.join(missing)}")
-    if kind == "delivery":
-        # Repository references and deployment URLs are metadata only. Never store credentials.
-        forbidden = {"password", "secret", "token", "api_key", "private_key", "credential"}
-        if any(any(word in str(key).lower() for word in forbidden) for key in payload):
-            raise HTTPException(422, "Do not store secrets or credentials in delivery records")
-        for key in ("frontend_repository", "backend_repository"):
-            if len(str(payload[key])) > 500:
+
+
+def _integer(payload: dict, key: str) -> int:
+    try:
+        value = int(payload[key])
+        if value <= 0:
+            raise ValueError()
+        return value
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(422, f"{key} must be a positive record ID")
+
+
+def _validate_payload(db: Session, kind: str, payload: dict):
+    _reject_secrets(payload)
+    required = {
+        "client": ("name", "primary_contact"),
+        "product": ("name", "frontend_repository", "backend_repository"),
+        "quotation": ("client_id", "product", "request_summary", "source_reference"),
+        "delivery": ("client_id", "quotation_id", "product_id", "scope"),
+    }[kind]
+    _required(payload, required)
+
+    if kind == "client":
+        for key in ("name", "primary_contact", "email", "phone", "source_reference", "notes"):
+            if key in payload and len(str(payload[key])) > 2000:
                 raise HTTPException(422, f"{key} is too long")
+    elif kind == "product":
+        for key in ("frontend_repository", "backend_repository"):
+            value = str(payload[key]).strip()
+            if len(value) > 500 or not value:
+                raise HTTPException(422, f"{key} must be a repository URL or identifier up to 500 characters")
+    elif kind == "quotation":
+        client = _get(db, "client", _integer(payload, "client_id"))
+        if client.status != "active":
+            raise HTTPException(409, "Cannot create or update a quotation for an inactive client")
+        if len(str(payload["request_summary"])) > 12000:
+            raise HTTPException(422, "request_summary is too long")
+    elif kind == "delivery":
+        client = _get(db, "client", _integer(payload, "client_id"))
+        quote = _get(db, "quotation", _integer(payload, "quotation_id"))
+        product = _get(db, "product", _integer(payload, "product_id"))
+        if client.status != "active":
+            raise HTTPException(409, "Cannot create delivery for an inactive client")
+        if quote.status != "accepted":
+            raise HTTPException(409, "Delivery can only be created from an accepted quotation")
+        quote_payload = quote.payload if isinstance(quote.payload, dict) else {}
+        if _integer(quote_payload, "client_id") != client.id:
+            raise HTTPException(422, "Quotation does not belong to the selected client")
+        if product.status != "active":
+            raise HTTPException(409, "Selected product is inactive")
+        product_payload = product.payload if isinstance(product.payload, dict) else {}
+        quote_product = str(quote_payload.get("product", "")).strip().casefold()
+        catalogue_product = str(product_payload.get("name", "")).strip().casefold()
+        if quote_product != catalogue_product:
+            raise HTTPException(422, "The selected product does not match the accepted quotation")
+        payload["product"] = product_payload["name"]
+        payload["frontend_repository"] = product_payload["frontend_repository"]
+        payload["backend_repository"] = product_payload["backend_repository"]
+        if "assigned_developer_user_id" in payload and str(payload["assigned_developer_user_id"]).strip():
+            developer = _get_user(db, payload["assigned_developer_user_id"])
+            if developer.platform_role == "customer" or not developer.is_active:
+                raise HTTPException(422, "Assigned developer must be an active OneCore staff account")
+        for key in ("scope", "milestones", "acceptance_reference", "deployment_url", "environment", "version"):
+            if key in payload and len(str(payload[key])) > 12000:
+                raise HTTPException(422, f"{key} is too long")
+
+
+def _get_user(db: Session, value):
+    try:
+        user_id = int(value)
+    except (TypeError, ValueError):
+        raise HTTPException(422, "assigned_developer_user_id must be a valid staff user ID")
+    user = db.query(User).filter_by(id=user_id).first()
+    if not user:
+        raise HTTPException(422, "Assigned staff account does not exist")
+    return user
+
+
+def _validate_status_readiness(row: PortalWorkflowRecord, status: str):
+    payload = row.payload if isinstance(row.payload, dict) else {}
+    if row.record_type == "quotation" and status == "accepted" and row.status != "submitted":
+        raise HTTPException(409, "Only a submitted quotation can be accepted")
+    if row.record_type == "delivery":
+        if status in {"ready_for_deployment", "deployed", "handed_over", "support"}:
+            if not payload.get("assigned_developer_user_id") or not payload.get("version") or not payload.get("environment") or not payload.get("acceptance_reference"):
+                raise HTTPException(409, "Before release, assign a developer and record version, target environment, and test/acceptance evidence reference")
+        if status in {"deployed", "handed_over", "support"} and not payload.get("deployment_url"):
+            raise HTTPException(409, "Record the independently deployed application URL before marking it deployed")
 
 
 @router.get("/api/v1/admin/internal-delivery")
 def list_internal_delivery(
-    kind: str | None = None,
-    user: User = Depends(require_platform_permission("organizations.read")),
+    kind: str | None = Query(default=None),
+    limit: int = Query(default=250, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+    user: User = Depends(require_platform_permission("internal_clients.read")),
     db: Session = Depends(get_db),
 ):
     if kind and kind not in KINDS:
         raise HTTPException(422, "Unknown record kind")
-    rows = _query(db, kind).order_by(PortalWorkflowRecord.updated_at.desc()).limit(1000).all()
+    rows = _query(db, kind).order_by(PortalWorkflowRecord.updated_at.desc()).offset(offset).limit(limit).all()
     return [_out(row) for row in rows]
 
 
 @router.post("/api/v1/admin/internal-delivery", status_code=201)
 def create_internal_delivery(
     data: RecordIn,
-    user: User = Depends(require_platform_permission("organizations.manage")),
+    user: User = Depends(require_platform_permission("internal_clients.manage")),
     db: Session = Depends(get_db),
 ):
     payload = dict(data.payload)
-    _validate_payload(data.kind, payload)
-    status = payload.pop("status", "active" if data.kind == "client" else "received" if data.kind == "quotation" else "planned")
-    if status not in STATUSES[data.kind]:
-        raise HTTPException(422, "Invalid initial status")
+    _validate_payload(db, data.kind, payload)
+    default_status = {"client": "active", "product": "active", "quotation": "received", "delivery": "planned"}[data.kind]
+    status = payload.pop("status", default_status)
+    if status not in STATUSES[data.kind] or status != default_status:
+        raise HTTPException(422, "New records must begin at their initial workflow status")
     payload["record_key"] = str(uuid.uuid4())
     payload["created_by_user_id"] = user.id
     row = PortalWorkflowRecord(
@@ -119,21 +238,27 @@ def create_internal_delivery(
 def update_internal_delivery(
     record_id: int,
     data: RecordPatch,
-    user: User = Depends(require_platform_permission("organizations.manage")),
+    user: User = Depends(require_platform_permission("internal_clients.manage")),
     db: Session = Depends(get_db),
 ):
     row = _query(db).filter_by(id=record_id).with_for_update().first()
     if not row:
         raise HTTPException(404, "Internal OneCore record not found")
+    if data.payload is not None:
+        if "status" in data.payload:
+            raise HTTPException(422, "Use the status field for workflow transitions")
+        current = row.payload if isinstance(row.payload, dict) else {}
+        merged = {**current, **data.payload}
+        _validate_payload(db, row.record_type, merged)
+        row.payload = merged
     if data.status is not None:
         if data.status not in STATUSES[row.record_type]:
             raise HTTPException(422, "Invalid status for this record type")
+        allowed = TRANSITIONS[row.record_type].get(row.status, set())
+        if data.status not in allowed:
+            raise HTTPException(409, f"Invalid workflow transition: {row.status} -> {data.status}")
+        _validate_status_readiness(row, data.status)
         row.status = data.status
-    if data.payload is not None:
-        current = row.payload if isinstance(row.payload, dict) else {}
-        merged = {**current, **data.payload}
-        _validate_payload(row.record_type, merged)
-        row.payload = merged
     row.updated_at = datetime.now(timezone.utc)
     _audit(db, user, row, f"internal_delivery.{row.record_type}.updated", f"status={row.status}")
     db.commit()
