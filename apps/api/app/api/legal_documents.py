@@ -21,7 +21,7 @@ from app.core.platform_catalog_models import PlatformGlobalConfig
 from app.core.security import current_user, require_platform_permission
 from app.core.platform_catalog_models import PlatformDocumentSignature
 from app.services.document_security import (
-    activate_signing_key, current_signing_key, require_ceo_mfa,
+    activate_signing_key, require_ceo_mfa,
     sign_document_bytes, signature_summary, verify_document_bytes,
 )
 
