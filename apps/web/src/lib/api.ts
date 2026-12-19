@@ -935,13 +935,17 @@ async function waitForApiReadiness(onStatus?: (message: string) => void): Promis
   // Never send credentials until both checks succeed.
   const maxAttempts = 24;
   const requestTimeoutMs = 8_000;
+  const deadline = Date.now() + 120_000;
   let apiResponded = false;
   let readinessBlocked = false;
   onStatus?.("Connecting to OneCore API. This can take up to two minutes after inactivity…");
 
   const probe = async (path: "/health" | "/ready"): Promise<Response | null> => {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), requestTimeoutMs);
+    const timeout = setTimeout(
+      () => controller.abort(),
+      Math.min(requestTimeoutMs, Math.max(1_000, deadline - Date.now())),
+    );
     try {
       return await fetch(`${base}${path}`, {
         headers: { Accept: "application/json" },
@@ -955,12 +959,13 @@ async function waitForApiReadiness(onStatus?: (message: string) => void): Promis
     }
   };
 
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+  for (let attempt = 0; attempt < maxAttempts && Date.now() < deadline; attempt += 1) {
     const health = await probe("/health");
     if (health?.ok) {
       apiResponded = true;
       onStatus?.("OneCore API is online. Checking database and security readiness…");
       const ready = await probe("/ready");
+      if (!ready || !ready.ok) readinessBlocked = true;
       if (ready?.ok) {
         try {
           const readiness = await ready.json() as { status?: string };
@@ -983,7 +988,7 @@ async function waitForApiReadiness(onStatus?: (message: string) => void): Promis
           ? "OneCore API is online but its services are still becoming ready…"
           : "Waking up OneCore API…",
       );
-      await new Promise((resolve) => setTimeout(resolve, 5_000));
+      await new Promise((resolve) => setTimeout(resolve, Math.min(5_000, Math.max(0, deadline - Date.now()))));
     }
   }
 
