@@ -139,6 +139,25 @@ def _membership(db: Session, user: User, organization_id: int) -> Membership:
     return membership
 
 
+def _validate_recruitment_application_patch(payload: dict, user: User) -> None:
+    """Recruiters may update interview workflow metadata, never applicant-submitted data."""
+    if user.platform_role not in {"root_superadmin", "recruitment_admin", "ceo"}:
+        return
+    allowed = {"interview_at", "interviewer_user_id", "interview_notes", "interview_outcome"}
+    unexpected = set(payload) - allowed
+    if unexpected:
+        raise HTTPException(
+            403,
+            "Recruitment staff may update interview metadata only; applicant-submitted information is immutable",
+        )
+    outcome = payload.get("interview_outcome")
+    if outcome not in (None, "", "pending", "passed", "failed", "rescheduled", "no_show"):
+        raise HTTPException(422, "Unsupported interview outcome")
+    notes = payload.get("interview_notes")
+    if notes is not None and len(str(notes)) > 12000:
+        raise HTTPException(422, "Interview notes exceed the allowed length")
+
+
 def _can_read(row: PortalWorkflowRecord, user: User, db: Session) -> bool:
     if row.portal_key == "partners" and user.platform_role in {"root_superadmin", "platform_admin"}:
         return True
@@ -687,9 +706,7 @@ def update_portal_record(
         raise HTTPException(404, "Portal record not found")
     if payload.payload is not None:
         if portal == "careers" and row.record_type == "application":
-            interview_fields = {"interview_at", "interviewer_user_id", "interview_notes"}
-            if interview_fields.intersection(payload.payload) and user.platform_role not in {"root_superadmin", "recruitment_admin", "ceo"}:
-                raise HTTPException(403, "Only recruitment staff can edit interview details")
+            _validate_recruitment_application_patch(payload.payload, user)
             interviewer_id = payload.payload.get("interviewer_user_id")
             if interviewer_id not in (None, ""):
                 try:
