@@ -117,3 +117,26 @@ def test_quotation_inbox_allows_ceo_and_root_superadmin_to_reach_database():
             assert "reached database query" in str(error)
         else:
             raise AssertionError("Expected privileged role to reach the query")
+
+
+def test_public_quotation_contact_validation_accepts_real_email_and_international_phone():
+    from app.api.corporate_management import _normalize_public_quotation_contact
+
+    assert _normalize_public_quotation_contact(
+        " Client.Name+Project@example.co.ke ",
+        "+254 (712) 345-678",
+    ) == ("client.name+project@example.co.ke", "+254712345678")
+
+
+def test_public_quotation_contact_validation_rejects_malformed_email_and_phone():
+    import pytest
+    from fastapi import HTTPException
+    from app.api.corporate_management import _normalize_public_quotation_contact
+
+    with pytest.raises(HTTPException) as invalid_email:
+        _normalize_public_quotation_contact("client@invalid", "+254712345678")
+    assert invalid_email.value.status_code == 422
+
+    with pytest.raises(HTTPException) as invalid_phone:
+        _normalize_public_quotation_contact("client@example.co.ke", "call-me-please")
+    assert invalid_phone.value.status_code == 422
