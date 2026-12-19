@@ -1100,7 +1100,7 @@ def download_published_legal_document_pdf(slug: str, db: Session = Depends(get_d
     ).first()
     if signature is None:
         raise HTTPException(409, "Published legal document has no verifiable digital signature")
-    output = BytesIO(_signed_pdf_bytes(db, signature))
+    output = BytesIO(_signed_pdf_bytes(db, signature, row))
     return StreamingResponse(output, media_type="application/pdf", headers={
         "Content-Disposition": f'attachment; filename="onecore-{slug}-v{_payload(row).get("version", 1)}.pdf"',
         "Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff",
