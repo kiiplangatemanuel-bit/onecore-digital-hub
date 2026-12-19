@@ -9,6 +9,7 @@ import {
   ChartNoAxesCombined,
   ClipboardCheck,
   LogOut,
+  Mail,
   Package,
   ShieldCheck,
   Users,
@@ -37,6 +38,7 @@ const groups = [
   {
     title: "User & Access Management",
     items: [
+      { label: "Staff Invitations", tab: "staff", icon: Mail },
       { label: "Users", tab: "users", icon: Users },
       { label: "Roles & Permissions", tab: "roles", icon: ShieldCheck },
       { label: "Security & MFA", tab: "security", icon: ShieldCheck },
