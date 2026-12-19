@@ -146,6 +146,8 @@ def test_editing_published_document_creates_new_version_without_replacing_live_c
         )
         assert second["version"] == 2
         assert second["status"] == "draft"
+        assert second.get("signed_at") is None
+        assert second.get("signed_pdf_sha256") is None
         assert get_published_legal_document("terms", db)["version"] == 1
 
         approve_legal_document(second["id"], LegalDocumentAction(reason="Independent CEO review v2"), reviewer, db)
