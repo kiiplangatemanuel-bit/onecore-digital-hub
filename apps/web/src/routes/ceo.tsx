@@ -105,7 +105,7 @@ function CeoDashboard() {
         <div><p className="text-xs font-bold uppercase tracking-[.24em] text-cyan-300">OneCore · Executive Office</p>
           <h1 className="mt-2 text-3xl font-bold md:text-4xl">CEO Dashboard</h1>
           <p className="mt-2 text-sm text-slate-400">Executive performance, decisions and business health.</p></div>
-        <div className="flex gap-2"><Link to="/app/workflows" className="rounded-lg border border-white/20 px-4 py-2 text-sm hover:bg-white/10">Workflow workspace</Link><Link to="/staffs/messages" className="rounded-lg bg-cyan-300 px-4 py-2 text-sm font-semibold text-slate-950">Messages</Link></div>
+        <div className="flex gap-2"><Link to="/admin/project-delivery" className="rounded-lg border border-white/20 px-4 py-2 text-sm hover:bg-white/10">Client projects</Link><Link to="/app/workflows" className="rounded-lg border border-white/20 px-4 py-2 text-sm hover:bg-white/10">Workflow workspace</Link><Link to="/staffs/messages" className="rounded-lg bg-cyan-300 px-4 py-2 text-sm font-semibold text-slate-950">Messages</Link></div>
       </header>
       {error && <div role="alert" className="rounded-xl border border-amber-400/40 bg-amber-400/10 p-4 text-sm text-amber-100">{error}. Sign in using a CEO-authorized account.</div>}
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
