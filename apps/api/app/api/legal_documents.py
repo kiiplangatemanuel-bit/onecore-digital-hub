@@ -242,6 +242,33 @@ def _public_contact_snapshot(db: Session) -> dict:
     }
 
 
+def _published_brand_asset_snapshot(db: Session, media_id: str | None) -> dict | None:
+    """Pin a currently published, scanned OneCore PNG asset to a legal document version."""
+    if not media_id:
+        return None
+    if not isinstance(media_id, str) or len(media_id) > 64 or not all(ch in "0123456789abcdef" for ch in media_id.lower()):
+        raise HTTPException(409, "The published OneCore brand asset reference is invalid")
+    row = db.query(PlatformGlobalConfig).filter_by(
+        config_key="public_site_media:" + media_id, is_current=True
+    ).first()
+    value = row.value if row is not None and isinstance(row.value, dict) else {}
+    object_key = value.get("object_key")
+    if (value.get("media_id") != media_id or value.get("content_type") != "image/png"
+            or not isinstance(object_key, str)
+            or not object_key.startswith("platform/public-site/media/")
+            or not isinstance(value.get("sha256"), str)
+            or len(value["sha256"]) != 64):
+        raise HTTPException(409, "The published OneCore logo or stamp must be a valid PNG brand asset")
+    return {
+        "media_id": media_id,
+        "object_key": object_key,
+        "sha256": value["sha256"],
+        "content_type": "image/png",
+        "filename": str(value.get("filename") or "")[:180],
+        "media_version": row.version,
+    }
+
+
 def _stamp_snapshot(db: Session) -> dict:
     row = _signature_row(db)
     if row is None or not isinstance(row.value, dict):
@@ -253,6 +280,12 @@ def _stamp_snapshot(db: Session) -> dict:
     required = ("object_key", "sha256", "signer_name", "signer_title", "authorization_reference")
     if any(not signature.get(key) for key in required):
         raise HTTPException(409, "The current CEO signature record is incomplete; replace it before publishing")
+    appearance = db.query(PlatformGlobalConfig).filter_by(
+        config_key="onecore_public_site_appearance", is_current=True
+    ).first()
+    appearance_value = appearance.value if appearance is not None and isinstance(appearance.value, dict) else {}
+    logo = _published_brand_asset_snapshot(db, appearance_value.get("logo_media_id"))
+    company_stamp = _published_brand_asset_snapshot(db, appearance_value.get("stamp_media_id"))
     return {
         "signature_version": row.version,
         "signature_object_key": signature["object_key"],
@@ -260,8 +293,33 @@ def _stamp_snapshot(db: Session) -> dict:
         "signer_name": signature["signer_name"],
         "signer_title": signature["signer_title"],
         "authorization_reference": signature["authorization_reference"],
+        "appearance_version": appearance.version if appearance is not None else 0,
+        "logo": logo,
+        "company_stamp": company_stamp,
         "contact": _public_contact_snapshot(db),
     }
+
+
+def _read_pinned_brand_png(snapshot: dict | None) -> bytes | None:
+    if not isinstance(snapshot, dict):
+        return None
+    object_key = snapshot.get("object_key")
+    expected_hash = snapshot.get("sha256")
+    if (not isinstance(object_key, str)
+            or not object_key.startswith("platform/public-site/media/")
+            or not isinstance(expected_hash, str) or len(expected_hash) != 64):
+        raise HTTPException(502, "The document's saved brand asset reference is invalid")
+    from app.api.platform_commerce import _s3
+    from app.core.config import settings
+    try:
+        remote = _s3().get_object(Bucket=settings.s3_bucket, Key=object_key)
+        raw = remote["Body"].read(12 * 1024 * 1024 + 1)
+    except Exception as exc:
+        raise HTTPException(503, "A saved OneCore document brand asset is temporarily unavailable") from exc
+    if (not raw.startswith(PNG_SIGNATURE) or len(raw) > 12 * 1024 * 1024
+            or hashlib.sha256(raw).hexdigest() != expected_hash):
+        raise HTTPException(502, "A saved OneCore document brand asset failed integrity validation")
+    return raw
 
 
 def _save_company_signature(
@@ -713,6 +771,8 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
             story.append(Paragraph(_pdf_escape(line), body_style))
             story.append(Spacer(1, 1.5 * mm))
     signature_bytes = None
+    logo_bytes = _read_pinned_brand_png(stamp.get("logo"))
+    company_stamp_bytes = _read_pinned_brand_png(stamp.get("company_stamp"))
     if row.status == "published" and stamp.get("signature_object_key"):
         from app.api.platform_commerce import _s3
         from app.core.config import settings
@@ -730,7 +790,16 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
     def draw_page(pdf_canvas, page_document):
         draw_platform_pdf_header(pdf_canvas, page_document)
         from reportlab.lib import colors
-        page_width, _ = page_document.pagesize
+        from reportlab.lib.utils import ImageReader
+        page_width, page_height = page_document.pagesize
+        # A published logo snapshot replaces the default vector mark without
+        # changing the identity on previously issued document versions.
+        if row.status == "published" and logo_bytes:
+            pdf_canvas.saveState()
+            pdf_canvas.drawImage(ImageReader(BytesIO(logo_bytes)), 18 * mm, page_height - 21 * mm,
+                                 width=15 * mm, height=15 * mm, preserveAspectRatio=True,
+                                 anchor="c", mask="auto")
+            pdf_canvas.restoreState()
         pdf_canvas.saveState()
         pdf_canvas.setStrokeColor(colors.HexColor("#E2E8F0"))
         pdf_canvas.setLineWidth(0.5)
@@ -778,6 +847,10 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
                         break
         if address:
             pdf_canvas.drawString(x + 3 * mm, y + box_height - 14 * mm, _pdf_escape(address)[:90])
+        if company_stamp_bytes:
+            pdf_canvas.drawImage(ImageReader(BytesIO(company_stamp_bytes)),
+                                 x + 3 * mm, y + 12 * mm, width=14 * mm, height=12 * mm,
+                                 preserveAspectRatio=True, anchor="c", mask="auto")
         pdf_canvas.drawImage(ImageReader(BytesIO(signature_bytes)),
                              x + 3 * mm, y + 2 * mm, width=17 * mm, height=8 * mm,
                              preserveAspectRatio=True, anchor="c", mask="auto")
