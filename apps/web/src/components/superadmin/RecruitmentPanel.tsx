@@ -27,6 +27,7 @@ export function RecruitmentPanel({canManage}:{canManage:boolean}) {
   const [description,setDescription]=useState("");
   const [location,setLocation]=useState("");
   const [closingDate,setClosingDate]=useState("");
+  const [editingVacancyId,setEditingVacancyId]=useState<number|null>(null);
   const [interviewAt,setInterviewAt]=useState("");
   const [interviewerId,setInterviewerId]=useState("");
   const [interviewNotes,setInterviewNotes]=useState("");
@@ -38,7 +39,7 @@ export function RecruitmentPanel({canManage}:{canManage:boolean}) {
     setLoading(true);setError("");
     try{
       const [v,a,people]=await Promise.all([
-        apiRequest<Vacancy[]>("/portals/careers/public/vacancy"),
+        apiRequest<Vacancy[]>("/portals/admin/careers/vacancies"),
         apiRequest<Application[]>("/portals/admin/careers/applications"),
         apiRequest<StaffUser[]>("/portals/admin/careers/interviewers"),
       ]);
@@ -57,13 +58,42 @@ export function RecruitmentPanel({canManage}:{canManage:boolean}) {
   async function publishVacancy(){
     setSaving(true);setError("");setNotice("");
     try{
-      await apiRequest("/portals/admin/careers/public/vacancy",{method:"POST",body:{payload:{
+      await apiRequest("/portals/admin/careers/vacancies",{method:"POST",body:{payload:{
         title:title.trim(),description:description.trim(),location:location.trim(),
         ...(closingDate?{closing_date:closingDate}:{})
       }}});
       setTitle("");setDescription("");setLocation("");setClosingDate("");
-      setNotice("Vacancy published on the public careers page.");
+      setNotice("Vacancy saved as a private draft. Review it and publish when ready.");
       await load();
+    }catch(e){setError(describeApiError(e));}
+    finally{setSaving(false);}
+  }
+  function editVacancy(item:Vacancy){
+    setEditingVacancyId(item.id);
+    setTitle(String(item.payload.title??""));
+    setDescription(String(item.payload.description??""));
+    setLocation(String(item.payload.location??""));
+    setClosingDate(String(item.payload.closing_date??""));
+    setNotice("");
+  }
+  async function saveVacancyDraft(){
+    if(!editingVacancyId)return;
+    setSaving(true);setError("");setNotice("");
+    try{
+      await apiRequest(`/portals/admin/careers/vacancies/${editingVacancyId}`,{method:"PATCH",body:{payload:{
+        title:title.trim(),description:description.trim(),location:location.trim(),
+        ...(closingDate?{closing_date:closingDate}:{})
+      }}});
+      setEditingVacancyId(null);setTitle("");setDescription("");setLocation("");setClosingDate("");
+      setNotice("Vacancy draft updated.");await load();
+    }catch(e){setError(describeApiError(e));}
+    finally{setSaving(false);}
+  }
+  async function changeVacancyStatus(item:Vacancy,status:string){
+    setSaving(true);setError("");setNotice("");
+    try{
+      await apiRequest(`/portals/admin/careers/vacancies/${item.id}`,{method:"PATCH",body:{status}});
+      setNotice(`Vacancy ${status.replaceAll("_"," ")} successfully.`);await load();
     }catch(e){setError(describeApiError(e));}
     finally{setSaving(false);}
   }
@@ -102,19 +132,19 @@ export function RecruitmentPanel({canManage}:{canManage:boolean}) {
     {error&&<div role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{error}</div>}
     {notice&&<div role="status" className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</div>}
     {canManage&&<section className="space-y-3 rounded-xl border bg-card p-4">
-      <div className="flex items-center gap-2"><Plus className="size-4 text-primary"/><h4 className="font-semibold">Publish a vacancy</h4></div>
+      <div className="flex items-center gap-2"><Plus className="size-4 text-primary"/><h4 className="font-semibold">{editingVacancyId?`Edit vacancy draft #${editingVacancyId}`:"Create a vacancy draft"}</h4></div>
       <label className="block space-y-1 text-sm"><span className="font-medium">Job title</span><input value={title} onChange={e=>setTitle(e.target.value)} className="min-h-11 w-full rounded-lg border bg-background px-3"/></label>
       <label className="block space-y-1 text-sm"><span className="font-medium">Description and requirements</span><textarea value={description} onChange={e=>setDescription(e.target.value)} rows={4} className="w-full rounded-lg border bg-background px-3 py-2"/></label>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block space-y-1 text-sm"><span className="font-medium">Location / work arrangement</span><input value={location} onChange={e=>setLocation(e.target.value)} className="min-h-11 w-full rounded-lg border bg-background px-3"/></label>
         <label className="block space-y-1 text-sm"><span className="font-medium">Closing date</span><input type="date" value={closingDate} onChange={e=>setClosingDate(e.target.value)} className="min-h-11 w-full rounded-lg border bg-background px-3"/></label>
       </div>
-      <Button type="button" disabled={saving||!title.trim()||!description.trim()||!location.trim()} onClick={()=>void publishVacancy()}><Save className="mr-2 size-4"/>{saving?"Publishing…":"Publish vacancy"}</Button>
+      <div className="flex flex-wrap gap-2"><Button type="button" disabled={saving||!title.trim()||!description.trim()||!location.trim()} onClick={()=>void(editingVacancyId?saveVacancyDraft():publishVacancy())}><Save className="mr-2 size-4"/>{saving?"Saving…":editingVacancyId?"Save draft":"Create draft"}</Button>{editingVacancyId&&<Button type="button" variant="outline" disabled={saving} onClick={()=>{setEditingVacancyId(null);setTitle("");setDescription("");setLocation("");setClosingDate("");}}>Cancel edit</Button>}</div>
     </section>}
     <div className="grid gap-4 lg:grid-cols-2">
       <section className="space-y-2 rounded-xl border bg-card p-4">
         <div className="flex items-center justify-between"><h4 className="font-semibold">Published vacancies ({vacancies.length})</h4><Button variant="outline" size="sm" onClick={()=>void load()} disabled={loading}><RefreshCw className="mr-2 size-3.5"/>Refresh</Button></div>
-        {vacancies.length===0?<p className="text-sm text-muted-foreground">No published vacancies.</p>:vacancies.map(v=><article key={v.id} className="rounded-lg border p-3"><p className="font-medium">{String(v.payload.title??"Untitled vacancy")}</p><p className="mt-1 text-xs text-muted-foreground">{String(v.payload.location??"")} · {String(v.payload.closing_date??"No closing date")}</p><p className="mt-2 line-clamp-3 text-sm text-muted-foreground">{String(v.payload.description??"")}</p></article>)}
+        {vacancies.length===0?<p className="text-sm text-muted-foreground">No published vacancies.</p>:vacancies.map(v=><article key={v.id} className="rounded-lg border p-3"><div className="flex items-start justify-between gap-2"><p className="font-medium">{String(v.payload.title??"Untitled vacancy")}</p><span className="rounded-full bg-muted px-2 py-1 text-xs capitalize">{v.status}</span></div><p className="mt-1 text-xs text-muted-foreground">{String(v.payload.location??"")} · {String(v.payload.closing_date??"No closing date")}</p><p className="mt-2 line-clamp-3 text-sm text-muted-foreground">{String(v.payload.description??"")}</p><div className="mt-3 flex flex-wrap gap-2">{v.status==="draft"&&<><Button type="button" size="sm" variant="outline" disabled={saving} onClick={()=>editVacancy(v)}>Edit draft</Button><Button type="button" size="sm" disabled={saving} onClick={()=>void changeVacancyStatus(v,"published")}>Publish</Button></>}{v.status==="published"&&<Button type="button" size="sm" variant="outline" disabled={saving} onClick={()=>void changeVacancyStatus(v,"closed")}>Close applications</Button>}{v.status==="closed"&&<><Button type="button" size="sm" variant="outline" disabled={saving} onClick={()=>void changeVacancyStatus(v,"published")}>Reopen</Button><Button type="button" size="sm" variant="outline" disabled={saving} onClick={()=>void changeVacancyStatus(v,"archived")}>Archive</Button></>}</div></article>)}
       </section>
       <section className="space-y-2 rounded-xl border bg-card p-4">
         <div className="flex items-center gap-2"><Users className="size-4 text-primary"/><h4 className="font-semibold">Candidate applications ({applications.length})</h4></div>
