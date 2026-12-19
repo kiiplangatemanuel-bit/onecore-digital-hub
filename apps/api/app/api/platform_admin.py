@@ -3811,7 +3811,11 @@ def create_platform_staff_invitation(
         raise HTTPException(503, "Transactional email delivery is not configured. No invitation was created.") from exc
     _audit(db, user, None, "platform.staff_invitation.created", "platform_staff_invitation",
            invitation.id, f"email={email};role={payload.platform_role};reason={payload.reason.strip()}")
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "An account or active invitation already exists for this email.") from exc
     db.refresh(invitation)
     return _platform_invitation_state(invitation)
 
