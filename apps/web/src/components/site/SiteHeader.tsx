@@ -266,7 +266,6 @@ export function SiteHeader() {
     { id: "overview", label: "Overview", permission: "dashboard.read" },
     { id: "access", label: "My permissions", permission: "dashboard.read" },
     { id: "security", label: "Security", permission: "security.read" },
-    { id: "organizations", label: "Organizations", permission: "organizations.read" },
     { id: "users", label: "Users", permission: "identity.users.read" },
     { id: "roles", label: "Platform roles", permission: "identity.roles.read" },
     { id: "support", label: "Support tickets", permission: "support.read" },
@@ -673,25 +672,12 @@ export function SiteHeader() {
                   </Button>
                 </>
               ) : (
-                <>
-                  <Button variant="ghost" asChild>
-                    <Link to="/account/security">
-                      <ShieldCheck className="mr-2 size-4" />
-                      Security
-                    </Link>
-                  </Button>
-                  <Button variant="outline" asChild>
-                    <Link to="/app">Dashboard</Link>
-                  </Button>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger className={`${linkBase} inline-flex items-center gap-1`}>
-                      Workspace <ChevronDown className="size-3.5" />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="max-h-[70vh] w-80 overflow-y-auto p-2">
-                      {workspaceLinks}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </>
+                <Button variant="ghost" asChild>
+                  <Link to="/account/security">
+                    <ShieldCheck className="mr-2 size-4" />
+                    Account security
+                  </Link>
+                </Button>
               )}
               <Button variant="ghost" onClick={() => void signOut()}>
                 <LogOut className="mr-2 size-4" />
@@ -726,7 +712,7 @@ export function SiteHeader() {
                   ) : isApplicant ? (
                     applicantLinks
                   ) : (
-                    workspaceLinks
+                    <><Link to="/account/security" onClick={() => setOpen(false)} className="flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium hover:bg-muted"><ShieldCheck className="size-4" /> Account security</Link><button type="button" onClick={() => void signOut()} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-destructive hover:bg-muted"><LogOut className="size-4" /> Log out</button></>
                   )
                 ) : token ? (
                   <p className="px-3 py-2 text-sm text-muted-foreground">Verifying your account…</p>
