@@ -4,7 +4,7 @@ This API intentionally keeps public discovery separate from authenticated write 
 Every organization record is selected through an active membership; confidential trust
 and applicant records are always private to their owner.
 """
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import secrets
 from decimal import Decimal, ROUND_HALF_UP
@@ -115,6 +115,15 @@ STATUS_TRANSITIONS = {
 }
 
 
+class CareerVacancyCreate(BaseModel):
+    payload: dict[str, Any] = Field(min_length=1, max_length=80)
+
+
+class CareerVacancyPatch(BaseModel):
+    payload: dict[str, Any] | None = Field(default=None, max_length=80)
+    status: str | None = Field(default=None, pattern=r"^(published|closed|archived)$")
+
+
 class PortalRecordCreate(BaseModel):
     organization_id: int | None = Field(default=None, gt=0)
     payload: dict[str, Any] = Field(min_length=1, max_length=80)
@@ -139,6 +148,27 @@ def _membership(db: Session, user: User, organization_id: int) -> Membership:
     return membership
 
 
+def _validate_recruitment_application_patch(payload: dict, user: User) -> None:
+    """Recruiters may update interview workflow metadata, never applicant-submitted data."""
+    allowed = {"interview_at", "interviewer_user_id", "interview_notes", "interview_outcome"}
+    if user.platform_role not in {"root_superadmin", "recruitment_admin", "ceo"}:
+        if set(payload) & allowed:
+            raise HTTPException(403, "Only authorized recruitment staff can edit interview metadata")
+        return
+    unexpected = set(payload) - allowed
+    if unexpected:
+        raise HTTPException(
+            403,
+            "Recruitment staff may update interview metadata only; applicant-submitted information is immutable",
+        )
+    outcome = payload.get("interview_outcome")
+    if outcome not in (None, "", "pending", "passed", "failed", "rescheduled", "no_show"):
+        raise HTTPException(422, "Unsupported interview outcome")
+    notes = payload.get("interview_notes")
+    if notes is not None and len(str(notes)) > 12000:
+        raise HTTPException(422, "Interview notes exceed the allowed length")
+
+
 def _can_read(row: PortalWorkflowRecord, user: User, db: Session) -> bool:
     if row.portal_key == "partners" and user.platform_role in {"root_superadmin", "platform_admin"}:
         return True
@@ -147,7 +177,7 @@ def _can_read(row: PortalWorkflowRecord, user: User, db: Session) -> bool:
             return True
         if row.portal_key == "trust" and user.platform_role in {"root_superadmin", "security_admin"}:
             return True
-        if row.portal_key == "careers" and user.platform_role in {"root_superadmin", "recruitment_admin"}:
+        if row.portal_key == "careers" and user.platform_role in {"root_superadmin", "recruitment_admin", "ceo"}:
             return True
         if row.portal_key == "partners" and user.platform_role in {"root_superadmin", "platform_admin"}:
             return True
@@ -170,7 +200,7 @@ def _can_manage(row: PortalWorkflowRecord, user: User, db: Session) -> bool:
             return not (row.portal_key == "partners" and row.record_type == "partner_profile")
         if row.portal_key == "trust" and user.platform_role in {"root_superadmin", "security_admin"}:
             return True
-        if row.portal_key == "careers" and user.platform_role in {"root_superadmin", "recruitment_admin"}:
+        if row.portal_key == "careers" and user.platform_role in {"root_superadmin", "recruitment_admin", "ceo"}:
             return True
         if row.portal_key == "partners" and user.platform_role in {"root_superadmin", "platform_admin"}:
             return True
@@ -395,6 +425,15 @@ def _validate_payload(portal: str, record_type: str, payload: dict):
         raise HTTPException(422, {"message": "Required portal fields are missing", "fields": missing})
     if len(str(payload).encode("utf-8")) > 48_000:
         raise HTTPException(413, "Portal record payload exceeds 48 KB")
+    if portal == "careers" and record_type == "vacancy":
+        for key, maximum in (("title", 200), ("description", 24000), ("location", 500)):
+            if len(str(payload.get(key, ""))) > maximum:
+                raise HTTPException(422, f"Vacancy {key} exceeds the allowed length")
+        if payload.get("closing_date"):
+            try:
+                date.fromisoformat(str(payload["closing_date"]))
+            except ValueError:
+                raise HTTPException(422, "Vacancy closing_date must be a valid ISO date")
     if portal == "developers" and record_type == "webhook":
         endpoint = str(payload.get("endpoint_url", ""))
         if not endpoint.startswith("https://") or len(endpoint) > 2048:
@@ -543,7 +582,7 @@ def list_portal_records(
     query = db.query(PortalWorkflowRecord).filter_by(portal_key=portal, record_type=record_type)
     if portal == "trust" and user.platform_role in {"root_superadmin", "security_admin"}:
         pass
-    elif portal == "careers" and user.platform_role in {"root_superadmin", "recruitment_admin"}:
+    elif portal == "careers" and user.platform_role in {"root_superadmin", "recruitment_admin", "ceo"}:
         pass
     elif portal == "partners" and user.platform_role in {"root_superadmin", "platform_admin"}:
         pass
@@ -599,6 +638,8 @@ def create_portal_record(
 ):
     if portal not in PORTALS or record_type not in ALLOWED_TYPES.get(portal, set()):
         raise HTTPException(404, "Portal resource not found")
+    if portal == "careers" and record_type == "vacancy":
+        raise HTTPException(409, "Use the recruitment vacancy draft workflow to create vacancies")
     if portal == "partners" and record_type == "commission":
         raise HTTPException(403, "Commission records are generated by verified conversion workflows")
     _validate_payload(portal, record_type, payload.payload)
@@ -685,13 +726,32 @@ def update_portal_record(
     row = db.query(PortalWorkflowRecord).filter_by(id=record_id, portal_key=portal).with_for_update().first()
     if not row or not _can_manage(row, user, db):
         raise HTTPException(404, "Portal record not found")
+    if portal == "careers" and row.record_type == "vacancy":
+        raise HTTPException(409, "Use the dedicated recruitment vacancy lifecycle to edit or publish vacancies")
     if payload.payload is not None:
+        if portal == "careers" and row.record_type == "application":
+            _validate_recruitment_application_patch(payload.payload, user)
+            interviewer_id = payload.payload.get("interviewer_user_id")
+            if interviewer_id not in (None, ""):
+                try:
+                    interviewer_id = int(interviewer_id)
+                except (TypeError, ValueError):
+                    raise HTTPException(422, "Interviewer must be a valid OneCore staff user ID")
+                interviewer = db.query(User).filter_by(id=interviewer_id).first()
+                if interviewer is None or not interviewer.is_active or interviewer.platform_role == "customer":
+                    raise HTTPException(422, "Interviewer must be an active OneCore staff member")
+            interview_at = payload.payload.get("interview_at")
+            if interview_at:
+                try:
+                    datetime.fromisoformat(str(interview_at))
+                except ValueError:
+                    raise HTTPException(422, "Interview date and time must be a valid ISO date-time")
         if portal == "partners" and row.record_type in {"commission", "payout"}:
             raise HTTPException(403, "Partner financial records are immutable after submission")
         if portal == "developers" and row.record_type == "webhook" and {"endpoint_url", "events"} & set(payload.payload):
             raise HTTPException(409, "Use the authenticated webhook endpoint configuration API to change its destination or subscriptions")
-        if (portal, row.record_type) in PERSONAL_TYPES or portal in {"trust", "careers"}:
-            if row.owner_user_id != user.id:
+        if (portal in {"trust", "careers"} or (portal, row.record_type) in PERSONAL_TYPES):
+            if row.owner_user_id != user.id and not (portal == "careers" and row.record_type in {"application", "vacancy"} and user.platform_role in {"root_superadmin", "recruitment_admin", "ceo"}):
                 raise HTTPException(404, "Portal record not found")
         _validate_payload(portal, row.record_type, {**row.payload, **payload.payload})
         row.payload = {**row.payload, **payload.payload}
@@ -765,16 +825,147 @@ def update_portal_record(
     return _out(row)
 
 
+
+@router.get("/admin/careers/vacancies")
+def list_admin_career_vacancies(
+    limit: int = Query(default=100, ge=1, le=250),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    if user.platform_role not in {"root_superadmin", "recruitment_admin", "ceo"}:
+        raise HTTPException(403, "Recruitment administrator access is required")
+    rows = db.query(PortalWorkflowRecord).filter_by(
+        portal_key="careers", record_type="vacancy", organization_id=None
+    ).order_by(PortalWorkflowRecord.updated_at.desc()).limit(limit).all()
+    return [_out(row) for row in rows]
+
+
+@router.post("/admin/careers/vacancies", status_code=201)
+def create_admin_career_vacancy(
+    data: CareerVacancyCreate,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    if user.platform_role not in {"root_superadmin", "recruitment_admin", "ceo"}:
+        raise HTTPException(403, "Recruitment administrator access is required")
+    _validate_payload("careers", "vacancy", data.payload)
+    row = PortalWorkflowRecord(
+        portal_key="careers", record_type="vacancy", organization_id=None,
+        owner_user_id=user.id, visibility="private", status="draft", payload=data.payload,
+    )
+    db.add(row)
+    db.flush()
+    _audit(db, user, row, "portal.careers.vacancy.draft_created")
+    db.commit()
+    db.refresh(row)
+    return _out(row)
+
+
+@router.patch("/admin/careers/vacancies/{vacancy_id}")
+def update_admin_career_vacancy(
+    vacancy_id: int,
+    data: CareerVacancyPatch,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    if user.platform_role not in {"root_superadmin", "recruitment_admin", "ceo"}:
+        raise HTTPException(403, "Recruitment administrator access is required")
+    row = db.query(PortalWorkflowRecord).filter_by(
+        id=vacancy_id, portal_key="careers", record_type="vacancy", organization_id=None
+    ).with_for_update().first()
+    if row is None:
+        raise HTTPException(404, "Vacancy not found")
+    if data.payload is not None:
+        if row.status != "draft":
+            raise HTTPException(409, "Published vacancy content is immutable; close it and create a replacement draft")
+        _validate_payload("careers", "vacancy", data.payload)
+        row.payload = data.payload
+    if data.status is not None:
+        allowed = {
+            "draft": {"published", "archived"},
+            "published": {"closed"},
+            "closed": {"published", "archived"},
+            "archived": set(),
+        }
+        if data.status not in allowed.get(row.status, set()):
+            raise HTTPException(409, f"Invalid vacancy transition: {row.status} -> {data.status}")
+        if data.status == "published" and row.payload.get("closing_date"):
+            if date.fromisoformat(str(row.payload["closing_date"])) < date.today():
+                raise HTTPException(409, "A vacancy with a past closing date cannot be published or reopened")
+        row.status = data.status
+        row.visibility = "public" if data.status in {"published", "closed"} else "private"
+    row.updated_at = datetime.now(timezone.utc)
+    _audit(db, user, row, "portal.careers.vacancy.updated", f"status={row.status}")
+    db.commit()
+    db.refresh(row)
+    return _out(row)
+
+
+@router.get("/admin/careers/interviewers")
+def list_career_interviewers(
+    limit: int = Query(default=250, ge=1, le=500),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Expose the active OneCore staff directory only to recruitment authorities."""
+    if user.platform_role not in {"root_superadmin", "recruitment_admin", "ceo"}:
+        raise HTTPException(403, "Recruitment administrator access is required")
+    rows = db.query(User).filter(
+        User.is_active.is_(True), User.platform_role != "customer"
+    ).order_by(User.full_name.asc()).limit(limit).all()
+    return [
+        {"id": person.id, "name": person.full_name, "email": person.email, "platform_role": person.platform_role}
+        for person in rows
+    ]
+
+
+@router.get("/admin/careers/applications")
+def list_career_applications(
+    limit: int = Query(default=100, ge=1, le=250),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Return applicant identity only to authorized recruitment administrators."""
+    if user.platform_role not in {"root_superadmin", "recruitment_admin", "ceo"}:
+        raise HTTPException(403, "Recruitment administrator access is required")
+    rows = db.query(PortalWorkflowRecord).filter_by(
+        portal_key="careers", record_type="application"
+    ).order_by(PortalWorkflowRecord.updated_at.desc()).limit(limit).all()
+    result = []
+    for row in rows:
+        applicant = db.query(User).filter_by(id=row.owner_user_id).first()
+        payload = row.payload if isinstance(row.payload, dict) else {}
+        vacancy = db.query(PortalWorkflowRecord).filter_by(
+            id=int(payload.get("vacancy_id", 0)), portal_key="careers",
+            record_type="vacancy", organization_id=None,
+        ).first()
+        result.append({
+            "id": row.id, "status": row.status, "payload": payload,
+            "created_at": row.created_at.isoformat(),
+            "applicant": {
+                "user_id": applicant.id if applicant else None,
+                "name": applicant.full_name if applicant else "",
+                "email": applicant.email if applicant else "",
+            },
+            "vacancy": {
+                "id": vacancy.id if vacancy else 0,
+                "title": str((vacancy.payload or {}).get("title", "Vacancy no longer available")) if vacancy else "Vacancy no longer available",
+            },
+        })
+    return result
+
 @router.post("/admin/{portal}/public/{record_type}", status_code=201)
 def publish_public_portal_content(
     portal: str, record_type: str, payload: PortalPublicContentCreate,
     user: User = Depends(current_user), db: Session = Depends(get_db),
 ):
     """Publish global public content; only platform administrators may publish."""
-    if user.platform_role not in {"root_superadmin", "platform_admin"}:
+    if user.platform_role not in {"root_superadmin", "platform_admin"} and not (portal == "careers" and user.platform_role in {"recruitment_admin", "ceo"}):
         raise HTTPException(403, "Platform administrator access is required")
     if portal not in PORTALS or record_type not in PUBLIC_TYPES.get(portal, set()):
         raise HTTPException(404, "Public portal resource not found")
+    if portal == "careers" and record_type == "vacancy":
+        raise HTTPException(409, "Use the recruitment vacancy draft and approval workflow to publish vacancies")
     _validate_payload(portal, record_type, payload.payload)
     row = PortalWorkflowRecord(
         portal_key=portal, record_type=record_type, organization_id=None,

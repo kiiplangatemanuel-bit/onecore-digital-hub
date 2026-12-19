@@ -19,6 +19,7 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 MFA_REQUIRED_PLATFORM_ROLES = frozenset({
     "root_superadmin",
     "platform_admin",
+    "ceo",
     "security_admin",
     "cms_admin",
     "support_admin",
@@ -28,6 +29,8 @@ MFA_REQUIRED_PLATFORM_ROLES = frozenset({
     "release_manager",
     "analytics_admin",
     "recruitment_admin",
+    "product_developer",
+    "client_delivery_manager",
 })
 
 
@@ -348,6 +351,7 @@ PLATFORM_ROLE_PERMISSIONS = {
         "dashboard.read", "identity.users.read", "identity.users.manage",
         "identity.roles.read", "organizations.read", "organizations.manage",
         "subscriptions.read", "subscriptions.manage", "payments.read", "payments.review",
+        "internal_clients.read", "internal_clients.manage",
         "notices.read", "notices.create", "notices.publish", "audit.read",
         "integrations.read", "integrations.manage", "operations.read", "analytics.read", "feature_flags.read", "feature_flags.manage", "maintenance.read", "maintenance.manage", "incidents.read", "incidents.manage", "products.read", "products.create", "products.edit", "products.publish", "modules.read", "modules.create", "modules.edit", "modules.publish", "global_config.read", "global_config.manage", "tenant_entitlements.read", "tenant_entitlements.manage",
     },
@@ -374,6 +378,13 @@ PLATFORM_ROLE_PERMISSIONS = {
     },
     "analytics_admin": {"dashboard.read", "analytics.read", "audit.read"},
     "recruitment_admin": {"dashboard.read", "careers.read", "careers.manage"},
+    "product_developer": {"internal_deliveries.assigned.read", "internal_deliveries.assigned.manage"},
+    "client_delivery_manager": {"internal_clients.read", "internal_clients.manage"},
+    "ceo": {
+        "dashboard.read", "identity.users.read", "internal_clients.read", "internal_clients.manage",
+        "careers.read", "careers.manage", "global_config.read", "global_config.manage",
+        "notices.read", "notices.create", "notices.publish", "legal_documents.manage", "audit.read",
+    },
 }
 
 

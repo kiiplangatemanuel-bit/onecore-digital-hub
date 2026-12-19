@@ -61,6 +61,8 @@ const privilegedRoles = new Set([
   "release_manager",
   "analytics_admin",
   "recruitment_admin",
+  "product_developer",
+  "client_delivery_manager",
 ]);
 
 export function SiteHeader() {

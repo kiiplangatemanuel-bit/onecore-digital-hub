@@ -450,6 +450,8 @@ const roleOptions = [
   "release_manager",
   "analytics_admin",
   "recruitment_admin",
+  "product_developer",
+  "client_delivery_manager",
 ];
 export function UsersPanel({
   canManage,

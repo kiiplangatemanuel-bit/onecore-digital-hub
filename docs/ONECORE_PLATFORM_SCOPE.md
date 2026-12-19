@@ -3,6 +3,12 @@
 ## Purpose
 OneCore Digital Hub is the central internal company-management, governance and public-marketing platform for OneCore Solutions Ltd. It is not a customer organization portal and does not host customer-facing operational workspaces for OneCore products.
 
+## Governance and authority separation
+- Root Superadmin retains platform-wide control: identity and role governance, security policy, infrastructure/integration controls and emergency platform authority.
+- The assignable CEO role manages executive operations: company profile and public content, recruitment, internal clients and quotations, product delivery oversight, audit visibility and authorized official documents/signatures.
+- CEO access does not include platform security administration or role-governance privileges. Root Superadmin assigns the CEO role and retains the ability to review/revoke it. CEO sessions require MFA.
+- Other staff receive only the responsibilities and permissions assigned to their platform role; all privileged actions remain auditable.
+
 ## What this platform manages
 - Public company website and pages, service/product marketing, SEO, announcements, media and public content publishing.
 - Recruitment: create and publish vacancies, receive applications, review candidates, manage interviews and hiring decisions, and communicate with applicants.
@@ -42,5 +48,11 @@ Do not invent a client, quotation, scope, approval, deployment, signature or del
 - Keep public pages discoverable; keep staff, applicants' private data, client records, quotations, deployment metadata and recruitment administration private and noindex.
 - Keep deployment credentials and environment secrets out of the OneCore client register and audit payloads.
 
-## Current implementation boundary
-This document defines the intended product and delivery model. The legacy organization-backed provisioning APIs and Product & Client Centre are not, by themselves, a completed internal client/quotation workflow. The OneCore application still needs a dedicated internal CRM/quotation record model and staff screens, plus product-repository/deployment tracking that does not create customer portal accounts. Do not claim the manual quotation-to-custom-deployment workflow is complete until those features and their permission/audit tests are implemented.
+## Implementation boundary and release checks
+The OneCore administration surface includes a company-owned client register, product catalogue with separate frontend/backend repository references, quotation intake and delivery tracking. Workflow records are private, use dedicated internal-client permissions, and are audited. Client correspondence and follow-up are recorded as append-only activity entries. A delivery must reference an active client, an accepted quotation and an active catalogue product; its approved scope, client, quotation, product and frontend/backend repository snapshots cannot be edited after creation. Scope changes require a revised quotation and a new delivery record. Release transitions require a named OneCore developer, version, environment and test/acceptance evidence, and deployed records require the independent deployment URL. Secrets are rejected from workflow payloads.
+
+Root Superadmin can assign a dedicated MFA-protected Client Delivery Manager role to staff who manage the internal client register, quotations, product catalogue and developer assignments. This role has no access to platform security, role governance, recruitment or legal-document administration.
+
+Assigned product developers have a dedicated MFA-protected staff workspace that lists only deliveries assigned to their account. They may update implementation progress and release evidence, but cannot browse the client register or quotations, change approved scope or assignments, or approve deployment/handover.
+
+The public website CMS remains the publishing surface for company pages and vacancy content. Recruitment administration is a separate restricted staff surface for private vacancy drafts, editing, publishing, closing/reopening and private application review. Database row-level security explicitly authorizes Root Superadmin, CEO and recruitment staff to create and manage the appropriate draft and published records. Recruitment staff may update interview metadata and outcomes but must not alter applicant-submitted information. Staff account invitations, role assignment, MFA and audit remain in platform identity/security administration. CEO and Root Superadmin can author, approve and publish official documents; only Root Superadmin can upload or replace the authorised CEO signature. Legal documents cannot be published before approval. CI and production deployment must be verified independently before the overall workflow is declared production-ready.

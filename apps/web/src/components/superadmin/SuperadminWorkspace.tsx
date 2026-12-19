@@ -24,8 +24,9 @@ import { PublicAppearancePanel } from "@/components/superadmin/PublicAppearanceP
 import { ReviewModerationPanel } from "@/components/superadmin/ReviewModerationPanel";
 import { ProductClientCentrePanel } from "@/components/superadmin/ProductClientCentrePanel";
 import { PlatformContactProfilePanel } from "@/components/superadmin/PlatformContactProfilePanel";
-import { ClientImplementationPanel } from "@/components/superadmin/ClientImplementationPanel";
 import { SuperadminDocumentsPanel } from "@/components/superadmin/SuperadminDocumentsPanel";
+import { RecruitmentPanel } from "@/components/superadmin/RecruitmentPanel";
+import { AssignedDeliveriesPanel } from "@/components/superadmin/AssignedDeliveriesPanel";
 
 type PermissionSnapshot = { platform_role: string; permissions: string[]; root: boolean };
 type MfaSnapshot = {
@@ -58,9 +59,21 @@ export const SUPERADMIN_TABS: Tab[] = [
   },
   {
     id: "productCentre",
-    label: "Product & Client Centre",
-    permission: "organizations.read",
-    endpoint: "/admin/platform/product-centre/catalog",
+    label: "Clients, Products, Quotations & Delivery",
+    permission: "internal_clients.read",
+    endpoint: "/admin/internal-delivery?kind=client",
+  },
+  {
+    id: "myDeliveries",
+    label: "My Assigned Deliveries",
+    permission: "internal_deliveries.assigned.read",
+    endpoint: "",
+  },
+  {
+    id: "recruitment",
+    label: "Recruitment & Vacancies",
+    permission: "careers.read",
+    endpoint: "",
   },
   {
     id: "companyProfile",
@@ -69,15 +82,9 @@ export const SUPERADMIN_TABS: Tab[] = [
     endpoint: "/admin/platform/global-config",
   },
   {
-    id: "clientImplementation",
-    label: "Client Implementation",
-    permission: "organizations.read",
-    endpoint: "/admin/platform/product-centre/clients",
-  },
-  {
     id: "documents",
     label: "Documents & Master Plans",
-    permission: "organizations.read",
+    permission: "legal_documents.manage",
     endpoint: "",
   },
   {
@@ -134,6 +141,7 @@ export const SUPERADMIN_TABS: Tab[] = [
 const PLATFORM_ROLES = new Set([
   "root_superadmin",
   "platform_admin",
+  "ceo",
   "security_admin",
   "cms_admin",
   "support_admin",
@@ -143,6 +151,8 @@ const PLATFORM_ROLES = new Set([
   "release_manager",
   "analytics_admin",
   "recruitment_admin",
+  "product_developer",
+  "client_delivery_manager",
 ]);
 export function isPlatformAdministratorRole(role: unknown): boolean {
   return typeof role === "string" && PLATFORM_ROLES.has(role.trim().toLowerCase());
@@ -263,6 +273,7 @@ export function SuperadminWorkspace() {
           return;
         }
         setUser(identity);
+        setActiveTab(identity.platform_role === "product_developer" ? "myDeliveries" : identity.platform_role === "client_delivery_manager" ? "productCentre" : "overview");
         setPermissions(access);
         setMfa(mfaStatus);
         const allowed = visibleSuperadminTabs(access.permissions);
@@ -384,19 +395,22 @@ export function SuperadminWorkspace() {
         )}
         {activeTab === "documents" ? (
           <SuperadminDocumentsPanel
-            canManageSignature={canManagePlatformArea(permissions.permissions, "legal_documents.manage")}
+            canManageDocuments={canManagePlatformArea(permissions.permissions, "legal_documents.manage")}
+            canManageSignature={permissions.root}
           />
+        ) : activeTab === "myDeliveries" ? (
+          <AssignedDeliveriesPanel />
         ) : activeTab === "productCentre" ? (
           <ProductClientCentrePanel
-            canManage={canManagePlatformArea(permissions.permissions, "organizations.manage")}
+            canManage={canManagePlatformArea(permissions.permissions, "internal_clients.manage")}
           />
+        ) : activeTab === "recruitment" ? (
+          <RecruitmentPanel canManage={canManagePlatformArea(permissions.permissions, "careers.manage")} />
         ) : activeTab === "companyProfile" ? (
           <PlatformContactProfilePanel
             canRead={canManagePlatformArea(permissions.permissions, "global_config.read")}
             canManage={canManagePlatformArea(permissions.permissions, "global_config.manage")}
           />
-        ) : activeTab === "clientImplementation" ? (
-          <ClientImplementationPanel canManage={canManagePlatformArea(permissions.permissions, "organizations.manage")} />
         ) : activeTab === "users" ? (
           <UsersPanel
             canManage={canManagePlatformArea(permissions.permissions, "identity.users.manage")}

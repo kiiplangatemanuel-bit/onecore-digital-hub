@@ -346,7 +346,7 @@ def _save_company_signature(
 
 @router.get("/api/v1/admin/legal-documents/company-signature")
 def get_company_signature(
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(require_platform_permission("legal_signature.manage")),
     db: Session = Depends(get_db),
 ):
     return _signature_out(_signature_row(db))
@@ -359,7 +359,7 @@ async def upload_company_signature(
     signer_title: str = Form(default="Chief Executive Officer", min_length=2, max_length=120),
     authorization_reference: str = Form(..., min_length=3, max_length=180),
     authorization_confirmed: bool = Form(...),
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(require_platform_permission("legal_signature.manage")),
     db: Session = Depends(get_db),
 ):
     if not authorization_confirmed:
@@ -385,7 +385,7 @@ async def upload_company_signature(
 
 @router.get("/api/v1/admin/legal-documents/company-signature/preview")
 def preview_company_signature(
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(require_platform_permission("legal_signature.manage")),
     db: Session = Depends(get_db),
 ):
     row = _signature_row(db)
@@ -587,8 +587,8 @@ def publish_legal_document(
     row = _query(db).filter_by(id=document_id).with_for_update().first()
     if not row:
         raise HTTPException(404, "Legal document version not found")
-    if row.status not in {"draft", "approved"}:
-        raise HTTPException(409, "Only draft documents can be published by Superadmin")
+    if row.status != "approved":
+        raise HTTPException(409, "A document must be reviewed and approved before publication")
     p = _payload(row)
     stamp = _stamp_snapshot(db)
     document_key = str(p.get("document_key"))

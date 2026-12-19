@@ -87,6 +87,7 @@ from app.api.portal_workflows import router as portal_workflows_router
 from app.api.public_site_admin import router as public_site_admin_router
 from app.api.website_reviews import router as website_reviews_router
 from app.api.legal_documents import router as legal_documents_router
+from app.api.internal_delivery import router as internal_delivery_router
 from app.api.public_site_admin import publish_due_scheduled_content
 from app.api.auth_mfa import router as auth_mfa_router
 from app.api.user_sessions import router as user_sessions_router, session_auth_router
@@ -439,6 +440,7 @@ app.include_router(portal_workflows_router)
 app.include_router(public_site_admin_router)
 app.include_router(website_reviews_router)
 app.include_router(legal_documents_router)
+app.include_router(internal_delivery_router)
 app.include_router(auth_mfa_router)
 app.include_router(user_sessions_router)
 app.include_router(session_auth_router)

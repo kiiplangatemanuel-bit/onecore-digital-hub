@@ -17,6 +17,9 @@ type Props = {
 };
 
 const groups = [
+  { title: "Developer Workspace", items: [
+    { label: "My Assigned Deliveries", tab: "myDeliveries", icon: ClipboardCheck },
+  ]},
   { title: "Platform Administration", items: [
     { label: "Product & Client Centre", tab: "productCentre", icon: Package },
     { label: "Company Profile & Contacts", tab: "companyProfile", icon: Building2 },
@@ -62,9 +65,9 @@ export function SuperadminWorkspaceShell({ activeTab, onTabChange, visibleTabs, 
             <span><strong className="block text-lg leading-tight tracking-tight text-white">OneCore</strong><small className="text-xs text-slate-400">Digital Hub</small></span>
           </div>
           <div className="px-5 pb-2 pt-4">
-            <p className="text-[10px] font-bold uppercase tracking-[.16em] text-slate-500">Platform control</p>
+            <p className="text-[10px] font-bold uppercase tracking-[.16em] text-slate-500">OneCore operations</p>
           </div>
-          <nav aria-label="Superadmin navigation" className="min-h-0 flex-1 space-y-5 overflow-y-auto px-3 pb-5">
+          <nav aria-label="OneCore staff navigation" className="min-h-0 flex-1 space-y-5 overflow-y-auto px-3 pb-5">
             {allowed.has("overview") && (
               <button type="button" onClick={() => activate("overview")} aria-current={activeTab === "overview" ? "page" : undefined}
                 className={`flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition ${activeTab === "overview" ? "bg-blue-600 text-white shadow-lg shadow-blue-950/30" : "text-slate-300 hover:bg-white/8 hover:text-white"}`}>
