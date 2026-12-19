@@ -26,6 +26,7 @@ import { ProductClientCentrePanel } from "@/components/superadmin/ProductClientC
 import { PlatformContactProfilePanel } from "@/components/superadmin/PlatformContactProfilePanel";
 import { ClientImplementationPanel } from "@/components/superadmin/ClientImplementationPanel";
 import { SuperadminDocumentsPanel } from "@/components/superadmin/SuperadminDocumentsPanel";
+import { LegalDocumentsPanel } from "@/components/superadmin/LegalDocumentsPanel";
 import { StaffInvitationsPanel } from "@/components/superadmin/StaffInvitationsPanel";
 
 type PermissionSnapshot = { platform_role: string; permissions: string[]; root: boolean };
@@ -74,6 +75,12 @@ export const SUPERADMIN_TABS: Tab[] = [
     label: "Client Implementation",
     permission: "organizations.read",
     endpoint: "/admin/platform/product-centre/clients",
+  },
+  {
+    id: "legalDocuments",
+    label: "Legal & Compliance",
+    permission: "legal_documents.manage",
+    endpoint: "/admin/legal-documents",
   },
   {
     id: "documents",
@@ -146,6 +153,7 @@ export const SUPERADMIN_TABS: Tab[] = [
 
 const PLATFORM_ROLES = new Set([
   "root_superadmin",
+  "ceo",
   "platform_admin",
   "security_admin",
   "cms_admin",
