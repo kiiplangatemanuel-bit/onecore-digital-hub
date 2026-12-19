@@ -9,7 +9,13 @@ type Application = {
   applicant:{user_id:number;name:string;email:string};
   vacancy:{id:number;title:string};
 };
-const applicationStages = ["submitted","screening","interview","offer","rejected","withdrawn"];
+const nextApplicationStages: Record<string,string[]> = {
+  submitted:["screening","rejected","withdrawn"],
+  screening:["interview","rejected","withdrawn"],
+  interview:["offer","rejected","withdrawn"],
+  offer:["withdrawn"],
+  rejected:[],withdrawn:[],
+};
 
 export function RecruitmentPanel({canManage}:{canManage:boolean}) {
   const [vacancies,setVacancies]=useState<Vacancy[]>([]);
@@ -34,10 +40,9 @@ export function RecruitmentPanel({canManage}:{canManage:boolean}) {
         apiRequest<Application[]>("/portals/admin/careers/applications"),
       ]);
       setVacancies(v);setApplications(a);
-      if(selected){const next=a.find(x=>x.id===selected.id);if(next)setSelected(next);}
     }catch(e){setError(describeApiError(e));}
     finally{setLoading(false);}
-  },[selected?.id]);
+  },[]);
   useEffect(()=>{void load();},[load]);
   function chooseApplication(item:Application){
     setSelected(item);
@@ -117,7 +122,7 @@ export function RecruitmentPanel({canManage}:{canManage:boolean}) {
       <div><h4 className="font-semibold">{selected.applicant.name}</h4><p className="text-sm text-muted-foreground">{selected.applicant.email} · {selected.vacancy.title}</p></div>
       <div className="rounded-lg bg-muted/40 p-3"><p className="text-xs font-semibold uppercase text-muted-foreground">Cover letter</p><p className="mt-2 whitespace-pre-wrap text-sm">{String(selected.payload.cover_letter??"No cover letter supplied.")}</p></div>
       {canManage&&<>
-        <label className="block space-y-1 text-sm"><span className="font-medium">Application stage</span><select value={selected.status} disabled={saving} onChange={e=>void updateStatus(e.target.value)} className="min-h-11 w-full rounded-lg border bg-background px-3">{applicationStages.map(s=><option key={s} value={s}>{s.replaceAll("_"," ")}</option>)}</select></label>
+        <label className="block space-y-1 text-sm"><span className="font-medium">Application stage</span><select value={selected.status} disabled={saving} onChange={e=>void updateStatus(e.target.value)} className="min-h-11 w-full rounded-lg border bg-background px-3">{[selected.status,...(nextApplicationStages[selected.status]??[])].map(s=><option key={s} value={s}>{s.replaceAll("_"," ")}</option>)}</select></label>
         <div className="space-y-3 border-t pt-3">
           <div className="flex items-center gap-2"><CalendarClock className="size-4 text-primary"/><h5 className="font-semibold">Interview scheduling</h5></div>
           <label className="block space-y-1 text-sm"><span className="font-medium">Interview date and time</span><input type="datetime-local" value={interviewAt} onChange={e=>setInterviewAt(e.target.value)} className="min-h-11 w-full rounded-lg border bg-background px-3"/></label>
