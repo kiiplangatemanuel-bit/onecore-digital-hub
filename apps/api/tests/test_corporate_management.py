@@ -166,7 +166,7 @@ def test_client_project_portal_models_and_routes_are_registered():
     paths = set(app.openapi()["paths"])
     assert "/api/v1/corporate/projects/{project_id}/client-representatives" in paths
     assert "/api/v1/corporate/projects/{project_id}/client-representatives/{contact_id}" in paths
-    assert "/api/v1/corporate/client/invitations/accept" in paths
+    assert "/api/v1/corporate/client/invitations/accept" in paths\n    assert "/api/v1/corporate/client/invitations/activate" in paths\n    assert "/api/v1/corporate/projects/client-portal" in paths\n    assert "/api/v1/corporate/projects/{project_id}/milestones" in paths\n    assert "/api/v1/corporate/projects/{project_id}/progress-updates" in paths
     assert "/api/v1/corporate/client/projects" in paths
     assert "/api/v1/corporate/client/projects/{project_id}/progress" in paths
     assert "/api/v1/corporate/projects/{project_id}/milestones" in paths
@@ -226,3 +226,22 @@ def test_corporate_document_signing_requires_ceo_mfa_and_immutable_file_hash():
     assert "The stored corporate document bytes do not match the approved SHA-256 hash" in source
     assert "The document author cannot approve their own document" in source
     assert "The contract author cannot approve their own contract" in source
+
+
+def test_project_invitation_email_uses_encrypted_outbox_and_fragment_token(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app.services import identity_email
+
+    captured = {}
+    monkeypatch.setattr(identity_email, "_enqueue", lambda db, **kwargs: captured.update(kwargs) or kwargs)
+    expires = datetime.now(timezone.utc) + timedelta(days=7)
+    result = identity_email.queue_project_client_invitation_email(
+        object(), user_id=77, email="client@example.co.ke", full_name="Client Contact",
+        project_name="Client Product", token="one-time-secret", token_hash="a" * 64,
+        expires_at=expires,
+    )
+    assert result["purpose"] == "workflow_assignment"
+    assert result["user_id"] == 77
+    assert "client@example.co.ke" not in result["body"]
+    assert "/client/accept-invitation#token=one-time-secret" in result["body"]
+    assert "at least two authorised representatives" in result["body"]
