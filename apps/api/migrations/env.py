@@ -1,4 +1,5 @@
 import logging
+import os
 
 from alembic import context
 from sqlalchemy import engine_from_config, pool, text
@@ -85,6 +86,38 @@ def run_migrations_online():
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
+        # Render's disposable PostgreSQL database lacks Supabase's built-in
+        # API roles. Provision locked-down equivalents before security migrations.
+        # This branch is Render-only; production Supabase remains unchanged.
+        if connection.dialect.name == "postgresql" and os.getenv("RENDER", "").strip().lower() == "true":
+            connection.execute(text("""
+                DO $onecore_roles$
+                BEGIN
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+                        CREATE ROLE anon NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                    END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+                        CREATE ROLE authenticated NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                    END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'onecore_api') THEN
+                        CREATE ROLE onecore_api NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                    ELSE
+                        ALTER ROLE onecore_api NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                    END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'onecore_login') THEN
+                        CREATE ROLE onecore_login LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+                    END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'onecore_identity_email_worker') THEN
+                        CREATE ROLE onecore_identity_email_worker LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+                    END IF;
+                END
+                $onecore_roles$;
+            """))
+            connection.execute(text("GRANT onecore_api TO onecore_login"))
+            # Render DATABASE_URL's migration-owner login also opens API sessions.
+            connection.execute(text("GRANT onecore_api TO CURRENT_USER"))
+            connection.execute(text("GRANT USAGE ON SCHEMA public TO onecore_api, onecore_identity_email_worker"))
+            connection.commit()
         # Alembic's default version_num is VARCHAR(32), but this repository has
         # historical revision identifiers longer than 32 characters. SQLite
         # does not enforce VARCHAR length, while PostgreSQL does. Widen/create
