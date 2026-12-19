@@ -41,11 +41,11 @@ it("loads and saves OneCore phone, email and office details through the platform
   expect(screen.getByDisplayValue("hello@onecore.co.ke")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /add location/i }));
   fireEvent.change(screen.getByLabelText("Location name"), { target: { value: "Head office" } });
-  fireEvent.change(screen.getByLabelText("Street / postal address"), {
+  fireEvent.change(screen.getByLabelText("Street address"), {
     target: { value: "OneCore House, Main Street" },
   });
   fireEvent.change(screen.getByLabelText("City / town"), { target: { value: "Nairobi" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save public contacts" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save company settings" }));
 
   await waitFor(() => {
     expect(apiRequest).toHaveBeenCalledWith(
