@@ -461,18 +461,6 @@ def _signed_contract_pdf(db, signature):
     return raw
 
 
-def _corporate_contract_signed_bytes(row):
-    payload = {
-        "contract_id": row.id, "version": 1, "contract_number": row.contract_number,
-        "title": row.title, "customer_id": row.customer_id, "value": str(row.value),
-        "currency": row.currency, "start_date": row.start_date.isoformat() if row.start_date else None,
-        "end_date": row.end_date.isoformat() if row.end_date else None,
-        "renewal_date": row.renewal_date.isoformat() if row.renewal_date else None,
-        "terms_summary": row.terms_summary, "branding_snapshot": row.branding_snapshot,
-    }
-    return __import__("json").dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-
-
 @router.post("/contracts/{contract_id}/sign")
 def sign_corporate_contract(contract_id: int, reason: str = Query(min_length=3, max_length=500),
                              user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -519,7 +507,7 @@ def verify_corporate_contract(contract_id: int, user: User = Depends(current_use
         document_type="corporate_contract", document_id=str(row.id), document_version=1
     ).first()
     if signature is None: raise HTTPException(404, "Digital signature not found")
-    raw = _signed_contract_pdf(db, signature)
+    _signed_contract_pdf(db, signature)
     return {"verified": True, "signature": signature_summary(signature)}
 
 
@@ -533,6 +521,7 @@ def download_signed_corporate_contract(contract_id: int, user: User = Depends(cu
         document_type="corporate_contract", document_id=str(row.id), document_version=1
     ).first()
     if signature is None: raise HTTPException(404, "Signed contract PDF not found")
+    from io import BytesIO
     from fastapi.responses import StreamingResponse
     return StreamingResponse(BytesIO(_signed_contract_pdf(db, signature)), media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="onecore-contract-{row.contract_number}.pdf"',
