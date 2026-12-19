@@ -156,3 +156,14 @@ def test_recruitment_interview_outcome_is_validated():
     with pytest.raises(HTTPException) as exc:
         _validate_recruitment_application_patch({"interview_outcome": "hire_immediately"}, recruiter)
     assert exc.value.status_code == 422
+
+
+def test_root_only_signature_custody_and_approval_before_publication():
+    from pathlib import Path
+    api_dir = Path(__file__).resolve().parents[1] / "app" / "api"
+    legal_source = (api_dir / "legal_documents.py").read_text(encoding="utf-8")
+    assert 'require_platform_permission("legal_signature.manage")' in legal_source
+    assert 'if row.status != "approved":' in legal_source
+    assert "A document must be reviewed and approved before publication" in legal_source
+    assert "legal_signature.manage" not in platform_permissions_for_role("ceo")
+    assert "*" in platform_permissions_for_role("root_superadmin")
