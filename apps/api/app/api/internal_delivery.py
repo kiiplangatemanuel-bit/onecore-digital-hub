@@ -237,7 +237,7 @@ def _validate_payload(db: Session, kind: str, payload: dict):
         payload["quotation_reference"] = str(quote_payload.get("quote_reference", f"Quote #{quote.id}"))
         payload["frontend_repository"] = product_payload["frontend_repository"]
         payload["backend_repository"] = product_payload["backend_repository"]
-        _validate_staff_assignment(db, payload, "assigned_developer_user_id")
+        _validate_developer_assignment(db, payload)
         for key in ("scope", "milestones", "acceptance_reference", "deployment_url", "environment", "version"):
             if key in payload and len(str(payload[key])) > 12000:
                 raise HTTPException(422, f"{key} is too long")
@@ -254,6 +254,15 @@ def _get_user(db: Session, value):
     if not user:
         raise HTTPException(422, "Assigned staff account does not exist")
     return user
+
+
+def _validate_developer_assignment(db: Session, payload: dict):
+    value = payload.get("assigned_developer_user_id")
+    if value in (None, ""):
+        return
+    user = _get_user(db, value)
+    if not user.is_active or user.platform_role != "product_developer":
+        raise HTTPException(422, "Assign delivery work to an active OneCore Product Delivery Developer account")
 
 
 def _validate_staff_assignment(db: Session, payload: dict, key: str):
@@ -341,7 +350,7 @@ def update_assigned_internal_delivery(
         }
         if data.status not in developer_transitions.get(row.status, set()):
             raise HTTPException(403, "Developers can progress assigned work up to release readiness; deployment and handover require management approval")
-        _validate_staff_assignment(db, payload, "assigned_developer_user_id")
+        _validate_developer_assignment(db, payload)
         _validate_status_readiness(row, data.status)
         row.status = data.status
 
@@ -420,7 +429,7 @@ def update_internal_delivery(
         if data.status not in allowed:
             raise HTTPException(409, f"Invalid workflow transition: {row.status} -> {data.status}")
         if row.record_type == "delivery" and data.status in {"ready_for_deployment", "deployed", "handed_over", "support"}:
-            _validate_staff_assignment(db, row.payload if isinstance(row.payload, dict) else {}, "assigned_developer_user_id")
+            _validate_developer_assignment(db, row.payload if isinstance(row.payload, dict) else {})
         _validate_status_readiness(row, data.status)
         row.status = data.status
     row.updated_at = datetime.now(timezone.utc)
