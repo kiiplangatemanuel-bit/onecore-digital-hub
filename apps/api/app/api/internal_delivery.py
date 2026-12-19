@@ -316,6 +316,8 @@ def update_assigned_internal_delivery(
         raise HTTPException(404, "Assigned delivery not found")
 
     if data.payload is not None:
+        if row.status in {"deployed", "handed_over", "support"}:
+            raise HTTPException(409, "Released delivery evidence is immutable; management must create a new release record")
         allowed_fields = {"version", "environment", "acceptance_reference", "deployment_url", "milestones"}
         if set(data.payload) - allowed_fields:
             raise HTTPException(403, "Developers may update release evidence only; client, quotation, scope, product and assignment are manager-controlled")
