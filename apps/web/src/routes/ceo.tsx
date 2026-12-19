@@ -238,6 +238,21 @@ function CeoCorporateDocumentDesk() {
     }
   }
 
+  async function downloadDocument(id:number, name:string) {
+    const accessToken=getAccessToken();
+    if(!accessToken){toast.error("Sign in again to download the signed document");return;}
+    try {
+      const blob=await apiDownloadAsset(`/corporate/documents/${id}/download`);
+      const url=URL.createObjectURL(blob);
+      const link=document.createElement("a");
+      link.href=url;link.download=name||`onecore-document-${id}`;
+      document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);
+      toast.success("Verified corporate document downloaded");
+    } catch(error) {
+      toast.error(error instanceof Error?error.message:"Signed document download failed");
+    }
+  }
+
   async function downloadContract(id:number, contractNumber:string) {
     const accessToken=getAccessToken();
     if(!accessToken){toast.error("Sign in again to download the signed contract");return;}
@@ -285,6 +300,7 @@ function CeoCorporateDocumentDesk() {
               {row.status==="draft"&&<button disabled={!!busy} onClick={()=>void action(`/corporate/documents/${row.id}/approve?reason=Independent%20document%20review`,`document-approve-${row.id}`)} className="rounded border border-white/20 px-3 py-1.5 text-xs disabled:opacity-50">Approve</button>}
               {row.status==="approved"&&!row.signature&&<button disabled={!!busy} onClick={()=>void action(`/corporate/documents/${row.id}/sign?reason=CEO%20authorised%20document%20signature`,`document-sign-${row.id}`)} className="rounded bg-violet-300 px-3 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-50">CEO sign</button>}
               {row.signature&&<button disabled={!!busy} onClick={()=>void action(`/corporate/documents/${row.id}/verify`,`document-verify-${row.id}`,"GET")} className="rounded border border-emerald-300/50 px-3 py-1.5 text-xs text-emerald-200 disabled:opacity-50">Verify signature</button>}
+              {row.signature&&<button onClick={()=>void downloadDocument(row.id,row.name??String(row.id))} className="rounded border border-white/20 px-3 py-1.5 text-xs">Download verified file</button>}
             </div>
           </article>)}
         </div>
