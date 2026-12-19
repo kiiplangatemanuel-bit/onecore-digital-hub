@@ -1724,7 +1724,7 @@ class PlatformStaffInvitationIn(BaseModel):
     email: EmailStr
     full_name: str = Field(min_length=2, max_length=180)
     platform_role: str = Field(min_length=2, max_length=40)
-    responsibilities: list[str] = Field(default_factory=list, max_length=200)
+    responsibilities: list[str] = Field(default_factory=list, min_length=1, max_length=200)
     reason: str = Field(min_length=3, max_length=500)
 
 
