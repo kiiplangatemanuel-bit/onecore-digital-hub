@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from app.core.platform_catalog_models import PlatformDocumentSignature
 from app.core.corporate_management_models import (
     CorporateStaff, CorporateLead, CorporateCustomer, CorporateContract,
     CorporateProject, CorporateProjectAssignment, CorporateFollowUp, CorporateDocument, CorporateQuotation,
@@ -22,6 +23,8 @@ def test_corporate_management_tables_are_registered():
     assert hasattr(CorporateContract, "branding_snapshot")
     assert hasattr(CorporateContract, "approved_by_user_id")
     assert CorporateQuotation.__tablename__ == "corporate_quotations"
+    assert PlatformDocumentSignature.__tablename__ == "platform_document_signatures"
+    assert hasattr(PlatformDocumentSignature, "file_sha256")
 
 
 def test_corporate_management_routes_are_registered():
@@ -232,6 +235,9 @@ def test_corporate_document_signing_requires_ceo_mfa_and_immutable_file_hash():
     assert "The stored corporate document bytes do not match the approved SHA-256 hash" in source
     assert "The document author cannot approve their own document" in source
     assert "The contract author cannot approve their own contract" in source
+    assert "_corporate_document_signing_bytes(row)" in source
+    assert "file_sha256=row.content_sha256.lower()" in source
+    assert "_build_corporate_contract_pdf(row, db)" in source
 
 
 def test_project_invitation_email_uses_encrypted_outbox_and_fragment_token(monkeypatch):
