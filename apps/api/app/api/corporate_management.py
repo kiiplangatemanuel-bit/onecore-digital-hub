@@ -287,7 +287,7 @@ def create_customer(payload:CustomerIn,user:User=Depends(require_platform_admin)
 
 @router.get("/contracts")
 def contracts(user:User=Depends(current_user),db:Session=Depends(get_db)):
-    _require_ceo_or_superadmin(user)
+    _require_corporate_document_read(user)
     rows = db.query(CorporateContract).order_by(CorporateContract.created_at.desc()).limit(500).all()
     result = []
     for x in rows:
@@ -438,7 +438,7 @@ def complete_followup(followup_id:int,notes:str="",user:User=Depends(require_pla
 
 @router.get("/documents")
 def documents(customer_id:int|None=None,user:User=Depends(current_user),db:Session=Depends(get_db)):
-    _require_ceo_or_superadmin(user)
+    _require_corporate_document_read(user)
     query=db.query(CorporateDocument)
     if customer_id is not None:query=query.filter_by(customer_id=customer_id)
     rows=query.order_by(CorporateDocument.created_at.desc()).limit(500).all()
@@ -681,6 +681,12 @@ def _require_ceo_or_superadmin(user):
     role = str(user.platform_role or "").strip().lower()
     if role not in {"ceo", "root_superadmin"}:
         raise HTTPException(403, "CEO or Root Superadmin access required")
+
+
+def _require_corporate_document_read(user):
+    role = str(user.platform_role or "").strip().lower()
+    if role not in {"ceo", "root_superadmin", "platform_admin"}:
+        raise HTTPException(403, "Corporate document access required")
 
 @router.get("/ceo/quotations")
 def list_ceo_quotations(user: User = Depends(current_user), db: Session = Depends(get_db)):
