@@ -186,6 +186,37 @@ def list_solution_categories(db: Session):
             "missing_pricing_capabilities": missing_pricing,
             "category_price": category_price,
         })
+    custom_categories = db.query(PlatformSolutionCategory).filter(
+        PlatformSolutionCategory.is_custom.is_(True),
+        PlatformSolutionCategory.status != "deprecated",
+    ).order_by(PlatformSolutionCategory.sort_order, PlatformSolutionCategory.name).all()
+    for category in custom_categories:
+        custom_modules = (
+            db.query(PlatformModule, PlatformProduct)
+            .join(PlatformProduct, PlatformProduct.id == PlatformModule.product_id)
+            .filter(
+                PlatformProduct.category == category.category_key,
+                PlatformModule.status == "active",
+                PlatformProduct.status == "active",
+            ).order_by(PlatformModule.name).all()
+        )
+        capabilities = [{
+            "key": module.module_key, "name": module.name,
+            "description": (module.description or "")[:500],
+            "version": module.version, "catalogue_product": product.product_key,
+            "pricing_ready": _module_pricing_ready(module),
+        } for module, product in custom_modules]
+        result.append({
+            "key": category.category_key, "name": category.name,
+            "description": category.description or "", "workflow": category.workflow or "",
+            "shared_engines": category.shared_engines or [],
+            "configured_capabilities": capabilities,
+            "availability": "configured" if capabilities else "not_configured",
+            "publication_readiness": "ready" if category.status == "active" else "blocked",
+            "missing_required_capabilities": [],
+            "pricing_readiness": "blocked", "missing_pricing_capabilities": [],
+            "category_price": None, "is_custom": True,
+        })
     return result
 
 
