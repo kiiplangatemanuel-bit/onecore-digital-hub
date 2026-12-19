@@ -598,8 +598,16 @@ def complete_platform_staff_invitation(
     """Verify the invited address and activate a pre-authorized platform staff account."""
     if not any(char.isalpha() for char in payload.password) or not any(char.isdigit() for char in payload.password):
         raise HTTPException(422, "Password must contain at least one letter and one number.")
+    invitation_hash = _token_hash(payload.token)
+    # Set the token-scoped context before querying EmailVerification. This is
+    # required when FORCE ROW LEVEL SECURITY is enabled on the identity table.
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(
+            text("SELECT set_config('app.invitation_token_hash', :token_hash, true)"),
+            {"token_hash": invitation_hash},
+        )
     verification = db.query(EmailVerification).filter_by(
-        token_hash=_token_hash(payload.token)
+        token_hash=invitation_hash
     ).with_for_update().first()
     if not verification or verification.consumed_at is not None:
         raise HTTPException(400, "Staff invitation is invalid or has already been used.")
