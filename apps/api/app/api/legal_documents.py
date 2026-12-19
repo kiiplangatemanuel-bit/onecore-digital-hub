@@ -1124,7 +1124,7 @@ def verify_published_legal_document(slug: str, db: Session = Depends(get_db)):
     ).first()
     if signature is None:
         raise HTTPException(404, "Digital signature record not found")
-    _signed_pdf_bytes(db, signature)
+    _signed_pdf_bytes(db, signature, row)
     return {"verified": True, "document_title": _payload(row).get("title"),
             "version": signature.document_version, "manifest_sha256": signature.document_sha256,
             "pdf_sha256": signature.file_sha256,
