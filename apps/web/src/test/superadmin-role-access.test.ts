@@ -8,22 +8,71 @@ import {
   visibleSuperadminTabs,
 } from "@/components/superadmin/SuperadminWorkspace";
 
+const rolePermissions: Record<string, string[]> = {
+  root_superadmin: ["*"],
+  platform_admin: ["dashboard.read", "identity.users.read", "internal_clients.read", "maintenance.read"],
+  ceo: ["dashboard.read", "internal_clients.read", "legal_documents.manage", "careers.read", "notices.read"],
+  product_developer: ["internal_deliveries.assigned.read", "internal_deliveries.assigned.manage"],
+  client_delivery_manager: ["internal_clients.read", "internal_clients.manage"],
+  recruitment_admin: ["dashboard.read", "careers.read", "careers.manage"],
+  cms_admin: ["dashboard.read", "notices.read", "notices.publish"],
+  support_admin: ["dashboard.read", "support.read", "support.manage"],
+  security_admin: ["dashboard.read", "security.read", "identity.users.read", "audit.read"],
+  developer_api_admin: ["dashboard.read", "integrations.read", "developers.read"],
+  maintenance_admin: ["dashboard.read", "maintenance.read", "maintenance.manage"],
+  incident_commander: ["dashboard.read", "incidents.read", "incidents.manage"],
+  release_manager: ["dashboard.read", "products.read", "modules.read", "products.approve", "modules.approve"],
+  analytics_admin: ["dashboard.read", "analytics.read", "audit.read"],
+};
+
+const expectedLanding: Record<string, string> = {
+  root_superadmin: "overview",
+  platform_admin: "overview",
+  ceo: "overview",
+  product_developer: "myDeliveries",
+  client_delivery_manager: "productCentre",
+  recruitment_admin: "recruitment",
+  cms_admin: "website",
+  support_admin: "support",
+  security_admin: "security",
+  developer_api_admin: "integrations",
+  maintenance_admin: "maintenance",
+  incident_commander: "operations",
+  release_manager: "products",
+  analytics_admin: "overview",
+};
+
 describe("OneCore administration role access", () => {
-  it("recognises only platform administration roles", () => {
-    expect(isPlatformAdministratorRole("root_superadmin")).toBe(true);
-    expect(isPlatformAdministratorRole("ceo")).toBe(true);
-    expect(isPlatformAdministratorRole("product_developer")).toBe(true);
+  it("recognises every configured platform role and rejects customer or unknown roles", () => {
+    for (const role of Object.keys(rolePermissions)) {
+      expect(isPlatformAdministratorRole(role), role).toBe(true);
+    }
     expect(isPlatformAdministratorRole("customer")).toBe(false);
+    expect(isPlatformAdministratorRole("unknown_role")).toBe(false);
     expect(isPlatformAdministratorRole(null)).toBe(false);
   });
 
-  it("shows only tabs granted by the server permission snapshot", () => {
-    expect(visibleSuperadminTabs(["internal_deliveries.assigned.read"]).map((tab) => tab.id))
-      .toEqual(["myDeliveries"]);
-    expect(visibleSuperadminTabs(["careers.read"]).map((tab) => tab.id))
-      .toEqual(["recruitment"]);
-    expect(visibleSuperadminTabs(["*"])).toEqual(SUPERADMIN_TABS);
+  it("shows only tabs granted by the server permission snapshot for every role", () => {
+    for (const [role, permissions] of Object.entries(rolePermissions)) {
+      const allowed = visibleSuperadminTabs(permissions);
+      expect(allowed.length, role).toBeGreaterThan(0);
+      expect(allowed.every((tab) => permissions.includes("*") || permissions.includes(tab.permission)), role).toBe(true);
+      expect(preferredSuperadminTab(role, allowed), role).toBe(expectedLanding[role]);
+    }
     expect(visibleSuperadminTabs([])).toEqual([]);
+  });
+
+  it("keeps delivery, client, publishing and support roles least-privileged", () => {
+    expect(visibleSuperadminTabs(rolePermissions.product_developer).map((tab) => tab.id))
+      .toEqual(["myDeliveries"]);
+    expect(visibleSuperadminTabs(rolePermissions.client_delivery_manager).map((tab) => tab.id))
+      .toEqual(["productCentre"]);
+    expect(visibleSuperadminTabs(rolePermissions.cms_admin).map((tab) => tab.id))
+      .toEqual(["overview", "website"]);
+    expect(visibleSuperadminTabs(rolePermissions.support_admin).map((tab) => tab.id))
+      .toEqual(["overview", "support"]);
+    expect(visibleSuperadminTabs(rolePermissions.release_manager).map((tab) => tab.id))
+      .toEqual(["overview", "products", "modules"]);
   });
 
   it("does not treat a similar permission string as an exact grant", () => {
@@ -32,27 +81,27 @@ describe("OneCore administration role access", () => {
     expect(canManagePlatformArea(["*"], "legal_documents.manage")).toBe(true);
   });
 
-  it("lands product developers and client delivery managers in their assigned work areas", () => {
-    const allowed = visibleSuperadminTabs([
-      "dashboard.read",
-      "internal_clients.read",
-      "internal_deliveries.assigned.read",
-    ]);
-    expect(preferredSuperadminTab("product_developer", allowed)).toBe("myDeliveries");
-    expect(preferredSuperadminTab("client_delivery_manager", allowed)).toBe("productCentre");
-  });
-
-  it("falls back to the first authorised tab and never selects a denied tab", () => {
+  it("never selects a denied tab when a role's preferred tab is unavailable", () => {
     const allowed = visibleSuperadminTabs(["careers.read", "audit.read"]);
-    expect(preferredSuperadminTab("ceo", allowed)).toBe("recruitment");
-    expect(preferredSuperadminTab("product_developer", allowed)).toBe("recruitment");
+    expect(preferredSuperadminTab("ceo", allowed)).toBe("audit");
+    expect(preferredSuperadminTab("product_developer", allowed)).toBe("audit");
     expect(preferredSuperadminTab("ceo", [])).toBeUndefined();
   });
 
-  it("provides distinct workspace identities for executive and staff roles", () => {
-    expect(getWorkspaceIdentity("ceo").title).toBe("CEO Executive Workspace");
-    expect(getWorkspaceIdentity("product_developer").title).toBe("Staff Delivery Workspace");
-    expect(getWorkspaceIdentity("recruitment_admin").title).toBe("Recruitment Workspace");
-    expect(getWorkspaceIdentity("cms_admin").title).toBe("Website Publishing Workspace");
+  it("provides distinct workspace identities for every platform role", () => {
+    const identities = Object.fromEntries(
+      Object.keys(rolePermissions).map((role) => [role, getWorkspaceIdentity(role).title]),
+    );
+    expect(new Set(Object.values(identities)).size).toBe(Object.keys(rolePermissions).length);
+    expect(identities.ceo).toBe("CEO Executive Workspace");
+    expect(identities.product_developer).toBe("Staff Delivery Workspace");
+    expect(identities.recruitment_admin).toBe("Recruitment Workspace");
+    expect(identities.cms_admin).toBe("Website Publishing Workspace");
+  });
+
+  it("includes the dedicated maintenance and release workspaces", () => {
+    expect(SUPERADMIN_TABS.map((tab) => tab.id)).toEqual(
+      expect.arrayContaining(["maintenance", "products", "modules"]),
+    );
   });
 });
