@@ -84,7 +84,7 @@ export const SUPERADMIN_TABS: Tab[] = [
   {
     id: "documents",
     label: "Documents & Master Plans",
-    permission: "organizations.read",
+    permission: "legal_documents.manage",
     endpoint: "",
   },
   {
@@ -141,6 +141,7 @@ export const SUPERADMIN_TABS: Tab[] = [
 const PLATFORM_ROLES = new Set([
   "root_superadmin",
   "platform_admin",
+  "ceo",
   "security_admin",
   "cms_admin",
   "support_admin",
