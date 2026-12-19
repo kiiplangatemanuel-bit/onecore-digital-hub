@@ -119,8 +119,8 @@ export function AuthShell({
         </div>
       </div>
       <div className="surface-ink relative z-10 hidden min-h-full overflow-hidden bg-slate-950/15 lg:block">
-        {!authBackgroundUrl && authBackgroundIsVideo ? (
-          <video src={authBackgroundUrl} autoPlay muted loop playsInline aria-hidden="true" className="absolute inset-0 h-full w-full object-cover opacity-70" />
+        {authBackgroundUrl ? (
+          <div className="absolute inset-0 bg-slate-950/10" aria-hidden="true" />
         ) : (
           <img src={hero} alt="" width={1600} height={1104} className="absolute inset-0 h-full w-full object-cover opacity-70" />
         )}
