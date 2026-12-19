@@ -1740,7 +1740,6 @@ def list_platform_staff_invitations(
         User.platform_role.in_(PLATFORM_ROLE_CODES),
         User.is_active.is_(False),
         EmailVerification.consumed_at.is_(None),
-        EmailVerification.expires_at > now,
     ).order_by(EmailVerification.created_at.desc()).limit(200).all()
     return [{
         "user_id": person.id,
@@ -1748,6 +1747,7 @@ def list_platform_staff_invitations(
         "full_name": person.full_name,
         "platform_role": person.platform_role,
         "expires_at": verification.expires_at.isoformat(),
+        "expired": (verification.expires_at.replace(tzinfo=timezone.utc) if verification.expires_at.tzinfo is None else verification.expires_at) <= now,
     } for person, verification in rows]
 
 
@@ -1823,6 +1823,44 @@ def create_platform_staff_invitation(
         "expires_at": expires_at.isoformat(),
         "delivery": "queued",
     }
+
+
+@router.post("/staff-invitations/{user_id}/resend", status_code=202)
+def resend_platform_staff_invitation(
+    user_id: int,
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    row = db.query(User).filter_by(id=user_id).with_for_update().first()
+    if not row or row.platform_role not in PLATFORM_ROLE_CODES or row.platform_role == "root_superadmin":
+        raise HTTPException(404, "Pending platform staff invitation not found")
+    if row.is_active:
+        raise HTTPException(409, "This staff account is already active.")
+    now = datetime.now(timezone.utc)
+    pending = db.query(EmailVerification).filter_by(
+        user_id=row.id, consumed_at=None
+    ).with_for_update().all()
+    for item in pending:
+        item.consumed_at = now
+    token = secrets.token_urlsafe(36)
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    expires_at = now + timedelta(days=7)
+    db.add(EmailVerification(user_id=row.id, token_hash=token_hash, expires_at=expires_at))
+    try:
+        from app.services.identity_email import queue_platform_staff_invitation_email
+        queue_platform_staff_invitation_email(
+            db, user_id=row.id, email=row.email, full_name=row.full_name,
+            token=token, token_hash=token_hash, expires_at=expires_at,
+        )
+        _audit(
+            db, user, None, "platform.staff_invitation.resent", "user", row.id,
+            f"email={row.email};role={row.platform_role};expires_at={expires_at.isoformat()}",
+        )
+        db.commit()
+    except RuntimeError as exc:
+        db.rollback()
+        raise HTTPException(503, "Staff invitation email delivery is not configured. Configure the OneCore transactional email provider and retry.") from exc
+    return {"user_id": row.id, "email": row.email, "expires_at": expires_at.isoformat(), "delivery": "queued"}
 
 
 @router.delete("/staff-invitations/{user_id}", status_code=204)
