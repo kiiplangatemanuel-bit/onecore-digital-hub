@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -106,6 +107,20 @@ def test_internal_workflow_rls_migration_is_linked_and_role_restricted():
     assert "portal_workflow_recruitment_publish" in source
     assert "'root_superadmin', 'platform_admin', 'ceo'" in source
     assert "def downgrade()" in source
+
+
+def test_submitted_quotation_requires_commercial_details_before_acceptance():
+    row = SimpleNamespace(
+        record_type="quotation",
+        status="submitted",
+        payload={
+            "quote_reference": "OC-Q-2026-001",
+            "quoted_amount": "125000",
+            "currency": "KES",
+            "valid_until": (date.today() + timedelta(days=7)).isoformat(),
+        },
+    )
+    _validate_status_readiness(row, "accepted")
 
 
 def test_only_submitted_quotation_can_be_accepted():
