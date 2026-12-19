@@ -63,6 +63,8 @@ def capture_branding_snapshot(db: Session) -> dict:
         "contact": {
             "phone": str(contact.get("phone") or "")[:40],
             "email": str(contact.get("email") or "")[:254],
+            "address": str(contact.get("address") or "")[:500],
+            "website": str(contact.get("website") or "")[:180],
             "offices": [
                 {key: str(office.get(key) or "")[:500] for key in ("name", "address", "city", "country")}
                 for office in offices[:10] if isinstance(office, dict)
