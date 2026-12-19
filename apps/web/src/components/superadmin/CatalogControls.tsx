@@ -129,7 +129,7 @@ export function CatalogControls({ tab, can, initialOrgId, isRoot = false }: Prop
   const modules = useQuery({
     queryKey: ["superadmin-modules"],
     queryFn: () => apiRequest<Row[]>("/admin/platform/modules"),
-    enabled: tab === "modules" || tab === "entitlements",
+    enabled: tab === "products" || tab === "modules" || tab === "entitlements",
     retry: false,
   });
   const solutions = useQuery({
@@ -554,29 +554,26 @@ export function CatalogControls({ tab, can, initialOrgId, isRoot = false }: Prop
   if (tab === "products")
     return (
       <div className="space-y-5">
-        <Panel
-          title="OneCore product catalogue"
-          rows={products.data ?? []}
-          loading={products.isPending}
-          error={products.error}
-          columns={["id", "product_key", "name", "category", "status", "current_version"]}
-          publish={isRoot && can("products.publish") ? directPublishProduct : undefined}
-          edit={
-            can("products.manage")
-              ? (r) =>
-                  setProduct({
-                    id: String(r.id),
-                    product_key: String(r.product_key),
-                    name: String(r.name),
-                    description: String(r.description ?? ""),
-                    category: String(r.category ?? "business"),
-                    status: String(r.status),
-                    current_version: String(r.current_version),
-                    metadata: JSON.stringify(r.metadata ?? {}, null, 2),
-                  })
-              : undefined
-          }
-        />
+        <section className="rounded-xl border bg-card p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div><h2 className="font-semibold">Solutions & products catalogue</h2><p className="mt-1 text-sm text-muted-foreground">Products are the customer-facing solutions. Each product contains its own capabilities and modules.</p></div>
+            <span className="rounded-full border px-3 py-1 text-xs">{(products.data ?? []).length} products</span>
+          </div>
+          {products.isPending || modules.isPending ? <p className="mt-4 text-sm text-muted-foreground">Loading product catalogue…</p> : products.isError || modules.isError ? <p role="alert" className="mt-4 text-sm text-destructive">{describeApiError(products.error ?? modules.error)}</p> : !(products.data ?? []).length ? <p className="mt-4 rounded-lg border border-dashed p-4 text-sm text-muted-foreground">No products have been created yet.</p> : <div className="mt-4 space-y-3">
+            {(products.data ?? []).map((p: Row) => {
+              const children = (modules.data ?? []).filter((m: Row) => Number(m.product_id) === Number(p.id));
+              return <article key={String(p.id)} className="overflow-hidden rounded-xl border">
+                <div className="flex flex-wrap items-start justify-between gap-3 bg-slate-50 p-4">
+                  <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold text-slate-900">{String(p.name)}</h3><span className="rounded-full border bg-white px-2 py-0.5 text-[11px] capitalize">{String(p.status)}</span></div><p className="mt-1 break-all text-xs text-muted-foreground">{String(p.product_key)} · v{String(p.current_version)} · {String(p.category)}</p><p className="mt-2 max-w-3xl text-sm text-slate-600">{String(p.description || "No description provided.")}</p></div>
+                  <div className="flex shrink-0 gap-2">{can("products.manage") && <Button size="sm" variant="outline" onClick={() => setProduct({id:String(p.id),product_key:String(p.product_key),name:String(p.name),description:String(p.description??""),category:String(p.category??"business"),status:String(p.status),current_version:String(p.current_version),metadata:JSON.stringify(p.metadata??{},null,2)})}>Edit</Button>}{isRoot && can("products.publish") && p.status !== "active" && <Button size="sm" onClick={() => void directPublishProduct(p)}>Publish</Button>}</div>
+                </div>
+                <div className="p-4"><div className="mb-2 flex items-center justify-between"><h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Included modules & capabilities</h4><span className="text-xs text-muted-foreground">{children.length} modules</span></div>
+                  {children.length ? <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{children.map((m: Row) => <div key={String(m.id)} className="min-w-0 rounded-lg border p-3"><div className="flex items-center justify-between gap-2"><strong className="truncate text-sm">{String(m.name)}</strong><span className="shrink-0 text-[10px] capitalize text-muted-foreground">{String(m.status)}</span></div><p className="mt-1 break-all text-[11px] text-muted-foreground">{String(m.module_key)}</p><p className="mt-2 text-xs text-muted-foreground">{String(m.description || "Capability module")}</p></div>)}</div> : <p className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">No modules attached. Add capabilities from the module management section.</p>}
+                </div>
+              </article>;
+            })}
+          </div>}
+        </section>
         {can("products.manage") && (
           <form onSubmit={saveProduct} className="space-y-3 rounded-xl border bg-card p-5">
             <h2 className="font-semibold">{product.id ? "Edit product" : "Create product"}</h2>
