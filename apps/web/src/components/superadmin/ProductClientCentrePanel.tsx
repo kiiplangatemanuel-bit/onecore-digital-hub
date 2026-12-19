@@ -98,7 +98,7 @@ export function ProductClientCentrePanel({canManage}:{canManage:boolean}) {
         apiRequest<RecordItem[]>("/admin/internal-delivery?kind=quotation&limit=1000"),
       ]);
       setRecords(rows);setClients(clientRows);setProducts(productRows);setQuotations(quotationRows);
-      const staffRows=await apiRequest<StaffUser[]>("/admin/platform/users?active=true&limit=500").catch(()=>[]);
+      const staffRows=await apiRequest<StaffUser[]>("/admin/internal-delivery/staff?limit=500").catch(()=>[]);
       setStaff(staffRows.filter(person=>person.platform_role!=="customer"));
     }
     catch(e){setError(describeApiError(e));} finally{setLoading(false);}
