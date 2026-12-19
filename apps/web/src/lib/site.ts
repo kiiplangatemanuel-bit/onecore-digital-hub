@@ -59,6 +59,11 @@ export const companyNav: NavLink[] = [
     to: "/trust",
     description: "Our approach to protecting systems and data",
   },
+  {
+    label: "Staff Portal",
+    to: "/staffs/login",
+    description: "Secure sign in for authorised OneCore staff",
+  },
 ];
 
 export const legalNav: NavLink[] = [
