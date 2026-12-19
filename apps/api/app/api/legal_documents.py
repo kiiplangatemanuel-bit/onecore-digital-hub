@@ -18,7 +18,12 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import AuditEvent, PortalWorkflowRecord, User
 from app.core.platform_catalog_models import PlatformGlobalConfig
-from app.core.security import require_platform_permission
+from app.core.security import current_user, require_platform_permission
+from app.core.platform_catalog_models import PlatformDocumentSignature
+from app.services.document_security import (
+    activate_signing_key, current_signing_key, require_ceo_mfa,
+    sign_document_bytes, signature_summary, verify_document_bytes,
+)
 
 router = APIRouter(tags=["legal documents"])
 COMPANY_SIGNATURE_CONFIG_KEY = "legal_company_ceo_signature"
@@ -216,6 +221,11 @@ def _signature_out(row: PlatformGlobalConfig | None) -> dict | None:
         "signer_title": value.get("signer_title"),
         "authorization_reference": value.get("authorization_reference"),
         "created_at": row.created_at.isoformat(),
+        "active": value.get("active") is True,
+        "activated_by_user_id": value.get("activated_by_user_id"),
+        "activated_at": value.get("activated_at"),
+        "deactivated_at": value.get("deactivated_at"),
+        "activation_key_id": value.get("activation_key_id"),
     }
 
 
@@ -277,6 +287,8 @@ def _stamp_snapshot(db: Session) -> dict:
             "Upload the authorised CEO signature and record its written authorisation before publishing official legal documents",
         )
     signature = row.value
+    if signature.get("active") is not True or not signature.get("activated_at") or not signature.get("activation_key_id"):
+        raise HTTPException(409, "The CEO signature asset has not been activated by the CEO in an MFA-verified session")
     required = ("object_key", "sha256", "signer_name", "signer_title", "authorization_reference")
     if any(not signature.get(key) for key in required):
         raise HTTPException(409, "The current CEO signature record is incomplete; replace it before publishing")
@@ -293,6 +305,9 @@ def _stamp_snapshot(db: Session) -> dict:
         "signer_name": signature["signer_name"],
         "signer_title": signature["signer_title"],
         "authorization_reference": signature["authorization_reference"],
+        "signature_activated_by_user_id": signature.get("activated_by_user_id"),
+        "signature_activated_at": signature.get("activated_at"),
+        "signature_activation_key_id": signature.get("activation_key_id"),
         "appearance_version": appearance.version if appearance is not None else 0,
         "logo": logo,
         "company_stamp": company_stamp,
@@ -375,6 +390,8 @@ def _save_company_signature(
             "signer_name": signer_name.strip(),
             "signer_title": signer_title.strip(),
             "authorization_reference": authorization_reference.strip(),
+            "active": False,
+            "uploaded_by_user_id": user.id,
         },
         reason="Superadmin uploaded the authorised OneCore representative signature",
         is_current=True,
@@ -408,6 +425,145 @@ def get_company_signature(
     db: Session = Depends(get_db),
 ):
     return _signature_out(_signature_row(db))
+
+class SignatureActivationIn(BaseModel):
+    reason: str = Field(min_length=8, max_length=500)
+    confirm_authority: bool
+
+
+@router.post("/api/v1/admin/legal-documents/company-signature/activate")
+def activate_company_signature(
+    data: SignatureActivationIn,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    require_ceo_mfa(db, user)
+    if data.confirm_authority is not True:
+        raise HTTPException(422, "The CEO must explicitly confirm authority to activate the company signature")
+    old = _signature_row(db)
+    if old is None or not isinstance(old.value, dict):
+        raise HTTPException(404, "Upload the CEO signature asset before activation")
+    if old.value.get("active") is True:
+        raise HTTPException(409, "The current CEO signature is already active")
+    value = old.value
+    required = ("object_key", "sha256", "signer_name", "signer_title", "authorization_reference")
+    if any(not value.get(key) for key in required):
+        raise HTTPException(409, "The uploaded CEO signature record is incomplete")
+    key = activate_signing_key(db, user, data.reason)
+    old.is_current = False
+    row = PlatformGlobalConfig(
+        config_key=COMPANY_SIGNATURE_CONFIG_KEY,
+        version=old.version + 1,
+        value={**value, "active": True, "activated_by_user_id": user.id,
+               "activated_at": datetime.now(timezone.utc).isoformat(),
+               "activation_key_id": key["key_id"]},
+        reason=data.reason, is_current=True, created_by_user_id=user.id,
+    )
+    db.add(row)
+    db.add(AuditEvent(organization_id=None, actor_user_id=user.id,
+        action="legal_document.company_signature_activated",
+        resource_type="legal_company_signature", resource_id=str(row.version),
+        detail=f"key_id={key['key_id']};reason={data.reason[:300]}"))
+    db.commit()
+    db.refresh(row)
+    return {**(_signature_out(row) or {}), "signing_key": key}
+
+
+@router.post("/api/v1/admin/legal-documents/company-signature/revoke")
+def revoke_company_signature(
+    data: LegalDocumentAction,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    require_ceo_mfa(db, user)
+    old = _signature_row(db)
+    if old is None or not isinstance(old.value, dict) or old.value.get("active") is not True:
+        raise HTTPException(409, "There is no active CEO signature to revoke")
+    old.is_current = False
+    value = {**old.value, "active": False, "deactivated_at": datetime.now(timezone.utc).isoformat(),
+             "deactivated_by_user_id": user.id}
+    row = PlatformGlobalConfig(config_key=COMPANY_SIGNATURE_CONFIG_KEY,
+        version=old.version + 1, value=value, reason=data.reason,
+        is_current=True, created_by_user_id=user.id)
+    db.add(row)
+    db.add(AuditEvent(organization_id=None, actor_user_id=user.id,
+        action="legal_document.company_signature_revoked",
+        resource_type="legal_company_signature", resource_id=str(row.version),
+        detail=data.reason[:400]))
+    db.commit()
+    db.refresh(row)
+    return _signature_out(row)
+
+
+def _signed_pdf_bytes(db: Session, signature: PlatformDocumentSignature) -> bytes:
+    key = signature.storage_key
+    if not isinstance(key, str) or not key.startswith("platform/legal/signed-documents/"):
+        raise HTTPException(502, "Signed document storage reference is invalid")
+    from app.api.platform_commerce import _s3
+    from app.core.config import settings
+    try:
+        remote = _s3().get_object(Bucket=settings.s3_bucket, Key=key)
+        raw = remote["Body"].read(30 * 1024 * 1024 + 1)
+    except Exception as exc:
+        raise HTTPException(503, "Signed document storage is temporarily unavailable") from exc
+    if len(raw) > 30 * 1024 * 1024 or not verify_document_bytes(signature, raw):
+        raise HTTPException(502, "The signed PDF failed cryptographic integrity verification")
+    return raw
+
+
+@router.post("/api/v1/admin/legal-documents/{document_id}/sign")
+def sign_legal_document(
+    document_id: int,
+    data: LegalDocumentAction,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    require_ceo_mfa(db, user)
+    row = _query(db).filter_by(id=document_id).with_for_update().first()
+    if row is None:
+        raise HTTPException(404, "Legal document version not found")
+    if row.status != "approved":
+        raise HTTPException(409, "Only independently approved document versions can be signed")
+    if row.owner_user_id == user.id:
+        raise HTTPException(403, "The document author cannot sign their own version")
+    stamp = _stamp_snapshot(db)
+    row.payload = {**_payload(row), "corporate_stamp": stamp}
+    db.flush()
+    output = _build_legal_pdf(row, db)
+    raw = output.getvalue()
+    digest = hashlib.sha256(raw).hexdigest()
+    document_key = str(_payload(row).get("document_key") or row.id)
+    version = int(_payload(row).get("version") or 1)
+    storage_key = f"platform/legal/signed-documents/{document_key}/v{version}-{digest}.pdf"
+    from app.api.platform_commerce import _s3
+    from app.core.config import settings
+    try:
+        _s3().put_object(Bucket=settings.s3_bucket, Key=storage_key, Body=raw,
+            ContentType="application/pdf",
+            Metadata={"sha256": digest, "document-type": "legal", "document-version": str(version)})
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(502, "Private storage rejected the signed legal document") from exc
+    try:
+        signature = sign_document_bytes(db, user, document_type="legal",
+            document_id=str(row.id), document_version=version, raw=raw, storage_key=storage_key)
+        row.payload = {**_payload(row), "signed_at": signature.signed_at.isoformat(),
+                       "signed_by_user_id": user.id, "signed_pdf_sha256": digest,
+                       "signature_key_id": signature.key_id, "signature_algorithm": signature.algorithm}
+        _audit(db, user, row, "legal_document.cryptographically_signed", data.reason)
+        db.commit()
+        db.refresh(row)
+    except Exception:
+        db.rollback()
+        try:
+            _s3().delete_object(Bucket=settings.s3_bucket, Key=storage_key)
+        except Exception:
+            pass
+        raise
+    return {"document": _out(row), "signature": signature_summary(signature),
+            "verification": "The detached Ed25519 signature is bound to the exact stored PDF bytes."}
+
+
 
 
 @router.post("/api/v1/admin/legal-documents/company-signature", status_code=201)
@@ -650,7 +806,16 @@ def publish_legal_document(
     if row.status != "approved":
         raise HTTPException(409, "A document must be reviewed and approved before publication")
     p = _payload(row)
-    stamp = _stamp_snapshot(db)
+    signature = db.query(PlatformDocumentSignature).filter_by(
+        document_type="legal", document_id=str(row.id),
+        document_version=int(p.get("version") or 1),
+    ).first()
+    if signature is None or not signature.storage_key:
+        raise HTTPException(409, "The CEO must digitally sign this exact approved version before publication")
+    _signed_pdf_bytes(db, signature)
+    stamp = p.get("corporate_stamp")
+    if not isinstance(stamp, dict) or not stamp.get("signature_activated_at"):
+        raise HTTPException(409, "The signed version has no activated CEO branding snapshot")
     document_key = str(p.get("document_key"))
     # Retire the previous live version in the same transaction.
     previous = _query(db).filter(
@@ -708,8 +873,11 @@ def download_legal_document_pdf(
     row = _query(db).filter_by(id=document_id).first()
     if not row:
         raise HTTPException(404, "Legal document version not found")
-    output = _build_legal_pdf(row, db)
-    _audit(db, user, row, "legal_document.pdf_exported", "Platform-branded PDF export")
+    signature = db.query(PlatformDocumentSignature).filter_by(document_type="legal", document_id=str(row.id), document_version=int(_payload(row).get("version") or 1)).first()
+    output = BytesIO(_signed_pdf_bytes(db, signature)) if signature is not None else _build_legal_pdf(row, db)
+    if row.status == "published" and signature is None:
+        raise HTTPException(409, "Published document is missing its digital signature record")
+    _audit(db, user, row, "legal_document.pdf_exported", "Cryptographically verified PDF export")
     db.commit()
     payload = _payload(row)
     return StreamingResponse(
@@ -775,7 +943,7 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
     signature_bytes = None
     logo_bytes = _read_pinned_brand_png(stamp.get("logo"))
     company_stamp_bytes = _read_pinned_brand_png(stamp.get("company_stamp"))
-    if row.status == "published" and stamp.get("signature_object_key"):
+    if stamp.get("signature_object_key"):
         from app.api.platform_commerce import _s3
         from app.core.config import settings
 
@@ -796,7 +964,7 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
         page_width, page_height = page_document.pagesize
         # A published logo snapshot replaces the default vector mark without
         # changing the identity on previously issued document versions.
-        if row.status == "published" and logo_bytes:
+        if logo_bytes:
             pdf_canvas.saveState()
             pdf_canvas.drawImage(ImageReader(BytesIO(logo_bytes)), 18 * mm, page_height - 21 * mm,
                                  width=15 * mm, height=15 * mm, preserveAspectRatio=True,
@@ -811,7 +979,7 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
         pdf_canvas.drawString(18 * mm, 2.5 * mm, "ONECORE SOLUTIONS LTD - OFFICIAL DOCUMENT")
         pdf_canvas.drawRightString(page_width - 18 * mm, 2.5 * mm, f"Page {page_document.page}")
         pdf_canvas.restoreState()
-        if row.status != "published" or not signature_bytes:
+        if not signature_bytes:
             return
         from reportlab.lib import colors
         from reportlab.lib.utils import ImageReader
@@ -882,16 +1050,38 @@ def download_published_legal_document_pdf(slug: str, db: Session = Depends(get_d
     ).order_by(PortalWorkflowRecord.updated_at.desc()).first()
     if not row:
         raise HTTPException(404, "Published legal document not found")
-    output = _build_legal_pdf(row, db)
-    return StreamingResponse(
-        output,
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="onecore-{slug}-v{_payload(row).get("version", 1)}.pdf"',
-            "Cache-Control": "public, max-age=300",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
+    signature = db.query(PlatformDocumentSignature).filter_by(
+        document_type="legal", document_id=str(row.id),
+        document_version=int(_payload(row).get("version") or 1),
+    ).first()
+    if signature is None:
+        raise HTTPException(409, "Published legal document has no verifiable digital signature")
+    output = BytesIO(_signed_pdf_bytes(db, signature))
+    return StreamingResponse(output, media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="onecore-{slug}-v{_payload(row).get("version", 1)}.pdf"',
+        "Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff",
+    })
+
+
+@router.get("/api/v1/legal-documents/{slug}/verify")
+def verify_published_legal_document(slug: str, db: Session = Depends(get_db)):
+    row = _query(db).filter_by(status="published", visibility="public").filter(
+        PortalWorkflowRecord.payload["slug"].as_string() == slug
+    ).order_by(PortalWorkflowRecord.updated_at.desc()).first()
+    if not row:
+        raise HTTPException(404, "Published legal document not found")
+    signature = db.query(PlatformDocumentSignature).filter_by(
+        document_type="legal", document_id=str(row.id),
+        document_version=int(_payload(row).get("version") or 1),
+    ).first()
+    if signature is None:
+        raise HTTPException(404, "Digital signature record not found")
+    _signed_pdf_bytes(db, signature)
+    return {"verified": True, "document_title": _payload(row).get("title"),
+            "version": signature.document_version, "sha256": signature.document_sha256,
+            "algorithm": signature.algorithm, "key_id": signature.key_id,
+            "signer_user_id": signature.signer_user_id, "signed_at": signature.signed_at.isoformat(),
+            "public_key_b64": signature.public_key_b64, "signature_b64": signature.signature_b64}
 
 
 @router.get("/api/v1/legal-documents/{slug}")
