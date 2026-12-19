@@ -334,6 +334,133 @@ def approve_corporate_contract(contract_id: int, reason: str = Query(min_length=
             "approved_at": row.approved_at.isoformat(), "branding_snapshot": row.branding_snapshot}
 
 
+def _build_corporate_contract_pdf(row, db):
+    """Render a contract from its immutable creation-time branding snapshot."""
+    from io import BytesIO
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.units import mm
+    from reportlab.lib import colors
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.utils import ImageReader
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
+    from app.api.platform_commerce import _s3
+    from app.core.config import settings
+    from app.api.legal_documents import _stamp_snapshot, _read_pinned_brand_png, _pdf_escape
+
+    historical = row.branding_snapshot if isinstance(row.branding_snapshot, dict) else {}
+    stamp = _stamp_snapshot(db)
+    stamp["logo"] = historical.get("logo")
+    stamp["company_stamp"] = historical.get("company_stamp")
+    stamp["contact"] = historical.get("contact") if isinstance(historical.get("contact"), dict) else {}
+    logo_bytes = _read_pinned_brand_png(stamp.get("logo"))
+    stamp_bytes = _read_pinned_brand_png(stamp.get("company_stamp"))
+    try:
+        remote = _s3().get_object(Bucket=settings.s3_bucket, Key=stamp["signature_object_key"])
+        signature_bytes = remote["Body"].read(2 * 1024 * 1024 + 1)
+    except Exception as exc:
+        raise HTTPException(503, "The active CEO signature asset is unavailable") from exc
+    import hashlib
+    if (not signature_bytes.startswith(b"\\x89PNG\\r\\n\\x1a\\n")
+            or len(signature_bytes) > 2 * 1024 * 1024
+            or hashlib.sha256(signature_bytes).hexdigest() != stamp.get("signature_sha256")):
+        raise HTTPException(502, "The CEO signature artwork failed its pinned hash check")
+
+    output = BytesIO()
+    styles = getSampleStyleSheet()
+    title = ParagraphStyle("OneCoreContractTitle", parent=styles["Title"], fontName="Helvetica-Bold",
+        fontSize=18, leading=22, textColor=colors.HexColor("#172B4D"), spaceAfter=5*mm)
+    body = ParagraphStyle("OneCoreContractBody", parent=styles["BodyText"], fontSize=9.5,
+        leading=14, textColor=colors.HexColor("#243247"), spaceAfter=2.5*mm)
+    meta = ParagraphStyle("OneCoreContractMeta", parent=styles["Normal"], fontSize=8,
+        leading=11, textColor=colors.HexColor("#64748B"))
+    story = [
+        Paragraph(_pdf_escape(row.title), title),
+        Paragraph(_pdf_escape(f"ONECORE OFFICIAL CONTRACT · {row.contract_number} · VERSION 1"), meta),
+        Spacer(1, 6*mm),
+        Paragraph(_pdf_escape(f"Customer reference: {row.customer_id}"), body),
+        Paragraph(_pdf_escape(f"Contract value: {row.currency} {row.value}"), body),
+        Paragraph(_pdf_escape(f"Start date: {row.start_date.isoformat() if row.start_date else 'Not specified'}"), body),
+        Paragraph(_pdf_escape(f"End date: {row.end_date.isoformat() if row.end_date else 'Not specified'}"), body),
+        Paragraph(_pdf_escape(f"Renewal date: {row.renewal_date.isoformat() if row.renewal_date else 'Not specified'}"), body),
+        Spacer(1, 5*mm),
+        Paragraph("Terms and conditions", styles["Heading2"]),
+        Paragraph(_pdf_escape(row.terms_summary or "No additional terms summary was supplied."), body),
+        Spacer(1, 5*mm),
+        Paragraph(_pdf_escape(f"Prepared by user #{row.created_by} · Independently approved by user #{row.approved_by_user_id}"), meta),
+        Paragraph(_pdf_escape(f"Brand snapshot version: {historical.get('appearance_version')} · Captured: {historical.get('captured_at')}"), meta),
+    ]
+    contact = stamp.get("contact") if isinstance(stamp.get("contact"), dict) else {}
+    offices = contact.get("offices") if isinstance(contact.get("offices"), list) else []
+    address = ""
+    for office in offices:
+        if isinstance(office, dict):
+            address = ", ".join(str(office.get(k) or "").strip() for k in ("address","city","country") if office.get(k))
+            if address: break
+
+    def draw_page(canvas, doc):
+        canvas.saveState()
+        width, height = doc.pagesize
+        if logo_bytes:
+            canvas.drawImage(ImageReader(BytesIO(logo_bytes)), 18*mm, height-24*mm,
+                width=17*mm, height=17*mm, preserveAspectRatio=True, anchor="c", mask="auto")
+        canvas.setFillColor(colors.HexColor("#172B4D"))
+        canvas.setFont("Helvetica-Bold", 8)
+        canvas.drawString(38*mm, height-17*mm, "ONECORE SOLUTIONS LTD")
+        canvas.setFillColor(colors.HexColor("#64748B"))
+        canvas.setFont("Helvetica", 6.5)
+        canvas.drawString(38*mm, height-21*mm, f"{contact.get('phone','')} · {contact.get('email','')}"[:120])
+        canvas.setStrokeColor(colors.HexColor("#CBD5E1"))
+        canvas.line(18*mm, 10*mm, width-18*mm, 10*mm)
+        canvas.setFont("Helvetica", 6)
+        canvas.drawString(18*mm, 6*mm, "ONECORE SOLUTIONS LTD · OFFICIAL CONTRACT")
+        canvas.drawRightString(width-18*mm, 6*mm, f"Page {doc.page}")
+        box_x, box_y, box_w, box_h = width-86*mm, 14*mm, 68*mm, 37*mm
+        canvas.setStrokeColor(colors.HexColor("#CBD5E1"))
+        canvas.roundRect(box_x, box_y, box_w, box_h, 2*mm, stroke=1, fill=0)
+        canvas.setFont("Helvetica-Bold", 6.5)
+        canvas.setFillColor(colors.HexColor("#172B4D"))
+        canvas.drawString(box_x+3*mm, box_y+box_h-5*mm, "CEO DIGITAL SIGNATURE")
+        canvas.setFont("Helvetica", 5.5)
+        canvas.setFillColor(colors.HexColor("#475569"))
+        canvas.drawString(box_x+3*mm, box_y+box_h-9*mm, f"Signed: {datetime.now(timezone.utc).strftime('%d %b %Y %H:%M UTC')}")
+        if stamp_bytes:
+            canvas.drawImage(ImageReader(BytesIO(stamp_bytes)), box_x+3*mm, box_y+13*mm,
+                width=14*mm, height=11*mm, preserveAspectRatio=True, anchor="c", mask="auto")
+        canvas.drawImage(ImageReader(BytesIO(signature_bytes)), box_x+3*mm, box_y+2*mm,
+            width=18*mm, height=9*mm, preserveAspectRatio=True, anchor="c", mask="auto")
+        canvas.setFont("Helvetica-Bold", 5.5)
+        canvas.drawString(box_x+23*mm, box_y+7*mm, str(stamp.get("signer_name") or "")[:60])
+        canvas.setFont("Helvetica", 5)
+        canvas.drawString(box_x+23*mm, box_y+4*mm, str(stamp.get("signer_title") or "")[:65])
+        if address:
+            canvas.setFont("Helvetica", 5)
+            canvas.drawString(box_x+3*mm, box_y+box_h-13*mm, address[:105])
+        canvas.restoreState()
+
+    document = SimpleDocTemplate(output, pagesize=A4, rightMargin=20*mm, leftMargin=20*mm,
+        topMargin=32*mm, bottomMargin=58*mm, title=row.title, author="OneCore Solutions Ltd")
+    document.build(story, onFirstPage=draw_page, onLaterPages=draw_page)
+    output.seek(0)
+    return output
+
+
+def _signed_contract_pdf(db, signature):
+    from io import BytesIO
+    from app.api.platform_commerce import _s3
+    from app.core.config import settings
+    from app.services.document_security import verify_document_bytes
+    if not signature.storage_key or not signature.storage_key.startswith("platform/corporate/contracts/"):
+        raise HTTPException(502, "Signed contract storage reference is invalid")
+    try:
+        remote = _s3().get_object(Bucket=settings.s3_bucket, Key=signature.storage_key)
+        raw = remote["Body"].read(30*1024*1024+1)
+    except Exception as exc:
+        raise HTTPException(503, "Signed contract storage is temporarily unavailable") from exc
+    if len(raw) > 30*1024*1024 or not verify_document_bytes(signature, raw):
+        raise HTTPException(502, "Signed contract failed cryptographic integrity verification")
+    return raw
+
+
 def _corporate_contract_signed_bytes(row):
     payload = {
         "contract_id": row.id, "version": 1, "contract_number": row.contract_number,
@@ -354,9 +481,27 @@ def sign_corporate_contract(contract_id: int, reason: str = Query(min_length=3, 
     if row is None: raise HTTPException(404, "Contract not found")
     if row.status != "approved" or not row.approved_by_user_id:
         raise HTTPException(409, "Only independently approved contracts can be signed")
-    raw = _corporate_contract_signed_bytes(row)
-    signature = sign_document_bytes(db, user, document_type="corporate_contract",
-        document_id=str(row.id), document_version=1, raw=raw)
+    output = _build_corporate_contract_pdf(row, db)
+    raw = output.getvalue()
+    import hashlib
+    digest = hashlib.sha256(raw).hexdigest()
+    storage_key = f"platform/corporate/contracts/{row.id}/v1-{digest}.pdf"
+    from app.api.platform_commerce import _s3
+    from app.core.config import settings
+    try:
+        _s3().put_object(Bucket=settings.s3_bucket, Key=storage_key, Body=raw,
+            ContentType="application/pdf", Metadata={"sha256": digest, "document-type": "corporate-contract"})
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(502, "Private storage rejected the signed contract PDF") from exc
+    try:
+        signature = sign_document_bytes(db, user, document_type="corporate_contract",
+            document_id=str(row.id), document_version=1, raw=raw, storage_key=storage_key)
+    except Exception:
+        db.rollback()
+        try: _s3().delete_object(Bucket=settings.s3_bucket, Key=storage_key)
+        except Exception: pass
+        raise
     _audit(db, user, "corporate.contract.cryptographically_signed", "corporate_contract", row.id)
     db.add(AuditEvent(actor_user_id=user.id, organization_id=None,
         action="corporate.contract.signature_reason", resource_type="corporate_contract",
@@ -374,8 +519,24 @@ def verify_corporate_contract(contract_id: int, user: User = Depends(current_use
         document_type="corporate_contract", document_id=str(row.id), document_version=1
     ).first()
     if signature is None: raise HTTPException(404, "Digital signature not found")
-    valid = verify_document_bytes(signature, _corporate_contract_signed_bytes(row))
-    return {"verified": valid, "signature": signature_summary(signature)}
+    raw = _signed_contract_pdf(db, signature)
+    return {"verified": True, "signature": signature_summary(signature)}
+
+
+@router.get("/contracts/{contract_id}/pdf")
+def download_signed_corporate_contract(contract_id: int, user: User = Depends(current_user),
+                                       db: Session = Depends(get_db)):
+    _require_ceo_or_superadmin(user)
+    row = db.get(CorporateContract, contract_id)
+    if row is None: raise HTTPException(404, "Contract not found")
+    signature = db.query(PlatformDocumentSignature).filter_by(
+        document_type="corporate_contract", document_id=str(row.id), document_version=1
+    ).first()
+    if signature is None: raise HTTPException(404, "Signed contract PDF not found")
+    from fastapi.responses import StreamingResponse
+    return StreamingResponse(BytesIO(_signed_contract_pdf(db, signature)), media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="onecore-contract-{row.contract_number}.pdf"',
+                 "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
 
@@ -395,8 +556,9 @@ def contract_status(contract_id:int,status:str,user:User=Depends(require_platfor
         signature = db.query(PlatformDocumentSignature).filter_by(
             document_type="corporate_contract", document_id=str(row.id), document_version=1
         ).first()
-        if signature is None or not verify_document_bytes(signature, _corporate_contract_signed_bytes(row)):
-            raise HTTPException(409,"A contract must be independently approved and its digital signature must verify before it can be sent or activated")
+        if signature is None:
+            raise HTTPException(409,"A contract must be independently approved and digitally signed before it can be sent or activated")
+        _signed_contract_pdf(db, signature)
     row.status=status;_audit(db,user,"corporate.contract.status_changed","corporate_contract",row.id);db.commit()
     return {"id":row.id,"status":row.status}
 
