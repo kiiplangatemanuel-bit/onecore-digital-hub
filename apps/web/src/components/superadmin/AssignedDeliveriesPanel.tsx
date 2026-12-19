@@ -40,15 +40,10 @@ export function AssignedDeliveriesPanel(){
     try{
       const rows=await apiRequest<Delivery[]>("/admin/internal-delivery/assigned?limit=250");
       setItems(rows);
-      if(selected){
-        const fresh=rows.find(row=>row.id===selected.id)??null;
-        setSelected(fresh);
-        if(fresh)setDraft(Object.fromEntries(evidenceFields.map(field=>[field.key,String(fresh.payload[field.key]??"")])));
-      }
     }catch(e){setError(describeApiError(e));}
     finally{setLoading(false);}
-  },[selected]);
-  useEffect(()=>{void load();},[]);
+  },[]);
+  useEffect(()=>{void load();},[load]);
   function choose(item:Delivery){
     setSelected(item);
     setDraft(Object.fromEntries(evidenceFields.map(field=>[field.key,String(item.payload[field.key]??"")])));
