@@ -33,7 +33,7 @@ def capture_branding_snapshot(db: Session) -> dict:
     def asset(media_id):
         if not media_id:
             return None
-        if not isinstance(media_id, str) or not media_id or len(media_id) > 64:
+        if not isinstance(media_id, str) or not media_id or len(media_id) > 64 or any(ch not in string.hexdigits for ch in media_id):
             raise HTTPException(409, "Published brand asset reference is invalid")
         row = db.query(PlatformGlobalConfig).filter_by(
             config_key="public_site_media:" + media_id, is_current=True
