@@ -9,6 +9,11 @@ type LegalDocument = {
   id:number; document_key:string; document_type:string; title:string; slug:string;
   summary:string; body:string; version:number; status:string; effective_at:string|null;
   published_version:LegalDocument|null;
+  signed_at?:string|null;
+  signed_by_user_id?:number|null;
+  signed_pdf_sha256?:string|null;
+  signature_key_id?:string|null;
+  signature_algorithm?:string|null;
 };
 const types = ["terms","privacy","cookies","refund","dpa","contract","agreement","notice","policy","master_plan"];
 const labels:Record<string,string> = {
@@ -18,7 +23,7 @@ const labels:Record<string,string> = {
 };
 const empty = {document_type:"policy",title:"",slug:"",summary:"",body:"",effective_at:""};
 
-export function LegalDocumentsManager({enabled}:{enabled:boolean}) {
+export function LegalDocumentsManager({enabled,canSignDocuments=false}:{enabled:boolean;canSignDocuments?:boolean}) {
   const qc=useQueryClient();
   const [draft,setDraft]=useState(empty);
   const [editingKey,setEditingKey]=useState<string|null>(null);
@@ -61,11 +66,11 @@ export function LegalDocumentsManager({enabled}:{enabled:boolean}) {
       body:doc.body??"",effective_at:doc.effective_at?String(doc.effective_at).slice(0,16):"",
     });
   }
-  async function action(doc:LegalDocument,verb:"approve"|"publish"|"unpublish"){
+  async function action(doc:LegalDocument,verb:"approve"|"sign"|"publish"|"unpublish"){
     setSaving(true);
     try{
       await apiRequest(`/api/v1/admin/legal-documents/${doc.id}/${verb}`,{method:"POST",body:{reason}});
-      toast.success(`Document ${verb} action recorded.`);
+      toast.success(verb === "sign" ? "Exact document PDF cryptographically signed by the CEO." : `Document ${verb} action recorded.`);
       await refresh();
     }catch(e){toast.error(describeApiError(e));}
     finally{setSaving(false);}
@@ -73,7 +78,7 @@ export function LegalDocumentsManager({enabled}:{enabled:boolean}) {
   if(!enabled)return null;
   return <section className="space-y-4 rounded-xl border bg-card p-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div><div className="flex items-center gap-2"><FileText className="size-5 text-primary"/><h3 className="text-lg font-semibold">Official company documents</h3></div><p className="mt-1 text-sm text-muted-foreground">Create versioned terms, policies, agreements and official notices. Drafts require review; publication captures the currently authorized CEO signature and audit evidence.</p></div>
+      <div><div className="flex items-center gap-2"><FileText className="size-5 text-primary"/><h3 className="text-lg font-semibold">Official company documents</h3></div><p className="mt-1 text-sm text-muted-foreground">Create versioned terms, policies, agreements and official notices. Drafts require an independent reviewer, then the CEO activates the signature asset and cryptographically signs the exact PDF bytes before publication.</p></div>
       <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={saving} onClick={()=>void createStarterDrafts()}><FilePlus2 className="mr-2 size-4"/>Create legal starter drafts</Button><Button type="button" variant="outline" disabled={docs.isFetching} onClick={()=>void refresh()}><RefreshCw className="mr-2 size-4"/>Refresh</Button></div>
     </div>
     {docs.isPending?<p role="status" className="text-sm text-muted-foreground">Loading official documents…</p>:docs.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(docs.error)}</p>:(
@@ -84,10 +89,16 @@ export function LegalDocumentsManager({enabled}:{enabled:boolean}) {
             <span className="rounded-full bg-muted px-2 py-1 text-xs capitalize">{doc.status.replaceAll("_"," ")}</span>
           </div>
           {doc.summary&&<p className="text-sm text-muted-foreground">{doc.summary}</p>}
+          {doc.signed_at && <div className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 text-xs">
+            <p className="font-semibold text-emerald-700">Digitally signed · {doc.signature_algorithm ?? "Ed25519"}</p>
+            <p className="mt-1 text-muted-foreground">CEO signer user #{doc.signed_by_user_id} · {new Date(doc.signed_at).toLocaleString()} · key {doc.signature_key_id}</p>
+            <p className="mt-1 break-all font-mono text-[10px] text-muted-foreground">PDF SHA-256: {doc.signed_pdf_sha256}</p>
+          </div>}
           <div className="flex flex-wrap gap-2">
             <Button type="button" size="sm" variant="outline" disabled={saving} onClick={()=>edit(doc)}><Pencil className="mr-1.5 size-3.5"/>Edit / new version</Button>
             {doc.status==="draft"&&<Button type="button" size="sm" variant="outline" disabled={saving} onClick={()=>void action(doc,"approve")}><CheckCircle2 className="mr-1.5 size-3.5"/>Approve</Button>}
-            {doc.status==="approved"&&<Button type="button" size="sm" disabled={saving} onClick={()=>void action(doc,"publish")}><Send className="mr-1.5 size-3.5"/>Publish</Button>}
+            {doc.status==="approved"&&canSignDocuments&&!doc.signed_at&&<Button type="button" size="sm" disabled={saving} onClick={()=>void action(doc,"sign")}><ShieldCheck className="mr-1.5 size-3.5"/>CEO sign exact PDF</Button>}
+            {doc.status==="approved"&&doc.signed_at&&<Button type="button" size="sm" disabled={saving} onClick={()=>void action(doc,"publish")}><Send className="mr-1.5 size-3.5"/>Publish signed version</Button>}
             {doc.status==="published"&&<Button type="button" size="sm" variant="outline" disabled={saving} onClick={()=>void action(doc,"unpublish")}><ShieldCheck className="mr-1.5 size-3.5"/>Unpublish</Button>}
             {doc.published_version&&<><a href={`/legal-documents/${doc.slug}`} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium"><Globe className="size-3.5"/>Public page</a><a href={`/legal-documents/${doc.slug}/pdf`} className="inline-flex min-h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium"><Download className="size-3.5"/>PDF</a></>}
           </div>
@@ -107,6 +118,6 @@ export function LegalDocumentsManager({enabled}:{enabled:boolean}) {
         <div className="md:col-span-2"><Button type="submit" disabled={saving||!draft.title.trim()||!draft.slug.trim()||!draft.body.trim()}><Plus className="mr-2 size-4"/>{saving?"Saving…":editingKey?"Save new draft version":"Create document draft"}</Button></div>
       </form>
     </div>
-    <p className="text-xs text-muted-foreground">Do not publish legal templates with unresolved placeholders. Obtain the required legal and executive review. Publishing requires an authorized CEO signature to be configured and stores an immutable published version.</p>
+    <p className="text-xs text-muted-foreground">Do not publish legal templates with unresolved placeholders. Obtain the required legal and executive review. Publishing requires an active CEO signature and a verified detached Ed25519 signature over the exact stored PDF bytes. The PDF hash, key ID, signer identity and timestamp are retained for verification.</p>
   </section>;
 }
