@@ -81,7 +81,7 @@ def _validate_payload(kind: str, payload: dict):
 @router.get("/api/v1/admin/internal-delivery")
 def list_internal_delivery(
     kind: str | None = None,
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(require_platform_permission("organizations.manage")),
     db: Session = Depends(get_db),
 ):
     if kind and kind not in KINDS:
@@ -93,7 +93,7 @@ def list_internal_delivery(
 @router.post("/api/v1/admin/internal-delivery", status_code=201)
 def create_internal_delivery(
     data: RecordIn,
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(require_platform_permission("organizations.manage")),
     db: Session = Depends(get_db),
 ):
     payload = dict(data.payload)
@@ -119,7 +119,7 @@ def create_internal_delivery(
 def update_internal_delivery(
     record_id: int,
     data: RecordPatch,
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(require_platform_permission("organizations.manage")),
     db: Session = Depends(get_db),
 ):
     row = _query(db).filter_by(id=record_id).with_for_update().first()
