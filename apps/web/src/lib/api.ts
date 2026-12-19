@@ -1168,6 +1168,7 @@ export const api = {
       /* clear local in-memory state even if server logout fails */
     } finally {
       csrfToken = null;
+      setMfaSetupToken(null);
       setAuthToken(null);
       setActiveOrganizationId(null);
       setActiveBranchId(null);
