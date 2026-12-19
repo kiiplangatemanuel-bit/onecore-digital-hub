@@ -391,7 +391,7 @@ def _build_corporate_contract_pdf(row, db):
     ]
     contact = stamp.get("contact") if isinstance(stamp.get("contact"), dict) else {}
     offices = contact.get("offices") if isinstance(contact.get("offices"), list) else []
-    address = ""
+    address = str(contact.get("address") or "")[:105]
     for office in offices:
         if isinstance(office, dict):
             address = ", ".join(str(office.get(k) or "").strip() for k in ("address","city","country") if office.get(k))
