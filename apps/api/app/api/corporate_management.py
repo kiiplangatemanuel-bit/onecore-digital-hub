@@ -453,6 +453,19 @@ def _quotation_dict(row):
     }
 
 @router.post("/public/quotations", status_code=201)
+def _normalize_public_quotation_contact(email_value: str, phone_value: str) -> tuple[str, str]:
+    """Normalize and validate public enquiry contact details."""
+    import re
+
+    email = email_value.strip().lower()
+    phone = re.sub(r"[\s().-]", "", phone_value)
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise HTTPException(422, "Enter a valid email address")
+    if not re.fullmatch(r"\+?[0-9]{7,15}", phone):
+        raise HTTPException(422, "Enter a valid phone number with country code where possible")
+    return email, phone
+
+
 def submit_public_quotation(payload: PublicQuotationIn, db: Session = Depends(get_db)):
     """Accept a project quotation enquiry without exposing corporate records."""
     import re
@@ -460,12 +473,7 @@ def submit_public_quotation(payload: PublicQuotationIn, db: Session = Depends(ge
     if payload.website.strip():
         # Silently accept honeypot submissions without persisting spam.
         return {"accepted": True, "message": "Your project request has been received."}
-    email = payload.client_email.strip().lower()
-    phone = re.sub(r"[\\s().-]", "", payload.client_phone)
-    if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
-        raise HTTPException(422, "Enter a valid email address")
-    if not re.fullmatch(r"\\+?[0-9]{7,15}", phone):
-        raise HTTPException(422, "Enter a valid phone number with country code where possible")
+    email, phone = _normalize_public_quotation_contact(payload.client_email, payload.client_phone)
     reference = "OCQ-" + uuid4().hex[:10].upper()
     row = CorporateQuotation(
         reference=reference, project_name=payload.project_name.strip(),
