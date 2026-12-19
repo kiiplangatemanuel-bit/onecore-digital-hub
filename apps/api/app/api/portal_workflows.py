@@ -771,7 +771,7 @@ def publish_public_portal_content(
     user: User = Depends(current_user), db: Session = Depends(get_db),
 ):
     """Publish global public content; only platform administrators may publish."""
-    if user.platform_role not in {"root_superadmin", "platform_admin"}:
+    if user.platform_role not in {"root_superadmin", "platform_admin"} and not (portal == "careers" and user.platform_role == "recruitment_admin"):
         raise HTTPException(403, "Platform administrator access is required")
     if portal not in PORTALS or record_type not in PUBLIC_TYPES.get(portal, set()):
         raise HTTPException(404, "Public portal resource not found")
