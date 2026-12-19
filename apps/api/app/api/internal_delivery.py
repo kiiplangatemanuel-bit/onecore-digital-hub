@@ -8,7 +8,7 @@ from typing import Literal
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, HttpUrl
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -81,7 +81,7 @@ def _validate_payload(kind: str, payload: dict):
 @router.get("/api/v1/admin/internal-delivery")
 def list_internal_delivery(
     kind: str | None = None,
-    user: User = Depends(require_platform_permission("organizations.manage")),
+    user: User = Depends(require_platform_permission("organizations.read")),
     db: Session = Depends(get_db),
 ):
     if kind and kind not in KINDS:
