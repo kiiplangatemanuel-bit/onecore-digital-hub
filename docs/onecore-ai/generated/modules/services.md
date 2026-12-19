@@ -50,6 +50,7 @@
 - `apps/api/app/services/user_sessions.py`
 - `apps/api/app/services/workflow_notifications.py`
 - `apps/api/tests/test_priority3_shared_services.py`
+- `apps/web/src/routes/services.tsx`
 - `docs/PRIORITY_3_SHARED_SERVICES_ACCEPTANCE.md`
 - `docs/SHARED_SERVICES_WORKFLOWS_PRODUCTION.md`
 - `services/onecore-api/README.md`
