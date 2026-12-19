@@ -20,6 +20,7 @@ def test_internal_workflow_routes_are_registered():
     assert "/api/v1/admin/internal-delivery" in paths
     assert "/api/v1/admin/internal-delivery/{record_id}" in paths
     assert "/api/v1/portals/admin/careers/applications" in paths
+    assert "/api/v1/portals/admin/careers/interviewers" in paths
 
 
 def test_internal_workflow_has_client_product_quote_and_delivery_records():
