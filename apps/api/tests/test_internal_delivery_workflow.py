@@ -195,7 +195,7 @@ def test_vacancies_cannot_bypass_dedicated_draft_and_publish_lifecycle():
 
 def test_ceo_can_manage_recruitment_records():
     from app.api.portal_workflows import _can_manage, _can_read
-    row = SimpleNamespace(portal_key="careers", record_type="application", owner_user_id=99)
+    row = SimpleNamespace(portal_key="careers", record_type="application", organization_id=None, owner_user_id=99)
     ceo = SimpleNamespace(id=10, platform_role="ceo")
     assert _can_manage(row, ceo, None) is True
     assert _can_read(row, ceo, None) is True
