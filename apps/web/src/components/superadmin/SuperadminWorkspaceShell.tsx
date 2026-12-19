@@ -173,7 +173,6 @@ export function SuperadminWorkspaceShell({ activeTab, onTabChange, visibleTabs, 
           <div className="grid min-w-0 gap-4 p-4 xl:p-5">
             <main className="min-w-0 space-y-5">{children}</main>
           </div>
-          </div>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white px-5 py-3 text-xs text-slate-700">
             <strong>OneCore Digital Hub</strong>
             <span className="text-slate-500">A powerful, secure and scalable platform</span>
