@@ -1,13 +1,13 @@
 """Platform staff invitations and custom solution groups.
 
 Revision ID: 0162_platform_staff_custom_solutions
-Revises: 0160_hr_offer_and_employee_onboarding, 0161_shared_integrations_branding
+Revises: 0190_corporate_staff_calendar
 """
 from alembic import op
 import sqlalchemy as sa
 
 revision = "0162_platform_staff_custom_solutions"
-down_revision = ("0160_hr_offer_and_employee_onboarding", "0161_shared_integrations_branding")
+down_revision = "0190_corporate_staff_calendar"
 branch_labels = None
 depends_on = None
 
