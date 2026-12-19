@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import string
 from datetime import datetime, timezone
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -43,7 +44,7 @@ def capture_branding_snapshot(db: Session) -> dict:
         if (value.get("media_id") != media_id or value.get("content_type") != "image/png"
                 or not isinstance(object_key, str)
                 or not object_key.startswith("platform/public-site/media/")
-                or not isinstance(digest, str) or len(digest) != 64):
+                or not isinstance(digest, str) or len(digest) != 64 or any(ch not in string.hexdigits for ch in digest)):
             raise HTTPException(409, "Published logo or stamp is missing or invalid")
         return {
             "media_id": media_id, "media_version": row.version,
@@ -54,6 +55,7 @@ def capture_branding_snapshot(db: Session) -> dict:
     offices = contact.get("offices") if isinstance(contact.get("offices"), list) else []
     return {
         "schema_version": 1,
+        "company_name": "OneCore Solutions Ltd",
         "captured_at": datetime.now(timezone.utc).isoformat(),
         "appearance_version": appearance.version if appearance else None,
         "logo": asset(appearance_value.get("logo_media_id")),
