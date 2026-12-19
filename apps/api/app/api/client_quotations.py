@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import User, AuditEvent
 from app.core.security import current_user
-from app.core.corporate_management_models import CorporateQuotationRequest, CorporateQuotationActivity
+from app.core.corporate_quotation_models import CorporateQuotationRequest, CorporateQuotationActivity
 
 router = APIRouter(prefix="/api/v1/quotations", tags=["Client project quotations"])
 EXECUTIVE_ROLES = {"ceo", "root_superadmin"}
