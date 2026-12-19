@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiRequest, getAccessToken, getActiveOrganizationId } from "@/lib/api";
+import { apiRequest, getAccessToken, getActiveOrganizationId, getApiBaseUrl } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
@@ -36,6 +36,9 @@ function CeoDashboard() {
   const organizationId = getActiveOrganizationId();
   const qc = useQueryClient();
   const [comments, setComments] = useState<Record<number,string>>({});
+  const [reportFormat, setReportFormat] = useState<"csv"|"pdf"|"xlsx">("xlsx");
+  const [reportMonths, setReportMonths] = useState(12);
+  const [exportingReport, setExportingReport] = useState(false);
   const dashboard = useQuery({
     queryKey:["ceo-executive-dashboard"],
     queryFn:()=>apiRequest<Dashboard>("/corporate/ceo/dashboard"),
@@ -57,6 +60,38 @@ function CeoDashboard() {
     onSuccess:async()=>{toast.success("Decision recorded");await qc.invalidateQueries({queryKey:["ceo-approval-inbox"]});},
     onError:(e)=>toast.error(e instanceof Error?e.message:"Decision could not be recorded"),
   });
+  const exportReport = async () => {
+    const accessToken = getAccessToken();
+    if (!accessToken) { toast.error("Sign in again to export the CEO report"); return; }
+    setExportingReport(true);
+    try {
+      const base = getApiBaseUrl();
+      if (!base) throw new Error("OneCore API is not configured");
+      const response = await fetch(`${base}/api/v1/corporate/ceo/reports/export?format=${reportFormat}&months=${reportMonths}`, {
+        headers: { Authorization: `Bearer ${accessToken}`, Accept: reportFormat === "xlsx" ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : reportFormat === "pdf" ? "application/pdf" : "text/csv" },
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        const detail = await response.text();
+        throw new Error(detail || "CEO report export failed");
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `onecore-executive-report-${reportMonths}m.${reportFormat}`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      toast.success("CEO report exported");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "CEO report export failed");
+    } finally {
+      setExportingReport(false);
+    }
+  };
   const kpis=dashboard.data?.kpis ?? {};
   const monthly=trends.data?.months ?? [];
   const maxTrend=Math.max(1,...monthly.flatMap(m=>[m.leads,m.contracts,m.projects]));
@@ -82,6 +117,14 @@ function CeoDashboard() {
         ].map(([name,value])=><article key={String(name)} className="rounded-2xl border border-white/10 bg-white/[.06] p-5">
           <p className="text-sm text-slate-400">{name}</p><p className="mt-3 text-2xl font-bold tabular-nums">{value ?? "—"}</p>
         </article>)}
+      </section>
+      <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-cyan-300/20 bg-cyan-300/[.04] p-5">
+        <div><h2 className="font-semibold">Executive report exports</h2><p className="mt-1 text-xs text-slate-400">Download KPIs and monthly trends, including leads, contract value, projects and client quotation requests.</p></div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="text-xs text-slate-300">Period<select value={reportMonths} onChange={e=>setReportMonths(Number(e.target.value))} className="ml-2 h-10 rounded-md border border-white/15 bg-slate-950 px-2 text-sm"><option value={3}>3 months</option><option value={6}>6 months</option><option value={12}>12 months</option><option value={24}>24 months</option><option value={36}>36 months</option></select></label>
+          <label className="text-xs text-slate-300">Format<select value={reportFormat} onChange={e=>setReportFormat(e.target.value as "csv"|"pdf"|"xlsx")} className="ml-2 h-10 rounded-md border border-white/15 bg-slate-950 px-2 text-sm"><option value="xlsx">Excel workbook</option><option value="pdf">PDF report</option><option value="csv">CSV data</option></select></label>
+          <button disabled={exportingReport} onClick={exportReport} className="rounded-lg bg-cyan-300 px-4 py-2.5 text-sm font-semibold text-slate-950 disabled:opacity-50">{exportingReport?"Preparing…":"Export report"}</button>
+        </div>
       </section>
       <section className="grid gap-5 lg:grid-cols-[1.5fr_1fr]">
         <article className="rounded-2xl border border-white/10 bg-white/[.06] p-5">
