@@ -740,48 +740,183 @@ def create_staff_calendar_item(payload: StaffScheduleIn, user: User = Depends(cu
         "location": row.location, "status": row.status}
 
 @router.get("/ceo/reports/export")
-def export_ceo_report(format: str = Query(default="csv", pattern="^(csv|pdf)$"),
-                      user: User = Depends(current_user), db: Session = Depends(get_db)):
+def export_ceo_report(
+    format: str = Query(default="csv", pattern="^(csv|pdf|xlsx)$"),
+    months: int = Query(default=12, ge=1, le=36),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Export CEO KPIs and a complete monthly activity series as CSV, PDF or XLSX."""
     _require_ceo_or_superadmin(user)
+    from datetime import datetime, timezone
     from io import BytesIO, StringIO
-    from fastapi.responses import StreamingResponse
+    from decimal import Decimal
+
     now = datetime.now(timezone.utc)
-    rows = [
-        ("Metric", "Value"),
+    current_month = datetime(now.year, now.month, 1, tzinfo=timezone.utc)
+    first_index = current_month.year * 12 + current_month.month - 1 - (months - 1)
+    first_month = datetime(first_index // 12, first_index % 12 + 1, 1, tzinfo=timezone.utc)
+    month_keys = []
+    for offset in range(months):
+        index = first_index + offset
+        month_keys.append(f"{index // 12:04d}-{index % 12 + 1:02d}")
+
+    trends = {key: {
+        "leads": 0, "won_leads": 0, "lead_value_kes": Decimal("0"),
+        "contracts": 0, "contract_value_kes": Decimal("0"),
+        "projects": 0, "quotations": 0,
+    } for key in month_keys}
+
+    def key_for(value):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.strftime("%Y-%m")
+
+    lead_rows = db.query(CorporateLead.created_at, CorporateLead.stage, CorporateLead.estimated_value).filter(
+        CorporateLead.created_at >= first_month
+    ).all()
+    for created_at, stage, amount in lead_rows:
+        key = key_for(created_at)
+        if key in trends:
+            trends[key]["leads"] += 1
+            trends[key]["won_leads"] += int(stage == "won")
+            trends[key]["lead_value_kes"] += Decimal(str(amount or 0))
+
+    contract_rows = db.query(CorporateContract.created_at, CorporateContract.value).filter(
+        CorporateContract.created_at >= first_month
+    ).all()
+    for created_at, amount in contract_rows:
+        key = key_for(created_at)
+        if key in trends:
+            trends[key]["contracts"] += 1
+            trends[key]["contract_value_kes"] += Decimal(str(amount or 0))
+
+    for created_at, in db.query(CorporateProject.created_at).filter(CorporateProject.created_at >= first_month).all():
+        key = key_for(created_at)
+        if key in trends: trends[key]["projects"] += 1
+    for created_at, in db.query(CorporateQuotation.created_at).filter(CorporateQuotation.created_at >= first_month).all():
+        key = key_for(created_at)
+        if key in trends: trends[key]["quotations"] += 1
+
+    stage_counts = {
+        stage: int(db.query(func.count(CorporateLead.id)).filter_by(stage=stage).scalar() or 0)
+        for stage in sorted(STAGES)
+    }
+    open_pipeline = db.query(func.coalesce(func.sum(CorporateLead.estimated_value), 0)).filter(
+        CorporateLead.stage.notin_(["won", "lost"])
+    ).scalar() or 0
+    won_pipeline = db.query(func.coalesce(func.sum(CorporateLead.estimated_value), 0)).filter_by(stage="won").scalar() or 0
+    summary = [
+        ("Generated at (UTC)", now.isoformat()),
+        ("Reporting window (months)", str(months)),
         ("Leads", str(db.query(func.count(CorporateLead.id)).scalar() or 0)),
         ("Customers", str(db.query(func.count(CorporateCustomer.id)).scalar() or 0)),
         ("Active contracts", str(db.query(func.count(CorporateContract.id)).filter_by(status="active").scalar() or 0)),
+        ("Active contract value (KES)", str(db.query(func.coalesce(func.sum(CorporateContract.value), 0)).filter_by(status="active").scalar() or 0)),
         ("Active projects", str(db.query(func.count(CorporateProject.id)).filter_by(status="active").scalar() or 0)),
         ("Active staff", str(db.query(func.count(CorporateStaff.id)).filter_by(is_active=True).scalar() or 0)),
-        ("Open support tickets", str(db.query(func.count(SupportTicket.id)).filter(SupportTicket.status.notin_(["resolved","closed"])).scalar() or 0)),
-        ("Report generated at (UTC)", now.isoformat()),
+        ("Open support tickets", str(db.query(func.count(SupportTicket.id)).filter(SupportTicket.status.notin_(["resolved", "closed"])).scalar() or 0)),
+        ("Open pipeline value (KES)", str(open_pipeline)),
+        ("Won pipeline value (KES)", str(won_pipeline)),
     ]
-    _audit(db, user, "corporate.ceo.report_exported", "ceo_report", format)
+    summary.extend((f"Leads — {stage}", str(count)) for stage, count in stage_counts.items())
+    headers = ("Month", "New leads", "Won leads", "Lead value (KES)", "Contracts created",
+               "Contract value (KES)", "Projects created", "Quotation requests")
+    monthly_rows = [headers] + [
+        (key, item["leads"], item["won_leads"], str(item["lead_value_kes"]),
+         item["contracts"], str(item["contract_value_kes"]), item["projects"], item["quotations"])
+        for key, item in trends.items()
+    ]
+
+    _audit(db, user, "corporate.ceo.report_exported", "ceo_report", f"{format};months={months}")
     db.commit()
+
     if format == "csv":
-        output = StringIO()
         import csv
+        output = StringIO()
         writer = csv.writer(output)
-        writer.writerows(rows)
-        return StreamingResponse(iter([output.getvalue()]), media_type="text/csv",
-            headers={"Content-Disposition": 'attachment; filename="onecore-executive-report.csv"',
-                     "Cache-Control": "private, no-store"})
-    from reportlab.lib.pagesizes import A4
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+        writer.writerow(("OneCore Executive Report",))
+        writer.writerow(("Executive summary",))
+        writer.writerow(("Metric", "Value"))
+        writer.writerows(summary)
+        writer.writerow(())
+        writer.writerow(("Monthly time series",))
+        writer.writerows(monthly_rows)
+        return StreamingResponse(iter([output.getvalue()]), media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="onecore-executive-report-{months}m.csv"',
+                     "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+    if format == "xlsx":
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, PatternFill, Alignment
+        output = BytesIO()
+        workbook = Workbook()
+        summary_sheet = workbook.active
+        summary_sheet.title = "Executive Summary"
+        summary_sheet.append(["OneCore Executive Report"])
+        summary_sheet.append(["Metric", "Value"])
+        for row in summary: summary_sheet.append(list(row))
+        trend_sheet = workbook.create_sheet("Monthly Trends")
+        for row in monthly_rows: trend_sheet.append(list(row))
+        for sheet in (summary_sheet, trend_sheet):
+            sheet.freeze_panes = "A3"
+            sheet.auto_filter.ref = sheet.dimensions
+            for cell in sheet[1]:
+                cell.font = Font(bold=True, color="FFFFFF")
+                cell.fill = PatternFill("solid", fgColor="14243A")
+            for cell in sheet[2]:
+                cell.font = Font(bold=True, color="FFFFFF")
+                cell.fill = PatternFill("solid", fgColor="0757D8")
+            for column in sheet.columns:
+                width = min(34, max(12, max(len(str(cell.value or "")) for cell in column) + 2))
+                sheet.column_dimensions[column[0].column_letter].width = width
+            for row in sheet.iter_rows():
+                for cell in row:
+                    cell.alignment = Alignment(vertical="top")
+        workbook.save(output)
+        output.seek(0)
+        return StreamingResponse(output, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="onecore-executive-report-{months}m.xlsx"',
+                     "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak
     from reportlab.lib import colors
     from reportlab.lib.styles import getSampleStyleSheet
     from reportlab.lib.units import mm
     output = BytesIO()
-    doc = SimpleDocTemplate(output, pagesize=A4, rightMargin=18*mm, leftMargin=18*mm)
-    story = [Paragraph("OneCore Executive Report", getSampleStyleSheet()["Title"]), Spacer(1, 8*mm),
-             Table(rows, style=TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#14243a")),
-             ("TEXTCOLOR",(0,0),(-1,0),colors.white),("GRID",(0,0),(-1,-1),0.4,colors.grey),
-             ("PADDING",(0,0),(-1,-1),7)]))]
+    doc = SimpleDocTemplate(output, pagesize=landscape(A4), rightMargin=12*mm, leftMargin=12*mm,
+                            topMargin=14*mm, bottomMargin=14*mm)
+    styles = getSampleStyleSheet()
+    summary_table = [["Metric", "Value"]] + [list(row) for row in summary]
+    trend_table = [list(row) for row in monthly_rows]
+    style = TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#14243A")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#CBD5E1")),
+        ("FONTSIZE", (0, 0), (-1, -1), 7), ("PADDING", (0, 0), (-1, -1), 5),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+    ])
+    trend_style = TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0757D8")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#CBD5E1")),
+        ("FONTSIZE", (0, 0), (-1, -1), 6), ("PADDING", (0, 0), (-1, -1), 4),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+    ])
+    story = [Paragraph("OneCore Executive Report", styles["Title"]),
+             Paragraph(f"Generated {now.strftime('%d %b %Y %H:%M UTC')} · Monthly series: {months} months", styles["Normal"]),
+             Spacer(1, 5*mm), Paragraph("Executive Summary", styles["Heading2"]),
+             Table(summary_table, colWidths=[75*mm, 65*mm], style=style),
+             Spacer(1, 7*mm), Paragraph("Monthly Activity and Value", styles["Heading2"]),
+             Table(trend_table, repeatRows=1, style=trend_style)]
     doc.build(story)
     output.seek(0)
     return StreamingResponse(output, media_type="application/pdf",
-        headers={"Content-Disposition": 'attachment; filename="onecore-executive-report.pdf"',
-                 "Cache-Control": "private, no-store"})
+        headers={"Content-Disposition": f'attachment; filename="onecore-executive-report-{months}m.pdf"',
+                 "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
 # Client project access: representatives are scoped to one project, never to a tenant.
