@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app.core.models import User
 from app.core.identity_models import PlatformStaffInvitation
 from app.core.security import require_root_superadmin
-from app.api.platform_admin import router
+from app.api.platform_admin import router, PlatformStaffInviteIn
 
 
 def test_platform_invitation_token_is_unique_and_stored_as_digest_only():
@@ -56,3 +56,16 @@ def test_invitation_acceptance_routes_are_separate_for_new_and_existing_accounts
     paths = {route.path for route in router.routes}
     assert "/api/v1/admin/platform/staff-invitations/accept" in paths
     assert "/api/v1/admin/platform/staff-invitations/accept-authenticated" in paths
+
+def test_root_superadmin_role_cannot_be_granted_by_staff_invitation():
+    from pydantic import ValidationError
+
+    try:
+        PlatformStaffInviteIn(
+            email="new-staff@example.test",
+            platform_role="root_superadmin",
+            reason="Approved staffing request",
+        )
+        assert False, "Root Superadmin must not be assignable through invitation"
+    except ValidationError:
+        pass
