@@ -377,6 +377,8 @@ class PublicAppearanceIn(BaseModel):
     logo_media_id: str | None = Field(default=None, max_length=64)
     auth_background_media_id: str | None = Field(default=None, max_length=64)
     section_backgrounds: dict[str, str] = Field(default_factory=dict)
+    auth_background_settings: dict = Field(default_factory=dict)
+    section_background_settings: dict[str, dict] = Field(default_factory=dict)
     theme: dict = Field(default_factory=dict)
     reason: str = Field(default="Updated public website appearance", min_length=5, max_length=500)
 
@@ -405,6 +407,20 @@ def _appearance_value(db: Session) -> dict:
     value = row.value if row and isinstance(row.value, dict) else {}
     logo_id = value.get("logo_media_id")
     backgrounds = value.get("section_backgrounds") or {}
+    def safe_positioning(settings):
+        settings = settings if isinstance(settings, dict) else {}
+        position = settings.get("position", "center")
+        fit = settings.get("fit", "cover")
+        overlay = settings.get("overlay", 0)
+        scale = settings.get("scale", 100)
+        if position not in {"center", "top", "bottom", "left", "right", "top left", "top right", "bottom left", "bottom right"}: position = "center"
+        if fit not in {"cover", "contain", "fill"}: fit = "cover"
+        try: overlay = min(90, max(0, int(overlay)))
+        except (TypeError, ValueError): overlay = 0
+        try: scale = min(200, max(50, int(scale)))
+        except (TypeError, ValueError): scale = 100
+        return {"position": position, "fit": fit, "overlay": overlay, "scale": scale}
+    section_settings = value.get("section_background_settings") or {}
     return {
         "logo_url": "/api/v1/public-site/media/" + logo_id if logo_id else None,
         "logo_media_id": logo_id,
@@ -412,6 +428,8 @@ def _appearance_value(db: Session) -> dict:
         "auth_background_media_id": value.get("auth_background_media_id"),
         "auth_background_content_type": (db.query(PlatformGlobalConfig).filter_by(config_key="public_site_media:" + value["auth_background_media_id"], is_current=True).first().value or {}).get("content_type") if value.get("auth_background_media_id") and db.query(PlatformGlobalConfig).filter_by(config_key="public_site_media:" + value["auth_background_media_id"], is_current=True).first() else None,
         "section_backgrounds": {key: "/api/v1/public-site/media/" + media_id for key, media_id in backgrounds.items() if key in APPEARANCE_SLOTS and isinstance(media_id, str)},
+        "auth_background_settings": safe_positioning(value.get("auth_background_settings")),
+        "section_background_settings": {key: safe_positioning(section_settings.get(key)) for key in APPEARANCE_SLOTS},
         "theme": _safe_theme(value.get("theme")),
         "version": row.version if row else 0,
         "updated_at": row.created_at.isoformat() if row else None,
@@ -427,7 +445,7 @@ def admin_public_site_appearance(user: User = Depends(require_platform_permissio
 
 @router.put("/api/v1/admin/public-site/appearance")
 def save_public_site_appearance(payload: PublicAppearanceIn, user: User = Depends(require_platform_permission("global_config.manage")), db: Session = Depends(get_db)):
-    if set(payload.section_backgrounds) - APPEARANCE_SLOTS:
+    if set(payload.section_backgrounds) - APPEARANCE_SLOTS or set(payload.section_background_settings) - APPEARANCE_SLOTS:
         raise HTTPException(422, "Unsupported public website section image slot")
     media_ids = list(payload.section_backgrounds.values())
     if payload.logo_media_id:
@@ -440,7 +458,7 @@ def save_public_site_appearance(payload: PublicAppearanceIn, user: User = Depend
     version = (latest.version if latest else 0) + 1
     db.query(PlatformGlobalConfig).filter_by(config_key=PUBLIC_APPEARANCE_KEY, is_current=True).update({"is_current": False})
     row = PlatformGlobalConfig(config_key=PUBLIC_APPEARANCE_KEY, version=version,
-        value={"logo_media_id": payload.logo_media_id, "auth_background_media_id": payload.auth_background_media_id, "section_backgrounds": payload.section_backgrounds, "theme": _safe_theme(payload.theme)},
+        value={"logo_media_id": payload.logo_media_id, "auth_background_media_id": payload.auth_background_media_id, "section_backgrounds": payload.section_backgrounds, "auth_background_settings": payload.auth_background_settings, "section_background_settings": payload.section_background_settings, "theme": _safe_theme(payload.theme)},
         reason=payload.reason.strip(), is_current=True, created_by_user_id=user.id)
     db.add(row)
     db.add(AuditEvent(organization_id=None, actor_user_id=user.id, action="public_site.appearance.updated",
