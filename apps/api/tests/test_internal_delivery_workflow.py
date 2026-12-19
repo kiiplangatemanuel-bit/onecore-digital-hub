@@ -21,6 +21,8 @@ def test_internal_workflow_routes_are_registered():
     paths = app.openapi()["paths"]
     assert "/api/v1/admin/internal-delivery" in paths
     assert "/api/v1/admin/internal-delivery/{record_id}" in paths
+    assert "/api/v1/admin/internal-delivery/assigned" in paths
+    assert "/api/v1/admin/internal-delivery/{record_id}/assigned" in paths
     assert "/api/v1/portals/admin/careers/applications" in paths
     assert "/api/v1/portals/admin/careers/interviewers" in paths
     assert "/api/v1/portals/admin/careers/vacancies" in paths
@@ -109,6 +111,8 @@ def test_internal_workflow_rls_migration_is_linked_and_role_restricted():
     assert "portal_workflow_onecore_admin_insert" in source
     assert "portal_workflow_onecore_admin_update" in source
     assert "portal_workflow_recruitment_publish" in source
+    assert "portal_workflow_assigned_developer_select" in source
+    assert "portal_workflow_assigned_developer_update" in source
     assert "'root_superadmin', 'platform_admin', 'ceo'" in source
     assert "def downgrade()" in source
 
@@ -167,3 +171,15 @@ def test_root_only_signature_custody_and_approval_before_publication():
     assert "A document must be reviewed and approved before publication" in legal_source
     assert "legal_signature.manage" not in platform_permissions_for_role("ceo")
     assert "*" in platform_permissions_for_role("root_superadmin")
+
+
+def test_product_developer_can_only_access_assigned_delivery_work():
+    grants = platform_permissions_for_role("product_developer")
+    assert {
+        "dashboard.read",
+        "internal_deliveries.assigned.read",
+        "internal_deliveries.assigned.manage",
+    }.issubset(grants)
+    assert "internal_clients.read" not in grants
+    assert platform_role_requires_mfa("product_developer") is True
+    assert any(role["code"] == "product_developer" for role in PLATFORM_ROLE_CATALOG)
