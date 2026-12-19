@@ -1,6 +1,7 @@
 """Platform-admin-only corporate CRM and delivery operations."""
 from datetime import datetime, timezone
 from decimal import Decimal
+import json
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -335,7 +336,7 @@ def approve_corporate_contract(contract_id: int, reason: str = Query(min_length=
             "approved_at": row.approved_at.isoformat(), "branding_snapshot": row.branding_snapshot}
 
 
-def _build_corporate_contract_pdf(row, db):
+def _build_corporate_contract_pdf(row, db, signed_at=None):
     """Render a contract from its immutable creation-time branding snapshot."""
     from io import BytesIO
     from reportlab.lib.pagesizes import A4
@@ -425,7 +426,7 @@ def _build_corporate_contract_pdf(row, db):
         canvas.drawString(box_x+3*mm, box_y+box_h-5*mm, "CEO DIGITAL SIGNATURE")
         canvas.setFont("Helvetica", 5.5)
         canvas.setFillColor(colors.HexColor("#475569"))
-        canvas.drawString(box_x+3*mm, box_y+box_h-9*mm, f"Signed: {datetime.now(timezone.utc).strftime('%d %b %Y %H:%M UTC')}")
+        canvas.drawString(box_x+3*mm, box_y+box_h-9*mm, f"Signed: {(signed_at or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime('%d %b %Y %H:%M UTC')}")
         if stamp_bytes:
             canvas.drawImage(ImageReader(BytesIO(stamp_bytes)), box_x+3*mm, box_y+13*mm,
                 width=14*mm, height=11*mm, preserveAspectRatio=True, anchor="c", mask="auto")
@@ -447,7 +448,23 @@ def _build_corporate_contract_pdf(row, db):
     return output
 
 
-def _signed_contract_pdf(db, signature):
+def _corporate_contract_signing_manifest(row, pdf_sha256: str) -> bytes:
+    payload = {
+        "document_type": "corporate_contract", "document_id": str(row.id),
+        "document_version": 1, "pdf_sha256": pdf_sha256,
+        "contract_number": row.contract_number, "title": row.title,
+        "customer_id": row.customer_id, "value": str(row.value), "currency": row.currency,
+        "start_date": row.start_date.isoformat() if row.start_date else None,
+        "end_date": row.end_date.isoformat() if row.end_date else None,
+        "renewal_date": row.renewal_date.isoformat() if row.renewal_date else None,
+        "terms_summary": row.terms_summary, "branding_snapshot": row.branding_snapshot,
+        "created_by": row.created_by, "approved_by_user_id": row.approved_by_user_id,
+        "approved_at": row.approved_at.isoformat() if row.approved_at else None,
+    }
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str).encode("utf-8")
+
+
+def _signed_contract_pdf(db, signature, row):
     from io import BytesIO
     from app.api.platform_commerce import _s3
     from app.core.config import settings
@@ -459,8 +476,11 @@ def _signed_contract_pdf(db, signature):
         raw = remote["Body"].read(30*1024*1024+1)
     except Exception as exc:
         raise HTTPException(503, "Signed contract storage is temporarily unavailable") from exc
-    if len(raw) > 30*1024*1024 or not verify_document_bytes(signature, raw):
-        raise HTTPException(502, "Signed contract failed cryptographic integrity verification")
+    file_digest = hashlib.sha256(raw).hexdigest() if len(raw) <= 30*1024*1024 else ""
+    manifest = _corporate_contract_signing_manifest(row, file_digest)
+    if (not file_digest or signature.file_sha256 != file_digest
+            or not verify_document_bytes(signature, manifest)):
+        raise HTTPException(502, "Signed contract PDF or its immutable contract manifest failed cryptographic integrity verification")
     return raw
 
 
@@ -474,10 +494,12 @@ def sign_corporate_contract(contract_id: int, reason: str = Query(min_length=3, 
         raise HTTPException(409, "Only independently approved contracts can be signed")
     if not isinstance(row.branding_snapshot, dict) or row.branding_snapshot.get("schema_version") != 1:
         raise HTTPException(409, "This legacy contract has no immutable creation-time branding snapshot; reissue it before signing")
-    output = _build_corporate_contract_pdf(row, db)
+    signing_at = datetime.now(timezone.utc)
+    output = _build_corporate_contract_pdf(row, db, signing_at)
     raw = output.getvalue()
     import hashlib
     digest = hashlib.sha256(raw).hexdigest()
+    manifest = _corporate_contract_signing_manifest(row, digest)
     storage_key = f"platform/corporate/contracts/{row.id}/v1-{digest}.pdf"
     from app.api.platform_commerce import _s3
     from app.core.config import settings
@@ -489,7 +511,8 @@ def sign_corporate_contract(contract_id: int, reason: str = Query(min_length=3, 
         raise HTTPException(502, "Private storage rejected the signed contract PDF") from exc
     try:
         signature = sign_document_bytes(db, user, document_type="corporate_contract",
-            document_id=str(row.id), document_version=1, raw=raw, storage_key=storage_key)
+            document_id=str(row.id), document_version=1, raw=manifest, storage_key=storage_key,
+            file_sha256=digest, signed_at=signing_at)
     except Exception:
         db.rollback()
         try: _s3().delete_object(Bucket=settings.s3_bucket, Key=storage_key)
@@ -515,7 +538,7 @@ def verify_corporate_contract(contract_id: int, user: User = Depends(current_use
         document_type="corporate_contract", document_id=str(row.id), document_version=1
     ).first()
     if signature is None: raise HTTPException(404, "Digital signature not found")
-    _signed_contract_pdf(db, signature)
+    _signed_contract_pdf(db, signature, row)
     return {"verified": True, "signature": signature_summary(signature)}
 
 
