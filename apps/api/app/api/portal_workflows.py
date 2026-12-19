@@ -785,6 +785,24 @@ def update_portal_record(
 
 
 
+@router.get("/admin/careers/interviewers")
+def list_career_interviewers(
+    limit: int = Query(default=250, ge=1, le=500),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Expose the active OneCore staff directory only to recruitment authorities."""
+    if user.platform_role not in {"root_superadmin", "recruitment_admin", "ceo"}:
+        raise HTTPException(403, "Recruitment administrator access is required")
+    rows = db.query(User).filter(
+        User.is_active.is_(True), User.platform_role != "customer"
+    ).order_by(User.full_name.asc()).limit(limit).all()
+    return [
+        {"id": person.id, "name": person.full_name, "email": person.email, "platform_role": person.platform_role}
+        for person in rows
+    ]
+
+
 @router.get("/admin/careers/applications")
 def list_career_applications(
     limit: int = Query(default=100, ge=1, le=250),
