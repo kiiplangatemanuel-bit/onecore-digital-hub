@@ -289,7 +289,7 @@ export function LoginForm({
       return;
     }
     if (staffMode) {
-      if (privileged && role !== "root_superadmin") void navigate({ to: "/staffs/messages" });
+      if (privileged && role !== "root_superadmin") void navigate({ to: role === "ceo" ? "/ceo" : "/staffs/messages" });
       else {
         api.logout();
         setAccessMessage("This account does not have an authorized OneCore staff administration role.");
