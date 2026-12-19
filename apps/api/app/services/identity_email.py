@@ -192,7 +192,8 @@ def queue_organization_invitation_email(
     invite_url = (
         settings.public_site_url.rstrip("/")
         + accept_path
-        + "?token="
+        + ("&" if "?" in accept_path else "?")
+        + "token="
         + quote(token, safe="")
     )
     body = (
