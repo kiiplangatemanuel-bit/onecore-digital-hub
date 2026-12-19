@@ -1280,7 +1280,7 @@ def update_project_client_representative(project_id: int, contact_id: int,
 def activate_project_client_invitation(payload: ClientInvitationActivateIn,
         db: Session = Depends(get_db)):
     import re
-    if not re.search(r"[A-Za-z]", payload.password) or not re.search(r"\\d", payload.password):
+    if not re.search(r"[A-Za-z]", payload.password) or not re.search(r"\d", payload.password):
         raise HTTPException(422, "Password must contain at least one letter and one number")
     digest = _hashlib.sha256(payload.token.encode()).hexdigest()
     row = db.query(CorporateProjectClientContact).filter_by(
