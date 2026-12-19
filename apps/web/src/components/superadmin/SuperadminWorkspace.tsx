@@ -24,7 +24,6 @@ import { PublicAppearancePanel } from "@/components/superadmin/PublicAppearanceP
 import { ReviewModerationPanel } from "@/components/superadmin/ReviewModerationPanel";
 import { ProductClientCentrePanel } from "@/components/superadmin/ProductClientCentrePanel";
 import { PlatformContactProfilePanel } from "@/components/superadmin/PlatformContactProfilePanel";
-import { ClientImplementationPanel } from "@/components/superadmin/ClientImplementationPanel";
 import { SuperadminDocumentsPanel } from "@/components/superadmin/SuperadminDocumentsPanel";
 import { RecruitmentPanel } from "@/components/superadmin/RecruitmentPanel";
 
@@ -59,7 +58,7 @@ export const SUPERADMIN_TABS: Tab[] = [
   },
   {
     id: "productCentre",
-    label: "Internal Clients & Products",
+    label: "Clients, Products, Quotations & Delivery",
     permission: "internal_clients.read",
     endpoint: "/admin/internal-delivery?kind=client",
   },
@@ -74,12 +73,6 @@ export const SUPERADMIN_TABS: Tab[] = [
     label: "Company Profile & Contacts",
     permission: "global_config.read",
     endpoint: "/admin/platform/global-config",
-  },
-  {
-    id: "clientImplementation",
-    label: "Quotation & Delivery Tracking",
-    permission: "internal_clients.read",
-    endpoint: "/admin/internal-delivery?kind=quotation",
   },
   {
     id: "documents",
@@ -406,8 +399,6 @@ export function SuperadminWorkspace() {
             canRead={canManagePlatformArea(permissions.permissions, "global_config.read")}
             canManage={canManagePlatformArea(permissions.permissions, "global_config.manage")}
           />
-        ) : activeTab === "clientImplementation" ? (
-          <ClientImplementationPanel canManage={canManagePlatformArea(permissions.permissions, "internal_clients.manage")} />
         ) : activeTab === "users" ? (
           <UsersPanel
             canManage={canManagePlatformArea(permissions.permissions, "identity.users.manage")}
