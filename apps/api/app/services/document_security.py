@@ -185,11 +185,14 @@ def sign_document_bytes(
     if active_key_id != key_row.value.get("key_id"):
         raise HTTPException(409, "The active CEO signature is not bound to the current signing key")
     digest = hashlib.sha256(raw).hexdigest()
+    source_digest = file_sha256 or digest
+    if len(source_digest) != 64 or any(ch not in string.hexdigits for ch in source_digest):
+        raise HTTPException(422, "The source document SHA-256 must be a 64-character hexadecimal digest")
     signature = private.sign(bytes.fromhex(digest))
     row = PlatformDocumentSignature(
         document_type=document_type, document_id=str(document_id),
         document_version=document_version, document_sha256=digest,
-        file_sha256=(file_sha256 or digest),
+        file_sha256=source_digest.lower(),
         signature_b64=base64.b64encode(signature).decode("ascii"),
         public_key_b64=base64.b64encode(public_raw).decode("ascii"),
         key_id=key_row.value["key_id"], algorithm="Ed25519",
