@@ -125,7 +125,10 @@ def _audit(db, user, row, action, reason=""):
 
 
 @router.get("/api/v1/public-site/profile")
-def public_contact_profile(db: Session = Depends(get_db)):
+def public_contact_profile(db: Session = Depends(get_db), response: Response | None = None):
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+        response.headers["Pragma"] = "no-cache"
     return _public_contact_profile(db)
 
 
@@ -436,7 +439,10 @@ def _appearance_value(db: Session) -> dict:
     }
 
 @router.get("/api/v1/public-site/appearance")
-def public_site_appearance(db: Session = Depends(get_db)):
+def public_site_appearance(db: Session = Depends(get_db), response: Response | None = None):
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+        response.headers["Pragma"] = "no-cache"
     return _appearance_value(db)
 
 @router.get("/api/v1/admin/public-site/appearance/versions")
@@ -708,7 +714,7 @@ def public_site_media(media_id: str, db: Session = Depends(get_db)):
     if content_type not in {**SITE_IMAGES, **SITE_VIDEOS}:
         raise HTTPException(502, "Published website media has an unsupported type")
     return Response(data, media_type=content_type, headers={
-        "Cache-Control": "public, max-age=300, stale-while-revalidate=3600",
+        "Cache-Control": "no-store, max-age=0",
         "ETag": '"' + str(row.value.get("sha256", media_id)) + '"',
         "X-Content-Type-Options": "nosniff",
     })
@@ -758,7 +764,10 @@ def publish_due_scheduled_content() -> int:
 
 
 @router.get("/api/v1/public-site/{section}")
-def public_content(section: str, db: Session = Depends(get_db), slug: str | None = Query(default=None, max_length=180)):
+def public_content(section: str, db: Session = Depends(get_db), slug: str | None = Query(default=None, max_length=180), response: Response | None = None):
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+        response.headers["Pragma"] = "no-cache"
     if section not in SECTIONS:
         raise HTTPException(404, "Public section not found")
     now = datetime.now(timezone.utc)
