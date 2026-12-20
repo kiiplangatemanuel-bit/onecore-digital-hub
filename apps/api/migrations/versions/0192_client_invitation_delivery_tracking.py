@@ -38,6 +38,9 @@ def upgrade() -> None:
         )
 
     if op.get_bind().dialect.name == "postgresql":
+        # The API role may update provider receipt columns only when the
+        # transaction-local verified webhook policy is active.
+        op.execute("GRANT UPDATE (provider_delivery_status, delivered_at) ON public.identity_email_deliveries TO onecore_api")
         op.execute("""
             CREATE POLICY identity_email_client_invitation_admin_select
             ON public.identity_email_deliveries
@@ -109,6 +112,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     if op.get_bind().dialect.name == "postgresql":
+        op.execute("REVOKE UPDATE (provider_delivery_status, delivered_at) ON public.identity_email_deliveries FROM onecore_api")
         op.execute("DROP POLICY IF EXISTS identity_email_provider_callback_update ON public.identity_email_deliveries")
         op.execute("DROP POLICY IF EXISTS identity_email_provider_callback_select ON public.identity_email_deliveries")
         op.execute("DROP POLICY IF EXISTS identity_email_client_invitation_admin_cancel ON public.identity_email_deliveries")
