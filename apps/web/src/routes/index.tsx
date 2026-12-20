@@ -223,7 +223,14 @@ type PublicTenantWebsite = {
 };
 
 function Home() {
-  const fintech = getOffering("fintech")!;\n  const education = getOffering("education-management")!;\n  const [activeHero, setActiveHero] = useState(0);\n  useEffect(() => {\n    const timer = window.setInterval(() => setActiveHero((current) => (current + 1) % heroSlides.length), 7000);\n    return () => window.clearInterval(timer);\n  }, []);\n  const currentHero = heroSlides[activeHero];
+  const fintech = getOffering("fintech")!;
+  const education = getOffering("education-management")!;
+  const [activeHero, setActiveHero] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setActiveHero((current) => (current + 1) % heroSlides.length), 7000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const currentHero = heroSlides[activeHero];
   const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
   const staffHost = hostname.startsWith("staff.");
   const platformHost = isPlatformHostname(hostname);
