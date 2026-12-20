@@ -17,6 +17,7 @@
 ## Database tables
 - `identity_email_deliveries`
 - `platform_permission_overrides`
+- `platform_staff_invitations`
 - `portal_authorization_assurance`
 - `user_sessions`
 
@@ -136,6 +137,7 @@
 - `test_production_scheduler_keeps_the_same_restricted_role_requirement`
 - `test_production_settings_require_secure_values`
 - `test_production_validates_both_shared_pooler_urls`
+- `test_project_client_invitation_uses_encrypted_outbox_and_correct_link`
 - `test_provider_request_caps_response_body`
 - `test_provider_request_pins_public_ip_and_preserves_host_and_sni`
 - `test_provider_request_rejects_mixed_public_and_private_dns`
@@ -264,6 +266,7 @@
 - `MembershipOverrideIn`
 - `PermissionEntry`
 - `PlatformPermissionOverride`
+- `PlatformStaffInvitation`
 - `PortalAuthorizationAssurance`
 - `PortalCodeExchange`
 - `PortalCodeRequest`
@@ -360,8 +363,8 @@
 - `module:Assign:25`
 - `module:Assign:26`
 - `module:Assign:3`
-- `module:Assign:345`
-- `module:Assign:380`
+- `module:Assign:348`
+- `module:Assign:391`
 - `module:Assign:5`
 - `module:Assign:6`
 - `module:Assign:7`
