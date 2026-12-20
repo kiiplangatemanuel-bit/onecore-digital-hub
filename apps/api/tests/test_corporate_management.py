@@ -680,3 +680,37 @@ def test_ceo_lead_stage_decision_is_audited_and_closed_leads_cannot_reopen():
             user=SimpleNamespace(id=900), db=db,
         )
     assert reopened.value.status_code == 409
+
+
+def test_project_delivery_portal_rejects_unassigned_staff_and_non_delivery_roles():
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
+    from app.api.corporate_management import _require_project_delivery_editor, list_staff_delivery_projects
+    from app.core.corporate_management_models import CorporateProjectAssignment
+
+    class Query:
+        def __init__(self, assigned): self.assigned = assigned
+        def filter_by(self, **_kwargs): return self
+        def first(self): return self.assigned
+    class Db:
+        def __init__(self, assigned): self.assigned = assigned
+        def query(self, _model): return Query(self.assigned)
+
+    developer = SimpleNamespace(id=77, platform_role="product_developer")
+    with pytest.raises(HTTPException) as unassigned:
+        _require_project_delivery_editor(developer, Db(None), 71)
+    assert unassigned.value.status_code == 403
+
+    _require_project_delivery_editor(
+        developer, Db(SimpleNamespace(project_id=71, staff_user_id=77, status="active")), 71,
+    )
+    _require_project_delivery_editor(
+        SimpleNamespace(id=900, platform_role="client_delivery_manager"), Db(None), 71,
+    )
+
+    with pytest.raises(HTTPException) as denied:
+        list_staff_delivery_projects(
+            user=SimpleNamespace(id=88, platform_role="customer"), db=None,
+        )
+    assert denied.value.status_code == 403
