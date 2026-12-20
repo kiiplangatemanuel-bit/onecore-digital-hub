@@ -279,6 +279,7 @@ def test_ceo_report_series_uses_event_dates_and_operational_delivery_metrics():
 
 
 def test_corporate_contract_pdf_is_downloadable_only_after_cryptographic_verification():
+    from pathlib import Path
     from app.main import app
     paths = app.openapi()["paths"]
     assert "/api/v1/corporate/contracts/{contract_id}/pdf" in paths
