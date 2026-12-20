@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Layers3 } from "lucide-react";
-import { SiteLayout } from "@/components/site/SiteLayout";\nimport { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
+import { SiteLayout } from "@/components/site/SiteLayout";
+import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
 import { CtaBand, PageHero, Section } from "@/components/site/blocks";
 import { offerings, pageHead } from "@/lib/site";
 

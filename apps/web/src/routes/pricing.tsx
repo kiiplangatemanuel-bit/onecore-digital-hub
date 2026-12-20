@@ -2,7 +2,8 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
-import { SiteLayout } from "@/components/site/SiteLayout";\nimport { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
+import { SiteLayout } from "@/components/site/SiteLayout";
+import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
 import { PageHero, Section } from "@/components/site/blocks";
 import { pageHead } from "@/lib/site";
 
