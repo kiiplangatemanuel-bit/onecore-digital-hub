@@ -23,12 +23,13 @@ type Theme = { font_family: string; heading_font: string; body_size: number; hea
 const defaultTheme: Theme = { font_family:"IBM Plex Sans", heading_font:"Space Grotesk", body_size:16, heading_scale:1, primary:"#ed7628", secondary:"#172b4d", accent:"#f28c28", background:"#fbfaf8", surface:"#ffffff", text:"#0f172a", muted_text:"#475569", header_background:"#ffffff", footer_background:"#1b2d3b", border:"#e2e8f0" };
 type Positioning = { position: string; fit: "cover" | "contain" | "fill"; overlay: number; scale: number };
 const defaultPositioning: Positioning = { position: "center", fit: "cover", overlay: 0, scale: 100 };
-type Appearance = { auth_background_settings?: Positioning; section_background_settings?: Record<string, Positioning>; theme: Theme; logo_media_id: string | null; logo_url: string | null; auth_background_media_id?: string | null; auth_background_url?: string | null; auth_background_content_type?: string | null; section_backgrounds: Record<string, string>; version: number };
+type Appearance = { stamp_media_id?: string | null; stamp_preview_url?: string | null; auth_background_settings?: Positioning; section_background_settings?: Record<string, Positioning>; theme: Theme; logo_media_id: string | null; logo_url: string | null; auth_background_media_id?: string | null; auth_background_url?: string | null; auth_background_content_type?: string | null; section_backgrounds: Record<string, string>; version: number };
 type Uploaded = { media_id: string; filename: string; content_type: string };
 
 export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
   const qc = useQueryClient();
   const [logoFile, setLogoFile] = useState<File | null>(null);
+  const [stampFile, setStampFile] = useState<File | null>(null);
   const [authBackgroundFile, setAuthBackgroundFile] = useState<File | null>(null);
   const [files, setFiles] = useState<Partial<Record<Slot, File>>>({});
   const [theme, setTheme] = useState<Theme>(defaultTheme);
@@ -47,9 +48,11 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
       const current = appearance.data;
       if (!current) throw new Error("Current appearance settings are not available");
       let logoId = current.logo_media_id;
+      let stampId = current.stamp_media_id ?? null;
       let authBackgroundId = current.auth_background_media_id ?? null;
       if (authBackgroundFile) authBackgroundId = (await apiUpload<Uploaded>("/admin/public-site/media", authBackgroundFile)).media_id;
       if (logoFile) logoId = (await apiUpload<Uploaded>("/admin/public-site/media", logoFile)).media_id;
+      if (stampFile) stampId = (await apiUpload<Uploaded>("/admin/public-site/media", stampFile)).media_id;
       const backgrounds: Record<string, string> = {};
       for (const [key, value] of Object.entries(current.section_backgrounds ?? {})) {
         const match = value.match(/\/media\/([a-f0-9]+)$/i);
@@ -60,7 +63,7 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
       }
       return apiRequest<Appearance>("/admin/public-site/appearance", {
         method: "PUT",
-        body: { logo_media_id: logoId, auth_background_media_id: authBackgroundId, section_backgrounds: backgrounds, auth_background_settings: authPositioning, section_background_settings: sectionPositioning, theme, reason: "Updated public brand logo and section background images" },
+        body: { logo_media_id: logoId, stamp_media_id: stampId, auth_background_media_id: authBackgroundId, section_backgrounds: backgrounds, auth_background_settings: authPositioning, section_background_settings: sectionPositioning, theme, reason: "Updated public brand logo and section background images" },
       });
     },
     onSuccess: async () => {
@@ -87,7 +90,7 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
     return () => Object.values(urls).forEach((url) => URL.revokeObjectURL(url));
   }, [files]);
   const imageUrl = (path?: string | null) => path && mediaBase ? mediaBase + path : null;
-  const canSave = !!logoFile || !!authBackgroundFile || Object.keys(files).length > 0 || JSON.stringify(theme) !== JSON.stringify({ ...defaultTheme, ...(appearance.data?.theme ?? {}) }) || JSON.stringify(authPositioning) !== JSON.stringify({ ...defaultPositioning, ...(appearance.data?.auth_background_settings ?? {}) }) || JSON.stringify(sectionPositioning) !== JSON.stringify(appearance.data?.section_background_settings ?? {});
+  const canSave = !!logoFile || !!stampFile || !!authBackgroundFile || Object.keys(files).length > 0 || JSON.stringify(theme) !== JSON.stringify({ ...defaultTheme, ...(appearance.data?.theme ?? {}) }) || JSON.stringify(authPositioning) !== JSON.stringify({ ...defaultPositioning, ...(appearance.data?.auth_background_settings ?? {}) }) || JSON.stringify(sectionPositioning) !== JSON.stringify(appearance.data?.section_background_settings ?? {});
   return (
     <section className="space-y-5 rounded-xl border bg-card p-5">
       <header className="flex items-start gap-3">
