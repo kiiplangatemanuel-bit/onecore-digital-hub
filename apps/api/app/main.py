@@ -367,6 +367,9 @@ if trusted_hosts and "*" not in trusted_hosts:
     app.add_middleware(HealthProbeTrustedHostMiddleware, allowed_hosts=trusted_hosts)
 app.add_middleware(CORSMiddleware,
                    allow_origins=[o for o in dict.fromkeys([x.strip() for x in settings.cors_origins.split(",") if x.strip()] + ["https://onecore-digital-hub.vercel.app"]) if o != "*"],
+                   # Allow only this project's Vercel deployment and branch-preview hostnames.
+                   # Never use a wildcard origin: authenticated API calls rely on explicit origins.
+                   allow_origin_regex=r"https://onecore-digital-(?:[a-z0-9-]+-)?emanuel-kiplangat-s-projects\\.vercel\\.app",
                    allow_credentials=True,
                    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
                    allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key", "X-Organization-ID", "X-Branch-ID", "X-POS-Device-Token", "X-Support-Access-Token", "X-OneCore-API-Key", "X-OneCore-Visitor", "X-OneCore-CSRF"])
