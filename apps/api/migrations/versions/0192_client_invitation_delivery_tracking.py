@@ -14,32 +14,28 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "corporate_project_client_contacts",
-        sa.Column("invitation_email_delivery_id", sa.Integer(), nullable=True),
-    )
-    op.create_foreign_key(
-        "fk_corporate_client_invitation_email_delivery",
-        "corporate_project_client_contacts",
-        "identity_email_deliveries",
-        ["invitation_email_delivery_id"],
-        ["id"],
-        ondelete="SET NULL",
-    )
-    op.create_index(
-        "ix_corporate_project_client_contacts_invitation_email_delivery_id",
-        "corporate_project_client_contacts",
-        ["invitation_email_delivery_id"],
-    )
+    with op.batch_alter_table("corporate_project_client_contacts") as batch:
+        batch.add_column(sa.Column("invitation_email_delivery_id", sa.Integer(), nullable=True))
+        batch.create_foreign_key(
+            "fk_corporate_client_invitation_email_delivery",
+            "identity_email_deliveries",
+            ["invitation_email_delivery_id"],
+            ["id"],
+            ondelete="SET NULL",
+        )
+        batch.create_index(
+            "ix_corporate_project_client_contacts_invitation_email_delivery_id",
+            ["invitation_email_delivery_id"],
+        )
 
-    op.drop_constraint("ck_identity_email_purpose", "identity_email_deliveries", type_="check")
-    op.create_check_constraint(
-        "ck_identity_email_purpose",
-        "identity_email_deliveries",
-        "purpose IN ('email_verification', 'password_reset', 'workflow_assignment', "
-        "'workflow_escalation', 'organization_registration', 'payroll_payslip', "
-        "'document_lifecycle_reminder', 'client_project_invitation')",
-    )
+    with op.batch_alter_table("identity_email_deliveries") as batch:
+        batch.drop_constraint("ck_identity_email_purpose", type_="check")
+        batch.create_check_constraint(
+            "ck_identity_email_purpose",
+            "purpose IN ('email_verification', 'password_reset', 'workflow_assignment', "
+            "'workflow_escalation', 'organization_registration', 'payroll_payslip', "
+            "'document_lifecycle_reminder', 'client_project_invitation')",
+        )
 
     if op.get_bind().dialect.name == "postgresql":
         op.execute("""
@@ -87,21 +83,15 @@ def downgrade() -> None:
     if op.get_bind().dialect.name == "postgresql":
         op.execute("DROP POLICY IF EXISTS identity_email_client_invitation_admin_cancel ON public.identity_email_deliveries")
         op.execute("DROP POLICY IF EXISTS identity_email_client_invitation_admin_select ON public.identity_email_deliveries")
-    op.drop_constraint("ck_identity_email_purpose", "identity_email_deliveries", type_="check")
-    op.create_check_constraint(
-        "ck_identity_email_purpose",
-        "identity_email_deliveries",
-        "purpose IN ('email_verification', 'password_reset', 'workflow_assignment', "
-        "'workflow_escalation', 'organization_registration', 'payroll_payslip', "
-        "'document_lifecycle_reminder')",
-    )
-    op.drop_index(
-        "ix_corporate_project_client_contacts_invitation_email_delivery_id",
-        table_name="corporate_project_client_contacts",
-    )
-    op.drop_constraint(
-        "fk_corporate_client_invitation_email_delivery",
-        "corporate_project_client_contacts",
-        type_="foreignkey",
-    )
-    op.drop_column("corporate_project_client_contacts", "invitation_email_delivery_id")
+    with op.batch_alter_table("identity_email_deliveries") as batch:
+        batch.drop_constraint("ck_identity_email_purpose", type_="check")
+        batch.create_check_constraint(
+            "ck_identity_email_purpose",
+            "purpose IN ('email_verification', 'password_reset', 'workflow_assignment', "
+            "'workflow_escalation', 'organization_registration', 'payroll_payslip', "
+            "'document_lifecycle_reminder')",
+        )
+    with op.batch_alter_table("corporate_project_client_contacts") as batch:
+        batch.drop_index("ix_corporate_project_client_contacts_invitation_email_delivery_id")
+        batch.drop_constraint("fk_corporate_client_invitation_email_delivery", type_="foreignkey")
+        batch.drop_column("invitation_email_delivery_id")
