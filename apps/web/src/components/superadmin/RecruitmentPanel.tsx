@@ -17,6 +17,7 @@ const nextApplicationStages: Record<string,string[]> = {
   offer:["withdrawn"],
   rejected:[],withdrawn:[],
 };
+const humanLabel = (value: unknown) => String(value ?? "—").replace(/[._-]+/g," ").replace(/\s+/g," ").trim().replace(/\b\w/g, x => x.toUpperCase()) || "—";
 
 export function RecruitmentPanel({canManage}:{canManage:boolean}) {
   const [vacancies,setVacancies]=useState<Vacancy[]>([]);
