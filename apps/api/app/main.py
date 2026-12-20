@@ -373,7 +373,6 @@ app.add_middleware(CORSMiddleware,
                    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
                    allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key", "X-Organization-ID", "X-Branch-ID", "X-POS-Device-Token", "X-Support-Access-Token", "X-OneCore-API-Key", "X-OneCore-Visitor", "X-OneCore-CSRF"])
 def _build_rate_limiter(max_attempts: int, window_seconds: int, key_prefix: str):
-def _build_rate_limiter(max_attempts: int, window_seconds: int, key_prefix: str):
     if settings.redis_url.strip():
         return RedisLoginRateLimiter(
             settings.redis_url.strip(),
