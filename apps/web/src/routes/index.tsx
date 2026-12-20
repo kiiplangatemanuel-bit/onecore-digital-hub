@@ -190,6 +190,13 @@ const coreServices = [
   },
 ];
 
+type ManagedHomepageItem = {
+  id: number; title: string; slug: string; summary: string; body: string;
+  image_url?: string | null; content_type?: "section" | "hero_slide" | "product";
+  eyebrow?: string; accent_text?: string; primary_cta_label?: string; primary_cta_url?: string;
+  secondary_cta_label?: string; secondary_cta_url?: string; sort_order?: number;
+};
+
 type PublicTenantWebsite = {
   brand: {
     name: string;
@@ -225,14 +232,43 @@ function Home() {
   const fintech = getOffering("fintech")!;
   const education = getOffering("education-management")!;
   const [activeHero, setActiveHero] = useState(0);
-  useEffect(() => {
-    const timer = window.setInterval(() => setActiveHero((current) => (current + 1) % heroSlides.length), 7000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const currentHero = heroSlides[activeHero];
   const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
   const staffHost = hostname.startsWith("staff.");
   const platformHost = isPlatformHostname(hostname);
+  const homepageContent = useQuery({
+    queryKey: ["public-site-content", "homepage"],
+    queryFn: () => publicApiRequest<ManagedHomepageItem[]>("/public-site/homepage"),
+    enabled: platformHost && isApiConfigured(),
+    retry: false,
+    staleTime: 0,
+    refetchInterval: 3000,
+    refetchOnWindowFocus: true,
+  });
+  const managedHeroSlides = (homepageContent.data ?? [])
+    .filter((item) => item.content_type === "hero_slide")
+    .sort((a, b) => (a.sort_order ?? 100) - (b.sort_order ?? 100))
+    .map((item) => ({
+      eyebrow: item.eyebrow || "OneCore Solutions Ltd",
+      title: item.title,
+      accent: item.accent_text || "",
+      body: item.body || item.summary,
+      primary: item.primary_cta_label || "Explore",
+      primary_url: item.primary_cta_url || "/products",
+      secondary: item.secondary_cta_label || "Get in touch",
+      secondary_url: item.secondary_cta_url || "/support",
+      image_url: item.image_url || null,
+      imagePosition: "center",
+    }));
+  const slides = managedHeroSlides.length ? managedHeroSlides : heroSlides;
+  useEffect(() => {
+    if (activeHero >= slides.length) setActiveHero(0);
+    const timer = window.setInterval(() => setActiveHero((current) => (current + 1) % Math.max(1, slides.length)), 7000);
+    return () => window.clearInterval(timer);
+  }, [activeHero, slides.length]);
+  const currentHero = slides[Math.min(activeHero, Math.max(0, slides.length - 1))] ?? heroSlides[0];
+  const heroImageUrl = "image_url" in currentHero && currentHero.image_url
+    ? (currentHero.image_url.startsWith("/api/v1/") && getApiBaseUrl() ? getApiBaseUrl() + currentHero.image_url : currentHero.image_url)
+    : null;
   const homepageImage = useQuery({
     queryKey: ["public-homepage-image-meta"],
     queryFn: () => publicApiRequest<{ published?: boolean; url?: string | null }>("/public/homepage-image/metadata"),
@@ -431,36 +467,36 @@ function Home() {
           <div className="flex items-center gap-4"><Link to="/trust" className="text-white/70 transition hover:text-white">Trust & Security</Link><Link to="/support" className="font-semibold text-orange-300 transition hover:text-white">Talk to our team <ArrowUpRight className="inline size-3.5" /></Link></div>
         </div>
       </div>
-      <section className="home-hero relative isolate overflow-hidden bg-[#061d3d] text-white" aria-roledescription="carousel" aria-label="OneCore featured solutions">
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_18%_45%,rgba(16,110,220,.42),transparent_42%),linear-gradient(110deg,#061d3d_0%,#082c59_55%,#0b4a86_100%)]" />
+      <section className="home-hero relative isolate overflow-hidden bg-primary text-primary-foreground" data-onecore-public-homepage="true" aria-roledescription="carousel" aria-label="OneCore featured solutions">
+        <div className="absolute inset-0 home-hero-overlay" />
         <div className="container-page relative z-10 grid min-h-[34rem] items-center gap-10 py-12 md:min-h-[39rem] md:py-16 lg:grid-cols-[1.02fr_.98fr] lg:gap-8">
           <div className="relative z-20 max-w-3xl" key={activeHero}>
             <p className="eyebrow animate-rise text-sky-300">{currentHero.eyebrow}</p>
             <h1 className="animate-rise mt-5 text-4xl font-bold leading-[1.06] tracking-tight md:text-5xl lg:text-[4.15rem]">
-              {currentHero.title.replace(currentHero.accent,"")}<span className="text-sky-300">{currentHero.accent}</span>
+              {currentHero.accent && currentHero.title.includes(currentHero.accent) ? currentHero.title.replace(currentHero.accent, "") : currentHero.title}<span className="text-[var(--accent)]">{currentHero.accent && currentHero.title.includes(currentHero.accent) ? currentHero.accent : ""}</span>
             </h1>
             <p className="animate-rise mt-6 max-w-2xl text-base leading-7 text-blue-50/90 md:text-lg md:leading-8">{currentHero.body}</p>
             <div className="animate-rise mt-8 flex flex-wrap gap-3">
-              <Button variant="hero" size="lg" asChild><Link to={activeHero===1?"/products":activeHero===2?"/solutions":"/services"}>{activeHero===0?"Explore our services":currentHero.primary} <ArrowRight /></Link></Button>
-              <Button variant="ink" size="lg" asChild><Link to="/support">Get in touch <ArrowUpRight /></Link></Button>
+              <Button variant="hero" size="lg" asChild><a href={"primary_url" in currentHero ? currentHero.primary_url : (activeHero===1?"/products":activeHero===2?"/solutions":"/services")}>{currentHero.primary} <ArrowRight /></a></Button>
+              <Button variant="ink" size="lg" asChild><a href={"secondary_url" in currentHero ? currentHero.secondary_url : "/support"}>{currentHero.secondary} <ArrowUpRight /></a></Button>
             </div>
             <div className="mt-9 flex flex-wrap gap-x-6 gap-y-2 border-t border-white/20 pt-5 text-xs font-semibold uppercase tracking-[.12em] text-white/65">
               <span>Enterprise software</span><span>Industry solutions</span><span>ICT services</span>
             </div>
             <div className="mt-7 flex items-center gap-3">
-              <button type="button" aria-label="Previous featured slide" onClick={()=>setActiveHero((activeHero+heroSlides.length-1)%heroSlides.length)} className="inline-flex size-10 items-center justify-center rounded-full border border-white/35 transition hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"><ChevronLeft className="size-4"/></button>
-              {heroSlides.map((slide,index)=><button key={slide.title} type="button" aria-label={"Show slide "+(index+1)} aria-pressed={activeHero===index} onClick={()=>setActiveHero(index)} className={"h-2 rounded-full transition-all "+(activeHero===index?"w-9 bg-sky-300":"w-2 bg-white/45 hover:bg-white/80")}/>)}
-              <button type="button" aria-label="Next featured slide" onClick={()=>setActiveHero((activeHero+1)%heroSlides.length)} className="inline-flex size-10 items-center justify-center rounded-full border border-white/35 transition hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"><ChevronRight className="size-4"/></button>
+              <button type="button" aria-label="Previous featured slide" onClick={()=>setActiveHero((activeHero+slides.length-1)%slides.length)} className="inline-flex size-10 items-center justify-center rounded-full border border-white/35 transition hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"><ChevronLeft className="size-4"/></button>
+              {slides.map((slide,index)=><button key={slide.title} type="button" aria-label={"Show slide "+(index+1)} aria-pressed={activeHero===index} onClick={()=>setActiveHero(index)} className={"h-2 rounded-full transition-all "+(activeHero===index?"w-9 bg-sky-300":"w-2 bg-white/45 hover:bg-white/80")}/>)}
+              <button type="button" aria-label="Next featured slide" onClick={()=>setActiveHero((activeHero+1)%slides.length)} className="inline-flex size-10 items-center justify-center rounded-full border border-white/35 transition hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"><ChevronRight className="size-4"/></button>
             </div>
           </div>
           <div className="relative min-w-0">
             <div className="absolute -inset-5 rounded-[2rem] bg-sky-400/15 blur-2xl" />
             <div className="relative overflow-hidden rounded-[1.75rem] border border-white/20 bg-white/10 p-2 shadow-2xl backdrop-blur-sm">
-              <img src={homepageBackground} alt="OneCore technology and digital services" width={1600} height={1104} className="aspect-[5/4] w-full rounded-[1.25rem] object-cover md:aspect-[4/3]" style={{objectPosition:heroPosition,objectFit:heroFit,transform:`scale(${heroScale/100})`}} />
+              <img src={heroImageUrl || homepageBackground} alt={currentHero.title || "OneCore technology and digital services"} width={1600} height={1104} className="aspect-[5/4] w-full rounded-[1.25rem] object-cover md:aspect-[4/3]" style={{objectPosition:heroPosition,objectFit:heroFit,transform:`scale(${heroScale/100})`}} />
               <div className="absolute inset-x-2 bottom-2 rounded-b-[1.2rem] bg-gradient-to-t from-[#061d3d]/95 via-[#061d3d]/65 to-transparent px-5 pb-5 pt-16 md:px-7 md:pb-7">
-                <p className="text-xs font-semibold uppercase tracking-[.18em] text-sky-300">OneCore ecosystem</p>
-                <p className="mt-2 text-xl font-semibold text-white md:text-2xl">One connected organisation.</p>
-                <p className="mt-1 max-w-md text-sm leading-6 text-white/80">Software, services and systems that work together to move your organisation forward.</p>
+                <p className="text-xs font-semibold uppercase tracking-[.18em] text-[var(--accent)]">OneCore ecosystem</p>
+                <p className="mt-2 text-xl font-semibold text-white md:text-2xl">{currentHero.primary}</p>
+                <p className="mt-1 max-w-md text-sm leading-6 text-white/80">{currentHero.body}</p>
               </div>
             </div>
             <div className="absolute -bottom-5 -left-4 hidden items-center gap-3 rounded-2xl border border-white/15 bg-[#0b315b]/95 px-4 py-3 shadow-xl sm:flex">
