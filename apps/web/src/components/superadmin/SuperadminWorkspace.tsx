@@ -398,7 +398,7 @@ export function SuperadminWorkspace() {
             </p>
             <h2 className="mt-1 text-2xl font-bold tracking-tight text-slate-950">{currentTab.label}</h2>
             <p className="mt-1 text-sm text-slate-500">
-              Signed in as {user.full_name} · {user.platform_role.replaceAll("_", " ")}
+              Signed in as {user.full_name} · {humanize(user.platform_role)}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
