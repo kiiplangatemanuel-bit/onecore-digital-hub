@@ -17,13 +17,11 @@ export function AuthShell({
   subtitle,
   children,
   footer,
-  showPoweredBy = true,
 }: {
   title: string;
   subtitle: string;
   children: ReactNode;
   footer: ReactNode;
-  showPoweredBy?: boolean;
 }) {
   const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
   const tenantHost = !!hostname && !isPlatformHostname(hostname);
