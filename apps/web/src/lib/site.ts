@@ -44,7 +44,6 @@ export const primaryNav: NavLink[] = [
   { label: "Services", to: "/services" as StaticPath },
   { label: "Products", to: "/products" },
   { label: "About", to: "/about" },
-  { label: "Careers", to: "/careers" },
   { label: "Trust & Security", to: "/trust" },
 ];
 
