@@ -31,5 +31,3 @@ Monitor success/error rates, latency, queue age, webhook failures and reconcilia
 An integration is connected only when its credentials are securely configured, sandbox/production checks pass as applicable, required webhooks are verified, reconciliation is tested and the responsible owner approves activation.
 
 
----
-Powered by OneCore · https://onecore.co.ke
