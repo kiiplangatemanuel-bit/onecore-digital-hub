@@ -1,13 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowRight, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
 import { CtaBand, PageHero, Section } from "@/components/site/blocks";
 import { getOffering, pageHead, solutions } from "@/lib/site";
-import { api, describeApiError } from "@/lib/api";
+import { api, describeApiError, getApiBaseUrl, publicApiRequest, isApiConfigured } from "@/lib/api";
 
 export const Route = createFileRoute("/products/$slug")({
   loader: ({ params }) => {
@@ -33,22 +33,42 @@ export const Route = createFileRoute("/products/$slug")({
   component: Product,
 });
 
+type ManagedProduct = {
+  id: number; title: string; slug: string; summary: string; body: string;
+  image_url?: string | null; eyebrow?: string; primary_cta_label?: string;
+  primary_cta_url?: string; secondary_cta_label?: string; secondary_cta_url?: string;
+  content_type?: string;
+};
+
 function Product() {
   const { slug } = Route.useLoaderData();
   const o = getOffering(slug)!;
+  const managedQuery = useQuery({
+    queryKey: ["public-site-content", "products", slug],
+    queryFn: () => publicApiRequest<ManagedProduct[]>("/public-site/products?slug=" + encodeURIComponent(slug)),
+    enabled: isApiConfigured(),
+    staleTime: 0,
+    refetchInterval: 3000,
+    refetchOnWindowFocus: true,
+    retry: 1,
+  });
+  const managed = managedQuery.data?.find((item) => item.content_type === "product" || item.slug === slug);
+  const displayName = managed?.title || o.name;
+  const displaySummary = managed?.summary || o.summary;
+  const displayEyebrow = managed?.eyebrow || o.short;
   const related = solutions.filter((s) => s.uses.includes(o.slug));
   return (
     <SiteLayout>
-      <PageHero eyebrow={o.short} title={o.name} intro={o.summary}>
+      <PageHero eyebrow={displayEyebrow} title={displayName} intro={displaySummary}>
         <div className="flex flex-wrap gap-3">
           <Button variant="hero" size="lg" asChild>
-            <Link to="/support">Request a consultation</Link>
+            <a href={managed?.primary_cta_url || "/support"}>{managed?.primary_cta_label || "Request a consultation"}</a>
           </Button>
           <Button variant="ink" size="lg" asChild>
             <a href="#product-enquiry">Request a quote</a>
           </Button>
           <Button variant="outline" size="lg" asChild>
-            <Link to="/support">Support</Link>
+            <a href={managed?.secondary_cta_url || "/support"}>{managed?.secondary_cta_label || "Support"}</a>
           </Button>
         </div>
       </PageHero>
@@ -103,11 +123,10 @@ function Product() {
           </Button>
         </Section>
       )}
-      <ProductEnquiry productName={o.name} />
-      <PublicSiteContentSlot sections={["products"]} slug={slug} />
+      <ProductEnquiry productName={displayName} />
       <CtaBand
-        title={`Talk to us about ${o.name.toLowerCase()}.`}
-        body="Share your requirements and we'll respond with a scoped proposal."
+        title={managed?.primary_cta_label || `Talk to us about ${displayName.toLowerCase()}.`}
+        body={managed?.body || "Share your requirements and we'll respond with a scoped proposal."}
       />
     </SiteLayout>
   );
