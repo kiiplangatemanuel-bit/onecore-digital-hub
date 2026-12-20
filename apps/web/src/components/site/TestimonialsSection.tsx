@@ -212,7 +212,9 @@ export function TestimonialsSection() {
     queryKey: ["public-site-content", "testimonials"],
     queryFn: () => publicApiRequest<PublicContentItem[]>("/public-site/testimonials"),
     enabled: configured,
-    staleTime: 30_000,
+    staleTime: 0,
+    refetchInterval: 3000,
+    refetchOnWindowFocus: true,
     retry: false,
   });
 
