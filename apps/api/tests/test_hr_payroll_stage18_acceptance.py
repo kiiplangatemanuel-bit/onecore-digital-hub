@@ -250,3 +250,89 @@ def test_leave_mutation_lock_order_is_employee_before_request_and_policy():
     assert policy_approval.index("Organization.id") < policy_approval.index("HRLeavePolicy")
     accrual = leave[leave.index('def post_leave_accruals('):leave.index('class LeaveRolloverIn')]
     assert ").with_for_update().all()" not in accrual.split("if not policies:")[0]
+
+
+def test_signed_resend_webhook_updates_client_invitation_delivery_receipts(monkeypatch):
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    TestingSession = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+    with TestingSession() as db:
+        user = User(email="client-invite-webhook@example.test", full_name="Client Invitee", password_hash="x")
+        db.add(user)
+        db.flush()
+        delivery = IdentityEmailDelivery(
+            user_id=user.id, purpose="client_project_invitation",
+            event_key="client-project-71-contact-92",
+            payload_ciphertext="encrypted-test-payload", status="delivered", attempts=1,
+            next_attempt_at=datetime.now(timezone.utc),
+            expires_at=datetime(2027, 1, 1, tzinfo=timezone.utc),
+            provider_message_id="re_test_client_invitation_71",
+            provider_delivery_status="accepted",
+        )
+        db.add(delivery)
+        db.commit()
+        delivery_id = delivery.id
+
+    secret = "whsec_" + base64.b64encode(b"onecore-client-invitation-webhook-key").decode("ascii").rstrip("=")
+    monkeypatch.setattr(settings, "resend_webhook_secret", secret)
+
+    def override_db():
+        session = TestingSession()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    previous_overrides = dict(app.dependency_overrides)
+    original_lifespan = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def test_lifespan(_app):
+        yield
+
+    app.dependency_overrides[get_db] = override_db
+    app.router.lifespan_context = test_lifespan
+
+    def signed_headers(event_id, body):
+        timestamp = str(int(datetime.now(timezone.utc).timestamp()))
+        signed = event_id.encode() + b"." + timestamp.encode() + b"." + body
+        signing_key = base64.b64decode(
+            secret.removeprefix("whsec_") + "=" * (-len(secret.removeprefix("whsec_")) % 4)
+        )
+        signature = base64.b64encode(
+            hmac.new(signing_key, signed, hashlib.sha256).digest()
+        ).decode("ascii")
+        return {
+            "svix-id": event_id, "svix-timestamp": timestamp,
+            "svix-signature": "v1," + signature,
+        }
+
+    try:
+        with TestClient(app) as client:
+            for index, (event_type, expected) in enumerate((
+                ("email.delivered", "delivered"),
+                ("email.bounced", "bounced"),
+            ), start=1):
+                body = (
+                    '{"type":"' + event_type
+                    + '","data":{"email_id":"re_test_client_invitation_71"}}'
+                ).encode()
+                response = client.post(
+                    "/api/v1/webhooks/resend/payslips",
+                    content=body, headers=signed_headers(f"evt-client-invitation-{index}", body),
+                )
+                assert response.status_code == 200, response.text
+                with TestingSession() as check_db:
+                    persisted = check_db.query(IdentityEmailDelivery).filter_by(id=delivery_id).one()
+                    assert persisted.purpose == "client_project_invitation"
+                    assert persisted.provider_delivery_status == expected
+                    if expected == "delivered":
+                        assert persisted.delivered_at is not None
+                    if expected == "bounced":
+                        assert persisted.last_error == "bounced"
+    finally:
+        app.router.lifespan_context = original_lifespan
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous_overrides)
+        Base.metadata.drop_all(engine)
+        engine.dispose()
