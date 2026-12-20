@@ -433,9 +433,13 @@ def _save_company_signature(
 
 @router.get("/api/v1/admin/legal-documents/company-signature")
 def get_company_signature(
-    user: User = Depends(require_platform_permission("legal_signature.manage")),
+    user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
+    # CEO must be able to inspect the pending signature asset before activating it.
+    # This read-only endpoint does not grant upload or generic signature-management rights.
+    if str(user.platform_role or "").strip().lower() not in {"ceo", "root_superadmin"}:
+        raise HTTPException(403, "CEO or Root Superadmin access required")
     return _signature_out(_signature_row(db))
 
 class SignatureActivationIn(BaseModel):
