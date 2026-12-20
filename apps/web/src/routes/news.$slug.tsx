@@ -33,7 +33,9 @@ function ArticlePage() {
     queryFn: () =>
       publicApiRequest<Article[]>("/public-site/news?slug=" + encodeURIComponent(slug)),
     enabled: isApiConfigured(),
-    staleTime: 30_000,
+    staleTime: 0,
+    refetchInterval: 3000,
+    refetchOnWindowFocus: true,
     retry: 1,
   });
   const item = query.data?.[0];
