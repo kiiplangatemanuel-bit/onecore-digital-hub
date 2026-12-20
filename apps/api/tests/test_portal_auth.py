@@ -65,7 +65,7 @@ def test_portal_code_is_origin_bound_pkce_protected_and_single_use(monkeypatch):
 
 
 
-def test_trusted_redirect_accepts_only_this_ones_vvercel_preview_family(monkeypatch):
+def test_trusted_redirect_accepts_only_this_onecore_vercel_preview_family(monkeypatch):
     monkeypatch.setattr(settings, "portal_redirect_origins", "https://onecore.co.ke")
     preview = "https://onecore-digital-57gc17cfn-emanuel-kiplangat-s-projects.vercel.app/callback"
     assert _trusted_redirect(preview) == preview
