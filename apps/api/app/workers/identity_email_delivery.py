@@ -168,7 +168,6 @@ def run_identity_email_worker(limit: int = BATCH_SIZE) -> int:
                 else:
                     accepted_at = datetime.now(timezone.utc)
                     row.status = "delivered"
-                    row.delivered_at = accepted_at
                     row.provider_message_id = provider_message_id
                     row.provider_delivery_status = "accepted"
                     row.last_error = ""
