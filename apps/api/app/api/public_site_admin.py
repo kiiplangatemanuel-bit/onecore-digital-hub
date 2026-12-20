@@ -440,6 +440,27 @@ def _appearance_value(db: Session) -> dict:
 def public_site_appearance(db: Session = Depends(get_db)):
     return _appearance_value(db)
 
+@router.get("/api/v1/admin/public-site/appearance/versions")
+def list_public_site_appearance_versions(
+    user: User = Depends(require_platform_permission("global_config.read")),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(PlatformGlobalConfig).filter_by(
+        config_key=PUBLIC_APPEARANCE_KEY
+    ).order_by(PlatformGlobalConfig.version.desc()).limit(50).all()
+    return [{
+        "version": row.version,
+        "created_at": row.created_at.isoformat(),
+        "created_by_user_id": row.created_by_user_id,
+        "is_current": bool(row.is_current),
+        "logo_media_id": (row.value or {}).get("logo_media_id") if isinstance(row.value, dict) else None,
+        "stamp_media_id": (row.value or {}).get("stamp_media_id") if isinstance(row.value, dict) else None,
+        "auth_background_media_id": (row.value or {}).get("auth_background_media_id") if isinstance(row.value, dict) else None,
+        "background_slots": sorted(list(((row.value or {}).get("section_backgrounds") or {}).keys())) if isinstance(row.value, dict) else [],
+        "reason": row.reason,
+    } for row in rows]
+
+
 @router.get("/api/v1/admin/public-site/appearance")
 def admin_public_site_appearance(user: User = Depends(require_platform_permission("global_config.read")), db: Session = Depends(get_db)):
     value = _appearance_value(db)
