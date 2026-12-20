@@ -36,10 +36,15 @@
 - `organization_registration_orders`
 - `organization_subscriptions`
 - `platform_commercial_packages`
+- `platform_conversation_members`
+- `platform_conversations`
+- `platform_document_signatures`
 - `platform_feature_flags`
 - `platform_global_configs`
 - `platform_incidents`
 - `platform_maintenance_windows`
+- `platform_message_mentions`
+- `platform_messages`
 - `platform_modules`
 - `platform_package_categories`
 - `platform_products`
@@ -69,6 +74,10 @@
 - `0132_organization_mfa_policy`
 - `0141_merge_inventory_landed_costs_head`
 - `0142_superadmin_maintenance_no_approval`
+- `0162_staff_solution_groups`
+- `0187_alembic_version_outside_rls`
+- `0188_platform_staff_messaging`
+- `0190_corporate_staff_calendar`
 
 ## Permission references
 - `has_effective_permission(FakeDB(), target, "finance", "read") is False`
@@ -105,6 +114,7 @@
 - `test_company_approval_alone_never_activates_unverified_or_unpaid_company`
 - `test_company_provider_contracts_are_tenant_credential_based`
 - `test_company_verification_approval_and_rejection_are_http_audited`
+- `test_direct_and_group_recipient_selection_and_forged_recipient_ids`
 - `test_dismissal_is_unique_per_user_and_notice`
 - `test_document_and_subscription_migration_is_chained_and_enforces_rls`
 - `test_document_classification_access_is_role_limited`
@@ -124,6 +134,7 @@
 - `test_individual_allow_override_takes_precedence_over_role_deny`
 - `test_individual_deny_override_takes_precedence_over_role_allow`
 - `test_integration_credentials_must_not_be_stored_in_config`
+- `test_invitation_acceptance_routes_are_separate_for_new_and_existing_accounts`
 - `test_invitation_api_create_exact_email_accept_expiry_and_revoke`
 - `test_invitation_branch_scope_rejects_another_tenants_branch`
 - `test_invitation_branch_scope_requires_active_branch_in_same_organization`
@@ -147,10 +158,12 @@
 - `test_member_override_cannot_target_another_organizations_membership`
 - `test_member_update_rejects_inactive_duplicate_and_malformed_branch_scopes`
 - `test_membership_policy_allows_owner_admin_but_blocks_peer_escalation`
+- `test_mention_targets_must_be_conversation_members`
 - `test_missing_provider_configuration_is_waiting_not_a_global_failure`
 - `test_non_admin_cannot_change_organization_mfa_policy`
 - `test_non_admin_cannot_create_or_revoke_invitations_or_change_member_roles`
 - `test_non_admin_cannot_update_organization_profile`
+- `test_non_members_cannot_read_or_send_messages_and_members_can_mention_members`
 - `test_notice_approval_requires_a_different_administrator`
 - `test_notice_column_defaults`
 - `test_org_admin_can_update_non_admin_employee_role`
@@ -194,6 +207,7 @@
 - `test_platform_invitation_cannot_grant_tenant_role_to_root_superadmin`
 - `test_platform_invitation_is_scoped_to_organization_and_token_is_single_use_digest`
 - `test_platform_invitation_rejects_branch_from_another_tenant`
+- `test_platform_invitation_token_is_unique_and_stored_as_digest_only`
 - `test_platform_module_and_tenant_entitlement_routes_are_platform_permission_gated`
 - `test_platform_operations_migration_has_state_constraints_and_rls`
 - `test_platform_operations_roles_have_only_their_scoped_permissions`
@@ -239,6 +253,7 @@
 - `test_root_superadmin_can_provision_tenant_with_existing_owner_and_initial_branch`
 - `test_root_superadmin_guard_accepts_only_root_role`
 - `test_root_superadmin_provisioning_invites_owner_without_exposing_token_digest`
+- `test_root_superadmin_role_cannot_be_granted_by_staff_invitation`
 - `test_runtime_entitlement_does_not_grant_pending_or_expired_subscription`
 - `test_runtime_entitlement_precedence_product_grant_module_deny_and_lifecycle_kill_switch`
 - `test_scoped_platform_guards_allow_only_their_operations_role`
@@ -246,6 +261,9 @@
 - `test_security_policy_validates_session_timeout`
 - `test_selected_branch_is_an_intersection_not_an_authorization_grant`
 - `test_staff_invitation_supports_specialist_roles_and_multiple_tenant_branches`
+- `test_staff_invite_and_solution_group_mutations_are_root_only`
+- `test_staff_messaging_migration_has_private_postgres_rls_policies`
+- `test_staff_without_message_permissions_cannot_read_or_send`
 - `test_stanbic_registered_adapter_is_ready_only_with_official_contract`
 - `test_statement_file_bank_import_does_not_require_api_credentials`
 - `test_subscription_payment_is_idempotent_and_activates_only_after_admin_verification`
@@ -274,6 +292,7 @@
 - `test_three_level_lifecycle_routes_are_registered`
 - `test_unknown_role_fails_closed_without_configured_grant`
 - `test_unpublished_catalog_modules_are_not_assignable_at_runtime`
+- `test_unread_mentions_and_read_receipts_update_notification_state`
 - `test_workflow_branch_scope_rejects_foreign_branch_and_requires_branch_for_scoped_admin`
 - `test_workflow_definition_instance_approval_rejection_and_tenant_isolation`
 
@@ -281,11 +300,13 @@
 - `apps/api/app/api/organization_registration.py`
 - `apps/api/app/api/platform_admin.py`
 - `apps/api/app/api/platform_commerce.py`
+- `apps/api/app/api/platform_messaging.py`
 - `apps/api/app/api/platform_programme.py`
 - `apps/api/app/api/platform_routes.py`
 - `apps/api/app/core/platform_catalog_models.py`
 - `apps/api/app/core/platform_commerce_models.py`
 - `apps/api/app/core/platform_control_models.py`
+- `apps/api/app/core/platform_messaging_models.py`
 - `apps/api/app/core/platform_operations_models.py`
 - `apps/api/app/core/platform_product_models.py`
 - `apps/api/app/core/platform_solution_models.py`
@@ -316,6 +337,8 @@
 - `apps/api/migrations/versions/0095_organization_registration_orders.py`
 - `apps/api/migrations/versions/0132_organization_mfa_policy.py`
 - `apps/api/migrations/versions/0142_superadmin_maintenance_no_approval.py`
+- `apps/api/migrations/versions/0162_platform_staff_custom_solutions.py`
+- `apps/api/migrations/versions/0188_platform_staff_messaging.py`
 - `apps/api/tests/test_company_verification_superadmin_api.py`
 - `apps/api/tests/test_organization_access_regressions.py`
 - `apps/api/tests/test_organization_admin_api_workflows.py`
@@ -330,24 +353,34 @@
 - `apps/api/tests/test_platform_catalog_entitlements.py`
 - `apps/api/tests/test_platform_commerce.py`
 - `apps/api/tests/test_platform_dashboard.py`
+- `apps/api/tests/test_platform_messaging.py`
+- `apps/api/tests/test_platform_messaging_migration.py`
 - `apps/api/tests/test_platform_operational_dashboard.py`
 - `apps/api/tests/test_platform_org_profile.py`
 - `apps/api/tests/test_platform_organization_profile.py`
 - `apps/api/tests/test_platform_programme.py`
 - `apps/api/tests/test_platform_routes.py`
+- `apps/api/tests/test_platform_staff_invitations_and_solution_groups.py`
 - `apps/api/tests/test_workspace_organization_mfa.py`
 - `apps/api/tests/test_workspace_organization_profile.py`
+- `apps/web/src/components/superadmin/AssignedDeliveriesPanel.tsx`
 - `apps/web/src/components/superadmin/CatalogControls.tsx`
 - `apps/web/src/components/superadmin/ClientImplementationPanel.tsx`
 - `apps/web/src/components/superadmin/ClientProvisioningWizard.tsx`
 - `apps/web/src/components/superadmin/ClientSetupGuide.tsx`
 - `apps/web/src/components/superadmin/HomepageMediaPanel.tsx`
+- `apps/web/src/components/superadmin/LegalDocumentsManager.tsx`
 - `apps/web/src/components/superadmin/LegalDocumentsPanel.tsx`
+- `apps/web/src/components/superadmin/OneCoreDesignStudio.tsx`
 - `apps/web/src/components/superadmin/PlatformContactProfilePanel.tsx`
 - `apps/web/src/components/superadmin/ProductClientCentrePanel.tsx`
 - `apps/web/src/components/superadmin/PublicAppearancePanel.tsx`
 - `apps/web/src/components/superadmin/PublicWebsitePanel.tsx`
+- `apps/web/src/components/superadmin/RecruitmentPanel.tsx`
 - `apps/web/src/components/superadmin/ReviewModerationPanel.tsx`
+- `apps/web/src/components/superadmin/SolutionGroupsPanel.tsx`
+- `apps/web/src/components/superadmin/StaffInvitationsPanel.tsx`
+- `apps/web/src/components/superadmin/SuperadminDashboardOverview.tsx`
 - `apps/web/src/components/superadmin/SuperadminDocumentsPanel.tsx`
 - `apps/web/src/components/superadmin/SuperadminManagement.tsx`
 - `apps/web/src/components/superadmin/SuperadminWorkspace.tsx`
@@ -364,9 +397,11 @@
 - `apps/web/src/test/organization-admin-invitation-roles.test.ts`
 - `apps/web/src/test/organization-admin-portal-access.test.ts`
 - `apps/web/src/test/platform-contact-profile.test.tsx`
+- `apps/web/src/test/superadmin-role-access.test.ts`
 - `apps/web/src/test/superadmin-workspace.test.ts`
 - `docs/FINANCIAL_INSTITUTIONS_PLATFORM_INTELLIGENCE_INTEGRITY.md`
 - `docs/INDUSTRY_PLATFORM_WORKFLOWS.md`
+- `docs/ONECORE_PLATFORM_SCOPE.md`
 - `docs/ONECORE_UNIFIED_PLATFORM_IMPLEMENTATION_PLAN.md`
 - `docs/ORGANIZATION_DEPARTMENT_OPERATIONS.md`
 - `docs/PLATFORM_ADMIN_ROLES.md`
@@ -381,6 +416,7 @@
 - `AuditEventDeleteIn`
 - `CataloguePublicationIn`
 - `CompanyVerificationReviewIn`
+- `ConversationCreate`
 - `DomainIn`
 - `FakeDB`
 - `FakeQuery`
@@ -393,6 +429,7 @@
 - `ManagedFile`
 - `ManagedFileShare`
 - `ManagedFileVersion`
+- `MessageCreate`
 - `ModuleIn`
 - `NoticeIn`
 - `OrganizationLegalComplianceIn`
@@ -407,12 +444,17 @@
 - `PlatformBranchIn`
 - `PlatformBranchStatusIn`
 - `PlatformCommercialPackage`
+- `PlatformConversation`
+- `PlatformConversationMember`
+- `PlatformDocumentSignature`
 - `PlatformFeatureFlag`
 - `PlatformFeatureFlagIn`
 - `PlatformGlobalConfig`
 - `PlatformIncident`
 - `PlatformInvitationIn`
 - `PlatformMaintenanceWindow`
+- `PlatformMessage`
+- `PlatformMessageMention`
 - `PlatformModule`
 - `PlatformOrganizationMemberUpdateIn`
 - `PlatformOrganizationModulesIn`
@@ -424,6 +466,9 @@
 - `PlatformSolutionCapability`
 - `PlatformSolutionCategory`
 - `PlatformSolutionCategoryPrice`
+- `PlatformStaffAcceptExistingIn`
+- `PlatformStaffAcceptIn`
+- `PlatformStaffInviteIn`
 - `PlatformSubscriptionCancelIn`
 - `PlatformSubscriptionLifecycleIn`
 - `ProductIn`
@@ -432,6 +477,8 @@
 - `RegistrationSTKPushIn`
 - `ResourceIn`
 - `ServicePackage`
+- `SolutionGroupIn`
+- `SolutionGroupUpdateIn`
 - `SubscriptionChangeRequest`
 - `SubscriptionChangeReviewIn`
 - `SubscriptionPayment`
@@ -449,12 +496,15 @@
 - `_PermissionDB`
 - `_Query`
 - `_admin_rls`
+- `_after_read_cursor`
 - `_audit`
 - `_aware`
 - `_base_company`
 - `_catalogue_publication_plan`
 - `_category_priced_module_keys`
+- `_client`
 - `_client_and_db`
+- `_conversation_out`
 - `_database`
 - `_db`
 - `_db_for`
@@ -467,6 +517,7 @@
 - `_incident`
 - `_initial_status`
 - `_maintenance`
+- `_member`
 - `_membership`
 - `_module`
 - `_module_publication_blocker`
@@ -477,6 +528,8 @@
 - `_plan`
 - `_platform_branch_scope`
 - `_platform_callback_url`
+- `_platform_invitation_digest`
+- `_platform_invitation_state`
 - `_platform_mpesa_enabled`
 - `_platform_mpesa_post`
 - `_product`
@@ -486,12 +539,15 @@
 - `_rls`
 - `_safe_config_value`
 - `_settle_registration_callback`
+- `_staff_user`
 - `_user`
 - `_validate_config`
 - `_validate_organization_admin_member_change`
 - `_validated_branch_scope`
 - `_validated_member_branch_scope`
+- `accept_existing_platform_staff_invitation`
 - `accept_invitation`
+- `accept_new_platform_staff_invitation`
 - `acknowledge_public_maintenance_notice`
 - `activate_domain`
 - `active_notices`
@@ -499,10 +555,12 @@
 - `admin_list_plans`
 - `approve_module_publication`
 - `approve_product_publication`
+- `archive_platform_solution_group`
 - `cancel_platform_maintenance_window`
 - `cancel_platform_subscription`
 - `change_platform_subscription_lifecycle`
 - `complete_platform_maintenance_window`
+- `create_conversation`
 - `create_invitation`
 - `create_module`
 - `create_notice`
@@ -513,10 +571,13 @@
 - `create_platform_maintenance_window`
 - `create_platform_organization_branch`
 - `create_platform_organization_invitation`
+- `create_platform_solution_group`
+- `create_platform_staff_invitation`
 - `create_product`
 - `create_resource`
 - `delete_audit_event`
 - `delete_platform_maintenance_window`
+- `delete_platform_solution_group`
 - `dismiss_notice`
 - `downgrade`
 - `edit_notice`
@@ -531,6 +592,7 @@
 - `list_admin_notices`
 - `list_catalog_publication_approvals`
 - `list_company_verifications`
+- `list_conversations`
 - `list_domains`
 - `list_global_config`
 - `list_invitations`
@@ -546,6 +608,8 @@
 - `list_platform_organizations`
 - `list_platform_roles`
 - `list_platform_security_events`
+- `list_platform_solution_groups`
+- `list_platform_staff_invitations`
 - `list_platform_subscription_change_requests`
 - `list_platform_subscriptions`
 - `list_platform_users`
@@ -558,7 +622,9 @@
 - `mark_all_notices_read`
 - `mark_module_in_development`
 - `mark_notice_read`
+- `mark_read`
 - `member`
+- `message_notifications`
 - `module:Assign:10`
 - `module:Assign:11`
 - `module:Assign:12`
@@ -566,14 +632,15 @@
 - `module:Assign:2`
 - `module:Assign:23`
 - `module:Assign:24`
-- `module:Assign:2565`
+- `module:Assign:2577`
 - `module:Assign:26`
-- `module:Assign:28`
+- `module:Assign:29`
 - `module:Assign:3`
 - `module:Assign:33`
+- `module:Assign:34`
 - `module:Assign:4`
-- `module:Assign:46`
 - `module:Assign:5`
+- `module:Assign:50`
 - `module:Assign:6`
 - `module:Assign:7`
 - `module:Assign:8`
@@ -609,6 +676,7 @@
 - `module:ImportFrom:24`
 - `module:ImportFrom:25`
 - `module:ImportFrom:26`
+- `module:ImportFrom:27`
 - `module:ImportFrom:3`
 - `module:ImportFrom:4`
 - `module:ImportFrom:5`
@@ -633,6 +701,7 @@
 - `publish_notice`
 - `publish_product_direct`
 - `publish_ready_catalogue`
+- `read_messages`
 - `registration_payment_details`
 - `reject_module_publication`
 - `reject_product_publication`
@@ -647,7 +716,9 @@
 - `revoke_all_user_sessions`
 - `revoke_invitation`
 - `revoke_platform_organization_invitation`
+- `revoke_platform_staff_invitation`
 - `rollback_global_config`
+- `send_message`
 - `set_global_config`
 - `set_organization_status`
 - `set_platform_branch_status`
@@ -656,6 +727,7 @@
 - `set_tenant_entitlement`
 - `set_user_platform_permission_override`
 - `set_user_status`
+- `staff_directory`
 - `tenant_entitlement_state`
 - `test_all_branch_membership_can_access_organization_wide_records`
 - `test_all_registered_product_api_families_resolve_to_entitlement_modules`
@@ -677,6 +749,7 @@
 - `test_company_approval_alone_never_activates_unverified_or_unpaid_company`
 - `test_company_provider_contracts_are_tenant_credential_based`
 - `test_company_verification_approval_and_rejection_are_http_audited`
+- `test_direct_and_group_recipient_selection_and_forged_recipient_ids`
 - `test_dismissal_is_unique_per_user_and_notice`
 - `test_document_and_subscription_migration_is_chained_and_enforces_rls`
 - `test_document_classification_access_is_role_limited`
@@ -696,6 +769,7 @@
 - `test_individual_allow_override_takes_precedence_over_role_deny`
 - `test_individual_deny_override_takes_precedence_over_role_allow`
 - `test_integration_credentials_must_not_be_stored_in_config`
+- `test_invitation_acceptance_routes_are_separate_for_new_and_existing_accounts`
 - `test_invitation_api_create_exact_email_accept_expiry_and_revoke`
 - `test_invitation_branch_scope_rejects_another_tenants_branch`
 - `test_invitation_branch_scope_requires_active_branch_in_same_organization`
@@ -719,10 +793,12 @@
 - `test_member_override_cannot_target_another_organizations_membership`
 - `test_member_update_rejects_inactive_duplicate_and_malformed_branch_scopes`
 - `test_membership_policy_allows_owner_admin_but_blocks_peer_escalation`
+- `test_mention_targets_must_be_conversation_members`
 - `test_missing_provider_configuration_is_waiting_not_a_global_failure`
 - `test_non_admin_cannot_change_organization_mfa_policy`
 - `test_non_admin_cannot_create_or_revoke_invitations_or_change_member_roles`
 - `test_non_admin_cannot_update_organization_profile`
+- `test_non_members_cannot_read_or_send_messages_and_members_can_mention_members`
 - `test_notice_approval_requires_a_different_administrator`
 - `test_notice_column_defaults`
 - `test_org_admin_can_update_non_admin_employee_role`
@@ -766,6 +842,7 @@
 - `test_platform_invitation_cannot_grant_tenant_role_to_root_superadmin`
 - `test_platform_invitation_is_scoped_to_organization_and_token_is_single_use_digest`
 - `test_platform_invitation_rejects_branch_from_another_tenant`
+- `test_platform_invitation_token_is_unique_and_stored_as_digest_only`
 - `test_platform_module_and_tenant_entitlement_routes_are_platform_permission_gated`
 - `test_platform_operations_migration_has_state_constraints_and_rls`
 - `test_platform_operations_roles_have_only_their_scoped_permissions`
@@ -811,6 +888,7 @@
 - `test_root_superadmin_can_provision_tenant_with_existing_owner_and_initial_branch`
 - `test_root_superadmin_guard_accepts_only_root_role`
 - `test_root_superadmin_provisioning_invites_owner_without_exposing_token_digest`
+- `test_root_superadmin_role_cannot_be_granted_by_staff_invitation`
 - `test_runtime_entitlement_does_not_grant_pending_or_expired_subscription`
 - `test_runtime_entitlement_precedence_product_grant_module_deny_and_lifecycle_kill_switch`
 - `test_scoped_platform_guards_allow_only_their_operations_role`
@@ -818,6 +896,9 @@
 - `test_security_policy_validates_session_timeout`
 - `test_selected_branch_is_an_intersection_not_an_authorization_grant`
 - `test_staff_invitation_supports_specialist_roles_and_multiple_tenant_branches`
+- `test_staff_invite_and_solution_group_mutations_are_root_only`
+- `test_staff_messaging_migration_has_private_postgres_rls_policies`
+- `test_staff_without_message_permissions_cannot_read_or_send`
 - `test_stanbic_registered_adapter_is_ready_only_with_official_contract`
 - `test_statement_file_bank_import_does_not_require_api_credentials`
 - `test_subscription_payment_is_idempotent_and_activates_only_after_admin_verification`
@@ -846,6 +927,7 @@
 - `test_three_level_lifecycle_routes_are_registered`
 - `test_unknown_role_fails_closed_without_configured_grant`
 - `test_unpublished_catalog_modules_are_not_assignable_at_runtime`
+- `test_unread_mentions_and_read_receipts_update_notification_state`
 - `test_workflow_branch_scope_rejects_foreign_branch_and_requires_branch_for_scoped_admin`
 - `test_workflow_definition_instance_approval_rejection_and_tenant_isolation`
 - `transition_resource`
@@ -861,6 +943,7 @@
 - `update_platform_organization`
 - `update_platform_organization_member`
 - `update_platform_organization_modules`
+- `update_platform_solution_group`
 - `update_platform_user_profile`
 - `update_product`
 - `upgrade`
