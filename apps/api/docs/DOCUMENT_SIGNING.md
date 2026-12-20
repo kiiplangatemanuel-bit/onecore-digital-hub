@@ -8,6 +8,12 @@ The PDF includes the approved logo, stamp, contact details and CEO signature art
 
 Corporate contracts are rendered to branded PDFs using the logo, stamp and contact snapshot captured when the contract was created; the CEO Ed25519 signature covers the exact stored PDF bytes. Registered corporate files are signed through a canonical manifest containing the exact source-file SHA-256, document metadata and captured branding snapshot. The API verifies the stored source bytes against the registered digest before signing and rechecks both the source file and signed manifest during verification.
 
+## Corporate document branding prerequisites
+
+New corporate contracts and registered corporate documents fail closed unless the published OneCore company logo and official stamp are present and validated, and the official phone number, email address and postal address are configured. Each record captures the exact asset object keys, SHA-256 hashes, media versions, contact values and appearance/contact configuration versions at creation. Generated contract PDFs render from that snapshot; replacing current branding does not alter an existing document.
+
+Legacy records without a complete snapshot cannot be signed. Reissue or re-register them after configuring the official branding. Do not backfill current logo, stamp or contact values onto older records because that would falsely represent historical branding.
+
 ## Key encryption setup
 
 Generate a dedicated Fernet key:
