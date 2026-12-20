@@ -30,7 +30,18 @@ const auditResourceLabel = (value: unknown) =>
   String(value ?? "unknown").replace(/[._-]+/g, " ").replace(/\s+/g, " ").trim()
     .replace(/\b\w/g, (letter) => letter.toUpperCase()) || "Unknown resource";
 
-function useLiveRows(path: string) {
+const auditDetailLabel = (value: unknown) => {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "No additional details";
+  return raw.split(";").map((part) => {
+    const index = part.indexOf("=");
+    if (index < 0) return part.replace(/[._-]+/g, " ").replace(/\\b\\w/g, x => x.toUpperCase());
+    const key = part.slice(0,index).replace(/[._-]+/g, " ").replace(/\\b\\w/g, x => x.toUpperCase());
+    const item = part.slice(index+1).replace(/[._-]+/g, " ").replace(/\\b\\w/g, x => x.toUpperCase());
+    return key + ": " + item;
+  }).join(" · ");
+};
+\nfunction useLiveRows(path: string) {
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -654,7 +665,7 @@ export function UsersPanel({
                     <span className="text-xs">{asBool(row.is_active) ? "Active" : "Inactive"}</span>
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {asText(row.platform_role)} · {asText(row.organization_count)} organizations
+                    {auditResourceLabel(row.platform_role)} · {asText(row.organization_count)} organizations
                   </p>
                 </button>
                 <div className="mt-2 flex justify-end">
@@ -682,7 +693,7 @@ export function UsersPanel({
             <div>
               <h3 className="font-semibold">{asText(selected.full_name)}</h3>
               <p className="text-xs text-muted-foreground">
-                {asText(selected.email)} · {asText(selected.platform_role)}
+                {asText(selected.email)} · {auditResourceLabel(selected.platform_role)}
               </p>
             </div>
             {canManage && (
@@ -938,7 +949,7 @@ export function AuditPanel() {
             <div><dt className="text-xs text-muted-foreground">Resource</dt><dd>{auditResourceLabel(selected.resource_type)} #{asText(selected.resource_id)}</dd></div>
             <div><dt className="text-xs text-muted-foreground">Organization ID</dt><dd>{asText(selected.organization_id)}</dd></div>
             <div><dt className="text-xs text-muted-foreground">Recorded</dt><dd>{selected.created_at ? new Date(String(selected.created_at)).toLocaleString() : "—"}</dd></div>
-            <div className="sm:col-span-2"><dt className="text-xs text-muted-foreground">Additional details</dt><dd className="mt-1 whitespace-pre-wrap break-words">{asText(selected.detail)}</dd></div>
+            <div className="sm:col-span-2"><dt className="text-xs text-muted-foreground">Additional details</dt><dd className="mt-1 whitespace-pre-wrap break-words">{auditDetailLabel(selected.detail)}</dd></div>
           </dl>
         </div>
       )}
