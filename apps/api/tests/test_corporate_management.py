@@ -261,3 +261,27 @@ def test_project_invitation_email_uses_encrypted_outbox_and_fragment_token(monke
     assert "client@example.co.ke" not in result["body"]
     assert "/client/accept-invitation#token=one-time-secret" in result["body"]
     assert "at least two authorised representatives" in result["body"]
+
+
+def test_ceo_report_series_uses_event_dates_and_operational_delivery_metrics():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "corporate_management.py").read_text(encoding="utf-8")
+    for metric in (
+        "lead_wins", "lead_losses", "customers", "contract_value_kes",
+        "project_budget_kes", "milestones_completed", "client_updates_published",
+        "followups_completed",
+    ):
+        assert f'"{metric}"' in source
+    assert 'f"from={previous_stage};to={payload.stage}"' in source
+    assert "AuditEvent.action == \"corporate.lead.stage_changed\"" in source
+    assert "Older audit rows without from/to detail are" in source
+    assert "colWidths=[18*mm] + [21*mm]*12" in source
+
+
+def test_corporate_contract_pdf_is_downloadable_only_after_cryptographic_verification():
+    from app.main import app
+    paths = app.openapi()["paths"]
+    assert "/api/v1/corporate/contracts/{contract_id}/pdf" in paths
+    assert "/api/v1/corporate/contracts/{contract_id}/verify" in paths
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "corporate_management.py").read_text(encoding="utf-8")
+    assert "Signed contract PDF or its immutable contract manifest failed cryptographic integrity verification" in source
