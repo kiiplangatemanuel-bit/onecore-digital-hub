@@ -366,7 +366,7 @@ export function PublicWebsitePanel() {
               </label>
               <label className="text-xs font-medium">
                 Slide / call-to-action destination
-                <input value={form.link_url} onChange={(e) => setForm({ ...form, link_url: e.target.value })} maxLength={1000} placeholder="/products or https://example.com" pattern="(https://[^\\s]+|/(?!/)[^\\s]*)?" className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm" />
+                <input value={form.link_url} onChange={(e) => setForm({ ...form, link_url: e.target.value })} maxLength={1000} placeholder="/products or https://example.com" pattern="(https://[^\s]+|/(?!/)[^\s]*)?" className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm" />
               </label>
             </div>
             <label className="block text-xs font-medium">
