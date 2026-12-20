@@ -543,11 +543,6 @@ def revoke_invitation(invitation_id:int,membership=Depends(active_membership),us
     _audit(db,user.id,membership.organization_id,"invitation.revoked","organization_invitation",row.id,row.email)
     db.commit()
 
-@router.get("/branding/footer")
-def mandatory_footer():
-    return {"text":"Powered by OneCore Solutions Ltd","mandatory":True}
-
-
 def _require_org_admin_permission(membership, action: str) -> None:
     """Keep the organization-admin role gate and enforce its effective permission."""
     if membership.role != "org_admin":
