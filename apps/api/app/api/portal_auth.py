@@ -47,7 +47,7 @@ def _trusted_redirect(uri: str) -> str:
     configured = settings.portal_redirect_origins or settings.cors_origins
     allowed = {item.strip().rstrip("/").lower() for item in configured.split(",") if item.strip()}
     is_onecore_preview = re.fullmatch(
-        r"https://(?:onecore-digital-[a-z0-9]+|onecore-digital-hub-git-[a-z0-9-]+)-emanuel-kiplangat-s-projects\.vercel\.app",
+        r"https://(?:onecorebos\.vercel\.app|(?:onecore-digital-[a-z0-9]+|onecore-digital-hub-git-[a-z0-9-]+)-emanuel-kiplangat-s-projects\.vercel\.app)",
         origin,
     ) is not None
     if origin not in allowed and not is_onecore_preview:
