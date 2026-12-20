@@ -22,7 +22,7 @@ from app.core.security import require_platform_permission
 
 router = APIRouter(tags=["public website governance"])
 SECTIONS = {"pages", "homepage", "products", "solutions", "testimonials", "awards", "news", "faqs", "community", "events", "careers", "docs",
-            "partners", "trust", "maintenance", "homepage-carousel"}
+            "partners", "trust", "maintenance", "homepage-carousel", "navigation"}
 PUBLIC_CONTACT_CONFIG_KEY = "onecore_public_contact"
 
 
@@ -121,7 +121,7 @@ def _ensure_media_exists(db: Session, media_id: str | None) -> None:
 
 
 def _requires_second_approver(row: PortalWorkflowRecord) -> bool:
-    return (row.payload or {}).get("section") in {"homepage", "homepage-carousel", "maintenance"}
+    return (row.payload or {}).get("section") in {"homepage", "homepage-carousel", "maintenance", "navigation"}
 
 
 def _audit(db, user, row, action, reason=""):
