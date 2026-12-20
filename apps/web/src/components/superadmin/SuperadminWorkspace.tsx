@@ -226,7 +226,7 @@ function Metric({
 function humanize(value: string): string {
   return value.split(/[\s._-]+/).filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
 }
-function displayValue(value: unknown): string {
+function displayValue(value: unknown, field = ""): string {
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (typeof value === "number") return value.toLocaleString();
@@ -235,7 +235,8 @@ function displayValue(value: unknown): string {
     if (/^\d{4}-\d{2}-\d{2}T/.test(value) && !Number.isNaN(parsed))
       return new Date(parsed).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
     if (/^https?:\/\//i.test(value) || /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(value)) return value;
-    return /[._-]/.test(value) ? humanize(value) : value;
+    if (/severity/i.test(field)) return value.toUpperCase();
+    return /status|role|action|mode|type|environment|scope|provider|category|permission|state|outcome|decision/i.test(field) || /[._]/.test(value) ? humanize(value) : value;
   }
   if (Array.isArray(value)) return value.length ? `${value.length} items` : "None";
   if (typeof value === "object") return "Details available";
@@ -255,7 +256,7 @@ function DataView({ value }: { value: unknown }) {
           {fields.filter(([key]) => !titleField || key !== titleField[0]).map(([key, item]) =>
             <div key={key} className="flex min-w-0 items-start justify-between gap-3 border-t border-slate-100 pt-2">
               <dt className="shrink-0 text-[11px] font-medium text-slate-500">{humanize(key)}</dt>
-              <dd className="min-w-0 break-words text-right text-xs font-semibold text-slate-800">{displayValue(item)}</dd>
+              <dd className="min-w-0 break-words text-right text-xs font-semibold text-slate-800">{displayValue(item, key)}</dd>
             </div>)}
         </dl>
       </article>;
