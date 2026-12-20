@@ -122,9 +122,31 @@ jobs:
             exit 1
           fi
           test -s /tmp/onecore-homepage.html
-          curl --fail --silent --show-error --output /tmp/onecore-admin-login.html http://127.0.0.1:4173/admin/login
-          test -s /tmp/onecore-admin-login.html
-          echo "Public homepage and private administrator login route returned non-empty HTTP 200 responses."
+          # Smoke-test the real TanStack file routes used by public, client,
+          # staff, executive and platform-administration journeys. These checks
+          # verify route delivery only; authenticated API behavior is covered by
+          # dedicated backend/frontend tests and authorised QA sessions.
+          routes=(
+            "/login"
+            "/client/login"
+            "/client/accept-invitation"
+            "/client/portal"
+            "/staffs/login"
+            "/staffs"
+            "/ceo"
+            "/admin/login"
+            "/admin"
+            "/admin/corporate"
+            "/admin/project-client-access"
+            "/superadmin"
+          )
+          for route in "${routes[@]}"; do
+            output="/tmp/onecore-route-$(echo "$route" | tr '/-' '__').html"
+            curl --fail --silent --show-error --output "$output" "http://127.0.0.1:4173$route"
+            test -s "$output"
+            echo "HTTP 200 route smoke test passed: $route"
+          done
+          echo "Homepage and all canonical portal entry routes returned non-empty HTTP 200 responses."
       - name: Run frontend tests
         id: frontend_tests
         run: bun run test 2>&1 | tee /tmp/onecore-frontend-tests.log
