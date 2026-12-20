@@ -96,7 +96,7 @@ export function AssignedDeliveriesPanel(){
           </div>
           <div className="space-y-3">
             <h4 className="font-semibold">Release evidence and progress</h4>
-            {evidenceFields.map(field=><label key={field.key} className="block space-y-1 text-sm"><span className="font-medium">{field.label}{field.required?" *":""}</span>{field.key==="milestones"?<textarea rows={3} maxLength={12000} value={draft[field.key]??""} onChange={e=>setDraft(current=>({...current,[field.key]:e.target.value}))} className="w-full rounded-lg border bg-background px-3 py-2"/>:<input type="text" required={field.required} value={draft[field.key]??""} onChange={e=>setDraft(current=>({...current,[field.key]:e.target.value}))} className="min-h-11 w-full rounded-lg border bg-background px-3"/>}</label>)}
+            {evidenceFields.map(field=><label key={field.key} className="block space-y-1 text-sm"><span className="font-medium">{field.label}{"required" in field && field.required ? " *" : ""}</span>{field.key==="milestones"?<textarea rows={3} maxLength={12000} value={draft[field.key]??""} onChange={e=>setDraft(current=>({...current,[field.key]:e.target.value}))} className="w-full rounded-lg border bg-background px-3 py-2"/>:<input type="text" required={"required" in field && field.required} value={draft[field.key]??""} onChange={e=>setDraft(current=>({...current,[field.key]:e.target.value}))} className="min-h-11 w-full rounded-lg border bg-background px-3"/>}</label>)}
             <Button type="button" disabled={saving} onClick={()=>void saveEvidence()}><Save className="mr-2 size-4"/>Save evidence</Button>
           </div>
           <div className="border-t pt-3">
