@@ -42,7 +42,7 @@ def _image_config(row):
 
 
 @router.get("/api/v1/public/homepage-image/metadata")
-def get_public_homepage_image_metadata(db: Session = Depends(get_db), response: Response | None = None):
+def get_public_homepage_image_metadata(db: Session = Depends(get_db), response: Response = None):
     if response is not None:
         response.headers["Cache-Control"] = "no-store, max-age=0"
         response.headers["Pragma"] = "no-cache"
