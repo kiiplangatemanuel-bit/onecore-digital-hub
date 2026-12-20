@@ -91,7 +91,7 @@ def _enqueue(
     attachments: list[dict[str, str]] | None = None,
     sender_name: str = "",
 ) -> IdentityEmailDelivery:
-    if purpose not in {"email_verification", "password_reset", "workflow_assignment", "workflow_escalation", "organization_registration", "payroll_payslip", "document_lifecycle_reminder"}:
+    if purpose not in {"email_verification", "password_reset", "workflow_assignment", "workflow_escalation", "organization_registration", "project_client_invitation", "payroll_payslip", "document_lifecycle_reminder"}:
         raise ValueError("Unsupported identity email purpose")
     if int(user_id) <= 0 or not token_hash or len(token_hash) != 64:
         raise ValueError("A verified account ID and token digest are required")
@@ -296,7 +296,7 @@ def decrypt_identity_email_payload(row: IdentityEmailDelivery) -> dict:
     except (InvalidToken, UnicodeError, ValueError, TypeError) as exc:
         raise RuntimeError("Identity email payload cannot be decrypted") from exc
     required = {"recipient_email", "subject", "body"}
-    if not isinstance(payload, dict) or not required.issubset(payload) or set(payload) - required - {"attachments"}:
+    if not isinstance(payload, dict) or not required.issubset(payload) or set(payload) - required - {"attachments", "sender_name"}:
         raise RuntimeError("Identity email payload has an invalid shape")
     if not all(isinstance(payload[key], str) for key in required):
         raise RuntimeError("Identity email payload fields must be text")
@@ -440,18 +440,18 @@ def queue_project_client_invitation_email(
         + quote(token, safe="")
     )
     body = (
-        f"Hello {full_name or 'there'},\\n\\n"
+        f"Hello {full_name or 'there'},\n\n"
         f"You have been invited to view approved progress for the OneCore project "
-        f"\"{str(project_name)[:180]}\". Your access is limited to this project.\\n\\n"
+        f"\"{str(project_name)[:180]}\". Your access is limited to this project.\n\n"
         "If you are new to OneCore, use the secure invitation page to create your password. "
         "If you already have a OneCore account, sign in with this exact email address and accept the invitation. "
-        "The invitation expires in seven days and can be used only once.\\n\\n"
-        f"{invite_url}\\n\\n"
+        "The invitation expires in seven days and can be used only once.\n\n"
+        f"{invite_url}\n\n"
         "Project progress becomes visible after at least two authorised representatives have accepted. "
         "If you were not expecting this invitation, contact OneCore and ignore this message."
     )
     return _enqueue(
-        db, user_id=user_id, purpose="workflow_assignment", token_hash=token_hash,
+        db, user_id=user_id, purpose="project_client_invitation", token_hash=token_hash,
         recipient_email=email, subject=f"OneCore project access invitation — {str(project_name)[:120]}",
         body=body, expires_at=expires_at, sender_name="OneCore Solutions Ltd",
     )
