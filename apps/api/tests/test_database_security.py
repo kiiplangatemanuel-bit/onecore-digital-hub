@@ -215,3 +215,12 @@ def test_production_readiness_rejects_missing_identity_or_mfa_rls(table_name):
         _verify_rls_database_boundary(_Connection(
             {"role_name": "onecore_api", "is_superuser": False, "bypasses_rls": False}, tables
         ))
+
+
+def test_branch_rls_readiness_checks_using_and_with_check_scope_predicates():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "main.py").read_text(encoding="utf-8")
+    assert "pg_get_expr(p.polqual, p.polrelid) LIKE '%branch_id%'" in source
+    assert "pg_get_expr(p.polqual, p.polrelid) LIKE '%app.branch_scope%'" in source
+    assert "pg_get_expr(p.polwithcheck, p.polrelid) LIKE '%branch_id%'" in source
+    assert "pg_get_expr(p.polwithcheck, p.polrelid) LIKE '%app.branch_scope%'" in source
