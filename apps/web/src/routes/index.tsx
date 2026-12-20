@@ -404,40 +404,47 @@ function Home() {
 
   return (
     <SiteLayout>
-      <div className="border-b bg-[#142536] text-white">
+      <div className="border-b border-white/10 bg-[#08274b] text-white">
         <div className="container-page flex min-h-10 flex-wrap items-center justify-between gap-2 py-2 text-xs">
           <span className="font-semibold tracking-wide text-white/90">OneCore Solutions Ltd <span className="font-normal text-white/60">· Enterprise software and ICT services</span></span>
           <div className="flex items-center gap-4"><Link to="/trust" className="text-white/70 transition hover:text-white">Trust & Security</Link><Link to="/support" className="font-semibold text-orange-300 transition hover:text-white">Talk to our team <ArrowUpRight className="inline size-3.5" /></Link></div>
         </div>
       </div>
-      <section className="home-hero surface-ink relative isolate flex min-h-[40rem] items-center overflow-hidden text-white md:min-h-[44rem]" aria-roledescription="carousel" aria-label="OneCore featured solutions">
-        <img src={homepageBackground} alt="" aria-hidden="true" width={1600} height={1104} className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-40 transition-opacity duration-700" style={{objectPosition:currentHero.imagePosition}} />
-        <div className="absolute inset-0 bg-gradient-to-r from-slate-950 via-slate-950/90 to-slate-900/50" />
-        <div className="container-page relative z-10 grid w-full gap-12 py-20 lg:grid-cols-[1.1fr_.9fr] lg:items-center lg:py-24">
-          <div className="max-w-3xl" key={activeHero}>
-            <p className="eyebrow animate-rise text-orange-300">{currentHero.eyebrow}</p>
-            <h1 className="animate-rise mt-6 text-4xl font-semibold leading-[1.06] md:text-6xl lg:text-7xl">{currentHero.title.replace(currentHero.accent,"")}<span className="text-orange-300">{currentHero.accent}</span></h1>
-            <p className="animate-rise mt-7 max-w-2xl text-base leading-8 text-white/85 md:text-lg">{currentHero.body}</p>
-            <div className="animate-rise mt-9 flex flex-wrap gap-3">
-              <Button variant="hero" size="lg" asChild><Link to={activeHero===1?"/products":activeHero===2?"/solutions":"/support"}>{currentHero.primary} <ArrowRight /></Link></Button>
-              <Button variant="ink" size="lg" asChild><Link to={activeHero===0?"/solutions":activeHero===1?"/about":"/support"}>{currentHero.secondary}</Link></Button>
+      <section className="home-hero relative isolate overflow-hidden bg-[#061d3d] text-white" aria-roledescription="carousel" aria-label="OneCore featured solutions">
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_18%_45%,rgba(16,110,220,.42),transparent_42%),linear-gradient(110deg,#061d3d_0%,#082c59_55%,#0b4a86_100%)]" />
+        <div className="container-page relative z-10 grid min-h-[34rem] items-center gap-10 py-12 md:min-h-[39rem] md:py-16 lg:grid-cols-[1.02fr_.98fr] lg:gap-8">
+          <div className="relative z-20 max-w-3xl" key={activeHero}>
+            <p className="eyebrow animate-rise text-sky-300">{currentHero.eyebrow}</p>
+            <h1 className="animate-rise mt-5 text-4xl font-bold leading-[1.06] tracking-tight md:text-5xl lg:text-[4.15rem]">
+              {currentHero.title.replace(currentHero.accent,"")}<span className="text-sky-300">{currentHero.accent}</span>
+            </h1>
+            <p className="animate-rise mt-6 max-w-2xl text-base leading-7 text-blue-50/90 md:text-lg md:leading-8">{currentHero.body}</p>
+            <div className="animate-rise mt-8 flex flex-wrap gap-3">
+              <Button variant="hero" size="lg" asChild><Link to={activeHero===1?"/products":activeHero===2?"/solutions":"/services"}>{activeHero===0?"Explore our services":currentHero.primary} <ArrowRight /></Link></Button>
+              <Button variant="ink" size="lg" asChild><Link to="/support">Get in touch <ArrowUpRight /></Link></Button>
             </div>
-            <div className="mt-12 flex flex-wrap gap-x-7 gap-y-3 border-t border-white/20 pt-6 text-xs font-semibold uppercase tracking-[.14em] text-white/65">
-              <span>Enterprise systems</span><span>Industry platforms</span><span>ICT services</span><span>Systems integration</span>
+            <div className="mt-9 flex flex-wrap gap-x-6 gap-y-2 border-t border-white/20 pt-5 text-xs font-semibold uppercase tracking-[.12em] text-white/65">
+              <span>Enterprise software</span><span>Industry solutions</span><span>ICT services</span>
             </div>
-            <div className="mt-8 flex items-center gap-3">
-              <button type="button" aria-label="Previous featured slide" onClick={()=>setActiveHero((activeHero+heroSlides.length-1)%heroSlides.length)} className="inline-flex size-10 items-center justify-center rounded-full border border-white/30 transition hover:bg-white/10"><ChevronLeft className="size-4"/></button>
-              {heroSlides.map((slide,index)=><button key={slide.title} type="button" aria-label={"Show slide "+(index+1)} aria-pressed={activeHero===index} onClick={()=>setActiveHero(index)} className={"h-1.5 rounded-full transition-all "+(activeHero===index?"w-10 bg-orange-300":"w-5 bg-white/40 hover:bg-white/70")}/>)}
-              <button type="button" aria-label="Next featured slide" onClick={()=>setActiveHero((activeHero+1)%heroSlides.length)} className="inline-flex size-10 items-center justify-center rounded-full border border-white/30 transition hover:bg-white/10"><ChevronRight className="size-4"/></button>
+            <div className="mt-7 flex items-center gap-3">
+              <button type="button" aria-label="Previous featured slide" onClick={()=>setActiveHero((activeHero+heroSlides.length-1)%heroSlides.length)} className="inline-flex size-10 items-center justify-center rounded-full border border-white/35 transition hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"><ChevronLeft className="size-4"/></button>
+              {heroSlides.map((slide,index)=><button key={slide.title} type="button" aria-label={"Show slide "+(index+1)} aria-pressed={activeHero===index} onClick={()=>setActiveHero(index)} className={"h-2 rounded-full transition-all "+(activeHero===index?"w-9 bg-sky-300":"w-2 bg-white/45 hover:bg-white/80")}/>)}
+              <button type="button" aria-label="Next featured slide" onClick={()=>setActiveHero((activeHero+1)%heroSlides.length)} className="inline-flex size-10 items-center justify-center rounded-full border border-white/35 transition hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"><ChevronRight className="size-4"/></button>
             </div>
           </div>
-          <div className="hidden lg:block">
-            <div className="relative rounded-3xl border border-white/15 bg-white/10 p-7 shadow-2xl backdrop-blur-xl">
-              <div className="flex items-center justify-between border-b border-white/15 pb-5"><div><p className="text-xs font-semibold uppercase tracking-[.18em] text-orange-300">OneCore ecosystem</p><p className="mt-1 text-lg font-semibold">One connected organisation</p></div><span className="rounded-full border border-emerald-300/30 bg-emerald-300/10 px-3 py-1 text-xs text-emerald-200">Connected</span></div>
-              <div className="mt-6 grid grid-cols-2 gap-3">
-                {[[Building2,"Enterprise"],[GraduationCapIcon,"Education"],[Landmark,"Finance"],[HeartPulse,"Healthcare"],[Truck,"Logistics"],[BarChart3,"Insights"]].map(([Icon,label])=>{const I=Icon as typeof Building2;return <div key={label as string} className="flex items-center gap-3 rounded-xl border border-white/10 bg-slate-950/30 p-4"><span className="rounded-lg bg-orange-300/15 p-2 text-orange-200"><I className="size-4"/></span><span className="text-sm font-medium text-white/90">{label as string}</span></div>;})}
+          <div className="relative min-w-0">
+            <div className="absolute -inset-5 rounded-[2rem] bg-sky-400/15 blur-2xl" />
+            <div className="relative overflow-hidden rounded-[1.75rem] border border-white/20 bg-white/10 p-2 shadow-2xl backdrop-blur-sm">
+              <img src={homepageBackground} alt="OneCore technology and digital services" width={1600} height={1104} className="aspect-[5/4] w-full rounded-[1.25rem] object-cover md:aspect-[4/3]" style={{objectPosition:currentHero.imagePosition}} />
+              <div className="absolute inset-x-2 bottom-2 rounded-b-[1.2rem] bg-gradient-to-t from-[#061d3d]/95 via-[#061d3d]/65 to-transparent px-5 pb-5 pt-16 md:px-7 md:pb-7">
+                <p className="text-xs font-semibold uppercase tracking-[.18em] text-sky-300">OneCore ecosystem</p>
+                <p className="mt-2 text-xl font-semibold text-white md:text-2xl">One connected organisation.</p>
+                <p className="mt-1 max-w-md text-sm leading-6 text-white/80">Software, services and systems that work together to move your organisation forward.</p>
               </div>
-              <div className="mt-5 rounded-xl bg-orange-300 p-4 text-slate-950"><div className="flex items-center gap-2 text-sm font-bold"><Sparkles className="size-4"/> Technology with purpose</div><p className="mt-1 text-xs leading-5 text-slate-800">A joined-up approach to software, operations, information and service delivery.</p></div>
+            </div>
+            <div className="absolute -bottom-5 -left-4 hidden items-center gap-3 rounded-2xl border border-white/15 bg-[#0b315b]/95 px-4 py-3 shadow-xl sm:flex">
+              <span className="grid size-10 place-items-center rounded-xl bg-sky-300/15 text-sky-200"><ShieldCheck className="size-5"/></span>
+              <span><span className="block text-sm font-semibold text-white">Built around your work</span><span className="block text-xs text-blue-100/70">Connected. Governed. Scalable.</span></span>
             </div>
           </div>
         </div>
