@@ -12,6 +12,23 @@ const card = "rounded-xl border bg-card p-4";
 const field = "h-10 w-full rounded-md border bg-background px-3 text-sm";
 const asText = (value: unknown) => (value == null || value === "" ? "—" : String(value));
 const asBool = (value: unknown) => value === true;
+const auditActionLabel = (value: unknown) => {
+  const action = String(value ?? "").trim();
+  const known: Record<string, string> = {
+    "auth.session.refreshed": "User session refreshed",
+    "auth.session.created": "User signed in",
+    "auth.session.logged_out": "User signed out",
+    "account.mfa.challenge_succeeded": "Multi-factor authentication verified",
+    "account.mfa.challenge_issued": "Multi-factor authentication challenge issued",
+    "account.mfa.challenge_failed": "Multi-factor authentication failed",
+  };
+  if (known[action]) return known[action];
+  return action.replace(/[._-]+/g, " ").replace(/\s+/g, " ").trim()
+    .replace(/\b\w/g, (letter) => letter.toUpperCase()) || "Unspecified activity";
+};
+const auditResourceLabel = (value: unknown) =>
+  String(value ?? "unknown").replace(/[._-]+/g, " ").replace(/\s+/g, " ").trim()
+    .replace(/\b\w/g, (letter) => letter.toUpperCase()) || "Unknown resource";
 
 function useLiveRows(path: string) {
   const [rows, setRows] = useState<Row[]>([]);
@@ -895,10 +912,10 @@ export function AuditPanel() {
                   <td className="p-2 text-xs">
                     {row.created_at ? new Date(String(row.created_at)).toLocaleString() : "—"}
                   </td>
-                  <td className="p-2 font-medium">{asText(row.action)}</td>
+                  <td className="p-2 font-medium">{auditActionLabel(row.action)}</td>
                   <td className="p-2">#{asText(row.actor_user_id)}</td>
                   <td className="p-2">
-                    {asText(row.resource_type)} #{asText(row.resource_id)}
+                    {auditResourceLabel(row.resource_type)} #{asText(row.resource_id)}
                   </td>
                   <td className="p-2">{asText(row.organization_id)}</td>
                 </tr>
@@ -915,9 +932,14 @@ export function AuditPanel() {
               Close
             </Button>
           </div>
-          <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-words text-xs">
-            {JSON.stringify(selected, null, 2)}
-          </pre>
+          <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+            <div><dt className="text-xs text-muted-foreground">Action</dt><dd className="font-medium">{auditActionLabel(selected.action)}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">Actor user ID</dt><dd>{asText(selected.actor_user_id)}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">Resource</dt><dd>{auditResourceLabel(selected.resource_type)} #{asText(selected.resource_id)}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">Organization ID</dt><dd>{asText(selected.organization_id)}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">Recorded</dt><dd>{selected.created_at ? new Date(String(selected.created_at)).toLocaleString() : "—"}</dd></div>
+            <div className="sm:col-span-2"><dt className="text-xs text-muted-foreground">Additional details</dt><dd className="mt-1 whitespace-pre-wrap break-words">{asText(selected.detail)}</dd></div>
+          </dl>
         </div>
       )}
     </section>
