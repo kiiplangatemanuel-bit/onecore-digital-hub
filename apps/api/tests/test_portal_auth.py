@@ -11,7 +11,7 @@ from app.core.config import settings
 from app.core.database import Base
 from app.core.models import AuditEvent, PortalAuthorizationCode, User
 from app.core.identity_models import PortalAuthorizationAssurance, UserSession
-from app.api.portal_auth import PortalCodeExchange, PortalCodeRequest, exchange_portal_code, issue_portal_code
+from app.api.portal_auth import PortalCodeExchange, PortalCodeRequest, _trusted_redirect, exchange_portal_code, issue_portal_code
 
 
 def _pkce_pair():
@@ -62,6 +62,18 @@ def test_portal_code_is_origin_bound_pkce_protected_and_single_use(monkeypatch):
             ), db)
         assert replay.value.status_code == 400
     engine.dispose()
+
+
+
+def test_trusted_redirect_accepts_only_this_onecore_vercel_preview_family(monkeypatch):
+    monkeypatch.setattr(settings, "portal_redirect_origins", "https://onecore.co.ke")
+    preview = "https://onecore-digital-57gc17cfn-emanuel-kiplangat-s-projects.vercel.app/callback"
+    assert _trusted_redirect(preview) == preview
+    branch_preview = "https://onecore-digital-hub-git-qa-homepage-carousel-emanuel-kiplangat-s-projects.vercel.app/callback"
+    assert _trusted_redirect(branch_preview) == branch_preview
+    with pytest.raises(HTTPException) as denied:
+        _trusted_redirect("https://another-project-57gc17cfn-emanuel-kiplangat-s-projects.vercel.app/callback")
+    assert denied.value.status_code == 400
 
 
 def test_portal_code_rejects_unregistered_redirect_origin(monkeypatch):
