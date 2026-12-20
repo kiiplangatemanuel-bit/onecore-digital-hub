@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiRequest, apiDownload, apiDownloadAsset, getAccessToken, getActiveOrganizationId } from "@/lib/api";
+import { ApiError, api, apiRequest, apiDownload, apiDownloadAsset, getAccessToken, getActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 import { LegalDocumentsManager } from "@/components/superadmin/LegalDocumentsManager";
@@ -36,6 +36,26 @@ function CeoDashboard() {
   const token = getAccessToken();
   const organizationId = getActiveOrganizationId();
   const qc = useQueryClient();
+  const account = useQuery({
+    queryKey: ["ceo-session-account"],
+    queryFn: api.me,
+    enabled: !!token,
+    retry: false,
+  });
+  useEffect(() => {
+    if (!token) {
+      window.location.replace("/staffs/login?next=%2Fceo");
+      return;
+    }
+    if (account.error instanceof ApiError && [401, 403].includes(account.error.status)) {
+      api.logout();
+      window.location.replace("/staffs/login?next=%2Fceo");
+      return;
+    }
+    if (account.data && account.data.platform_role !== "ceo") {
+      window.location.replace(account.data.platform_role === "root_superadmin" ? "/superadmin" : "/staffs");
+    }
+  }, [token, account.data, account.error]);
   const [comments, setComments] = useState<Record<number,string>>({});
   const [reportFormat, setReportFormat] = useState<"csv"|"pdf"|"xlsx">("xlsx");
   const [reportMonths, setReportMonths] = useState(12);
@@ -132,6 +152,10 @@ function CeoDashboard() {
   const approvalRows=approvals.data ?? [];
   const error = dashboard.error instanceof Error ? dashboard.error.message : "";
   const trendSummary=useMemo(()=>monthly.reduce((a,m)=>({leads:a.leads+m.leads,contracts:a.contracts+m.contracts,projects:a.projects+m.projects}),{leads:0,contracts:0,projects:0}),[monthly]);
+
+  if (!token || account.isPending || !account.data || account.data.platform_role !== "ceo") {
+    return <main className="grid min-h-screen place-items-center bg-slate-950 p-8 text-sm text-slate-300">Checking CEO access…</main>;
+  }
 
   return <main className="min-h-screen bg-slate-950 text-slate-100">
     <div className="mx-auto max-w-7xl space-y-7 px-4 py-6 md:px-8">
