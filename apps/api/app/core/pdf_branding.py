@@ -18,7 +18,6 @@ from app.core.integration_registry_models import OrganizationBrandProfile
 from app.core.models import Organization, Record
 from app.core.platform_commerce_models import ManagedFile
 
-ORGANIZATION_PDF_FOOTER = "Powered by OneCore"
 PLATFORM_PDF_BRAND = "OneCore Solutions Ltd"
 
 
@@ -115,9 +114,6 @@ def organization_pdf_page(db, organization_id: int):
         pdf_canvas.setStrokeColor(colors.HexColor("#D7DEE8"))
         pdf_canvas.setLineWidth(0.5)
         pdf_canvas.line(18 * mm, 14 * mm, page_width - 18 * mm, 14 * mm)
-        pdf_canvas.setFillColor(colors.HexColor("#596579"))
-        pdf_canvas.setFont("Helvetica", 8)
-        pdf_canvas.drawCentredString(page_width / 2, 9 * mm, ORGANIZATION_PDF_FOOTER)
         pdf_canvas.restoreState()
     return draw
 
@@ -147,7 +143,4 @@ def draw_organization_pdf_footer(pdf_canvas, document) -> None:
     pdf_canvas.setStrokeColor(colors.HexColor("#D7DEE8"))
     pdf_canvas.setLineWidth(0.5)
     pdf_canvas.line(18 * mm, 14 * mm, page_width - 18 * mm, 14 * mm)
-    pdf_canvas.setFillColor(colors.HexColor("#596579"))
-    pdf_canvas.setFont("Helvetica", 8)
-    pdf_canvas.drawCentredString(page_width / 2, 9 * mm, ORGANIZATION_PDF_FOOTER)
     pdf_canvas.restoreState()
