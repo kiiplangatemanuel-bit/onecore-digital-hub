@@ -609,3 +609,78 @@ def test_public_website_configuration_and_content_responses_are_never_browser_ca
         assert content_response.headers["cache-control"] == "no-store, max-age=0"
         assert content_response.headers["pragma"] == "no-cache"
     engine.dispose()
+
+
+def test_public_navigation_is_versioned_ordered_visible_and_blocks_private_paths():
+    engine = _db()
+    with Session(engine) as db:
+        root = User(
+            email="navigation-root@example.test", full_name="Navigation Root",
+            password_hash="unused", platform_role="root_superadmin",
+        )
+        db.add(root)
+        db.commit()
+        app = FastAPI()
+        app.include_router(cms.router)
+        app.dependency_overrides[cms.get_db] = lambda: db
+        app.dependency_overrides[current_user] = lambda: root
+        client = TestClient(app)
+        try:
+            initial = client.get("/api/v1/public-site/navigation")
+            assert initial.status_code == 200
+            assert [item["path"] for item in initial.json()["items"]] == [
+                "/", "/solutions", "/services", "/products", "/about", "/trust",
+            ]
+            saved = client.put("/api/v1/admin/public-site/navigation", json={
+                "items": [
+                    {"label": "Products", "path": "/products", "sort_order": 20, "is_visible": True},
+                    {"label": "Hidden news", "path": "/news", "sort_order": 10, "is_visible": False},
+                    {"label": "Home", "path": "/", "sort_order": 5, "is_visible": True},
+                ],
+                "reason": "Configure public navigation",
+            })
+            assert saved.status_code == 200
+            assert saved.json()["version"] == 1
+            assert [item["path"] for item in saved.json()["items"]] == ["/", "/news", "/products"]
+            public = client.get("/api/v1/public-site/navigation")
+            assert [item["path"] for item in public.json()["items"]] == ["/", "/products"]
+            forbidden = client.put("/api/v1/admin/public-site/navigation", json={
+                "items": [{"label": "Admin", "path": "/admin", "sort_order": 1, "is_visible": True}],
+                "reason": "Attempt private navigation",
+            })
+            assert forbidden.status_code == 422
+        finally:
+            app.dependency_overrides.clear()
+            client.close()
+    engine.dispose()
+
+
+def test_published_homepage_hero_slide_exposes_managed_ctas_and_revision_fields():
+    engine = _db()
+    with Session(engine) as db:
+        author, reviewer = _users(db)
+        publisher = User(email="hero-publisher@example.test", full_name="Publisher", password_hash="unused")
+        db.add(publisher)
+        db.commit()
+        item = create_content(ContentIn(
+            section="homepage", title="A managed homepage headline", slug="managed-homepage-slide",
+            summary="A short managed summary", body="A complete managed hero description",
+            content_type="hero_slide", eyebrow="Managed eyebrow", accent_text="headline",
+            primary_cta_label="Explore products", primary_cta_url="/products",
+            secondary_cta_label="Contact OneCore", secondary_cta_url="/support",
+            sort_order=15,
+        ), author, db)
+        submit_content(item["id"], author, db)
+        review_content(item["id"], "approve", "Reviewed hero copy", reviewer, db)
+        publish_content(item["id"], "Published by a separate publisher", publisher, db)
+        public = public_content("homepage", db)
+        assert len(public) == 1
+        assert public[0]["content_type"] == "hero_slide"
+        assert public[0]["primary_cta_label"] == "Explore products"
+        assert public[0]["primary_cta_url"] == "/products"
+        assert public[0]["secondary_cta_url"] == "/support"
+        updated = update_content(item["id"], ContentPatch(body="Revised hero description"), author, db)
+        assert updated["status"] == "draft"
+        revisions = list_content_revisions(item["id"], author, db)
+        assert revisions[-1]["snapshot"]["primary_cta_url"] == "/products"
+    engine.dispose()
