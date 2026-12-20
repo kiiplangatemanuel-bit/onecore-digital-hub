@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest, getAccessToken, getApiBaseUrl, isApiConfigured, publicApiRequest } from "@/lib/api";
 import {
@@ -16,6 +16,10 @@ import {
   Smartphone,
   Truck,
   Workflow,
+  ChevronLeft,
+  ChevronRight,
+  Sparkles,
+  GraduationCap as GraduationCapIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
@@ -23,7 +27,7 @@ import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
 import { TestimonialsSection } from "@/components/site/TestimonialsSection";
 import { WebsiteReviewsSection } from "@/components/site/WebsiteReviewsSection";
 import { CtaBand, Section } from "@/components/site/blocks";
-import { getOffering, pageHead } from "@/lib/site";
+import { getOffering, offerings, pageHead } from "@/lib/site";
 import { applyTenantBrand, isPlatformHostname } from "@/lib/tenant-branding";
 import hero from "@/assets/hero-infrastructure.jpg";
 
@@ -38,6 +42,36 @@ export const Route = createFileRoute("/")({
     }),
   component: Home,
 });
+
+const heroSlides = [
+  {
+    eyebrow: "OneCore Solutions Ltd · Enterprise technology partner",
+    title: "Technology that moves organisations forward.",
+    accent: "forward.",
+    body: "Connect your people, processes and information with enterprise software, industry platforms and dependable ICT services built around the way you work.",
+    primary: "Request a consultation",
+    secondary: "Explore our solutions",
+    imagePosition: "center",
+  },
+  {
+    eyebrow: "Connected platforms · Clearer operations",
+    title: "Bring your organisation into one connected workspace.",
+    accent: "connected workspace.",
+    body: "Unify finance, people, projects, customer service, approvals and reporting with systems designed to work together.",
+    primary: "Explore OneCore platforms",
+    secondary: "See how we work",
+    imagePosition: "right",
+  },
+  {
+    eyebrow: "Industry systems · Built around your work",
+    title: "Digital solutions shaped around your industry.",
+    accent: "your industry.",
+    body: "From universities and SACCOs to healthcare, government, agriculture and enterprise, make complex operations simpler and more visible.",
+    primary: "Explore industry solutions",
+    secondary: "Talk to our team",
+    imagePosition: "left",
+  },
+];
 
 const steps = [
   { n: "01", t: "Assess", b: "We map your systems, risks and goals before proposing anything." },
@@ -189,7 +223,7 @@ type PublicTenantWebsite = {
 };
 
 function Home() {
-  const fintech = getOffering("fintech")!;
+  const fintech = getOffering("fintech")!;\n  const education = getOffering("education-management")!;\n  const [activeHero, setActiveHero] = useState(0);\n  useEffect(() => {\n    const timer = window.setInterval(() => setActiveHero((current) => (current + 1) % heroSlides.length), 7000);\n    return () => window.clearInterval(timer);\n  }, []);\n  const currentHero = heroSlides[activeHero];
   const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
   const staffHost = hostname.startsWith("staff.");
   const platformHost = isPlatformHostname(hostname);
@@ -363,32 +397,40 @@ function Home() {
 
   return (
     <SiteLayout>
-      <section className="home-hero surface-ink relative isolate flex min-h-[40rem] items-center overflow-hidden text-white md:min-h-[46rem]">
-        <img src={homepageBackground} alt="" aria-hidden="true" width={1600} height={1104} className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-45" />
-        <div className="absolute inset-0 bg-gradient-to-r from-slate-950 via-slate-950/85 to-slate-900/45" />
-        <div className="container-page relative z-10 grid w-full gap-12 py-20 lg:grid-cols-[1.15fr_.85fr] lg:items-center lg:py-28">
-          <div className="max-w-3xl">
-            <p className="eyebrow animate-rise text-primary">OneCore Solutions Ltd · Technology that moves business forward</p>
-            <h1 className="animate-rise mt-6 text-4xl font-semibold leading-[1.06] md:text-6xl lg:text-7xl">Practical technology. <span className="text-primary">Meaningful progress.</span></h1>
-            <p className="animate-rise mt-7 max-w-2xl text-base leading-8 text-white/85 md:text-lg">We design, build and deliver digital solutions that help businesses, institutions and public organisations work smarter, serve people better and grow with confidence.</p>
+      <div className="border-b bg-[#142536] text-white">
+        <div className="container-page flex min-h-10 flex-wrap items-center justify-between gap-2 py-2 text-xs">
+          <span className="font-semibold tracking-wide text-white/90">OneCore Solutions Ltd <span className="font-normal text-white/60">· Enterprise software and ICT services</span></span>
+          <div className="flex items-center gap-4"><Link to="/trust" className="text-white/70 transition hover:text-white">Trust & Security</Link><Link to="/support" className="font-semibold text-orange-300 transition hover:text-white">Talk to our team <ArrowUpRight className="inline size-3.5" /></Link></div>
+        </div>
+      </div>
+      <section className="home-hero surface-ink relative isolate flex min-h-[40rem] items-center overflow-hidden text-white md:min-h-[44rem]" aria-roledescription="carousel" aria-label="OneCore featured solutions">
+        <img src={homepageBackground} alt="" aria-hidden="true" width={1600} height={1104} className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-40 transition-opacity duration-700" style={{objectPosition:currentHero.imagePosition}} />
+        <div className="absolute inset-0 bg-gradient-to-r from-slate-950 via-slate-950/90 to-slate-900/50" />
+        <div className="container-page relative z-10 grid w-full gap-12 py-20 lg:grid-cols-[1.1fr_.9fr] lg:items-center lg:py-24">
+          <div className="max-w-3xl" key={activeHero}>
+            <p className="eyebrow animate-rise text-orange-300">{currentHero.eyebrow}</p>
+            <h1 className="animate-rise mt-6 text-4xl font-semibold leading-[1.06] md:text-6xl lg:text-7xl">{currentHero.title.replace(currentHero.accent,"")}<span className="text-orange-300">{currentHero.accent}</span></h1>
+            <p className="animate-rise mt-7 max-w-2xl text-base leading-8 text-white/85 md:text-lg">{currentHero.body}</p>
             <div className="animate-rise mt-9 flex flex-wrap gap-3">
-              <Button variant="hero" size="lg" asChild><Link to="/support">Request a quote <ArrowRight /></Link></Button>
-              <Button variant="ink" size="lg" asChild><Link to="/solutions">Explore our solutions</Link></Button>
+              <Button variant="hero" size="lg" asChild><Link to={activeHero===1?"/products":activeHero===2?"/solutions":"/support"}>{currentHero.primary} <ArrowRight /></Link></Button>
+              <Button variant="ink" size="lg" asChild><Link to={activeHero===0?"/solutions":activeHero===1?"/about":"/support"}>{currentHero.secondary}</Link></Button>
             </div>
-            <div className="mt-12 flex flex-wrap gap-x-8 gap-y-3 border-t border-white/20 pt-6 text-sm text-white/75">
-              <span>Enterprise software</span><span>Digital transformation</span><span>ICT consultancy</span><span>Systems integration</span>
+            <div className="mt-12 flex flex-wrap gap-x-7 gap-y-3 border-t border-white/20 pt-6 text-xs font-semibold uppercase tracking-[.14em] text-white/65">
+              <span>Enterprise systems</span><span>Industry platforms</span><span>ICT services</span><span>Systems integration</span>
+            </div>
+            <div className="mt-8 flex items-center gap-3">
+              <button type="button" aria-label="Previous featured slide" onClick={()=>setActiveHero((activeHero+heroSlides.length-1)%heroSlides.length)} className="inline-flex size-10 items-center justify-center rounded-full border border-white/30 transition hover:bg-white/10"><ChevronLeft className="size-4"/></button>
+              {heroSlides.map((slide,index)=><button key={slide.title} type="button" aria-label={"Show slide "+(index+1)} aria-pressed={activeHero===index} onClick={()=>setActiveHero(index)} className={"h-1.5 rounded-full transition-all "+(activeHero===index?"w-10 bg-orange-300":"w-5 bg-white/40 hover:bg-white/70")}/>)}
+              <button type="button" aria-label="Next featured slide" onClick={()=>setActiveHero((activeHero+1)%heroSlides.length)} className="inline-flex size-10 items-center justify-center rounded-full border border-white/30 transition hover:bg-white/10"><ChevronRight className="size-4"/></button>
             </div>
           </div>
           <div className="hidden lg:block">
-            <div className="rounded-2xl border border-white/15 bg-white/10 p-7 shadow-2xl backdrop-blur-md">
-              <p className="text-sm font-semibold uppercase tracking-[.18em] text-primary">What we deliver</p>
-              <div className="mt-6 space-y-5">
-                {[
-                  ["01","Understand your goals","We begin with your organisation, challenges and desired outcomes."],
-                  ["02","Design the right solution","A clear approach shaped around your processes and priorities."],
-                  ["03","Build for lasting value","Secure, scalable technology with a focus on real-world use."]
-                ].map(([n,title,detail]) => <div key={n} className="flex gap-4 border-b border-white/15 pb-5 last:border-0 last:pb-0"><span className="font-mono text-sm text-primary">{n}</span><div><h2 className="font-semibold">{title}</h2><p className="mt-1 text-sm leading-6 text-white/70">{detail}</p></div></div>)}
+            <div className="relative rounded-3xl border border-white/15 bg-white/10 p-7 shadow-2xl backdrop-blur-xl">
+              <div className="flex items-center justify-between border-b border-white/15 pb-5"><div><p className="text-xs font-semibold uppercase tracking-[.18em] text-orange-300">OneCore ecosystem</p><p className="mt-1 text-lg font-semibold">One connected organisation</p></div><span className="rounded-full border border-emerald-300/30 bg-emerald-300/10 px-3 py-1 text-xs text-emerald-200">Connected</span></div>
+              <div className="mt-6 grid grid-cols-2 gap-3">
+                {[[Building2,"Enterprise"],[GraduationCapIcon,"Education"],[Landmark,"Finance"],[HeartPulse,"Healthcare"],[Truck,"Logistics"],[BarChart3,"Insights"]].map(([Icon,label])=>{const I=Icon as typeof Building2;return <div key={label as string} className="flex items-center gap-3 rounded-xl border border-white/10 bg-slate-950/30 p-4"><span className="rounded-lg bg-orange-300/15 p-2 text-orange-200"><I className="size-4"/></span><span className="text-sm font-medium text-white/90">{label as string}</span></div>;})}
               </div>
+              <div className="mt-5 rounded-xl bg-orange-300 p-4 text-slate-950"><div className="flex items-center gap-2 text-sm font-bold"><Sparkles className="size-4"/> Technology with purpose</div><p className="mt-1 text-xs leading-5 text-slate-800">A joined-up approach to software, operations, information and service delivery.</p></div>
             </div>
           </div>
         </div>
@@ -412,18 +454,34 @@ function Home() {
       </Section>
 
       <section className="border-y bg-secondary/50">
-        <div className="container-page grid gap-10 py-16 md:py-20 lg:grid-cols-[.9fr_1.1fr] lg:items-center">
-          <div><p className="eyebrow text-primary">Our solutions</p><h2 className="mt-3 text-3xl font-semibold md:text-4xl">Digital platforms that make complex work simpler.</h2><p className="mt-4 text-muted-foreground">Explore purpose-built systems that connect information, simplify processes and give organisations a clearer view of their operations.</p><Button className="mt-7" asChild><Link to="/products">Explore our products <ArrowRight/></Link></Button></div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {[
-              ["Enterprise management","Connect finance, procurement, people, projects and business operations."],
-              ["Education systems","Support academic journeys, institutional information and student services."],
-              ["Financial solutions","Enable member services, lending, payments and financial visibility."],
-              ["Industry platforms","Digitise sector-specific processes for agriculture, property, logistics and more."]
-            ].map(([title,detail])=><article key={title} className="rounded-xl border bg-card p-5"><h3 className="font-semibold">{title}</h3><p className="mt-2 text-sm leading-6 text-muted-foreground">{detail}</p></article>)}
+        <div className="container-page grid gap-10 py-16 md:py-20 lg:grid-cols-[.95fr_1.05fr] lg:items-center">
+          <div>
+            <p className="eyebrow text-primary">Featured platform · University Management System</p>
+            <h2 className="mt-3 text-3xl font-semibold md:text-4xl">One connected view of the student and institutional journey.</h2>
+            <p className="mt-4 leading-7 text-muted-foreground">{education.summary}</p>
+            <ul className="mt-6 grid gap-3 sm:grid-cols-2">{education.capabilities.slice(0,6).map(item=><li key={item} className="flex items-start gap-2 text-sm"><Check className="mt-0.5 size-4 shrink-0 text-primary"/><span>{item}</span></li>)}</ul>
+            <Button className="mt-7" asChild><Link to="/products/education-management">Explore education management <ArrowRight/></Link></Button>
+          </div>
+          <div className="relative overflow-hidden rounded-2xl border bg-[#142536] p-6 text-white shadow-elevated md:p-8">
+            <div className="absolute -right-16 -top-16 size-64 rounded-full border border-white/10"/>
+            <div className="absolute -right-5 -top-5 size-44 rounded-full border border-orange-300/20"/>
+            <div className="relative">
+              <div className="flex items-center justify-between gap-3"><span className="text-xs font-semibold uppercase tracking-[.18em] text-orange-300">University operations</span><GraduationCapIcon className="size-7 text-orange-300"/></div>
+              <div className="mt-7 grid grid-cols-2 gap-3">
+                {["Admissions & registry","Student portal","Lecturer workspace","Finance & fees","Examinations","Executive reporting"].map((item,index)=><div key={item} className="rounded-xl border border-white/10 bg-white/5 p-4"><span className="font-mono text-xs text-orange-300">0{index+1}</span><p className="mt-2 text-sm font-semibold">{item}</p></div>)}
+              </div>
+              <p className="mt-6 text-sm leading-6 text-white/65">Role-based access connects students, lecturers, registry, finance and institutional leadership through governed workflows.</p>
+            </div>
           </div>
         </div>
       </section>
+
+      <Section eyebrow="Explore OneCore platforms" title="Purpose-built systems. Connected capabilities." intro="Start with the platform that fits your organisation, then connect the capabilities your teams need as you grow.">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {offerings.filter(item=>["corporate-management","financial-institutions","healthcare-management","agriculture-dairy","hospitality-property","fleet-management"].includes(item.slug)).map((item)=>{const Icon=item.icon;return <Link key={item.slug} to="/products/$slug" params={{slug:item.slug}} className="group rounded-xl border bg-card p-6 transition hover:-translate-y-1 hover:shadow-elevated"><span className="inline-flex rounded-xl bg-primary/10 p-3 text-primary"><Icon className="size-5"/></span><h3 className="mt-5 text-lg font-semibold">{item.name}</h3><p className="mt-2 text-sm leading-6 text-muted-foreground">{item.short}</p><span className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-primary">Explore platform <ArrowUpRight className="size-4 transition-transform group-hover:translate-x-1 group-hover:-translate-y-1"/></span></Link>;})}
+        </div>
+        <div className="mt-7"><Button variant="outline" asChild><Link to="/products">View all products and platforms <ArrowRight/></Link></Button></div>
+      </Section>
 
       <Section eyebrow="Technology services" title="Expertise from strategy through delivery." intro="Whether you need a complete digital platform or specialist technical expertise, our services are designed to work together and support your long-term goals.">
         <div className="grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-3">
