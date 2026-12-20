@@ -16,14 +16,14 @@ The checked-in migration graph has a second branch that is not represented by th
 2. `0074_workflow_email_notifications` (depends on the public-schema lockdown)
 3. `0075_tenant_permission_matrix` (merges `0074_workflow_email_notifications` and `0073_subscription_price_snapshot`; creates `organization_role_permissions` and `membership_permission_overrides` with forced tenant RLS)
 4. `0076_branch_scope_rls` (adds `onecore_branch_scope_restrictive` to every public table containing `branch_id`)
-5. Subsequent revisions through current repository head `0105_pos_peripheral_delivery_retry_lease`.
+5. Subsequent revisions through the current repository migration tip `0192_client_invitation_delivery_tracking`. The later graph includes education lifecycle and finance revisions, identity/session hardening, website reviews, client provisioning and invitation delivery tracking; `0191_merge_onecore_security_and_corporate_heads` merges the document-signing and internal-workflow branches before `0192`.
 
 Additional readiness invariants are introduced later in that chain:
 
 - `0097_immutable_audit_events` creates `trg_audit_events_immutable` and the audit-delete control policy.
 - `0100_restrict_audit_definer_execution` removes browser-role EXECUTE grants from audit SECURITY DEFINER helpers and grants the predicate to `onecore_api`.
 
-The API readiness check also requires all listed tenant, identity, finance, HR/payroll, platform and workflow tables to exist with ENABLE RLS, FORCE RLS and at least one policy. Therefore, applying only `0076` is insufficient. The first known missing branch-policy revision is `0076`; the overall recorded migration gap is from the production revision `0073_subscription_price_snapshot` to the current head `0105`, including the missing sibling `0073_public_schema_api_lockdown` branch.
+The API readiness check also requires all listed tenant, identity, finance, HR/payroll, platform and workflow tables to exist with ENABLE RLS, FORCE RLS and at least one policy. Therefore, applying only `0076` is insufficient. The first known missing branch-policy revision is `0076`; the overall recorded migration gap is from the production revision `0073_subscription_price_snapshot` to the current migration tip `0192`, including the missing sibling `0073_public_schema_api_lockdown` branch.
 
 ## Read-only preflight
 
@@ -84,7 +84,7 @@ Also compare the table catalog with the `required_tables` tuple in `apps/api/app
 
 1. Confirm the live `alembic_version` state and read-only catalog results. Reconcile them with this runbook; do not rely solely on the historical tracker.
 2. Take and verify a production backup. Confirm a restore rehearsal is available and record the recovery point.
-3. Review the complete migration SQL from the actual production revision to `0105_pos_peripheral_delivery_retry_lease`, including both merge parents. Confirm expected table/column/index state and grants before execution.
+3. Review the complete migration SQL from the actual production revision to `0192_client_invitation_delivery_tracking`, including all merge parents. First run `alembic heads` and `alembic history` from the exact release commit; stop if the graph has more than one head or differs from the reviewed chain. Confirm expected table/column/index state and grants before execution.
 4. Validate the full upgrade on an isolated restored copy of the production schema/data, or an equivalent protected rehearsal. Run the backend migration, RLS, branch-isolation, audit-immutability, auth/MFA and API integration suites.
 5. Schedule a controlled migration window. Use the existing Render API service's approved migration mechanism and the existing production database. Do not run migrations from an unreviewed ad-hoc shell or from multiple API replicas concurrently.
 6. Apply the complete Alembic upgrade to the repository head only after the preflight and restore checks pass. Do not hand-edit `alembic_version`.
@@ -94,7 +94,7 @@ Also compare the table catalog with the `required_tables` tuple in `apps/api/app
 
 ## Acceptance criteria
 
-- Alembic reports the intended single head `0105_pos_peripheral_delivery_retry_lease`.
+- Alembic reports exactly one head, `0192_client_invitation_delivery_tracking`, after confirming that this remains the head of the exact release commit.
 - Every table required by `_verify_rls_database_boundary` exists and has ENABLE + FORCE RLS + a policy.
 - Every public table with `branch_id` has the restrictive `onecore_branch_scope_restrictive` policy for `onecore_api`.
 - `audit_event_insert` exists and the enabled `trg_audit_events_immutable` trigger is present.
