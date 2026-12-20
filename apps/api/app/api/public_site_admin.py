@@ -24,6 +24,15 @@ router = APIRouter(tags=["public website governance"])
 SECTIONS = {"pages", "homepage", "products", "solutions", "testimonials", "awards", "news", "faqs", "community", "events", "careers", "docs",
             "partners", "trust", "maintenance"}
 PUBLIC_CONTACT_CONFIG_KEY = "onecore_public_contact"
+PUBLIC_NAVIGATION_CONFIG_KEY = "onecore_public_navigation"
+DEFAULT_PUBLIC_NAVIGATION = [
+ {"label":"Home","path":"/","sort_order":10,"is_visible":True},
+ {"label":"Solutions","path":"/solutions","sort_order":20,"is_visible":True},
+ {"label":"Services","path":"/services","sort_order":30,"is_visible":True},
+ {"label":"Products","path":"/products","sort_order":40,"is_visible":True},
+ {"label":"About","path":"/about","sort_order":50,"is_visible":True},
+ {"label":"Trust & Security","path":"/trust","sort_order":60,"is_visible":True},
+]
 
 
 class ContactOfficeIn(BaseModel):
@@ -65,6 +74,94 @@ def _public_contact_profile(db: Session) -> dict:
     except ValidationError as exc:
         raise HTTPException(500, "OneCore public contact profile is invalid; correct it in administration") from exc
 
+class NavigationItemIn(BaseModel):
+    label: str = Field(min_length=1, max_length=60)
+    path: str = Field(min_length=1, max_length=240)
+    sort_order: int = Field(default=100, ge=0, le=10000)
+    is_visible: bool = True
+
+
+class PublicNavigationIn(BaseModel):
+    items: list[NavigationItemIn] = Field(default_factory=list, max_length=30)
+    reason: str = Field(default="Updated public website navigation", min_length=5, max_length=500)
+
+
+def _validate_public_navigation(items):
+    clean, paths = [], set()
+    for item in items:
+        value = item.model_dump() if isinstance(item, NavigationItemIn) else dict(item)
+        path = value["path"].strip()
+        if not path.startswith("/") or path.startswith("//") or "\\" in path:
+            raise HTTPException(422, "Navigation destinations must be safe local public paths")
+        if path.startswith(("/admin", "/superadmin", "/app", "/account", "/staff", "/client", "/ceo")):
+            raise HTTPException(422, "Private workspace routes cannot be added to public navigation")
+        if path in paths:
+            raise HTTPException(409, "Navigation destinations must be unique")
+        paths.add(path)
+        value["path"] = path
+        value["label"] = value["label"].strip()
+        clean.append(value)
+    return sorted(clean, key=lambda item: (item["sort_order"], item["label"].lower()))
+
+
+def _public_navigation_value(db: Session, include_hidden=False):
+    row = db.query(PlatformGlobalConfig).filter_by(
+        config_key=PUBLIC_NAVIGATION_CONFIG_KEY, is_current=True
+    ).first()
+    items = (row.value or {}).get("items", DEFAULT_PUBLIC_NAVIGATION) if row else DEFAULT_PUBLIC_NAVIGATION
+    clean = _validate_public_navigation([NavigationItemIn(**item) for item in items])
+    return {
+        "items": [item for item in clean if include_hidden or item["is_visible"]],
+        "version": row.version if row else 0,
+        "updated_at": row.created_at.isoformat() if row else None,
+    }
+
+
+@router.get("/api/v1/public-site/navigation")
+def public_site_navigation(db: Session = Depends(get_db), response: Response | None = None):
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+    return _public_navigation_value(db)
+
+
+@router.get("/api/v1/admin/public-site/navigation")
+def admin_public_site_navigation(
+    user: User = Depends(require_platform_permission("global_config.read")),
+    db: Session = Depends(get_db),
+):
+    return _public_navigation_value(db, include_hidden=True)
+
+
+@router.put("/api/v1/admin/public-site/navigation")
+def save_public_site_navigation(
+    payload: PublicNavigationIn,
+    user: User = Depends(require_platform_permission("global_config.manage")),
+    db: Session = Depends(get_db),
+):
+    items = _validate_public_navigation(payload.items)
+    latest = db.query(PlatformGlobalConfig).filter_by(
+        config_key=PUBLIC_NAVIGATION_CONFIG_KEY
+    ).order_by(PlatformGlobalConfig.version.desc()).with_for_update().first()
+    version = (latest.version if latest else 0) + 1
+    db.query(PlatformGlobalConfig).filter_by(
+        config_key=PUBLIC_NAVIGATION_CONFIG_KEY, is_current=True
+    ).update({"is_current": False})
+    row = PlatformGlobalConfig(
+        config_key=PUBLIC_NAVIGATION_CONFIG_KEY, version=version, value={"items": items},
+        reason=payload.reason.strip(), is_current=True, created_by_user_id=user.id,
+    )
+    db.add(row)
+    db.add(AuditEvent(
+        organization_id=None, actor_user_id=user.id, action="public_site.navigation.updated",
+        resource_type="global_config", resource_id=PUBLIC_NAVIGATION_CONFIG_KEY,
+        detail=f"version={version};items={len(items)};reason={payload.reason.strip()}",
+    ))
+    db.commit()
+    db.refresh(row)
+    return _public_navigation_value(db, include_hidden=True)
+
+
 class ContentIn(BaseModel):
     section: str = Field(min_length=2, max_length=32)
     title: str = Field(min_length=2, max_length=200)
@@ -78,6 +175,13 @@ class ContentIn(BaseModel):
     expires_at: datetime | None = None
     media_id: str | None = Field(default=None, max_length=64)
     sort_order: int = Field(default=100, ge=0, le=10000)
+    content_type: Literal["section", "hero_slide", "product"] = "section"
+    eyebrow: str = Field(default="", max_length=120)
+    accent_text: str = Field(default="", max_length=120)
+    primary_cta_label: str = Field(default="", max_length=80)
+    primary_cta_url: str = Field(default="", max_length=500)
+    secondary_cta_label: str = Field(default="", max_length=80)
+    secondary_cta_url: str = Field(default="", max_length=500)
 
 class ContentPatch(BaseModel):
     title: str | None = Field(default=None, min_length=2, max_length=200)
@@ -92,6 +196,20 @@ class ContentPatch(BaseModel):
     slug: str | None = Field(default=None, min_length=1, max_length=180, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
     media_id: str | None = Field(default=None, max_length=64)
     sort_order: int | None = Field(default=None, ge=0, le=10000)
+    content_type: Literal["section", "hero_slide", "product"] | None = None
+    eyebrow: str | None = Field(default=None, max_length=120)
+    accent_text: str | None = Field(default=None, max_length=120)
+    primary_cta_label: str | None = Field(default=None, max_length=80)
+    primary_cta_url: str | None = Field(default=None, max_length=500)
+    secondary_cta_label: str | None = Field(default=None, max_length=80)
+    secondary_cta_url: str | None = Field(default=None, max_length=500)
+
+def _validate_cta_url(value):
+    if not value:
+        return
+    if not (value.startswith("/") and not value.startswith("//")) and not value.startswith(("https://", "http://", "mailto:", "tel:")):
+        raise HTTPException(422, "CTA destinations must be local paths or valid web/contact links")
+
 
 def _out(row):
     payload = row.payload or {}
@@ -99,7 +217,11 @@ def _out(row):
             "slug": payload.get("slug"), "summary": payload.get("summary", ""), "sort_order": (payload.get("sort_order") if payload.get("sort_order") is not None else 100),
             "body": payload.get("body", ""), "image_url": ("/api/v1/public-site/media/" + payload["media_id"] if payload.get("media_id") else payload.get("image_url")), "media_id": payload.get("media_id"),
             "audience": payload.get("audience", "public"), "seo_title": payload.get("seo_title", ""),
-            "seo_description": payload.get("seo_description", ""), "status": row.status,
+            "seo_description": payload.get("seo_description", ""), "content_type": payload.get("content_type", "section"),
+            "eyebrow": payload.get("eyebrow", ""), "accent_text": payload.get("accent_text", ""),
+            "primary_cta_label": payload.get("primary_cta_label", ""), "primary_cta_url": payload.get("primary_cta_url", ""),
+            "secondary_cta_label": payload.get("secondary_cta_label", ""), "secondary_cta_url": payload.get("secondary_cta_url", ""),
+            "status": row.status,
             "scheduled_at": payload.get("scheduled_at"), "expires_at": payload.get("expires_at"),
             "created_at": row.created_at.isoformat(), "updated_at": row.updated_at.isoformat(),
             "owner_user_id": row.owner_user_id, "reviewer_user_id": payload.get("reviewer_user_id")}
@@ -200,6 +322,10 @@ def create_content(data: ContentIn, user: User = Depends(require_platform_permis
            and r.status != "archived" for r in duplicate):
         raise HTTPException(409, "A content item with this section and slug already exists")
     _ensure_media_exists(db, data.media_id)
+    _validate_cta_url(data.primary_cta_url)
+    _validate_cta_url(data.secondary_cta_url)
+    if data.content_type == "hero_slide" and data.section != "homepage":
+        raise HTTPException(422, "Hero slides must belong to the homepage section")
     payload = data.model_dump(mode="json")
     payload["_revisions"] = [{
         "version": 1, "changed_at": datetime.now(timezone.utc).isoformat(),
@@ -230,10 +356,16 @@ def update_content(content_id: int, data: ContentPatch,
         if any(other.id != row.id and (other.payload or {}).get("section") == next_section and (other.payload or {}).get("slug") == next_slug and other.status != "archived" for other in duplicates):
             raise HTTPException(409, "A content item with this section and slug already exists")
     _ensure_media_exists(db, changes.get("media_id", (row.payload or {}).get("media_id")))
+    _validate_cta_url(changes.get("primary_cta_url", (row.payload or {}).get("primary_cta_url", "")))
+    _validate_cta_url(changes.get("secondary_cta_url", (row.payload or {}).get("secondary_cta_url", "")))
+    if changes.get("content_type", (row.payload or {}).get("content_type", "section")) == "hero_slide" and next_section != "homepage":
+        raise HTTPException(422, "Hero slides must belong to the homepage section")
     existing_payload = row.payload or {}
     revision_snapshot = {key: existing_payload.get(key) for key in (
         "section", "title", "slug", "summary", "body", "image_url", "audience",
         "seo_title", "seo_description", "expires_at", "media_id", "sort_order",
+        "content_type", "eyebrow", "accent_text", "primary_cta_label", "primary_cta_url",
+        "secondary_cta_label", "secondary_cta_url",
     )}
     revision_snapshot.update(changes)
     revisions = list(existing_payload.get("_revisions") or [])
@@ -780,6 +912,8 @@ def public_content(section: str, db: Session = Depends(get_db), slug: str | None
         payload = row.payload or {}
         if payload.get("section") != section or payload.get("audience", "public") != "public":
             continue
+        if payload.get("is_visible", True) is False:
+            continue
         if slug and payload.get("slug") != slug:
             continue
         expires = payload.get("expires_at")
@@ -799,6 +933,10 @@ def public_content(section: str, db: Session = Depends(get_db), slug: str | None
             "body": payload.get("body", ""), "image_url": ("/api/v1/public-site/media/" + payload["media_id"] if payload.get("media_id") else payload.get("image_url")),
             "seo_title": payload.get("seo_title", ""),
             "seo_description": payload.get("seo_description", ""),
+            "content_type": payload.get("content_type", "section"),
+            "eyebrow": payload.get("eyebrow", ""), "accent_text": payload.get("accent_text", ""),
+            "primary_cta_label": payload.get("primary_cta_label", ""), "primary_cta_url": payload.get("primary_cta_url", ""),
+            "secondary_cta_label": payload.get("secondary_cta_label", ""), "secondary_cta_url": payload.get("secondary_cta_url", ""),
             "published_at": payload.get("published_at"), "updated_at": row.updated_at.isoformat(),
         })
     output.sort(key=lambda item: (item.get("sort_order", 100), item.get("published_at") or ""))
