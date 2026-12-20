@@ -13,7 +13,9 @@ function useSectionBackground(slot: string) {
     queryKey: ["public-site-appearance"],
     queryFn: () => apiRequest<PublicAppearance>("/public-site/appearance"),
     retry: false,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 0,
+    refetchInterval: 3000,
+    refetchOnWindowFocus: true,
   });
   const path = query.data?.section_backgrounds?.[slot];
   const settings = query.data?.section_background_settings?.[slot] ?? {};
