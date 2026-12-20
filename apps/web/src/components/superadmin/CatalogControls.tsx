@@ -13,6 +13,17 @@ type Props = {
 };
 const input = "mt-1 h-10 w-full rounded-md border bg-background px-3";
 const area = "mt-1 w-full rounded-md border bg-background p-3 font-mono text-xs";
+const humanLabel = (value: unknown) => String(value ?? "—").replace(/[._-]+/g, " ").replace(/\s+/g, " ").trim().replace(/\b\w/g, (letter) => letter.toUpperCase()) || "—";
+const formatCell = (value: unknown, key: string) => {
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (Array.isArray(value)) return value.length ? value.map(item => typeof item === "string" ? humanLabel(item) : String(item)).join(", ") : "None";
+  if (typeof value === "object") return "Structured details available";
+  if (/severity/i.test(key)) return String(value).toUpperCase();
+  if (/status|role|action|mode|type|environment|scope|provider|category|permission|state|outcome/i.test(key) || /[._]/.test(String(value))) return humanLabel(value);
+  return String(value);
+};
+
 function Field({
   label,
   value,
@@ -79,7 +90,7 @@ function Panel({
               <tr>
                 {columns.map((k) => (
                   <th key={k} className="p-2 capitalize">
-                    {k.replaceAll("_", " ")}
+                    {humanLabel(k)}
                   </th>
                 ))}
                 {(edit || publish) && <th className="p-2">Actions</th>}
@@ -90,7 +101,7 @@ function Panel({
                 <tr key={String(row.id ?? row.config_key)} className="border-t">
                   {columns.map((k) => (
                     <td key={k} className="max-w-[240px] truncate p-2">
-                      {typeof row[k] === "object" ? JSON.stringify(row[k]) : String(row[k] ?? "—")}
+                      {formatCell(row[k], k)}
                     </td>
                   ))}
                   {(edit || publish) && (
