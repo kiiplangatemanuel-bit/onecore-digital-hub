@@ -139,7 +139,7 @@ function CeoDashboard() {
         <div><p className="text-xs font-bold uppercase tracking-[.24em] text-cyan-300">OneCore · Executive Office</p>
           <h1 className="mt-2 text-3xl font-bold md:text-4xl">CEO Dashboard</h1>
           <p className="mt-2 text-sm text-slate-400">Executive performance, decisions and business health.</p></div>
-        <div className="flex gap-2"><Link to="/admin/project-delivery" className="rounded-lg border border-white/20 px-4 py-2 text-sm hover:bg-white/10">Client projects</Link><Link to="/app/workflows" className="rounded-lg border border-white/20 px-4 py-2 text-sm hover:bg-white/10">Workflow workspace</Link><Link to="/staffs/messages" className="rounded-lg bg-cyan-300 px-4 py-2 text-sm font-semibold text-slate-950">Messages</Link></div>
+        <div className="flex gap-2"><Link to="/admin/project-delivery" className="rounded-lg border border-white/20 px-4 py-2 text-sm hover:bg-white/10">Client projects</Link><Link to="/staffs/messages" className="rounded-lg bg-cyan-300 px-4 py-2 text-sm font-semibold text-slate-950">Messages</Link></div>
       </header>
       {error && <div role="alert" className="rounded-xl border border-amber-400/40 bg-amber-400/10 p-4 text-sm text-amber-100">{error}. Sign in using a CEO-authorized account.</div>}
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -362,7 +362,6 @@ function CeoCorporateDocumentDesk() {
               {row.status==="approved"&&!row.signature&&<button disabled={!!busy} onClick={()=>void action(`/corporate/contracts/${row.id}/sign?reason=CEO%20authorised%20contract%20signature`,`contract-sign-${row.id}`)} className="rounded bg-violet-300 px-3 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-50">CEO sign</button>}
               {row.signature&&<button disabled={!!busy} onClick={()=>void action(`/corporate/contracts/${row.id}/verify`,`contract-verify-${row.id}`,"GET")} className="rounded border border-emerald-300/50 px-3 py-1.5 text-xs text-emerald-200 disabled:opacity-50">Verify signature</button>}
               {row.signature&&<button onClick={()=>void downloadContract(row.id,row.contract_number??String(row.id))} className="rounded border border-white/20 px-3 py-1.5 text-xs text-slate-200">Download signed PDF</button>}
-              {row.signature&&<button onClick={()=>void downloadContract(row.id,row.contract_number??String(row.id))} className="rounded border border-white/20 px-3 py-1.5 text-xs">Download signed PDF</button>}
             </div>
           </article>)}
         </div>
@@ -376,7 +375,6 @@ function CeoCorporateDocumentDesk() {
               {row.status==="approved"&&!row.signature&&<button disabled={!!busy} onClick={()=>void action(`/corporate/documents/${row.id}/sign?reason=CEO%20authorised%20document%20signature`,`document-sign-${row.id}`)} className="rounded bg-violet-300 px-3 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-50">CEO sign</button>}
               {row.signature&&<button disabled={!!busy} onClick={()=>void action(`/corporate/documents/${row.id}/verify`,`document-verify-${row.id}`,"GET")} className="rounded border border-emerald-300/50 px-3 py-1.5 text-xs text-emerald-200 disabled:opacity-50">Verify signature</button>}
               {row.signature&&<button onClick={()=>void downloadDocument(row.id,row.name||`onecore-document-${row.id}`) className="rounded border border-white/20 px-3 py-1.5 text-xs text-slate-200">Download signed file</button>}
-              {row.signature&&<button onClick={()=>void downloadDocument(row.id,row.name??String(row.id))} className="rounded border border-white/20 px-3 py-1.5 text-xs">Download verified file</button>}
             </div>
           </article>)}
         </div>
