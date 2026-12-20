@@ -24,6 +24,5 @@ pause POS, or block workflows. Scheduling is represented by `starts_at` and
 `expires_at`; clients should poll the endpoint and render a non-blocking banner.
 
 ## Mandatory attribution
-`GET /api/v1/branding/footer` returns the mandatory footer wording. All public and
 customer-facing frontend templates must render this server-owned value; tenant
 settings must not be allowed to hide or replace it.
