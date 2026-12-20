@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest, apiDownload, apiDownloadAsset, getAccessToken, getActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
+import { LegalDocumentsManager } from "@/components/superadmin/LegalDocumentsManager";
 
 type Dashboard = {
   generated_at: string;
@@ -216,6 +217,7 @@ function CeoDashboard() {
             <div className="mt-3 flex gap-2"><button disabled={decision.isPending} onClick={()=>decision.mutate({id:row.id,decision:"approve",comment:comments[row.id]??""})} className="rounded-lg bg-emerald-300 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50">Approve</button><button disabled={decision.isPending || !(comments[row.id]??"").trim()} onClick={()=>decision.mutate({id:row.id,decision:"reject",comment:comments[row.id]??""})} className="rounded-lg border border-rose-400/50 px-4 py-2 text-sm font-semibold text-rose-200 disabled:opacity-50">Reject</button></div>
           </div>)}</div>}
       </section>
+      <LegalDocumentsManager enabled={true} canSignDocuments={true} canManageDocuments={false} />
       <CeoCorporateDocumentDesk />
       <CeoQuotationInbox />
       <footer className="flex flex-wrap justify-between gap-3 border-t border-white/10 pt-4 text-xs text-slate-500"><span>Executive data is read from the existing OneCore database.</span><span>Updated {dashboard.data?.generated_at ? new Date(dashboard.data.generated_at).toLocaleString() : "—"}</span></footer>
