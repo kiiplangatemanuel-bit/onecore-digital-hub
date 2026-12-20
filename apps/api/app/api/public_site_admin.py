@@ -100,6 +100,8 @@ def _validate_public_navigation(items):
         paths.add(path)
         value["path"] = path
         value["label"] = value["label"].strip()
+        if not value["label"]:
+            raise HTTPException(422, "Navigation labels cannot be blank")
         clean.append(value)
     return sorted(clean, key=lambda item: (item["sort_order"], item["label"].lower()))
 
@@ -127,7 +129,7 @@ def public_site_navigation(db: Session = Depends(get_db), response: Response | N
 
 @router.get("/api/v1/admin/public-site/navigation")
 def admin_public_site_navigation(
-    user: User = Depends(require_platform_permission("global_config.read")),
+    user: User = Depends(require_platform_permission("notices.read")),
     db: Session = Depends(get_db),
 ):
     return _public_navigation_value(db, include_hidden=True)
@@ -136,7 +138,7 @@ def admin_public_site_navigation(
 @router.put("/api/v1/admin/public-site/navigation")
 def save_public_site_navigation(
     payload: PublicNavigationIn,
-    user: User = Depends(require_platform_permission("global_config.manage")),
+    user: User = Depends(require_platform_permission("notices.create")),
     db: Session = Depends(get_db),
 ):
     items = _validate_public_navigation(payload.items)
@@ -407,6 +409,8 @@ def restore_content_revision(content_id: int, version: int,
     current_snapshot = {key: payload.get(key) for key in (
         "section", "title", "slug", "summary", "body", "image_url", "audience",
         "seo_title", "seo_description", "expires_at", "media_id", "sort_order",
+        "content_type", "eyebrow", "accent_text", "primary_cta_label", "primary_cta_url",
+        "secondary_cta_label", "secondary_cta_url",
     )}
     revisions.append({
         "version": len(revisions) + 1, "changed_at": datetime.now(timezone.utc).isoformat(),
