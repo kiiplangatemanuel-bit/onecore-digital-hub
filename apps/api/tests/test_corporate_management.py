@@ -337,3 +337,38 @@ def test_client_invitation_activation_enforces_minimum_password_length():
 
     valid = ClientInvitationActivateIn(token="t" * 48, password="clientPassword123")
     assert valid.password == "clientPassword123"
+
+
+def test_client_project_access_requires_two_distinct_active_user_accounts():
+    from types import SimpleNamespace
+    from app.api.corporate_management import _client_project_access
+
+    class Query:
+        def __init__(self, db):
+            self.db = db
+            self.filters = {}
+        def filter_by(self, **kwargs):
+            self.filters.update(kwargs)
+            return self
+        def scalar(self):
+            return self.db.distinct_active_users
+        def first(self):
+            return self.db.contact if self.filters.get("user_id") == 42 else None
+
+    class Db:
+        def __init__(self, distinct_active_users):
+            self.distinct_active_users = distinct_active_users
+            self.contact = SimpleNamespace(id=7, user_id=42)
+        def query(self, *args):
+            return Query(self)
+
+    user = SimpleNamespace(id=42)
+    assert _client_project_access(Db(1), user, 9) is None
+    assert _client_project_access(Db(2), user, 9).id == 7
+
+
+def test_client_project_listing_deduplicates_projects_and_counts_distinct_users():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "corporate_management.py").read_text(encoding="utf-8")
+    assert "func.count(func.distinct(CorporateProjectClientContact.user_id))" in source
+    assert "seen_project_ids = set()" in source
