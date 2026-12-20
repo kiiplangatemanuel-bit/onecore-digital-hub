@@ -3,7 +3,7 @@
 **Document owner:** OneCore Digital Hub  
 **Audience:** OneCore leadership, product engineering, implementation, operations and authorized client stakeholders  
 **Status:** Company master plan / controlled reference  
-**Branding standard:** Client identity first; client portals carry “Powered by OneCore” linking to https://onecore.co.ke.
+**Branding standard:** Client identity first; customer portals display the client's own identity without platform attribution.
 
 ## 1. Executive direction
 
@@ -80,7 +80,7 @@ No customer data may be copied into demos or QA without explicit authorization a
 
 ## 7. Branding and domains
 
-Client identity is primary: client name, logo, colours and domain/subdomain are configured for each deployment. Client portals include “Powered by OneCore” linking to https://onecore.co.ke. Do not replace the client's identity with OneCore branding. Public OneCore marketing pages follow their own footer rules. Domain ownership, DNS, TLS certificate renewal and branding approval are recorded during implementation.
+Client identity is primary: client name, logo, colours and domain/subdomain are configured for each deployment. Do not replace the client's identity with OneCore branding. Public OneCore marketing pages follow their own footer rules. Domain ownership, DNS, TLS certificate renewal and branding approval are recorded during implementation.
 
 ## 8. Superadmin operating centre
 
@@ -159,4 +159,3 @@ A product is ready to sell/deploy only when its scope is explicitly released, fr
 A client deployment is ready only when the client's configuration, access, data migration, integrations, testing, training, go-live approval and handover are complete.
 
 ---
-**Powered by OneCore** · https://onecore.co.ke
