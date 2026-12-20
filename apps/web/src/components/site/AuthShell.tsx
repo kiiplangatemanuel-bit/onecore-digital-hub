@@ -29,13 +29,18 @@ export function AuthShell({
   const tenantHost = !!hostname && !isPlatformHostname(hostname);
   const publicAppearance = useQuery({
     queryKey: ["public-site-appearance"],
-    queryFn: () => apiRequest<{ auth_background_url?: string | null; auth_background_content_type?: string | null }>("/public-site/appearance"),
+    queryFn: () => apiRequest<{ auth_background_url?: string | null; auth_background_content_type?: string | null; auth_background_settings?: { position?: string; fit?: "cover" | "contain" | "fill"; overlay?: number; scale?: number } }>("/public-site/appearance"),
     enabled: !tenantHost,
     retry: false,
     staleTime: 5 * 60 * 1000,
   });
   const authBackgroundUrl = publicAppearance.data?.auth_background_url && getApiBaseUrl() ? getApiBaseUrl() + publicAppearance.data.auth_background_url : null;
   const authBackgroundIsVideo = publicAppearance.data?.auth_background_content_type?.startsWith("video/");
+  const authSettings = publicAppearance.data?.auth_background_settings ?? {};
+  const authPosition = authSettings.position ?? "center";
+  const authFit = authSettings.fit ?? "cover";
+  const authScale = Math.min(200, Math.max(50, authSettings.scale ?? 100));
+  const authOverlay = Math.min(90, Math.max(0, authSettings.overlay ?? 45));
   const tenantBrandQuery = useQuery({
     queryKey: ["tenant-public-brand", hostname],
     queryFn: () =>
@@ -59,14 +64,14 @@ export function AuthShell({
       {authBackgroundUrl && (
         <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden" aria-hidden="true">
           {authBackgroundIsVideo ? (
-            <video src={authBackgroundUrl} autoPlay muted loop playsInline className="h-full w-full object-cover" />
+            <video src={authBackgroundUrl} autoPlay muted loop playsInline className="h-full w-full" style={{ objectFit: authFit, objectPosition: authPosition, transform: `scale(${authScale / 100})` }} />
           ) : (
-            <img src={authBackgroundUrl} alt="" className="h-full w-full object-cover" />
+            <img src={authBackgroundUrl} alt="" className="h-full w-full" style={{ objectFit: authFit, objectPosition: authPosition, transform: `scale(${authScale / 100})` }} />
           )}
-          <div className="absolute inset-0 bg-slate-950/45" />
+          <div className="absolute inset-0 bg-slate-950" style={{ opacity: authOverlay / 100 }} />
         </div>
       )}
-      <div className="relative z-10 flex flex-col bg-background/85 px-5 py-6 backdrop-blur-md md:px-10 lg:px-14">
+      <div className="relative z-10 flex flex-col bg-background/75 px-5 py-6 backdrop-blur-md md:px-10 lg:px-14">
         <div className="flex items-center justify-between">
           {tenantHost ? (
             <a
