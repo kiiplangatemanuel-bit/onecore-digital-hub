@@ -13,11 +13,6 @@ Source: OneCore Complete Ecosystem & Workflow Master Specification, addendum pag
 - Enforce host-to-tenant mapping at edge and application layers; reject unknown hosts.
 - Audit domain, verification, certificate, redirect and administrative events.
 
-## Mandatory global OneCore attribution
-Exact footer text: **Powered by OneCore**
-- Render in every customer-facing OneCore page footer, including tenant custom domains.
-- Link to the configured canonical corporate URL.
-- Implement centrally; tenant admins and page builders cannot hide or obscure it.
 - Ensure responsive/accessibility compatibility and test all themes/routes/modules.
 - Any exception requires separate OneCore company-level authorization.
 
