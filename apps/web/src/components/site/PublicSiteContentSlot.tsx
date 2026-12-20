@@ -43,7 +43,9 @@ export function PublicSiteContentSlot({ sections, slug }: { sections: string[]; 
           `/public-site/${encodeURIComponent(section)}${slug ? "?slug=" + encodeURIComponent(slug) : ""}`,
         ),
       enabled: isApiConfigured(),
-      staleTime: 30_000,
+      staleTime: 0,
+      refetchInterval: 3000,
+      refetchOnWindowFocus: true,
       retry: 1,
     })),
   });
