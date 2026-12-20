@@ -206,6 +206,8 @@ def test_client_invitation_delivery_migration_is_private_and_additive():
     assert "invitation_email_delivery_id" in source
     assert "identity_email_client_invitation_admin_select" in source
     assert "identity_email_client_invitation_admin_cancel" in source
+    assert "identity_email_provider_callback_select" in source
+    assert "identity_email_provider_callback_update" in source
     assert "client_project_invitation" in source
 
 
