@@ -469,3 +469,23 @@ main#main section:not(.surface-ink) select,
     animation-duration: .01ms !important;
   }
 }
+
+
+/* Published OneCore public-site theme tokens. */
+:root[data-public-theme="active"] body:has([data-onecore-public-header]) {
+  font-family: var(--public-font-body, ui-sans-serif, system-ui, sans-serif);
+  font-size: var(--public-body-size, 16px);
+}
+:root[data-public-theme="active"] body:has([data-onecore-public-header]) h1,
+:root[data-public-theme="active"] body:has([data-onecore-public-header]) h2,
+:root[data-public-theme="active"] body:has([data-onecore-public-header]) h3,
+:root[data-public-theme="active"] body:has([data-onecore-public-header]) .font-display {
+  font-family: var(--public-font-heading, ui-sans-serif, system-ui, sans-serif);
+}
+:root[data-public-theme="active"] body:has([data-onecore-public-header]) h1 { font-size: calc(1em * var(--public-heading-scale, 1)); }
+:root[data-public-theme="active"] [data-onecore-public-header] {
+  background-color: var(--public-header-background, var(--background));
+}
+:root[data-public-theme="active"] body:has([data-onecore-public-header]) footer {
+  background-color: var(--public-footer-background, inherit);
+}
