@@ -331,7 +331,10 @@ export function PublicWebsitePanel() {
               <label className="text-xs font-medium">
                 Content type
                 <select value={form.content_type}
-                  onChange={(e) => setForm({ ...form, content_type: e.target.value as Draft["content_type"] })}
+                  onChange={(e) => {
+                    const content_type = e.target.value as Draft["content_type"];
+                    setForm({ ...form, content_type, section: content_type === "hero_slide" ? "homepage" : content_type === "product" ? "products" : form.section });
+                  }}
                   className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm">
                   <option value="section">Homepage / page section</option>
                   <option value="hero_slide">Homepage carousel slide</option>
