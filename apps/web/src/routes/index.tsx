@@ -456,13 +456,25 @@ function Home() {
             ["Our mission","Bridge the gap between technology and the real needs of organisations through useful, dependable digital solutions."],
             ["Our vision","Be a trusted technology partner helping organisations across Africa achieve lasting progress through innovation."],
             ["Our values","Craftsmanship, excellence, integrity and collaboration guide how we design, deliver and support every solution."]
-          ].map(([title,body]) => <article key={title} className="rounded-xl border bg-card p-6"><h3 className="text-lg font-semibold">{title}</h3><p className="mt-3 text-sm leading-7 text-muted-foreground">{body}</p></article>)}
+          ].map(([title,body]) => <article key={title} className="rounded-2xl border bg-card p-6 shadow-sm transition duration-300 hover:-translate-y-1 hover:shadow-lg"><h3 className="text-lg font-semibold">{title}</h3><p className="mt-3 text-sm leading-7 text-muted-foreground">{body}</p></article>)}
         </div>
       </Section>
 
+      <section className="bg-[#08274b] py-8 text-white">
+        <div className="container-page grid gap-5 sm:grid-cols-2 lg:grid-cols-5">
+          {[
+            [Sparkles,"Innovation driven","Practical technology shaped around real work."],
+            [ShieldCheck,"Secure & reliable","Governance and access controls built in."],
+            [Building2,"Customer focused","Solutions designed around each organisation."],
+            [Workflow,"Connected operations","People, processes and information together."],
+            [ArrowUpRight,"Long-term partner","Support from strategy through delivery."],
+          ].map(([Icon,title,body])=>{const I=Icon as typeof Sparkles;return <div key={title as string} className="flex items-start gap-3 rounded-xl border border-white/10 bg-white/5 p-4 transition hover:bg-white/10"><I className="mt-0.5 size-5 shrink-0 text-sky-300"/><div><h3 className="text-sm font-semibold">{title as string}</h3><p className="mt-1 text-xs leading-5 text-blue-100/70">{body as string}</p></div></div>;})}
+        </div>
+      </section>
+
       <Section eyebrow="Solutions by industry" title="Solutions for the sectors that keep our economy moving." intro="From education and healthcare to finance, government and enterprise, we shape technology around the realities of each industry.">
-        <div className="grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-3">
-          {sectors.slice(0,9).map((sector) => { const Icon=sector.icon; return <Link key={sector.slug} to="/products/$slug" params={{slug:sector.slug}} className="group bg-card p-6 transition hover:bg-accent/40 md:p-7"><span className="inline-flex rounded-lg bg-primary/10 p-2.5 text-primary"><Icon className="size-5"/></span><h3 className="mt-5 text-lg font-semibold">{sector.title}</h3><p className="mt-2 min-h-16 text-sm leading-6 text-muted-foreground">{sector.detail}</p><span className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-primary">Explore solution <ArrowUpRight className="size-4"/></span></Link>; })}
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {sectors.slice(0,9).map((sector) => { const Icon=sector.icon; return <Link key={sector.slug} to="/products/$slug" params={{slug:sector.slug}} className="group rounded-2xl border bg-card p-6 shadow-sm transition duration-300 hover:-translate-y-1 hover:shadow-lg md:p-7"><span className="inline-flex rounded-lg bg-primary/10 p-2.5 text-primary"><Icon className="size-5"/></span><h3 className="mt-5 text-lg font-semibold">{sector.title}</h3><p className="mt-2 min-h-16 text-sm leading-6 text-muted-foreground">{sector.detail}</p><span className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-primary">Explore solution <ArrowUpRight className="size-4"/></span></Link>; })}
         </div>
         <div className="mt-7"><Button variant="outline" asChild><Link to="/solutions">View all industry solutions <ArrowRight /></Link></Button></div>
       </Section>
@@ -499,7 +511,7 @@ function Home() {
 
       <Section eyebrow="Technology services" title="Expertise from strategy through delivery." intro="Whether you need a complete digital platform or specialist technical expertise, our services are designed to work together and support your long-term goals.">
         <div className="grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-3">
-          {coreServices.map((service)=>{const Icon=service.icon;return <Link key={service.title} to="/services" className="group bg-card p-6 transition hover:bg-accent/40"><span className="inline-flex rounded-lg bg-primary/10 p-2.5 text-primary"><Icon className="size-5"/></span><h3 className="mt-5 text-lg font-semibold">{service.title}</h3><p className="mt-2 min-h-16 text-sm leading-6 text-muted-foreground">{service.detail}</p><span className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-primary">Learn more <ArrowUpRight className="size-4"/></span></Link>;})}
+          {coreServices.map((service)=>{const Icon=service.icon;return <Link key={service.title} to="/services" className="group rounded-2xl border bg-card p-6 shadow-sm transition duration-300 hover:-translate-y-1 hover:shadow-lg"><span className="inline-flex rounded-lg bg-primary/10 p-2.5 text-primary"><Icon className="size-5"/></span><h3 className="mt-5 text-lg font-semibold">{service.title}</h3><p className="mt-2 min-h-16 text-sm leading-6 text-muted-foreground">{service.detail}</p><span className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-primary">Learn more <ArrowUpRight className="size-4"/></span></Link>;})}
         </div>
       </Section>
 
