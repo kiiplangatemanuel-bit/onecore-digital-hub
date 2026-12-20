@@ -77,10 +77,40 @@ def upgrade() -> None:
                 )
             )
         """)
+        # The Resend/Svix signature is verified in the API before it sets this
+        # transaction-local flag. It grants callback access only to provider
+        # receipt fields for supported transactional-email purposes.
+        op.execute("""
+            CREATE POLICY identity_email_provider_callback_select
+            ON public.identity_email_deliveries
+            FOR SELECT TO onecore_api
+            USING (
+                current_setting('app.identity_email_provider_callback_verified', true) = 'true'
+                AND purpose IN ('payroll_payslip', 'workflow_assignment', 'workflow_escalation',
+                                'document_lifecycle_reminder', 'client_project_invitation')
+            )
+        """)
+        op.execute("""
+            CREATE POLICY identity_email_provider_callback_update
+            ON public.identity_email_deliveries
+            FOR UPDATE TO onecore_api
+            USING (
+                current_setting('app.identity_email_provider_callback_verified', true) = 'true'
+                AND purpose IN ('payroll_payslip', 'workflow_assignment', 'workflow_escalation',
+                                'document_lifecycle_reminder', 'client_project_invitation')
+            )
+            WITH CHECK (
+                current_setting('app.identity_email_provider_callback_verified', true) = 'true'
+                AND purpose IN ('payroll_payslip', 'workflow_assignment', 'workflow_escalation',
+                                'document_lifecycle_reminder', 'client_project_invitation')
+            )
+        """)
 
 
 def downgrade() -> None:
     if op.get_bind().dialect.name == "postgresql":
+        op.execute("DROP POLICY IF EXISTS identity_email_provider_callback_update ON public.identity_email_deliveries")
+        op.execute("DROP POLICY IF EXISTS identity_email_provider_callback_select ON public.identity_email_deliveries")
         op.execute("DROP POLICY IF EXISTS identity_email_client_invitation_admin_cancel ON public.identity_email_deliveries")
         op.execute("DROP POLICY IF EXISTS identity_email_client_invitation_admin_select ON public.identity_email_deliveries")
     with op.batch_alter_table("identity_email_deliveries") as batch:
