@@ -6,7 +6,8 @@ import { ArrowRight, PlugZap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-type PublicAppearance = { section_backgrounds?: Record<string, string> };
+type BackgroundSettings = { position?: string; fit?: "cover" | "contain" | "fill"; overlay?: number; scale?: number };
+type PublicAppearance = { section_backgrounds?: Record<string, string>; section_background_settings?: Record<string, BackgroundSettings> };
 function useSectionBackground(slot: string) {
   const query = useQuery({
     queryKey: ["public-site-appearance"],
@@ -15,7 +16,16 @@ function useSectionBackground(slot: string) {
     staleTime: 5 * 60 * 1000,
   });
   const path = query.data?.section_backgrounds?.[slot];
-  return path && getApiBaseUrl() ? getApiBaseUrl() + path : null;
+  const settings = query.data?.section_background_settings?.[slot] ?? {};
+  return {
+    url: path && getApiBaseUrl() ? getApiBaseUrl() + path : null,
+    imageStyle: {
+      objectPosition: settings.position ?? "center",
+      objectFit: settings.fit ?? "cover",
+      transform: `scale(${Math.min(200, Math.max(50, settings.scale ?? 100)) / 100})`,
+    } as React.CSSProperties,
+    overlay: Math.min(90, Math.max(0, settings.overlay ?? 45)),
+  };
 }
 function sectionSlot(title: ReactNode): string {
   if (typeof title !== "string") return "platform";
@@ -37,8 +47,8 @@ export function PageHero({ eyebrow, title, intro, children }: {
   const background = useSectionBackground("hero");
   return (
     <section className="relative isolate overflow-hidden border-b border-ink-border bg-slate-950">
-      {background && <img src={background} alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover opacity-40" />}
-      {background && <div className="pointer-events-none absolute inset-0 z-10 bg-slate-950/55" />}
+      {background.url && <img src={background.url} alt="" aria-hidden="true" style={background.imageStyle} className="pointer-events-none absolute inset-0 z-0 h-full w-full" />}
+      {background.url && <div className="pointer-events-none absolute inset-0 z-10 bg-slate-950" style={{ opacity: background.overlay / 100 }} />}
       <div className="container-page relative z-20 flex min-h-[22rem] items-center justify-center py-14 text-center md:min-h-[30rem] md:py-20">
         <div className="w-full max-w-4xl rounded-2xl border border-white/20 bg-slate-950/75 p-6 shadow-2xl backdrop-blur-sm md:p-10">
           <p className="eyebrow animate-rise text-primary">{eyebrow}</p>
@@ -57,10 +67,10 @@ export function Section({ eyebrow, title, intro, children, className }: {
   const background = useSectionBackground(sectionSlot(title));
   return (
     <section className={cn("relative isolate overflow-hidden py-10 md:py-14 lg:py-16", className)}>
-      {background && <img src={background} alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover opacity-35" />}
-      {background && <div className="pointer-events-none absolute inset-0 z-10 bg-background/45" />}
+      {background.url && <img src={background.url} alt="" aria-hidden="true" style={background.imageStyle} className="pointer-events-none absolute inset-0 z-0 h-full w-full" />}
+      {background.url && <div className="pointer-events-none absolute inset-0 z-10 bg-background" style={{ opacity: background.overlay / 100 }} />}
       <div className="container-page relative z-20">
-        <div className={cn("rounded-2xl border border-border/70 p-5 shadow-elevated backdrop-blur-sm md:p-8", background ? "bg-background/85" : "bg-background")}>
+        <div className={cn("rounded-2xl border border-border/70 p-5 shadow-elevated backdrop-blur-sm md:p-8", background.url ? "bg-background/85" : "bg-background")}>
           {(eyebrow || title) && <div className="mx-auto mb-8 max-w-3xl text-center">
             {eyebrow && <p className="eyebrow text-primary">{eyebrow}</p>}
             {title && <h2 className="mt-3 text-3xl font-semibold md:text-4xl">{title}</h2>}
@@ -77,8 +87,8 @@ export function CtaBand({ title, body }: { title: string; body: string }) {
   const background = useSectionBackground("cta");
   return (
     <section className="relative isolate overflow-hidden py-10 md:py-14">
-      {background && <img src={background} alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover opacity-40" />}
-      {background && <div className="pointer-events-none absolute inset-0 z-10 bg-slate-950/55" />}
+      {background.url && <img src={background.url} alt="" aria-hidden="true" style={background.imageStyle} className="pointer-events-none absolute inset-0 z-0 h-full w-full" />}
+      {background.url && <div className="pointer-events-none absolute inset-0 z-10 bg-slate-950" style={{ opacity: background.overlay / 100 }} />}
       <div className="container-page relative z-20">
         <div className="relative overflow-hidden rounded-2xl border border-white/15 bg-slate-950/90 px-6 py-12 text-white shadow-2xl backdrop-blur-sm md:px-12 md:py-16">
           <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
