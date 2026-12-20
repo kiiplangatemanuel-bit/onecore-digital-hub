@@ -423,3 +423,14 @@ def test_ceo_can_read_pending_signature_without_generic_signature_manage_permiss
     assert "Depends(current_user)" in handler
     assert '{"ceo", "root_superadmin"}' in handler
     assert 'require_platform_permission("legal_signature.manage")' not in handler
+
+
+def test_ceo_can_list_legal_documents_for_signing_without_edit_permission():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "legal_documents.py").read_text(encoding="utf-8")
+    start = source.index('def list_legal_documents(')
+    end = source.index('@router.', start)
+    handler = source[start:end]
+    assert "Depends(current_user)" in handler
+    assert 'role not in {"ceo", "root_superadmin"}' in handler
+    assert "legal_documents.manage" in handler
