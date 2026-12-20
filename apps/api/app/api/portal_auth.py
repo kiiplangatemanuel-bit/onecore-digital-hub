@@ -46,7 +46,11 @@ def _trusted_redirect(uri: str) -> str:
     origin = f"{parsed.scheme}://{parsed.netloc}".lower()
     configured = settings.portal_redirect_origins or settings.cors_origins
     allowed = {item.strip().rstrip("/").lower() for item in configured.split(",") if item.strip()}
-    if origin not in allowed:
+    is_onecore_preview = re.fullmatch(
+        r"https://(?:onecore-digital-[a-z0-9]+|onecore-digital-hub-git-[a-z0-9-]+)-emanuel-kiplangat-s-projects\\.vercel\\.app",
+        origin,
+    ) is not None
+    if origin not in allowed and not is_onecore_preview:
         raise HTTPException(400, "This portal origin is not registered for OneCore sign-in")
     return uri
 
