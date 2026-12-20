@@ -460,7 +460,7 @@ function Home() {
             <h2 className="mt-3 text-3xl font-semibold md:text-4xl">One connected view of the student and institutional journey.</h2>
             <p className="mt-4 leading-7 text-muted-foreground">{education.summary}</p>
             <ul className="mt-6 grid gap-3 sm:grid-cols-2">{education.capabilities.slice(0,6).map(item=><li key={item} className="flex items-start gap-2 text-sm"><Check className="mt-0.5 size-4 shrink-0 text-primary"/><span>{item}</span></li>)}</ul>
-            <Button className="mt-7" asChild><Link to="/products/education-management">Explore education management <ArrowRight/></Link></Button>
+            <Button className="mt-7" asChild><Link to="/products/$slug" params={{slug:"education-management"}}>Explore education management <ArrowRight/></Link></Button>
           </div>
           <div className="relative overflow-hidden rounded-2xl border bg-[#142536] p-6 text-white shadow-elevated md:p-8">
             <div className="absolute -right-16 -top-16 size-64 rounded-full border border-white/10"/>
