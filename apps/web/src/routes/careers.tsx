@@ -2,7 +2,7 @@ import { createFileRoute, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { BriefcaseBusiness, MapPin, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { SiteLayout } from "@/components/site/SiteLayout";
+import { SiteLayout } from "@/components/site/SiteLayout";\nimport { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
 import { EmptyNotice, PageHero, Section } from "@/components/site/blocks";
 import { api, apiRequest, describeApiError, isApiConfigured } from "@/lib/api";
 import { pageHead } from "@/lib/site";
@@ -27,7 +27,9 @@ function Careers() {
     queryFn: api.listPublicVacancies,
     enabled: configured && pathname === "/careers",
     retry: 1,
-    staleTime: 60_000,
+    staleTime: 0,
+    refetchInterval: 3000,
+    refetchOnWindowFocus: true,
   });
   if (pathname !== "/careers") return <Outlet />;
 
