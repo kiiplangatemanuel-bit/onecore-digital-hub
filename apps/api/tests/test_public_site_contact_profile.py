@@ -155,7 +155,6 @@ def test_admin_contact_profile_save_is_versioned_and_audited():
             "copyright_text": "All rights reserved.",
             "copyright_year_mode": "automatic",
             "copyright_year": None,
-            "powered_by_text": "Powered by OneCore",
             "offices": [],
         },
         "version": 1,
