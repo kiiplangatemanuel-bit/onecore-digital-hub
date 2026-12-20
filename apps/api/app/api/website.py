@@ -260,7 +260,6 @@ def get_public_website(
             "animation_style": str(settings.get("animation_style") or "none"),
         },
         "pages": public_pages,
-        "footer_attribution": "Powered by OneCore Solutions Ltd",
     }
 
 
