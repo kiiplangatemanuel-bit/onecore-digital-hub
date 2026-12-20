@@ -1626,10 +1626,15 @@ def accept_project_client_invitation(payload: ClientInvitationAcceptIn,
     return {"accepted": True, "project_id": row.project_id,
             "message": "Project access activated. You can now view approved project progress."}
 
+def _active_client_representative_count(db, project_id: int) -> int:
+    # Count distinct authenticated identities, not contact rows. A single
+    # account must never satisfy the two-representative publication threshold.
+    return db.query(func.count(func.distinct(CorporateProjectClientContact.user_id))).filter_by(
+        project_id=project_id, status="active").scalar() or 0
+
+
 def _client_project_access(db, user, project_id):
-    active_contacts = db.query(CorporateProjectClientContact).filter_by(
-        project_id=project_id, status="active").count()
-    if active_contacts < 2:
+    if _active_client_representative_count(db, project_id) < 2:
         return None
     return db.query(CorporateProjectClientContact).filter_by(
         project_id=project_id, user_id=user.id, status="active").first()
@@ -1638,15 +1643,16 @@ def _client_project_access(db, user, project_id):
 def list_client_projects(user: User = Depends(current_user), db: Session = Depends(get_db)):
     contacts = db.query(CorporateProjectClientContact).filter_by(user_id=user.id, status="active").all()
     result = []
+    seen_project_ids = set()
     for contact in contacts:
-        # Client visibility is enabled only after at least two representatives
-        # have individually accepted invitations for this project.
-        active_count = db.query(CorporateProjectClientContact).filter_by(
-            project_id=contact.project_id, status="active").count()
-        if active_count < 2:
+        # Visibility requires two distinct active user accounts for this project.
+        if contact.project_id in seen_project_ids:
+            continue
+        if _active_client_representative_count(db, contact.project_id) < 2:
             continue
         project = db.get(CorporateProject, contact.project_id)
         if project:
+            seen_project_ids.add(project.id)
             result.append({"id": project.id, "name": project.name, "status": project.status,
                 "start_date": project.start_date.isoformat() if project.start_date else None,
                 "due_date": project.due_date.isoformat() if project.due_date else None,
