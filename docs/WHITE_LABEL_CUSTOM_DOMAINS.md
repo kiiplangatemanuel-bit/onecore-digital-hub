@@ -8,11 +8,6 @@ deployment, database, authentication store, or account system. The existing
 organisation membership, roles, permission overrides, branch scope, modules,
 subscription and records remain authoritative.
 
-Every public, login and authenticated workspace footer must retain:
-
-**Powered by OneCore**
-
-Organisation branding cannot hide, replace or edit that attribution.
 
 ## Superadmin entitlements
 
@@ -86,7 +81,6 @@ The shared authentication shell and workspace header consume this public brand p
 
 A customer-owned domain is restricted to the tenant website, sign-in and recovery, invitations, account/security, support, files and authenticated workspace routes. OneCore public marketing, developer marketing and platform administration routes remain on the canonical OneCore host.
 
-All customer-facing website, authentication and workspace footers use the small fixed attribution **Powered by OneCore**. Organisation branding cannot replace or hide it.
 
 ## API surface
 
