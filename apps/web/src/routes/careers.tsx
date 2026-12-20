@@ -20,7 +20,7 @@ const titleOf = (vacancy: Vacancy) => value(vacancy.payload, "title") || value(v
 function Careers() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const configured = isApiConfigured();
-  const contact = useQuery({ queryKey: ["public-site-contact-profile"], queryFn: () => apiRequest<{ email?: string | null }>("/public-site/profile"), retry: false, staleTime: 5 * 60 * 1000 });
+  const contact = useQuery({ queryKey: ["public-site-contact-profile"], queryFn: () => apiRequest<{ email?: string | null }>("/public-site/profile"), retry: false, staleTime: 0, refetchInterval: 3000, refetchOnWindowFocus: true });
   const recruitmentEmail = contact.data?.email || "";
   const vacancies = useQuery({
     queryKey: ["careers-public-vacancies"],
