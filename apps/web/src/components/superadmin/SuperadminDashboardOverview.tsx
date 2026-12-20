@@ -70,8 +70,8 @@ const label = (value?: string) => {
     "account.mfa.challenge_failed": "Multi-factor authentication failed",
   };
   if (known[action]) return known[action];
-  return action.replace(/[._-]+/g, " ").replace(/\\s+/g, " ").trim()
-    .replace(/\\b\\w/g, (letter) => letter.toUpperCase()) || "Unspecified activity";
+  return action.replace(/[._-]+/g, " ").replace(/\s+/g, " ").trim()
+    .replace(/\b\w/g, (letter) => letter.toUpperCase()) || "Unspecified activity";
 };
 
 function StatCard({
