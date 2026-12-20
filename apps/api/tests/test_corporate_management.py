@@ -273,6 +273,8 @@ def test_ceo_report_series_uses_event_dates_and_operational_delivery_metrics():
     ):
         assert f'"{metric}"' in source
     assert 'f"from={previous_stage};to={payload.stage}"' in source
+    assert "if previous_stage != payload.stage:" in source
+    assert '"corporate.lead.notes_updated"' in source
     assert "AuditEvent.action == \"corporate.lead.stage_changed\"" in source
     assert "Older audit rows without from/to detail are" in source
     assert "colWidths=[18*mm] + [21*mm]*12" in source
