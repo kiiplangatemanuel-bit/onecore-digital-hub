@@ -23,6 +23,7 @@ import {
   ApiError,
   api,
   apiRequest,
+  publicApiRequest,
   getApiBaseUrl,
   setActiveOrganizationId,
   useAuthSession,
@@ -36,6 +37,8 @@ import {
   type TenantHostBrandResponse,
 } from "@/lib/tenant-branding";
 import { ThemeToggle } from "./ThemeToggle";
+
+type PublicNavigationItem = { id: number; title: string; link_url?: string; sort_order?: number };
 
 const linkBase =
   "rounded-md px-3 py-2 text-sm font-semibold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
@@ -77,6 +80,19 @@ export function SiteHeader() {
   const { token, ready } = useAuthSession();
   const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
   const tenantHost = !!hostname && !isPlatformHostname(hostname);
+  const publicNavigation = useQuery({
+    queryKey: ["public-site-navigation"],
+    queryFn: () => publicApiRequest<PublicNavigationItem[]>("/public-site/navigation"),
+    enabled: ready && !tenantHost,
+    retry: false,
+    staleTime: 30_000,
+  });
+  const navigationItems = publicNavigation.isSuccess
+    ? [...(publicNavigation.data ?? [])]
+        .sort((a, b) => (a.sort_order ?? 100) - (b.sort_order ?? 100))
+        .filter((item) => !!item.link_url)
+        .map((item) => ({ label: item.title, href: item.link_url! }))
+    : primaryNav.map((item) => ({ label: item.label, href: item.to }));
   const publicAppearance = useQuery({
     queryKey: ["public-site-appearance"],
     queryFn: () => apiRequest<{ logo_url?: string | null }>("/public-site/appearance"),
@@ -342,16 +358,15 @@ export function SiteHeader() {
         <div className="mr-auto shrink-0">{brandIdentity}</div>
         {!tenantHost && !authenticated && !token && (
           <nav aria-label="Main" className="hidden items-center 2xl:flex">
-            {primaryNav.map((item) => (
-              <Link
-                key={item.to}
-                to={item.to}
-                className={linkBase}
-                activeProps={{ className: "text-foreground" }}
-                activeOptions={{ exact: item.to === "/" }}
+            {navigationItems.map((item) => (
+              <a
+                key={item.href + item.label}
+                href={item.href}
+                className={linkBase + (pathname === item.href ? " text-foreground" : "")}
+                aria-current={pathname === item.href ? "page" : undefined}
               >
                 {item.label}
-              </Link>
+              </a>
             ))}
           </nav>
         )}
