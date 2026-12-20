@@ -67,7 +67,7 @@ function FooterCopyright() {
   const configured = isApiConfigured();
   const query = useQuery({
     queryKey: ["onecore-public-contact"],
-    queryFn: () => publicApiRequest<{ copyright_text?: string; copyright_year_mode?: "automatic" | "fixed"; copyright_year?: number | null; powered_by_text?: string }>("/public-site/profile"),
+    queryFn: () => publicApiRequest<{ copyright_text?: string; copyright_year_mode?: "automatic" | "fixed"; copyright_year?: number | null }>("/public-site/profile"),
     enabled: configured,
     retry: false,
     staleTime: 5 * 60 * 1000,
