@@ -30,7 +30,7 @@ function money(value: unknown) {
   const n = Number(value ?? 0);
   return new Intl.NumberFormat("en-KE", { style:"currency", currency:"KES", maximumFractionDigits:0 }).format(Number.isFinite(n) ? n : 0);
 }
-function label(value: string) { return value.replaceAll("_"," ").replace(/\b\w/g, c => c.toUpperCase()); }
+function label(value: string) { return value.replace(/[._-]+/g," ").replace(/\s+/g," ").trim().replace(/\b\w/g, c => c.toUpperCase()); }
 
 function CeoDashboard() {
   const token = getAccessToken();
@@ -254,7 +254,7 @@ function CeoQuotationInbox() {
     <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">Client project quotations</h2><p className="mt-1 text-xs text-slate-400">Requests submitted by clients. CEO and Root Superadmin can review and contact every requester.</p></div><span className="rounded-full bg-cyan-300/15 px-3 py-1 text-xs text-cyan-200">{items.filter(x=>x.status!=="closed").length} open</span></div>
     {rows.isLoading?<p className="mt-5 text-sm text-slate-400">Loading client requests…</p>:rows.error?<p role="alert" className="mt-5 text-sm text-amber-200">{rows.error instanceof Error?rows.error.message:"Quotation inbox unavailable"}</p>:items.length===0?<p className="mt-5 rounded-xl bg-white/5 p-4 text-sm text-slate-400">No client quotation requests have been submitted yet.</p>:
     <div className="mt-5 space-y-4">{items.map(q=><article key={q.id} className="rounded-xl border border-white/10 bg-slate-900/80 p-4">
-      <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="text-xs font-semibold text-cyan-300">{q.reference}</p><h3 className="mt-1 text-base font-semibold">{q.project_name}</h3><p className="mt-1 text-xs text-slate-400">{q.client_name} · {new Date(q.created_at).toLocaleString()}</p></div><span className="rounded-full bg-white/10 px-2 py-1 text-xs capitalize">{q.status.replaceAll("_"," ")}</span></div>
+      <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="text-xs font-semibold text-cyan-300">{q.reference}</p><h3 className="mt-1 text-base font-semibold">{q.project_name}</h3><p className="mt-1 text-xs text-slate-400">{q.client_name} · {new Date(q.created_at).toLocaleString()}</p></div><span className="rounded-full bg-white/10 px-2 py-1 text-xs capitalize">{label(q.status)}</span></div>
       <p className="mt-3 whitespace-pre-wrap text-sm text-slate-300">{q.project_description}</p>
       <div className="mt-3 grid gap-2 text-sm sm:grid-cols-2"><p><span className="text-slate-500">Email:</span> <a className="text-cyan-200 underline" href={`mailto:${q.client_email}`}>{q.client_email}</a></p><p><span className="text-slate-500">Phone:</span> <a className="text-cyan-200 underline" href={`tel:${q.client_phone}`}>{q.client_phone}</a></p><p className="text-slate-400 sm:col-span-2">Preferred call time: {q.preferred_call_time||"Not specified"}</p></div>
       <div className="mt-4 grid gap-3 border-t border-white/10 pt-4 sm:grid-cols-2">
@@ -263,7 +263,7 @@ function CeoQuotationInbox() {
       </div>
       <label className="mt-3 block text-xs text-slate-300">Call notes<textarea value={notes[q.id]??q.call_notes??""} onChange={e=>setNotes(v=>({...v,[q.id]:e.target.value}))} rows={2} placeholder="Record discussion, requirements, next steps…" className="mt-1 w-full rounded-md border border-white/15 bg-slate-950 px-3 py-2 text-sm"/></label>
       <div className="mt-3 flex flex-wrap gap-2"><a href={`tel:${q.client_phone}`} className="rounded-lg bg-cyan-300 px-4 py-2 text-sm font-semibold text-slate-950">Call client</a><a href={`mailto:${q.client_email}?subject=${encodeURIComponent("OneCore project enquiry "+q.reference)}`} className="rounded-lg border border-white/20 px-4 py-2 text-sm">Email client</a><button disabled={saveCall.isPending} onClick={()=>saveCall.mutate({id:q.id,call_status:outcomes[q.id]??"called",call_notes:notes[q.id]??q.call_notes??"",next_call_at:nextCalls[q.id]?new Date(nextCalls[q.id]).toISOString():null})} className="rounded-lg border border-emerald-300/50 px-4 py-2 text-sm font-semibold text-emerald-200 disabled:opacity-50">Save call outcome</button></div>
-      {q.last_called_at&&<p className="mt-2 text-xs text-slate-500">Last call logged: {new Date(q.last_called_at).toLocaleString()} · {q.call_status.replaceAll("_"," ")}</p>}
+      {q.last_called_at&&<p className="mt-2 text-xs text-slate-500">Last call logged: {new Date(q.last_called_at).toLocaleString()} · {label(q.call_status)}</p>}
     </article>)}</div>}
   </section>;
 }
@@ -355,7 +355,7 @@ function CeoCorporateDocumentDesk() {
         <div className="space-y-2">
           <h3 className="text-sm font-semibold text-violet-200">Contracts</h3>
           {contractRows.length===0?<p className="rounded-lg bg-white/5 p-3 text-xs text-slate-400">No corporate contracts.</p>:contractRows.map(row=><article key={row.id} className="rounded-lg border border-white/10 bg-slate-950/60 p-3">
-            <div className="flex flex-wrap justify-between gap-2"><div><p className="text-xs text-violet-200">{row.contract_number}</p><p className="font-medium">{row.title}</p></div><span className="text-xs capitalize text-slate-400">{row.status}</span></div>
+            <div className="flex flex-wrap justify-between gap-2"><div><p className="text-xs text-violet-200">{row.contract_number}</p><p className="font-medium">{row.title}</p></div><span className="text-xs capitalize text-slate-400">{label(row.status)}</span></div>
             {row.signature&&<p className="mt-2 break-all text-[10px] text-emerald-200">Ed25519 manifest {row.signature.sha256} · PDF {row.signature.file_sha256??"—"} · {new Date(row.signature.signed_at).toLocaleString()}</p>}
             <div className="mt-3 flex flex-wrap gap-2">
               {row.status==="draft"&&<button disabled={!!busy} onClick={()=>void action(`/corporate/contracts/${row.id}/approve?reason=Independent%20CEO%20review`,`contract-approve-${row.id}`)} className="rounded border border-white/20 px-3 py-1.5 text-xs disabled:opacity-50">Approve</button>}
