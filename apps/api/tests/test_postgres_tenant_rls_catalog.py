@@ -225,3 +225,52 @@ def test_school_fee_daraja_intents_reuse_token_and_branch_rls_boundaries():
         ("mpesa_payment_intents","school_fee_payment_id"),
         ("mpesa_refund_intents","school_fee_refund_id"),
     }
+
+
+@pytest.mark.skipif(engine.dialect.name != "postgresql", reason="PostgreSQL catalog/RLS test")
+def test_every_branch_owned_table_has_restrictive_scope_predicates_for_reads_and_writes():
+    with engine.connect() as connection:
+        rows = connection.execute(text("""
+            SELECT c.relname,
+                   c.relrowsecurity AS rls_enabled,
+                   c.relforcerowsecurity AS rls_forced,
+                   p.polpermissive,
+                   EXISTS (
+                       SELECT 1 FROM unnest(p.polroles) AS policy_role
+                       JOIN pg_roles r ON r.oid = policy_role
+                       WHERE r.rolname = 'onecore_api'
+                   ) AS targets_api_role,
+                   pg_get_expr(p.polqual, p.polrelid) AS using_expression,
+                   pg_get_expr(p.polwithcheck, p.polrelid) AS check_expression
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_attribute a ON a.attrelid = c.oid
+            LEFT JOIN pg_policy p
+              ON p.polrelid = c.oid
+             AND p.polname = 'onecore_branch_scope_restrictive'
+            WHERE n.nspname = 'public'
+              AND c.relkind IN ('r', 'p')
+              AND a.attname = 'branch_id'
+              AND a.attnum > 0
+              AND NOT a.attisdropped
+            ORDER BY c.relname
+        """)).mappings().all()
+
+    assert rows, "Expected branch-owned public tables after migrations"
+    unsafe = []
+    for row in rows:
+        using = (row["using_expression"] or "").lower()
+        check = (row["check_expression"] or "").lower()
+        if (
+            not row["rls_enabled"] or not row["rls_forced"]
+            or row["polpermissive"] is not False
+            or not row["targets_api_role"]
+            or "branch_id" not in using or "app.branch_scope" not in using
+            or "branch_id" not in check or "app.branch_scope" not in check
+        ):
+            unsafe.append(row["relname"])
+    assert not unsafe, (
+        "Every branch-owned table must FORCE RLS and have a restrictive onecore_api "
+        "policy whose USING and WITH CHECK expressions enforce app.branch_scope; "
+        f"unsafe tables: {unsafe}"
+    )
