@@ -80,7 +80,7 @@ No customer data may be copied into demos or QA without explicit authorization a
 
 ## 7. Branding and domains
 
-Client identity is primary: client name, logo, colours and domain/subdomain are configured for each deployment. Client portals include “Powered by OneCore” linking to https://onecore.co.ke. Do not replace the client's identity with OneCore branding. Public OneCore marketing pages follow their own footer rules. Domain ownership, DNS, TLS certificate renewal and branding approval are recorded during implementation.
+Client identity is primary: client name, logo, colours and domain/subdomain are configured for each deployment. Do not replace the client's identity with OneCore branding. Public OneCore marketing pages follow their own footer rules. Domain ownership, DNS, TLS certificate renewal and branding approval are recorded during implementation.
 
 ## 8. Superadmin operating centre
 
@@ -157,6 +157,3 @@ Roadmap dates and owners must be assigned by OneCore leadership; this plan does 
 A product is ready to sell/deploy only when its scope is explicitly released, frontend and backend are implemented, APIs and data model are documented, supported integrations are verified, security and isolation tests pass, deployment is repeatable, monitoring/backups/support exist, documentation is downloadable and a release owner approves it.
 
 A client deployment is ready only when the client's configuration, access, data migration, integrations, testing, training, go-live approval and handover are complete.
-
----
-**Powered by OneCore** · https://onecore.co.ke
