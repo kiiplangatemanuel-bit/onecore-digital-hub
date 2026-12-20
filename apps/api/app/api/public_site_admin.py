@@ -48,7 +48,6 @@ class PublicContactProfileIn(BaseModel):
     copyright_text: str = Field(default="All rights reserved.", max_length=240)
     copyright_year_mode: Literal["automatic", "fixed"] = "automatic"
     copyright_year: int | None = Field(default=None, ge=2000, le=2100)
-    powered_by_text: str = Field(default="Powered by OneCore", max_length=120)
     offices: list[ContactOfficeIn] = Field(default_factory=list, max_length=10)
     reason: str = Field(default="Updated OneCore public contact profile", min_length=5, max_length=500)
 
@@ -58,7 +57,7 @@ def _public_contact_profile(db: Session) -> dict:
         config_key=PUBLIC_CONTACT_CONFIG_KEY, is_current=True
     ).first()
     if not row:
-        return {"phone": "", "alternate_phone": "", "whatsapp": "", "email": None, "whatsapp_url": None, "facebook_url": None, "x_url": None, "tiktok_url": None, "website_url": None, "map_url": None, "postal_address": "", "copyright_text": "All rights reserved.", "copyright_year_mode": "automatic", "copyright_year": None, "powered_by_text": "Powered by OneCore", "offices": []}
+        return {"phone": "", "alternate_phone": "", "whatsapp": "", "email": None, "whatsapp_url": None, "facebook_url": None, "x_url": None, "tiktok_url": None, "website_url": None, "map_url": None, "postal_address": "", "copyright_text": "All rights reserved.", "copyright_year_mode": "automatic", "copyright_year": None, "offices": []}
     try:
         return PublicContactProfileIn.model_validate(row.value or {}).model_dump(
             mode="json", exclude={"reason"}
