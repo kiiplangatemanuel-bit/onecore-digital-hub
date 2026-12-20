@@ -13,6 +13,10 @@ type PublicContent = {
   seo_title?: string;
   seo_description?: string;
   sort_order?: number;
+  content_type?: "section" | "hero_slide" | "product";
+  eyebrow?: string;
+  primary_cta_label?: string;
+  primary_cta_url?: string;
 };
 
 export type PublicSiteRouteTarget = { section: string; slug?: string };
@@ -49,7 +53,10 @@ export function PublicSiteContentSlot({ sections, slug }: { sections: string[]; 
       retry: 1,
     })),
   });
-  const groups = sections.map((section, index) => ({ section, items: queries[index]?.data ?? [] }));
+  const groups = sections.map((section, index) => ({
+    section,
+    items: (queries[index]?.data ?? []).filter((item) => item.content_type !== "hero_slide"),
+  }));
   const first = groups.flatMap((group) => group.items)[0];
   useEffect(() => {
     if (!first) return;
@@ -122,6 +129,11 @@ export function PublicSiteContentSlot({ sections, slug }: { sections: string[]; 
                       <p className="mt-2 text-sm text-muted-foreground">{item.summary}</p>
                     )}
                     <p className="mt-3 whitespace-pre-wrap text-sm leading-6">{item.body}</p>
+                    {item.primary_cta_label && item.primary_cta_url ? (
+                      <a href={item.primary_cta_url} className="mt-5 inline-flex min-h-11 items-center rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90">
+                        {item.primary_cta_label}
+                      </a>
+                    ) : null}
                   </article>
                 ))}
               </div>
