@@ -637,3 +637,46 @@ def test_ceo_report_export_renders_csv_xlsx_and_pdf(monkeypatch):
     pdf_bytes = asyncio.run(body_bytes(pdf_response))
     assert pdf_bytes.startswith(b"%PDF-")
     assert pdf_response.headers["cache-control"] == "private, no-store"
+
+
+def test_ceo_lead_stage_decision_is_audited_and_closed_leads_cannot_reopen():
+    from datetime import datetime, timezone
+    from decimal import Decimal
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
+    from app.api.corporate_management import update_lead
+
+    row = SimpleNamespace(
+        id=55, company_name="Decision Test Ltd", contact_name="Client Contact",
+        email="contact@example.test", phone="", service_interest="ICT",
+        source="manual", stage="qualified", estimated_value=Decimal("125000"),
+        currency="KES", assigned_to=None, next_follow_up_at=None, notes="",
+        created_at=datetime.now(timezone.utc),
+    )
+    class Db:
+        def __init__(self): self.events = []
+        def get(self, _model, identity): return row if identity == 55 else None
+        def add(self, event): self.events.append(event)
+        def commit(self): pass
+        def refresh(self, _row): pass
+
+    db = Db()
+    result = update_lead(
+        55, payload=SimpleNamespace(stage="won", notes="Board-approved"),
+        user=SimpleNamespace(id=900), db=db,
+    )
+    assert result["stage"] == "won"
+    assert row.notes == "Board-approved"
+    assert any(
+        event.action == "corporate.lead.stage_changed"
+        and "from=qualified;to=won" in event.detail
+        for event in db.events
+    )
+
+    with pytest.raises(HTTPException) as reopened:
+        update_lead(
+            55, payload=SimpleNamespace(stage="qualified", notes=None),
+            user=SimpleNamespace(id=900), db=db,
+        )
+    assert reopened.value.status_code == 409
