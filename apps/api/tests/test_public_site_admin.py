@@ -40,13 +40,46 @@ def test_cms_accepts_managed_products_solutions_testimonials_awards_and_homepage
     engine = _db()
     with Session(engine) as db:
         author, reviewer = _users(db)
-        for section in ("products", "solutions", "testimonials", "awards", "homepage", "faqs"):
+        for section in ("products", "solutions", "testimonials", "awards", "homepage", "homepage-carousel", "faqs"):
             item = create_content(ContentIn(
                 section=section, title=f"{section.title()} entry",
                 slug=f"{section}-entry", body="Published website content",
             ), author, db)
             assert item["section"] == section
             assert item["status"] == "draft"
+    engine.dispose()
+
+
+
+def test_homepage_carousel_slides_publish_cta_and_image_after_second_approval():
+    engine = _db()
+    with Session(engine) as db:
+        author, reviewer = _users(db)
+        publisher = User(email="publisher-carousel@example.test", full_name="Publisher", password_hash="unused")
+        db.add(publisher)
+        db.commit()
+        item = create_content(ContentIn(
+            section="homepage-carousel", title="OneCore platform",
+            slug="onecore-platform-slide", summary="Connected enterprise operations",
+            body="Discover the OneCore platform.",
+            image_url="https://cdn.example.test/onecore-slide.webp",
+            link_label="Explore products", link_url="/products",
+            sort_order=10,
+        ), author, db)
+        assert item["status"] == "draft"
+        assert item["link_url"] == "/products"
+        submit_content(item["id"], author, db)
+        review_content(item["id"], "approve", "Slide reviewed", reviewer, db)
+        with pytest.raises(HTTPException) as same_reviewer:
+            publish_content(item["id"], "Publish slide", reviewer, db)
+        assert same_reviewer.value.status_code == 403
+        published = publish_content(item["id"], "Publish slide", publisher, db)
+        assert published["status"] == "published"
+        slides = public_content("homepage-carousel", db)
+        assert len(slides) == 1
+        assert slides[0]["link_label"] == "Explore products"
+        assert slides[0]["link_url"] == "/products"
+        assert slides[0]["image_url"] == "https://cdn.example.test/onecore-slide.webp"
     engine.dispose()
 
 
