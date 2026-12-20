@@ -1172,10 +1172,10 @@ def export_ceo_report(
         for stage in sorted(STAGES)
     }
     open_pipeline = db.query(func.coalesce(func.sum(CorporateLead.estimated_value), 0)).filter(
-        CorporateLead.stage.notin_(["won", "lost"]), CorporateLead.currency == "KES"
+        CorporateLead.stage.notin_(["won", "lost"]), func.upper(CorporateLead.currency) == "KES"
     ).scalar() or 0
     won_pipeline = db.query(func.coalesce(func.sum(CorporateLead.estimated_value), 0)).filter(
-        CorporateLead.stage == "won", CorporateLead.currency == "KES"
+        CorporateLead.stage == "won", func.upper(CorporateLead.currency) == "KES"
     ).scalar() or 0
     summary = [
         ("Generated at (UTC)", now.isoformat()),
@@ -1183,7 +1183,7 @@ def export_ceo_report(
         ("Leads", str(db.query(func.count(CorporateLead.id)).scalar() or 0)),
         ("Customers", str(db.query(func.count(CorporateCustomer.id)).scalar() or 0)),
         ("Active contracts", str(db.query(func.count(CorporateContract.id)).filter_by(status="active").scalar() or 0)),
-        ("Active contract value (KES)", str(db.query(func.coalesce(func.sum(CorporateContract.value), 0)).filter_by(status="active", currency="KES").scalar() or 0)),
+        ("Active contract value (KES)", str(db.query(func.coalesce(func.sum(CorporateContract.value), 0)).filter(CorporateContract.status == "active", func.upper(CorporateContract.currency) == "KES").scalar() or 0)),
         ("Active projects", str(db.query(func.count(CorporateProject.id)).filter_by(status="active").scalar() or 0)),
         ("Active staff", str(db.query(func.count(CorporateStaff.id)).filter_by(is_active=True).scalar() or 0)),
         ("Open support tickets", str(db.query(func.count(SupportTicket.id)).filter(SupportTicket.status.notin_(["resolved", "closed"])).scalar() or 0)),
