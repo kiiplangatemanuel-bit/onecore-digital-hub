@@ -30,7 +30,9 @@ export function AuthShell({
     queryFn: () => apiRequest<{ auth_background_url?: string | null; auth_background_content_type?: string | null; auth_background_settings?: { position?: string; fit?: "cover" | "contain" | "fill"; overlay?: number; scale?: number } }>("/public-site/appearance"),
     enabled: !tenantHost,
     retry: false,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 0,
+    refetchInterval: 3000,
+    refetchOnWindowFocus: true,
   });
   const authBackgroundUrl = publicAppearance.data?.auth_background_url && getApiBaseUrl() ? getApiBaseUrl() + publicAppearance.data.auth_background_url : null;
   const authBackgroundIsVideo = publicAppearance.data?.auth_background_content_type?.startsWith("video/");
