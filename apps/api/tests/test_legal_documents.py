@@ -395,6 +395,7 @@ def test_legal_document_publication_requires_ceo_signature_for_exact_version():
 
 
 def test_ceo_signature_activation_is_ceo_mfa_gated_and_revocable():
+    from pathlib import Path
     from app.main import app
     paths = app.openapi()["paths"]
     assert "/api/v1/admin/legal-documents/company-signature/activate" in paths
