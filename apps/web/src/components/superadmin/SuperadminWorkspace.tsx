@@ -402,6 +402,7 @@ export function SuperadminWorkspace() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            {user.platform_role === "ceo" && <Link to="/ceo" className="inline-flex items-center rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-800">Executive dashboard</Link>}
             <Link to="/admin/project-delivery" className="inline-flex items-center rounded-lg border px-3 py-2 text-sm font-medium">Client projects</Link>
             <button
               type="button"
