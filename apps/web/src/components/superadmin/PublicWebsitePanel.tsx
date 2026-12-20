@@ -18,6 +18,8 @@ type Content = {
   seo_description?: string;
   media_id?: string | null;
   image_url?: string | null;
+  link_label?: string;
+  link_url?: string;
 };
 type Media = {
   media_id: string;
@@ -43,6 +45,8 @@ type Draft = {
   seo_description: string;
   media_id: string;
   sort_order: string;
+  link_label: string;
+  link_url: string;
 };
 const emptyDraft: Draft = {
   section: "news",
@@ -54,9 +58,12 @@ const emptyDraft: Draft = {
   seo_description: "",
   media_id: "",
   sort_order: "100",
+  link_label: "",
+  link_url: "",
 };
 const sections = [
   "homepage",
+  "homepage-carousel",
   "products",
   "solutions",
   "testimonials",
@@ -154,6 +161,8 @@ export function PublicWebsitePanel() {
       seo_description: item.seo_description ?? "",
       media_id: item.media_id ?? "",
       sort_order: String(item.sort_order ?? 100),
+      link_label: item.link_label ?? "",
+      link_url: item.link_url ?? "",
     });
     setImageFile(null);
     setShowPreview(false);
@@ -350,6 +359,16 @@ export function PublicWebsitePanel() {
                 className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"
               />
             </label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-xs font-medium">
+                Slide / call-to-action label
+                <input value={form.link_label} onChange={(e) => setForm({ ...form, link_label: e.target.value })} maxLength={60} placeholder="Explore this solution" className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm" />
+              </label>
+              <label className="text-xs font-medium">
+                Slide / call-to-action destination
+                <input value={form.link_url} onChange={(e) => setForm({ ...form, link_url: e.target.value })} maxLength={1000} placeholder="/products or https://example.com" pattern="(https://[^\\s]+|/(?!/)[^\\s]*)?" className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm" />
+              </label>
+            </div>
             <label className="block text-xs font-medium">
               Content body
               <textarea
@@ -455,6 +474,7 @@ export function PublicWebsitePanel() {
             <p className="whitespace-pre-wrap text-sm leading-7">
               {form.body || "Your content preview will appear here."}
             </p>
+            {form.link_url && <a href={form.link_url} className="inline-flex rounded-md border px-4 py-2 text-sm font-medium text-primary">{form.link_label || "Learn more"}</a>}
             <div className="border-t pt-3">
               <p className="text-xs font-semibold">Search preview</p>
               <p className="mt-1 text-sm text-primary">
@@ -509,6 +529,7 @@ export function PublicWebsitePanel() {
             </div>
             {item.summary && <p className="text-sm text-muted-foreground">{item.summary}</p>}
             <p className="whitespace-pre-wrap text-sm">{item.body}</p>
+            {item.link_url && <p className="text-xs text-muted-foreground">CTA: {item.link_label || "Learn more"} → {item.link_url}</p>}
             <div className="flex flex-wrap gap-2">
               {
                 <Button
