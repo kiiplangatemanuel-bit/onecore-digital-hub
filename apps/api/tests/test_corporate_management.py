@@ -295,3 +295,15 @@ def test_ceo_report_xlsx_writer_dependency_is_available():
     from app.api.corporate_management import export_ceo_report
     assert openpyxl.Workbook is not None
     assert callable(export_ceo_report)
+
+
+
+def test_client_invitation_activation_enforces_minimum_password_length():
+    from pydantic import ValidationError
+    from app.api.corporate_management import ClientInvitationActivateIn
+
+    with pytest.raises(ValidationError):
+        ClientInvitationActivateIn(token="t" * 48, password="short123")
+
+    valid = ClientInvitationActivateIn(token="t" * 48, password="clientPassword123")
+    assert valid.password == "clientPassword123"
