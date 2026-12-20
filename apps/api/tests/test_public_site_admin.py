@@ -41,7 +41,7 @@ def test_cms_accepts_managed_products_solutions_testimonials_awards_and_homepage
     engine = _db()
     with Session(engine) as db:
         author, reviewer = _users(db)
-        for section in ("products", "solutions", "testimonials", "awards", "homepage", "homepage-carousel", "faqs"):
+        for section in ("products", "solutions", "testimonials", "awards", "homepage", "homepage-carousel", "navigation", "faqs"):
             item = create_content(ContentIn(
                 section=section, title=f"{section.title()} entry",
                 slug=f"{section}-entry", body="Published website content",
@@ -81,6 +81,41 @@ def test_homepage_carousel_slides_publish_cta_and_image_after_second_approval():
         assert slides[0]["link_label"] == "Explore products"
         assert slides[0]["link_url"] == "/products"
         assert slides[0]["image_url"] == "https://cdn.example.test/onecore-slide.webp"
+    engine.dispose()
+
+
+def test_navigation_entries_use_cms_order_independent_approval_and_withdrawal():
+    engine = _db()
+    with Session(engine) as db:
+        author, reviewer = _users(db)
+        publisher = User(email="publisher-navigation@example.test", full_name="Publisher", password_hash="unused")
+        db.add(publisher)
+        db.commit()
+        entries = [
+            create_content(ContentIn(
+                section="navigation", title="Products", slug="products", body="Products link",
+                link_label="Explore products", link_url="/products", sort_order=20,
+            ), author, db),
+            create_content(ContentIn(
+                section="navigation", title="Solutions", slug="solutions", body="Solutions link",
+                link_label="Explore solutions", link_url="/solutions", sort_order=10,
+            ), author, db),
+        ]
+        assert public_content("navigation", db) == []
+        for item in entries:
+            submit_content(item["id"], author, db)
+            review_content(item["id"], "approve", "Navigation reviewed", reviewer, db)
+            with pytest.raises(HTTPException) as same_reviewer:
+                publish_content(item["id"], "Publish navigation entry", reviewer, db)
+            assert same_reviewer.value.status_code == 403
+            publish_content(item["id"], "Publish navigation entry", publisher, db)
+
+        published = public_content("navigation", db)
+        assert [item["title"] for item in published] == ["Solutions", "Products"]
+        assert [item["link_url"] for item in published] == ["/solutions", "/products"]
+        withdrawn = withdraw_content(entries[0]["id"], "Hide the product navigation link", publisher, db)
+        assert withdrawn["status"] == "draft"
+        assert [item["title"] for item in public_content("navigation", db)] == ["Solutions"]
     engine.dispose()
 
 
