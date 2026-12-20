@@ -23,12 +23,16 @@ const groups = [
   { title: "Solutions & delivery", items: [
     { label: "Solutions & products", tab: "productCentre", icon: Package },
     { label: "Assigned deliveries", tab: "myDeliveries", icon: ClipboardCheck },
+    { label: "Product releases", tab: "productReleases", icon: Package },
+    { label: "Module releases", tab: "moduleReleases", icon: Package },
   ]},
   { title: "Company workspace", items: [
     { label: "Company profile", tab: "companyProfile", icon: Building2 },
     { label: "Official documents", tab: "documents", icon: FileCheck2 },
     { label: "Recruitment & vacancies", tab: "recruitment", icon: BriefcaseBusiness },
     { label: "Public website", tab: "website", icon: Globe2 },
+    { label: "Subscriptions", tab: "subscriptions", icon: Building2 },
+    { label: "Integrations", tab: "integrations", icon: Activity },
   ]},
   { title: "People & governance", items: [
     { label: "Staff accounts", tab: "users", icon: Users },
@@ -39,6 +43,7 @@ const groups = [
     { label: "Support queue", tab: "support", icon: LifeBuoy },
     { label: "Audit trail", tab: "audit", icon: Activity },
     { label: "Incidents & operations", tab: "operations", icon: Activity },
+    { label: "Maintenance windows", tab: "maintenance", icon: Activity },
   ]},
 ];
 
