@@ -13,12 +13,11 @@ const date = (value: unknown) => value ? new Date(String(value)).toLocaleString(
 export function PlatformSubscriptionsPanel({ canManage }: { canManage: boolean }) {
   const qc = useQueryClient();
   const [status, setStatus] = useState("all");
-  const [reason, setReason] = useState("");
   const subscriptions = useQuery({ queryKey: ["platform-subscriptions", status], queryFn: () => apiRequest<Row[]>("/admin/platform/subscriptions?status=" + status), retry: false });
   const plans = useQuery({ queryKey: ["platform-subscription-plans"], queryFn: () => apiRequest<Row[]>("/admin/platform/subscription-plans"), enabled: canManage, retry: false });
   const lifecycle = useMutation({
     mutationFn: (input: { id: number; action: "suspend" | "reactivate" | "cancel"; reason: string }) => apiRequest("/admin/platform/subscriptions/" + input.id + "/lifecycle", { method: "POST", body: { action: input.action, reason: input.reason } }),
-    onSuccess: async () => { toast.success("Subscription updated and audit record saved"); setReason(""); await qc.invalidateQueries({ queryKey: ["platform-subscriptions"] }); },
+    onSuccess: async () => { toast.success("Subscription updated and audit record saved"); await qc.invalidateQueries({ queryKey: ["platform-subscriptions"] }); },
     onError: e => toast.error(describeApiError(e)),
   });
   const change = (row: Row, action: "suspend" | "reactivate" | "cancel") => {
