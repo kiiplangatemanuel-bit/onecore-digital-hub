@@ -70,7 +70,9 @@ function FooterCopyright() {
     queryFn: () => publicApiRequest<{ copyright_text?: string; copyright_year_mode?: "automatic" | "fixed"; copyright_year?: number | null }>("/public-site/profile"),
     enabled: configured,
     retry: false,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 0,
+    refetchInterval: 3000,
+    refetchOnWindowFocus: true,
   });
   const settings = query.data;
   const year = settings?.copyright_year_mode === "fixed" && settings.copyright_year
