@@ -63,6 +63,7 @@
 - `test_discount_is_part_of_offline_idempotency_hash`
 - `test_discount_validation_and_persisted_tax_snapshots`
 - `test_drawer_pulse_is_fixed_escpos_command`
+- `test_every_branch_owned_table_has_restrictive_scope_predicates_for_reads_and_writes`
 - `test_every_organization_owned_public_table_has_forced_rls_and_policy`
 - `test_generic_refund_confirmation_cannot_bypass_method_specific_evidence`
 - `test_global_published_notices_are_visible_only_through_recipient_scoped_api_policy`
@@ -371,6 +372,7 @@
 - `test_device_polling_sets_tenant_and_branch_rls_context`
 - `test_discount_is_part_of_offline_idempotency_hash`
 - `test_discount_validation_and_persisted_tax_snapshots`
+- `test_every_branch_owned_table_has_restrictive_scope_predicates_for_reads_and_writes`
 - `test_every_organization_owned_public_table_has_forced_rls_and_policy`
 - `test_generic_refund_confirmation_cannot_bypass_method_specific_evidence`
 - `test_global_published_notices_are_visible_only_through_recipient_scoped_api_policy`
