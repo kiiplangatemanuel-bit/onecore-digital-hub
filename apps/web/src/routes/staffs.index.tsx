@@ -16,6 +16,9 @@ export const Route=createFileRoute("/staffs/")({
 });
 function StaffWorkspace(){
   const token=getAccessToken(),org=getActiveOrganizationId(),qc=useQueryClient();
+  const dashboard=useQuery({queryKey:["staff-home",org],queryFn:()=>apiRequest<Employee>("/departments/my-dashboard"),enabled:!!token&&!!org,retry:false});
+  const tasks=useQuery({queryKey:["staff-home-tasks",org],queryFn:()=>apiRequest<Task[]>("/department-tasks?assigned_to_me=true"),enabled:!!token&&!!org,retry:false});
+  const profile=useQuery({queryKey:["staff-self-profile"],queryFn:()=>apiRequest<Profile>("/corporate/staffs/me/profile"),enabled:!!token,retry:false});
   useEffect(()=>{
     if(!token){
       window.location.replace("/staffs/login?next=%2Fstaffs");
@@ -26,9 +29,6 @@ function StaffWorkspace(){
       window.location.replace("/staffs/login?next=%2Fstaffs");
     }
   },[token,profile.error]);
-  const dashboard=useQuery({queryKey:["staff-home",org],queryFn:()=>apiRequest<Employee>("/departments/my-dashboard"),enabled:!!token&&!!org,retry:false});
-  const tasks=useQuery({queryKey:["staff-home-tasks",org],queryFn:()=>apiRequest<Task[]>("/department-tasks?assigned_to_me=true"),enabled:!!token&&!!org,retry:false});
-  const profile=useQuery({queryKey:["staff-self-profile"],queryFn:()=>apiRequest<Profile>("/corporate/staffs/me/profile"),enabled:!!token,retry:false});
   const calendar=useQuery({queryKey:["staff-self-calendar"],queryFn:()=>apiRequest<CalendarItem[]>("/corporate/staffs/me/calendar"),enabled:!!token,retry:false});
   const [profileName,setProfileName]=useState(""),[profilePhone,setProfilePhone]=useState("");
   const [submissionDrafts,setSubmissionDrafts]=useState<Record<number,string>>({}),[evidenceDrafts,setEvidenceDrafts]=useState<Record<number,string>>({});
