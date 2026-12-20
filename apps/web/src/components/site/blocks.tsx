@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest, getApiBaseUrl } from "@/lib/api";
 import { Link } from "@tanstack/react-router";
@@ -23,7 +23,7 @@ function useSectionBackground(slot: string) {
       objectPosition: settings.position ?? "center",
       objectFit: settings.fit ?? "cover",
       transform: `scale(${Math.min(200, Math.max(50, settings.scale ?? 100)) / 100})`,
-    } as React.CSSProperties,
+    } as CSSProperties,
     overlay: Math.min(90, Math.max(0, settings.overlay ?? 45)),
   };
 }
