@@ -86,7 +86,7 @@ def test_identity_email_worker_delivers_and_marks_outbox_row(monkeypatch, tmp_pa
 
     sent = []
     monkeypatch.setattr(settings, "identity_email_worker_database_url", f"sqlite:///{database}")
-    monkeypatch.setattr(worker, "_send_email", lambda payload, delivery_id: sent.append((payload, delivery_id)))
+    monkeypatch.setattr(worker, "_send_email", lambda payload, delivery_id: sent.append((payload, delivery_id)) or "resend-message-123")
     assert worker.run_identity_email_worker() == 1
     assert len(sent) == 1
     assert sent[0][0]["recipient_email"] == "member@example.test"
@@ -97,6 +97,8 @@ def test_identity_email_worker_delivers_and_marks_outbox_row(monkeypatch, tmp_pa
         assert row.status == "delivered"
         assert row.attempts == 1
         assert row.delivered_at is not None
+        assert row.provider_message_id == "resend-message-123"
+        assert row.provider_delivery_status == "accepted"
         assert row.last_error == ""
     engine.dispose()
 
