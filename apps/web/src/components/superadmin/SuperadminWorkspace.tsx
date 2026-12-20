@@ -224,7 +224,7 @@ function Metric({
 }
 
 function humanize(value: string): string {
-  return value.split(/[\\s._-]+/).filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+  return value.split(/[\s._-]+/).filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
 }
 function displayValue(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
@@ -232,9 +232,9 @@ function displayValue(value: unknown): string {
   if (typeof value === "number") return value.toLocaleString();
   if (typeof value === "string") {
     const parsed = Date.parse(value);
-    if (/^\\d{4}-\\d{2}-\\d{2}T/.test(value) && !Number.isNaN(parsed))
+    if (/^\d{4}-\d{2}-\d{2}T/.test(value) && !Number.isNaN(parsed))
       return new Date(parsed).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-    if (/^https?:\\/\\//i.test(value) || /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(value)) return value;
+    if (/^https?:\/\//i.test(value) || /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(value)) return value;
     return /[._-]/.test(value) ? humanize(value) : value;
   }
   if (Array.isArray(value)) return value.length ? `${value.length} items` : "None";
