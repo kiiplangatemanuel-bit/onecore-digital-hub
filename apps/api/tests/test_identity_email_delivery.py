@@ -185,7 +185,7 @@ def test_project_client_invitation_uses_encrypted_outbox_and_correct_link(monkey
         )
         db.commit()
         payload = decrypt_identity_email_payload(row)
-        assert row.purpose == "workflow_assignment"
+        assert row.purpose == "client_project_invitation"
         assert payload["recipient_email"] == "representative@example.test"
         assert "https://onecore.example.test/client/accept-invitation#token=secure-client-invitation-token" in payload["body"]
         assert "at least two authorised representatives" in payload["body"]
