@@ -22,7 +22,7 @@ from app.core.security import require_platform_permission
 
 router = APIRouter(tags=["public website governance"])
 SECTIONS = {"pages", "homepage", "products", "solutions", "testimonials", "awards", "news", "faqs", "community", "events", "careers", "docs",
-            "partners", "trust", "maintenance"}
+            "partners", "trust", "maintenance", "homepage-carousel"}
 PUBLIC_CONTACT_CONFIG_KEY = "onecore_public_contact"
 
 
@@ -93,12 +93,15 @@ class ContentPatch(BaseModel):
     slug: str | None = Field(default=None, min_length=1, max_length=180, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
     media_id: str | None = Field(default=None, max_length=64)
     sort_order: int | None = Field(default=None, ge=0, le=10000)
+    link_label: str | None = Field(default=None, max_length=60)
+    link_url: str | None = Field(default=None, max_length=1000, pattern=r"^(?:https://[^\\s]+|/(?!/)[^\\s]*)?$")
 
 def _out(row):
     payload = row.payload or {}
     return {"id": row.id, "section": payload.get("section"), "title": payload.get("title"),
             "slug": payload.get("slug"), "summary": payload.get("summary", ""), "sort_order": (payload.get("sort_order") if payload.get("sort_order") is not None else 100),
             "body": payload.get("body", ""), "image_url": ("/api/v1/public-site/media/" + payload["media_id"] if payload.get("media_id") else payload.get("image_url")), "media_id": payload.get("media_id"),
+            "link_label": payload.get("link_label", ""), "link_url": payload.get("link_url", ""),
             "audience": payload.get("audience", "public"), "seo_title": payload.get("seo_title", ""),
             "seo_description": payload.get("seo_description", ""), "status": row.status,
             "scheduled_at": payload.get("scheduled_at"), "expires_at": payload.get("expires_at"),
@@ -116,7 +119,7 @@ def _ensure_media_exists(db: Session, media_id: str | None) -> None:
 
 
 def _requires_second_approver(row: PortalWorkflowRecord) -> bool:
-    return (row.payload or {}).get("section") in {"homepage", "maintenance"}
+    return (row.payload or {}).get("section") in {"homepage", "homepage-carousel", "maintenance"}
 
 
 def _audit(db, user, row, action, reason=""):
@@ -231,7 +234,7 @@ def update_content(content_id: int, data: ContentPatch,
     existing_payload = row.payload or {}
     revision_snapshot = {key: existing_payload.get(key) for key in (
         "section", "title", "slug", "summary", "body", "image_url", "audience",
-        "seo_title", "seo_description", "expires_at", "media_id", "sort_order",
+        "seo_title", "seo_description", "expires_at", "media_id", "sort_order", "link_label", "link_url",
     )}
     revision_snapshot.update(changes)
     revisions = list(existing_payload.get("_revisions") or [])
@@ -712,6 +715,7 @@ def public_content(section: str, db: Session = Depends(get_db), slug: str | None
             "slug": payload.get("slug"), "summary": payload.get("summary", ""),
             "sort_order": (payload.get("sort_order") if payload.get("sort_order") is not None else 100),
             "body": payload.get("body", ""), "image_url": ("/api/v1/public-site/media/" + payload["media_id"] if payload.get("media_id") else payload.get("image_url")),
+            "link_label": payload.get("link_label", ""), "link_url": payload.get("link_url", ""),
             "seo_title": payload.get("seo_title", ""),
             "seo_description": payload.get("seo_description", ""),
             "published_at": payload.get("published_at"), "updated_at": row.updated_at.isoformat(),
