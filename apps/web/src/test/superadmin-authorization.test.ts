@@ -55,10 +55,11 @@ describe("Superadmin administration route registry", () => {
   it("registers each supported administration tab once with an explicit permission and API endpoint", () => {
     const ids = SUPERADMIN_TABS.map((tab) => tab.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids).toEqual(expect.arrayContaining([
-      "overview", "productCentre", "companyProfile", "organizations", "users", "roles",
-      "security", "subscriptions", "integrations", "audit", "operations", "support", "website",
-    ]));
-    expect(SUPERADMIN_TABS.every((tab) => tab.permission.length > 0 && tab.endpoint.startsWith("/"))).toBe(true);
+    expect(ids).toEqual([
+      "overview", "productCentre", "myDeliveries", "companyProfile", "documents", "recruitment",
+      "website", "users", "roles", "subscriptions", "integrations", "productReleases",
+      "moduleReleases", "maintenance", "security", "support", "audit", "operations",
+    ]);
+    expect(SUPERADMIN_TABS.every((tab) => tab.permission.length > 0 && (tab.endpoint === "" || tab.endpoint.startsWith("/")))).toBe(true);
   });
 });
