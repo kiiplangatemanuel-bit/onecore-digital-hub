@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import AuditEvent, PortalWorkflowRecord, User
 from app.core.platform_catalog_models import PlatformGlobalConfig
-from app.core.security import current_user, require_platform_permission
+from app.core.security import current_user, require_platform_permission, platform_permissions_for_role
 from app.core.platform_catalog_models import PlatformDocumentSignature
 from app.services.document_security import (
     activate_signing_key, require_ceo_mfa, require_active_signing_key,
@@ -707,9 +707,12 @@ def create_legal_starter_drafts(
 
 @router.get("/api/v1/admin/legal-documents")
 def list_legal_documents(
-    user: User = Depends(require_platform_permission("legal_documents.manage")),
+    user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
+    role = str(user.platform_role or "").strip().lower()
+    if role not in {"ceo", "root_superadmin"} and "legal_documents.manage" not in platform_permissions_for_role(role):
+        raise HTTPException(403, "Legal document read access required")
     rows = _query(db).order_by(PortalWorkflowRecord.updated_at.desc()).limit(1000).all()
     latest: dict[str, PortalWorkflowRecord] = {}
     published: dict[str, PortalWorkflowRecord] = {}
