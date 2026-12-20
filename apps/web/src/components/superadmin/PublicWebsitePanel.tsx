@@ -134,6 +134,7 @@ export function PublicWebsitePanel() {
     await Promise.all([
       qc.invalidateQueries({ queryKey: ["superadmin-public-site-content"] }),
       qc.invalidateQueries({ queryKey: ["superadmin-public-site-media"] }),
+      qc.invalidateQueries({ queryKey: ["public-site-content"] }),
     ]);
   }
   function resetEditor() {
