@@ -82,7 +82,9 @@ export function SiteHeader() {
     queryFn: () => apiRequest<{ logo_url?: string | null }>("/public-site/appearance"),
     enabled: ready && !tenantHost,
     retry: false,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 0,
+    refetchInterval: 3000,
+    refetchOnWindowFocus: true,
   });
   const publicLogoUrl = publicAppearance.data?.logo_url && getApiBaseUrl()
     ? getApiBaseUrl() + publicAppearance.data.logo_url
