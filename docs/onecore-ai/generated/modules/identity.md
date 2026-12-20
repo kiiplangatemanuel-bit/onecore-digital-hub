@@ -17,6 +17,7 @@
 ## Database tables
 - `identity_email_deliveries`
 - `platform_permission_overrides`
+- `platform_staff_invitations`
 - `portal_authorization_assurance`
 - `user_sessions`
 
@@ -41,6 +42,7 @@
 - `0155_identity_email_provider_receipts`
 - `0185_portal_workflow_runtime_grants`
 - `0186_restore_identity_and_client_workflow_rls`
+- `0191_merge_onecore_security_and_corporate_heads`
 
 ## Permission references
 - `has_effective_permission(db, _membership("unknown"), "crm", "read")`
@@ -136,6 +138,7 @@
 - `test_production_scheduler_keeps_the_same_restricted_role_requirement`
 - `test_production_settings_require_secure_values`
 - `test_production_validates_both_shared_pooler_urls`
+- `test_project_client_invitation_uses_encrypted_outbox_and_correct_link`
 - `test_provider_request_caps_response_body`
 - `test_provider_request_pins_public_ip_and_preserves_host_and_sni`
 - `test_provider_request_rejects_mixed_public_and_private_dns`
@@ -227,6 +230,7 @@
 - `apps/api/migrations/versions/0122_support_worker_permissions.py`
 - `apps/api/migrations/versions/0155_identity_email_provider_receipts.py`
 - `apps/api/migrations/versions/0186_restore_identity_and_client_workflow_rls.py`
+- `apps/api/migrations/versions/0191_merge_onecore_security_and_corporate_heads.py`
 - `apps/api/tests/test_auth_session_persistence.py`
 - `apps/api/tests/test_authorization.py`
 - `apps/api/tests/test_database_security.py`
@@ -264,6 +268,7 @@
 - `MembershipOverrideIn`
 - `PermissionEntry`
 - `PlatformPermissionOverride`
+- `PlatformStaffInvitation`
 - `PortalAuthorizationAssurance`
 - `PortalCodeExchange`
 - `PortalCodeRequest`
@@ -349,6 +354,7 @@
 - `module:Assign:12`
 - `module:Assign:13`
 - `module:Assign:14`
+- `module:Assign:15`
 - `module:Assign:157`
 - `module:Assign:173`
 - `module:Assign:18`
@@ -360,8 +366,8 @@
 - `module:Assign:25`
 - `module:Assign:26`
 - `module:Assign:3`
-- `module:Assign:345`
-- `module:Assign:380`
+- `module:Assign:348`
+- `module:Assign:391`
 - `module:Assign:5`
 - `module:Assign:6`
 - `module:Assign:7`
