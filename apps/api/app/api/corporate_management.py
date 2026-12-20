@@ -1094,8 +1094,8 @@ def export_ceo_report(
 
     trends = {key: {
         "leads": 0, "lead_wins": 0, "lead_losses": 0,
-        "customers": 0, "contracts": 0, "contract_value_kes": Decimal("0"),
-        "projects": 0, "project_budget_kes": Decimal("0"), "quotations": 0,
+        "customers": 0, "contracts": 0, "non_kes_contracts": 0, "contract_value_kes": Decimal("0"),
+        "projects": 0, "non_kes_projects": 0, "project_budget_kes": Decimal("0"), "quotations": 0,
         "milestones_completed": 0, "client_updates_published": 0,
         "followups_completed": 0,
     } for key in month_keys}
@@ -1129,20 +1129,26 @@ def export_ceo_report(
         CorporateFollowUp.status == "completed", CorporateFollowUp.completed_at.isnot(None)),
         CorporateFollowUp.completed_at, "followups_completed")
 
-    for created_at, amount in db.query(CorporateContract.created_at, CorporateContract.value).filter(
-        CorporateContract.created_at >= first_month
-    ).all():
+    for created_at, amount, currency in db.query(
+        CorporateContract.created_at, CorporateContract.value, CorporateContract.currency
+    ).filter(CorporateContract.created_at >= first_month).all():
         key = key_for(created_at)
         if key in trends:
             trends[key]["contracts"] += 1
-            trends[key]["contract_value_kes"] += Decimal(str(amount or 0))
+            if (currency or "KES").upper() == "KES":
+                trends[key]["contract_value_kes"] += Decimal(str(amount or 0))
+            else:
+                trends[key]["non_kes_contracts"] += 1
 
-    for created_at, amount in db.query(CorporateProject.created_at, CorporateProject.budget).filter(
-        CorporateProject.created_at >= first_month
-    ).all():
+    for created_at, amount, currency in db.query(
+        CorporateProject.created_at, CorporateProject.budget, CorporateProject.currency
+    ).filter(CorporateProject.created_at >= first_month).all():
         key = key_for(created_at)
         if key in trends:
-            trends[key]["project_budget_kes"] += Decimal(str(amount or 0))
+            if (currency or "KES").upper() == "KES":
+                trends[key]["project_budget_kes"] += Decimal(str(amount or 0))
+            else:
+                trends[key]["non_kes_projects"] += 1
 
     # Stage changes are event-dated. Older audit rows without from/to detail are
     # intentionally not guessed from today's lead stage.
@@ -1166,16 +1172,18 @@ def export_ceo_report(
         for stage in sorted(STAGES)
     }
     open_pipeline = db.query(func.coalesce(func.sum(CorporateLead.estimated_value), 0)).filter(
-        CorporateLead.stage.notin_(["won", "lost"])
+        CorporateLead.stage.notin_(["won", "lost"]), CorporateLead.currency == "KES"
     ).scalar() or 0
-    won_pipeline = db.query(func.coalesce(func.sum(CorporateLead.estimated_value), 0)).filter_by(stage="won").scalar() or 0
+    won_pipeline = db.query(func.coalesce(func.sum(CorporateLead.estimated_value), 0)).filter(
+        CorporateLead.stage == "won", CorporateLead.currency == "KES"
+    ).scalar() or 0
     summary = [
         ("Generated at (UTC)", now.isoformat()),
         ("Reporting window (months)", str(months)),
         ("Leads", str(db.query(func.count(CorporateLead.id)).scalar() or 0)),
         ("Customers", str(db.query(func.count(CorporateCustomer.id)).scalar() or 0)),
         ("Active contracts", str(db.query(func.count(CorporateContract.id)).filter_by(status="active").scalar() or 0)),
-        ("Active contract value (KES)", str(db.query(func.coalesce(func.sum(CorporateContract.value), 0)).filter_by(status="active").scalar() or 0)),
+        ("Active contract value (KES)", str(db.query(func.coalesce(func.sum(CorporateContract.value), 0)).filter_by(status="active", currency="KES").scalar() or 0)),
         ("Active projects", str(db.query(func.count(CorporateProject.id)).filter_by(status="active").scalar() or 0)),
         ("Active staff", str(db.query(func.count(CorporateStaff.id)).filter_by(is_active=True).scalar() or 0)),
         ("Open support tickets", str(db.query(func.count(SupportTicket.id)).filter(SupportTicket.status.notin_(["resolved", "closed"])).scalar() or 0)),
@@ -1184,15 +1192,61 @@ def export_ceo_report(
     ]
     summary.extend((f"Leads — {stage}", str(count)) for stage, count in stage_counts.items())
     headers = ("Month", "New leads", "Lead wins", "Lead losses", "New customers",
-               "Contracts created", "Contract value (KES)", "Projects created", "Project budget (KES)",
+               "Contracts created", "Contracts other FX", "Contract value (KES)",
+               "Projects created", "Projects other FX", "Project budget (KES)",
                "Quotation requests", "Milestones completed", "Client updates published", "Follow-ups completed")
     monthly_rows = [headers] + [
         (key, item["leads"], item["lead_wins"], item["lead_losses"], item["customers"],
-         item["contracts"], str(item["contract_value_kes"]), item["projects"],
-         str(item["project_budget_kes"]), item["quotations"], item["milestones_completed"],
+         item["contracts"], item["non_kes_contracts"], str(item["contract_value_kes"]),
+         item["projects"], item["non_kes_projects"], str(item["project_budget_kes"]),
+         item["quotations"], item["milestones_completed"],
          item["client_updates_published"], item["followups_completed"])
         for key, item in trends.items()
     ]
+
+    # Keep currencies separate; never add USD/GBP/EUR figures into KES totals.
+    currencies = set()
+    contract_currency = {}
+    for currency, amount, count in db.query(
+        CorporateContract.currency, func.coalesce(func.sum(CorporateContract.value), 0),
+        func.count(CorporateContract.id)
+    ).filter_by(status="active").group_by(CorporateContract.currency).all():
+        currency = (currency or "KES").upper()
+        currencies.add(currency)
+        contract_currency[currency] = (Decimal(str(amount or 0)), int(count or 0))
+    project_currency = {}
+    for currency, amount, count in db.query(
+        CorporateProject.currency, func.coalesce(func.sum(CorporateProject.budget), 0),
+        func.count(CorporateProject.id)
+    ).group_by(CorporateProject.currency).all():
+        currency = (currency or "KES").upper()
+        currencies.add(currency)
+        project_currency[currency] = (Decimal(str(amount or 0)), int(count or 0))
+    lead_currency = {}
+    for currency, amount, count in db.query(
+        CorporateLead.currency, func.coalesce(func.sum(CorporateLead.estimated_value), 0),
+        func.count(CorporateLead.id)
+    ).filter(CorporateLead.stage.notin_(["won", "lost"])).group_by(CorporateLead.currency).all():
+        currency = (currency or "KES").upper()
+        currencies.add(currency)
+        lead_currency[currency] = (Decimal(str(amount or 0)), int(count or 0))
+    won_currency = {}
+    for currency, amount in db.query(
+        CorporateLead.currency, func.coalesce(func.sum(CorporateLead.estimated_value), 0)
+    ).filter(CorporateLead.stage == "won").group_by(CorporateLead.currency).all():
+        currency = (currency or "KES").upper()
+        currencies.add(currency)
+        won_currency[currency] = Decimal(str(amount or 0))
+    currency_rows = [("Currency", "Active contract value", "Active contracts",
+                      "Project budget", "Projects", "Open pipeline", "Won pipeline")]
+    for currency in sorted(currencies):
+        currency_rows.append((currency,
+            str(contract_currency.get(currency, (Decimal("0"), 0))[0]),
+            contract_currency.get(currency, (Decimal("0"), 0))[1],
+            str(project_currency.get(currency, (Decimal("0"), 0))[0]),
+            project_currency.get(currency, (Decimal("0"), 0))[1],
+            str(lead_currency.get(currency, (Decimal("0"), 0))[0]),
+            str(won_currency.get(currency, Decimal("0")))))
 
     _audit(db, user, "corporate.ceo.report_exported", "ceo_report", f"{format};months={months}")
     db.commit()
@@ -1208,6 +1262,9 @@ def export_ceo_report(
         writer.writerow(())
         writer.writerow(("Monthly time series",))
         writer.writerows(monthly_rows)
+        writer.writerow(())
+        writer.writerow(("Currency breakdown (amounts are not converted)",))
+        writer.writerows(currency_rows)
         return StreamingResponse(iter([output.getvalue()]), media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="onecore-executive-report-{months}m.csv"',
                      "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
@@ -1224,7 +1281,9 @@ def export_ceo_report(
         for row in summary: summary_sheet.append(list(row))
         trend_sheet = workbook.create_sheet("Monthly Trends")
         for row in monthly_rows: trend_sheet.append(list(row))
-        for sheet in (summary_sheet, trend_sheet):
+        currency_sheet = workbook.create_sheet("Currency Breakdown")
+        for row in currency_rows: currency_sheet.append(list(row))
+        for sheet in (summary_sheet, trend_sheet, currency_sheet):
             sheet.freeze_panes = "A3"
             sheet.auto_filter.ref = sheet.dimensions
             for cell in sheet[1]:
@@ -1277,7 +1336,9 @@ def export_ceo_report(
              Spacer(1, 5*mm), Paragraph("Executive Summary", styles["Heading2"]),
              Table(summary_table, colWidths=[75*mm, 65*mm], style=style),
              Spacer(1, 7*mm), Paragraph("Monthly Activity and Value", styles["Heading2"]),
-             Table(trend_table, colWidths=[18*mm] + [21*mm]*12, repeatRows=1, style=trend_style)]
+             Table(trend_table, colWidths=[18*mm] + [18*mm]*14, repeatRows=1, style=trend_style),
+             PageBreak(), Paragraph("Currency Breakdown · No FX conversion applied", styles["Heading2"]),
+             Table([list(row) for row in currency_rows], repeatRows=1, style=trend_style)]
     doc.build(story)
     output.seek(0)
     return StreamingResponse(output, media_type="application/pdf",
