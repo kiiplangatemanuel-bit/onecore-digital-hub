@@ -76,8 +76,7 @@ function FooterCopyright() {
   const year = settings?.copyright_year_mode === "fixed" && settings.copyright_year
     ? settings.copyright_year : new Date().getFullYear();
   const statement = settings?.copyright_text || "All rights reserved.";
-  const poweredBy = settings?.powered_by_text || "Powered by OneCore";
-  return <><span>© {year} {COMPANY}. {statement}</span><span className="font-semibold tracking-wide">{poweredBy}</span></>;
+  return <span>© {year} {COMPANY}. {statement}</span>;
 }
 
 export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
