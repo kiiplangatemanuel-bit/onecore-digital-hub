@@ -8,7 +8,6 @@ import {
   ShieldCheck,
   Bell,
   Search,
-  ChevronDown,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -27,7 +26,7 @@ import {
   setActiveOrganizationId,
   useAuthSession,
 } from "@/lib/api";
-import { offerings, primaryNav } from "@/lib/site";
+import { primaryNav } from "@/lib/site";
 import { Logo } from "./Logo";
 import {
   applyTenantBrand,
@@ -70,7 +69,6 @@ export function SiteHeader() {
   const [open, setOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
-  const [expandedMenu, setExpandedMenu] = useState<string | null>(null);
   const [organizationId, setOrganizationId] = useState<string | null>(null);
   const pathname = useLocation({ select: (location) => location.pathname });
   const navigate = useNavigate();
@@ -98,8 +96,8 @@ export function SiteHeader() {
     refetchInterval: 3000,
     refetchOnWindowFocus: true,
   });
-  const publicNavItems = publicNavigation.data?.items?.length
-    ? publicNavigation.data.items.filter((item) => item.is_visible)
+  const publicNavItems = publicNavigation.isSuccess
+    ? (publicNavigation.data?.items ?? []).filter((item) => item.is_visible)
     : primaryNav.map((item, index) => ({ label: item.label, path: item.to, sort_order: (index + 1) * 10, is_visible: true }));
   const tenantBrandQuery = useQuery({
     queryKey: ["tenant-public-brand", hostname],
