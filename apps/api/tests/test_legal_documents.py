@@ -412,3 +412,14 @@ def test_signature_key_is_not_exposed_by_platform_global_config():
     source = (Path(__file__).resolve().parents[1] / "app" / "api" / "platform_admin.py").read_text(encoding="utf-8")
     assert 'config_key != "onecore_document_signing_key"' in source
     assert "The CEO signing key is managed only by the signature activation workflow" in source
+
+
+def test_ceo_can_read_pending_signature_without_generic_signature_manage_permission():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "legal_documents.py").read_text(encoding="utf-8")
+    start = source.index('def get_company_signature(')
+    end = source.index('class SignatureActivationIn', start)
+    handler = source[start:end]
+    assert "Depends(current_user)" in handler
+    assert '{"ceo", "root_superadmin"}' in handler
+    assert 'require_platform_permission("legal_signature.manage")' not in handler
