@@ -28,7 +28,6 @@ This status distinguishes implemented increments from incomplete or unverified p
 - Load the safe public brand profile on customer-owned domains and apply the organisation logo, name, colours and favicon to login/authentication and shared workspace shells.
 - Remove platform marketing navigation and platform-branded AI assistant from customer-owned domains.
 - Restrict customer domains to the organisation's public site, authentication, account, support, files and workspace routes; do not expose OneCore marketing or platform administration there.
-- Use only the small fixed customer footer attribution **Powered by OneCore**. Tenant settings cannot replace it.
 - Resolve the authenticated organisation from the verified request Origin and require active membership before loading tenant-scoped workspace data.
 
 ### University examinations increment
