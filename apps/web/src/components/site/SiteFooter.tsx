@@ -9,13 +9,13 @@ const exploreLinks = [
   { label: "Technology services", to: "/services" },
   { label: "Products & platforms", to: "/products" },
   { label: "Pricing", to: "/pricing" },
-  { label: "Documentation", to: "/documentation" },
+  { label: "Documentation", to: "/docs" },
   { label: "Support centre", to: "/support" },
 ];
 
 const companyLinks = [
   { label: "About OneCore", to: "/about" },
-  { label: "Insights", to: "/insights" },
+  { label: "Insights", to: "/news" },
   { label: "Careers", to: "/careers" },
   { label: "Trust & Security", to: "/trust" },
 ];
