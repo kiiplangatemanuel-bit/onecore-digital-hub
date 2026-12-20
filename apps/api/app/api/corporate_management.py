@@ -1307,15 +1307,24 @@ def export_ceo_report(
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak
     from reportlab.lib import colors
-    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
     from reportlab.lib.units import mm
     output = BytesIO()
     doc = SimpleDocTemplate(output, pagesize=landscape(A4), rightMargin=12*mm, leftMargin=12*mm,
                             topMargin=14*mm, bottomMargin=14*mm)
     styles = getSampleStyleSheet()
     summary_table = [["Metric", "Value"]] + [list(row) for row in summary]
-    trend_table = [list(monthly_rows[0])] + [
-        [str(value) for value in row] for row in monthly_rows[1:]
+    report_header = ParagraphStyle("OneCoreReportHeader", parent=styles["Normal"],
+        fontSize=5, leading=6, textColor=colors.white)
+    report_cell = ParagraphStyle("OneCoreReportCell", parent=styles["Normal"],
+        fontSize=5, leading=6, textColor=colors.HexColor("#243247"))
+    trend_table = [
+        [Paragraph(str(value), report_header if row_index == 0 else report_cell) for value in row]
+        for row_index, row in enumerate(monthly_rows)
+    ]
+    currency_table = [
+        [Paragraph(str(value), report_header if row_index == 0 else report_cell) for value in row]
+        for row_index, row in enumerate(currency_rows)
     ]
     style = TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#14243A")),
@@ -1338,7 +1347,7 @@ def export_ceo_report(
              Spacer(1, 7*mm), Paragraph("Monthly Activity and Value", styles["Heading2"]),
              Table(trend_table, colWidths=[18*mm] + [18*mm]*14, repeatRows=1, style=trend_style),
              PageBreak(), Paragraph("Currency Breakdown · No FX conversion applied", styles["Heading2"]),
-             Table([list(row) for row in currency_rows], repeatRows=1, style=trend_style)]
+             Table(currency_table, repeatRows=1, style=trend_style)]
     doc.build(story)
     output.seek(0)
     return StreamingResponse(output, media_type="application/pdf",
