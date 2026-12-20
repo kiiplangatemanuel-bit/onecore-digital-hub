@@ -4,7 +4,6 @@ import {
   LogOut,
   Menu,
   Settings,
-  LayoutDashboard,
   ShieldCheck,
   Bell,
   Search,
