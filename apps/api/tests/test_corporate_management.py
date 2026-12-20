@@ -527,3 +527,65 @@ def test_second_representative_cannot_accept_an_invitation_sent_to_another_email
         )
     assert denied.value.status_code == 403
     assert contact.status == "invited"
+
+
+def test_ceo_contract_and_document_approvals_enforce_maker_checker_separation():
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
+    from app.api.corporate_management import approve_corporate_contract, approve_corporate_document
+    from app.core.corporate_management_models import CorporateContract, CorporateDocument
+
+    class Query:
+        def __init__(self, row): self.row = row
+        def filter_by(self, **_kwargs): return self
+        def with_for_update(self): return self
+        def first(self): return self.row
+    class Db:
+        def __init__(self, row): self.row = row
+        def query(self, _model): return Query(self.row)
+        def add(self, _event): pass
+        def commit(self): pass
+        def refresh(self, _row): pass
+
+    ceo = SimpleNamespace(id=900, platform_role="ceo")
+    contract = SimpleNamespace(
+        id=31, status="draft", created_by=900, approved_by_user_id=None,
+        approved_at=None, branding_snapshot={"schema_version": 1},
+    )
+    with pytest.raises(HTTPException) as self_contract:
+        approve_corporate_contract(31, reason="Independent review", user=ceo, db=Db(contract))
+    assert self_contract.value.status_code == 403
+    contract.created_by = 700
+    contract_result = approve_corporate_contract(
+        31, reason="Independent review", user=ceo, db=Db(contract),
+    )
+    assert contract_result["status"] == "approved"
+    assert contract_result["approved_by_user_id"] == ceo.id
+
+    document = SimpleNamespace(
+        id=41, status="draft", uploaded_by=900, content_sha256="a" * 64,
+        approved_by_user_id=None, approved_at=None, version=2,
+        branding_snapshot={"schema_version": 1},
+    )
+    with pytest.raises(HTTPException) as self_document:
+        approve_corporate_document(41, reason="Independent review", user=ceo, db=Db(document))
+    assert self_document.value.status_code == 403
+    document.uploaded_by = 700
+    document_result = approve_corporate_document(
+        41, reason="Independent review", user=ceo, db=Db(document),
+    )
+    assert document_result["status"] == "approved"
+    assert document_result["approved_by_user_id"] == ceo.id
+
+
+def test_ceo_report_export_is_role_gated_before_data_access():
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
+    from app.api.corporate_management import export_ceo_report
+
+    with pytest.raises(HTTPException) as denied:
+        export_ceo_report(format="csv", months=3,
+            user=SimpleNamespace(id=22, platform_role="product_developer"), db=None)
+    assert denied.value.status_code == 403
