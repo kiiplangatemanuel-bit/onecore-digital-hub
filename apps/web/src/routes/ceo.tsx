@@ -30,7 +30,7 @@ function money(value: unknown) {
   const n = Number(value ?? 0);
   return new Intl.NumberFormat("en-KE", { style:"currency", currency:"KES", maximumFractionDigits:0 }).format(Number.isFinite(n) ? n : 0);
 }
-function label(value: string) { return value.replaceAll("_"," ").replace(/\\b\\w/g, c => c.toUpperCase()); }
+function label(value: string) { return value.replaceAll("_"," ").replace(/\b\w/g, c => c.toUpperCase()); }
 
 function CeoDashboard() {
   const token = getAccessToken();
