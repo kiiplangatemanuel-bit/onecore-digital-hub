@@ -67,6 +67,16 @@ def test_provider_acceptance_is_not_reported_as_inbox_delivery():
     assert 'email.complained' in payroll_source
 
 
+def test_resend_webhook_uses_verified_rls_context_for_delivery_receipts():
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "hr_payroll.py").read_text()
+    migration = (Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0192_client_invitation_delivery_tracking.py").read_text()
+    assert "app.identity_email_provider_callback_verified" in source
+    assert "client_project_invitation" in source
+    assert "identity_email_provider_callback_select" in migration
+    assert "identity_email_provider_callback_update" in migration
+    assert "current_setting('app.identity_email_provider_callback_verified', true) = 'true'" in migration
+
+
 def test_manual_statutory_or_bank_status_cannot_claim_provider_confirmation():
     workforce_source = (Path(__file__).resolve().parents[1] / "app" / "api" / "hr_workforce.py").read_text()
     assert "only be set by a verified KRA/NSSF/SHA provider receipt callback" in workforce_source
