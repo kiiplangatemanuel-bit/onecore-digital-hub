@@ -253,8 +253,12 @@ def update_lead(lead_id: int, payload: StageIn, user: User = Depends(require_pla
     previous_stage = row.stage
     row.stage=payload.stage
     if payload.notes is not None: row.notes=payload.notes
-    _audit(db,user,"corporate.lead.stage_changed","corporate_lead",row.id,
-           f"from={previous_stage};to={payload.stage}"); db.commit(); db.refresh(row)
+    if previous_stage != payload.stage:
+        _audit(db,user,"corporate.lead.stage_changed","corporate_lead",row.id,
+               f"from={previous_stage};to={payload.stage}")
+    elif payload.notes is not None:
+        _audit(db,user,"corporate.lead.notes_updated","corporate_lead",row.id)
+    db.commit(); db.refresh(row)
     return _lead_dict(row)
 
 @router.get("/staff")
