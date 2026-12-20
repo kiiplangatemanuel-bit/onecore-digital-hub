@@ -372,3 +372,157 @@ def test_client_project_listing_deduplicates_projects_and_counts_distinct_users(
     source = (Path(__file__).resolve().parents[1] / "app" / "api" / "corporate_management.py").read_text(encoding="utf-8")
     assert "func.count(func.distinct(CorporateProjectClientContact.user_id))" in source
     assert "seen_project_ids = set()" in source
+
+
+def test_client_invitation_activation_and_second_representative_acceptance_unlock_shared_progress(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    import hashlib
+    from fastapi import HTTPException
+    from app.core.models import User
+    from app.core.corporate_management_models import CorporateProjectClientContact
+    from app.api.corporate_management import (
+        ClientInvitationActivateIn, ClientInvitationAcceptIn,
+        activate_project_client_invitation, accept_project_client_invitation,
+        _client_project_access, list_client_projects,
+    )
+
+    now = datetime.now(timezone.utc)
+    first_token = "first-representative-invitation-token-0001"
+    second_token = "second-representative-invitation-token-0002"
+    first = SimpleNamespace(
+        id=1, project_id=71, full_name="First Representative", email="first@example.test",
+        phone="", user_id=101, status="invited",
+        invitation_token_hash=hashlib.sha256(first_token.encode()).hexdigest(),
+        invitation_expires_at=now + timedelta(days=2),
+    )
+    second = SimpleNamespace(
+        id=2, project_id=71, full_name="Second Representative", email="second@example.test",
+        phone="", user_id=102, status="invited",
+        invitation_token_hash=hashlib.sha256(second_token.encode()).hexdigest(),
+        invitation_expires_at=now + timedelta(days=2),
+    )
+    first_account = SimpleNamespace(
+        id=101, email=first.email, platform_role="client_pending", is_active=False,
+        password_hash="random-placeholder", auth_version=0,
+    )
+    second_account = SimpleNamespace(
+        id=102, email=second.email, platform_role="customer", is_active=True,
+    )
+    project = SimpleNamespace(
+        id=71, name="Shared client project", status="in_progress",
+        start_date=None, due_date=None,
+    )
+
+    class Query:
+        def __init__(self, db, model):
+            self.db, self.model, self.filters = db, model, {}
+        def filter_by(self, **kwargs):
+            self.filters.update(kwargs)
+            return self
+        def filter(self, *_args):
+            return self
+        def with_for_update(self):
+            return self
+        def first(self):
+            if self.model is CorporateProjectClientContact:
+                row = next((item for item in self.db.contacts
+                    if all(getattr(item, key, None) == value for key, value in self.filters.items())), None)
+                if row is not None:
+                    self.db.current_contact = row
+                return row
+            if self.model is User:
+                return next((item for item in self.db.accounts
+                    if item.email == self.db.current_contact.email), None)
+            return None
+        def all(self):
+            return [item for item in self.db.contacts
+                if all(getattr(item, key, None) == value for key, value in self.filters.items())]
+        def scalar(self):
+            return len({item.user_id for item in self.db.contacts
+                if item.project_id == self.filters.get("project_id")
+                and item.status == self.filters.get("status")})
+    class Db:
+        def __init__(self):
+            self.contacts = [first, second]
+            self.accounts = [first_account, second_account]
+            self.current_contact = None
+        def query(self, model):
+            return Query(self, model)
+        def add(self, _row):
+            pass
+        def commit(self):
+            pass
+        def get(self, model, identity):
+            return project if identity == 71 else None
+
+    db = Db()
+    monkeypatch.setattr("app.core.security.hash_password", lambda value: "hashed:" + value)
+
+    # The first invitee creates their individual account; the invitation is one-use.
+    activated = activate_project_client_invitation(
+        ClientInvitationActivateIn(token=first_token, password="FirstSecurePass123"),
+        db=db,
+    )
+    assert activated["activated"] is True
+    assert first.status == "active"
+    assert first_account.is_active is True
+    assert first_account.platform_role == "customer"
+    assert first.invitation_token_hash is None
+    assert _client_project_access(db, first_account, 71) is None
+
+    with pytest.raises(HTTPException) as reused:
+        activate_project_client_invitation(
+            ClientInvitationActivateIn(token=first_token, password="FirstSecurePass123"),
+            db=db,
+        )
+    assert reused.value.status_code == 410
+
+    # The second, already-authenticated representative accepts their own email-bound token.
+    accepted = accept_project_client_invitation(
+        ClientInvitationAcceptIn(token=second_token),
+        user=second_account,
+        db=db,
+    )
+    assert accepted["accepted"] is True
+    assert second.status == "active"
+    assert second.invitation_token_hash is None
+
+    # Both distinct identities now see the same project; neither can see an unrelated project.
+    assert _client_project_access(db, first_account, 71) is first
+    assert _client_project_access(db, second_account, 71) is second
+    first_projects = list_client_projects(user=first_account, db=db)
+    second_projects = list_client_projects(user=second_account, db=db)
+    assert [item["id"] for item in first_projects] == [71]
+    assert [item["id"] for item in second_projects] == [71]
+
+
+def test_second_representative_cannot_accept_an_invitation_sent_to_another_email():
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    import hashlib
+    import pytest
+    from fastapi import HTTPException
+    from app.api.corporate_management import ClientInvitationAcceptIn, accept_project_client_invitation
+    from app.core.corporate_management_models import CorporateProjectClientContact
+
+    token = "email-bound-client-invitation-token-0001"
+    contact = SimpleNamespace(
+        id=9, project_id=71, email="intended@example.test", status="invited",
+        invitation_token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        invitation_expires_at=datetime.now(timezone.utc) + timedelta(days=1),
+    )
+    class Query:
+        def filter_by(self, **_kwargs): return self
+        def with_for_update(self): return self
+        def first(self): return contact
+    class Db:
+        def query(self, _model): return Query()
+    with pytest.raises(HTTPException) as denied:
+        accept_project_client_invitation(
+            ClientInvitationAcceptIn(token=token),
+            user=SimpleNamespace(id=404, email="attacker@example.test", is_active=True),
+            db=Db(),
+        )
+    assert denied.value.status_code == 403
+    assert contact.status == "invited"
