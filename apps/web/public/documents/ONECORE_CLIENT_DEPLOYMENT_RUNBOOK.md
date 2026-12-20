@@ -16,7 +16,7 @@ Capture workflows, roles, data sources, integrations, regulatory constraints, ac
 Select the approved hosting topology for the engagement. Separate internal, QA/demo and client production environments. Create tenant/database/storage boundaries, domain and TLS configuration, environment configuration and monitoring. Never reuse a demo environment for production.
 
 ## 4. Configure
-Pin an approved product release. Configure client branding, modules, organization structure, roles, permissions, workflows and integration adapter assignments. Client portals display the client's identity and “Powered by OneCore” linking to https://onecore.co.ke.
+Pin an approved product release. Configure client branding, modules, organization structure, roles, permissions, workflows and integration adapter assignments. Client portals display the client's identity without platform attribution.
 
 ## 5. Create accounts
 Create named user identities and send secure invitation or password-setup links. Do not send plaintext passwords or store them in documents. Require MFA for privileged roles where supported. Record account ownership and initial access validation.
