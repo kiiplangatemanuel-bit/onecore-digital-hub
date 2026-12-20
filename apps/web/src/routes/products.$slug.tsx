@@ -115,7 +115,7 @@ function ProductEnquiry({ productName }: { productName: string }) {
         email,
         phone,
         topic: "Product enquiry and quotation: " + productName,
-        message: "Organisation: " + organization + "\\nProduct: " + productName + "\\n\\n" + message,
+        message: "Organisation: " + organization + "\nProduct: " + productName + "\n\n" + message,
         module_key: "crm",
       }),
   });
