@@ -41,7 +41,7 @@ const auditDetailLabel = (value: unknown) => {
     return key + ": " + item;
   }).join(" · ");
 };
-\nfunction useLiveRows(path: string) {
+function useLiveRows(path: string) {
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
