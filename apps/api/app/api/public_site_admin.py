@@ -79,6 +79,8 @@ class ContentIn(BaseModel):
     expires_at: datetime | None = None
     media_id: str | None = Field(default=None, max_length=64)
     sort_order: int = Field(default=100, ge=0, le=10000)
+    link_label: str = Field(default="", max_length=60)
+    link_url: str = Field(default="", max_length=1000, pattern=r"^(?:https://[^\s]+|/(?!/)[^\s]*)?$")
 
 class ContentPatch(BaseModel):
     title: str | None = Field(default=None, min_length=2, max_length=200)
@@ -94,7 +96,7 @@ class ContentPatch(BaseModel):
     media_id: str | None = Field(default=None, max_length=64)
     sort_order: int | None = Field(default=None, ge=0, le=10000)
     link_label: str | None = Field(default=None, max_length=60)
-    link_url: str | None = Field(default=None, max_length=1000, pattern=r"^(?:https://[^\\s]+|/(?!/)[^\\s]*)?$")
+    link_url: str | None = Field(default=None, max_length=1000, pattern=r"^(?:https://[^\s]+|/(?!/)[^\s]*)?$")
 
 def _out(row):
     payload = row.payload or {}
