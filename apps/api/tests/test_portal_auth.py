@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import re
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -98,6 +99,16 @@ def test_portal_code_rejects_unregistered_redirect_origin(monkeypatch):
         assert denied.value.status_code == 400
         assert db.query(PortalAuthorizationCode).count() == 0
     engine.dispose()
+
+
+
+def test_cors_allows_only_this_onecore_vercel_preview_domain_family():
+    from app.main import app
+    cors = next(m for m in app.user_middleware if m.cls.__name__ == "CORSMiddleware")
+    pattern = cors.kwargs["allow_origin_regex"]
+    assert re.fullmatch(pattern, "https://onecore-digital-57gc17cfn-emanuel-kiplangat-s-projects.vercel.app")
+    assert re.fullmatch(pattern, "https://onecore-digital-hub-git-main-emanuel-kiplangat-s-projects.vercel.app")
+    assert not re.fullmatch(pattern, "https://other-project-57gc17cfn-emanuel-kiplangat-s-projects.vercel.app")
 
 
 def test_portal_auth_routes_are_registered():
