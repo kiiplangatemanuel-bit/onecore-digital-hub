@@ -253,6 +253,26 @@ def _stamp_snapshot(db: Session) -> dict:
     required = ("object_key", "sha256", "signer_name", "signer_title", "authorization_reference")
     if any(not signature.get(key) for key in required):
         raise HTTPException(409, "The current CEO signature record is incomplete; replace it before publishing")
+    appearance_row = db.query(PlatformGlobalConfig).filter_by(
+        config_key="onecore_public_site_appearance", is_current=True
+    ).first()
+    appearance = appearance_row.value if appearance_row and isinstance(appearance_row.value, dict) else {}
+
+    def asset_snapshot(media_id: str | None) -> dict | None:
+        if not media_id:
+            return None
+        media = db.query(PlatformGlobalConfig).filter_by(
+            config_key="public_site_media:" + media_id, is_current=True
+        ).first()
+        value = media.value if media and isinstance(media.value, dict) else {}
+        object_key = value.get("object_key")
+        content_type = value.get("content_type")
+        if (not object_key or not object_key.startswith("platform/public-site/media/")
+                or content_type not in {"image/png", "image/webp", "image/jpeg"}):
+            raise HTTPException(409, "The approved logo or stamp asset is missing or invalid; replace it in Superadmin branding")
+        return {"media_id": media_id, "object_key": object_key, "sha256": value.get("sha256"),
+                "content_type": content_type, "appearance_version": appearance_row.version if appearance_row else 0}
+
     return {
         "signature_version": row.version,
         "signature_object_key": signature["object_key"],
@@ -260,6 +280,9 @@ def _stamp_snapshot(db: Session) -> dict:
         "signer_name": signature["signer_name"],
         "signer_title": signature["signer_title"],
         "authorization_reference": signature["authorization_reference"],
+        "logo": asset_snapshot(appearance.get("logo_media_id")),
+        "corporate_stamp": asset_snapshot(appearance.get("stamp_media_id")),
+        "appearance_version": appearance_row.version if appearance_row else 0,
         "contact": _public_contact_snapshot(db),
     }
 
