@@ -42,7 +42,10 @@ def _image_config(row):
 
 
 @router.get("/api/v1/public/homepage-image/metadata")
-def get_public_homepage_image_metadata(db: Session = Depends(get_db)):
+def get_public_homepage_image_metadata(db: Session = Depends(get_db), response: Response | None = None):
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+        response.headers["Pragma"] = "no-cache"
     row = _current(db)
     return _image_config(row) or {"published": False, "url": None, "version": None}
 
@@ -63,7 +66,7 @@ def get_public_homepage_image(db: Session = Depends(get_db)):
     if content_type not in ALLOWED_IMAGES:
         raise HTTPException(502, "The published homepage image has an unsupported type")
     return Response(content=body, media_type=content_type, headers={
-        "Cache-Control": "public, max-age=60, stale-while-revalidate=300",
+        "Cache-Control": "no-store, max-age=0",
         "ETag": '"' + str(row.value.get("sha256", row.version)) + '"',
         "X-Content-Type-Options": "nosniff",
     })
