@@ -201,7 +201,7 @@ function PublicSiteTheme() {
   useEffect(() => { setHostname(window.location.hostname.toLowerCase()); }, []);
   const protectedRoute = ["/superadmin","/admin","/app","/account","/files","/login","/staff-login"].some(path => pathname === path || pathname.startsWith(path + "/"));
   const enabled = !!hostname && isPlatformHostname(hostname) && !protectedRoute;
-  const themeQuery = useQuery({ queryKey: ["public-site-appearance"], queryFn: () => import("@/lib/api").then(({apiRequest}) => apiRequest<{theme?: Record<string, unknown>}>("/public-site/appearance")), enabled, retry:false, staleTime:300000 });
+  const themeQuery = useQuery({ queryKey: ["public-site-appearance"], queryFn: () => import("@/lib/api").then(({apiRequest}) => apiRequest<{theme?: Record<string, unknown>}>("/public-site/appearance")), enabled, retry:false, staleTime: 0, refetchInterval: 3000, refetchOnWindowFocus: true });
   useEffect(() => {
     const root = document.documentElement;
     if (!enabled || !themeQuery.data?.theme) return;
