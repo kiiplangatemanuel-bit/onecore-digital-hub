@@ -1,6 +1,7 @@
 import { type ReactNode } from "react";
 import { SiteHeader } from "./SiteHeader";
-import { SiteFooter } from "./SiteFooter";\nimport { PublicSiteContentSlot } from "./PublicSiteContentSlot";
+import { SiteFooter } from "./SiteFooter";
+import { PublicSiteContentSlot } from "./PublicSiteContentSlot";
 import { useAuthSession } from "@/lib/api";
 import { isPlatformHostname } from "@/lib/tenant-branding";
 
