@@ -191,6 +191,9 @@ export function SiteHeader() {
   const authenticated = !!token && user.isSuccess;
   const role = user.data?.platform_role ?? "";
   const isPlatformAdmin = privilegedRoles.has(role);
+  // Keep the public corporate site independent from privileged workspace navigation.
+  // Administration links are rendered only inside the explicitly private admin routes.
+  const isPrivateAdminArea = pathname === "/admin" || pathname.startsWith("/admin/") || pathname === "/superadmin" || pathname.startsWith("/superadmin/");
 
   // OneCore staff operate in the platform context, never inside a customer's
   // organisation. Only ordinary organisation members inherit a tenant scope.
@@ -340,7 +343,7 @@ export function SiteHeader() {
     <header data-onecore-public-header="true" className="sticky top-0 z-40 border-b border-border/80 bg-background/95 shadow-sm backdrop-blur-xl">
       <div className="container-page flex min-h-[3.75rem] items-center gap-3 py-2">
         <div className="mr-auto shrink-0">{brandIdentity}</div>
-        {!tenantHost && !authenticated && !token && (
+        {!tenantHost && !isPrivateAdminArea && (
           <nav aria-label="Main" className="hidden items-center 2xl:flex">
             {primaryNav.map((item) => (
               <Link
@@ -356,7 +359,7 @@ export function SiteHeader() {
           </nav>
         )}
         <div className="ml-auto flex items-center gap-2">
-          {!tenantHost && !authenticated && !token && (
+          {!tenantHost && !isPrivateAdminArea && (
             <button type="button" aria-label="Search OneCore" onClick={() => setSearchOpen((value) => !value)} className="inline-flex size-11 items-center justify-center rounded-md hover:bg-muted">
               <Search className="size-5" />
             </button>
@@ -579,7 +582,7 @@ export function SiteHeader() {
                 </SheetHeader>
               </div>
               <nav aria-label="Mobile" className="mx-auto flex w-full flex-col items-stretch gap-1 px-4 py-3 pb-6 text-left sm:max-w-2xl">
-                {authenticated ? (
+                {authenticated && (!isPlatformAdmin || isPrivateAdminArea) ? (
                   isPlatformAdmin ? (
                     adminLinks
                   ) : isApplicant ? (
@@ -587,7 +590,7 @@ export function SiteHeader() {
                   ) : (
                     <><Link to="/account/security" onClick={() => setOpen(false)} className="flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium hover:bg-muted"><ShieldCheck className="size-4" /> Account security</Link><button type="button" onClick={() => void signOut()} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-destructive hover:bg-muted"><LogOut className="size-4" /> Log out</button></>
                   )
-                ) : token ? (
+                ) : token && !authenticated ? (
                   <p className="px-3 py-2 text-sm text-muted-foreground">Verifying your account…</p>
                 ) : tenantHost ? (
                   <Link
@@ -627,7 +630,7 @@ export function SiteHeader() {
           </Sheet>}
         </div>
       </div>
-      {searchOpen && !tenantHost && !authenticated && !token && (
+      {searchOpen && !tenantHost && !isPrivateAdminArea && (
         <form role="search" className="border-t bg-background px-5 py-3" onSubmit={(event) => { event.preventDefault(); const query = searchTerm.trim(); if (query) void navigate({ to: "/search", search: { q: query } }); setSearchOpen(false); }}>
           <div className="mx-auto flex max-w-3xl gap-2">
             <input autoFocus value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} aria-label="Search OneCore" placeholder="Search products, solutions and services…" className="min-h-11 min-w-0 flex-1 rounded-lg border bg-card px-4 text-sm" />
