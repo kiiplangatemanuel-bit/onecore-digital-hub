@@ -9,6 +9,7 @@ type Task = {id:number;title?:string;description?:string;status?:string;priority
 type Employee = {employee_user_id:number;summary:Record<string,number>;status_counts:Record<string,number>;recent_tasks:Task[]};
 type Profile = {full_name:string;email:string;phone:string;team:string;job_title:string};
 type CalendarItem = {id:number;title:string;description:string;schedule_type:string;starts_at:string;ends_at:string|null;location:string;status:string};
+const humanLabel = (value: unknown) => String(value ?? "—").replace(/[._-]+/g," ").replace(/\s+/g," ").trim().replace(/\b\w/g, x => x.toUpperCase()) || "—";
 export const Route=createFileRoute("/staffs/")({
   head:()=>pageHead({title:"Staff Workspace",description:"Personal OneCore tasks and team workspace.",path:"/staffs",noindex:true}),
   component:StaffWorkspace,
