@@ -238,7 +238,9 @@ function Home() {
     queryFn: () => publicApiRequest<{ published?: boolean; url?: string | null }>("/public/homepage-image/metadata"),
     enabled: platformHost && isApiConfigured(),
     retry: false,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 0,
+    refetchInterval: 3000,
+    refetchOnWindowFocus: true,
   });
   const publicAppearance = useQuery({
     queryKey: ["public-site-appearance"],
