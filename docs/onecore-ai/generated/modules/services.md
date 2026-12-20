@@ -31,6 +31,7 @@
 - `apps/api/app/services/crm_forecast.py`
 - `apps/api/app/services/crm_scheduler.py`
 - `apps/api/app/services/datetime_utils.py`
+- `apps/api/app/services/document_security.py`
 - `apps/api/app/services/etims_crypto.py`
 - `apps/api/app/services/etims_oscu.py`
 - `apps/api/app/services/etims_outbox.py`
@@ -110,6 +111,7 @@
 - `_tokens`
 - `_utc`
 - `_validate_delivery_configuration`
+- `activate_signing_key`
 - `agent_job_retry_plan`
 - `as_utc`
 - `attach_session_cookies`
@@ -121,10 +123,12 @@
 - `build_unsubscribe_url`
 - `calculate_scenarios`
 - `calculate_tax_line`
+- `capture_branding_snapshot`
 - `check_provider_response`
 - `claim_next_transmission`
 - `clear_session_cookies`
 - `create_user_session`
+- `current_signing_key`
 - `decrypt_cmc_key`
 - `decrypt_identity_email_payload`
 - `decrypt_integration_credentials`
@@ -155,6 +159,7 @@
 - `module:Assign:16`
 - `module:Assign:17`
 - `module:Assign:18`
+- `module:Assign:19`
 - `module:Assign:2`
 - `module:Assign:20`
 - `module:Assign:21`
@@ -210,6 +215,7 @@
 - `queue_organization_registration_email`
 - `queue_password_reset_email`
 - `queue_payroll_payslip_email`
+- `queue_project_client_invitation_email`
 - `queue_verification_email`
 - `queue_workflow_email`
 - `queue_workflow_notifications`
@@ -221,6 +227,8 @@
 - `recover_stale_dispatches`
 - `render_template`
 - `requeue_after_provider_confirmed_absence`
+- `require_active_signing_key`
+- `require_ceo_mfa`
 - `require_organization_provider`
 - `required_configuration`
 - `required_credentials`
@@ -233,6 +241,8 @@
 - `safe_provider_request`
 - `scan_s3_attachment`
 - `send_campaign_message`
+- `sign_document_bytes`
+- `signature_summary`
 - `test_document_restore_rejects_cross_tenant_or_uncleared_source`
 - `test_document_scanner_accepts_only_clean_scan_result`
 - `test_document_scanner_fails_closed_when_unconfigured`
@@ -242,5 +252,6 @@
 - `validate_csrf_and_origin`
 - `validate_integration_credentials`
 - `validate_stage_transition`
+- `verify_document_bytes`
 
 Discovered symbols are not proof of complete or deployed workflows; verify handlers, policies, migrations, tests and staging evidence.
