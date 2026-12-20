@@ -30,12 +30,13 @@ class _Result:
 
 class _Connection:
     def __init__(self, role, tables, audit_insert_policy=True, audit_immutability_trigger=True,
-                 audit_trigger_mode="O"):
+                 audit_trigger_mode="O", branch_policy_gaps=None):
         self.role = role
         self.tables = tables
         self.audit_insert_policy = audit_insert_policy
         self.audit_immutability_trigger = audit_immutability_trigger
         self.audit_trigger_mode = audit_trigger_mode
+        self.branch_policy_gaps = branch_policy_gaps or []
         self.dialect = SimpleNamespace(name="postgresql")
 
     def execute(self, statement):
@@ -51,7 +52,7 @@ class _Connection:
         if "FROM pg_roles" in sql:
             return _Result(row=self.role)
         if "onecore_branch_scope_restrictive" in sql:
-            return _Result(rows=[])
+            return _Result(rows=self.branch_policy_gaps)
         return _Result(rows=self.tables)
 
 
@@ -108,6 +109,17 @@ def test_production_database_boundary_accepts_nobypassrls_role_and_forced_polici
     _verify_rls_database_boundary(_Connection(
         {"role_name": "onecore_api", "is_superuser": False, "bypasses_rls": False}, _tables()
     ))
+
+
+def test_production_readiness_rejects_branch_owned_tables_without_restrictive_scope_policy():
+    from app.main import _verify_rls_database_boundary
+
+    with pytest.raises(RuntimeError, match="Branch RLS policies are missing"):
+        _verify_rls_database_boundary(_Connection(
+            {"role_name": "onecore_api", "is_superuser": False, "bypasses_rls": False},
+            _tables(),
+            branch_policy_gaps=[{"relname": "payroll_runs"}],
+        ))
 
 
 def test_production_readiness_rejects_missing_audit_insert_policy():
