@@ -288,6 +288,23 @@ function CeoCorporateDocumentDesk() {
   });
   const [busy,setBusy] = useState<string|null>(null);
 
+  async function downloadSignedFile(path:string, filename:string) {
+    try {
+      const blob = await apiDownloadAsset(path);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      toast.success("Verified document download started");
+    } catch(error) {
+      toast.error(error instanceof Error?error.message:"Document download failed");
+    }
+  }
+
   async function action(path:string, key:string, method:"POST"|"GET"="POST") {
     setBusy(key);
     try {
@@ -359,6 +376,7 @@ function CeoCorporateDocumentDesk() {
               {row.status==="draft"&&<button disabled={!!busy} onClick={()=>void action(`/corporate/contracts/${row.id}/approve?reason=Independent%20CEO%20review`,`contract-approve-${row.id}`)} className="rounded border border-white/20 px-3 py-1.5 text-xs disabled:opacity-50">Approve</button>}
               {row.status==="approved"&&!row.signature&&<button disabled={!!busy} onClick={()=>void action(`/corporate/contracts/${row.id}/sign?reason=CEO%20authorised%20contract%20signature`,`contract-sign-${row.id}`)} className="rounded bg-violet-300 px-3 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-50">CEO sign</button>}
               {row.signature&&<button disabled={!!busy} onClick={()=>void action(`/corporate/contracts/${row.id}/verify`,`contract-verify-${row.id}`,"GET")} className="rounded border border-emerald-300/50 px-3 py-1.5 text-xs text-emerald-200 disabled:opacity-50">Verify signature</button>}
+              {row.signature&&<button onClick={()=>void downloadSignedFile(`/corporate/contracts/${row.id}/pdf`,`onecore-contract-${row.id}.pdf`)} className="rounded border border-white/20 px-3 py-1.5 text-xs text-slate-200">Download signed PDF</button>}
               {row.signature&&<button onClick={()=>void downloadContract(row.id,row.contract_number??String(row.id))} className="rounded border border-white/20 px-3 py-1.5 text-xs">Download signed PDF</button>}
             </div>
           </article>)}
@@ -372,6 +390,7 @@ function CeoCorporateDocumentDesk() {
               {row.status==="draft"&&<button disabled={!!busy} onClick={()=>void action(`/corporate/documents/${row.id}/approve?reason=Independent%20document%20review`,`document-approve-${row.id}`)} className="rounded border border-white/20 px-3 py-1.5 text-xs disabled:opacity-50">Approve</button>}
               {row.status==="approved"&&!row.signature&&<button disabled={!!busy} onClick={()=>void action(`/corporate/documents/${row.id}/sign?reason=CEO%20authorised%20document%20signature`,`document-sign-${row.id}`)} className="rounded bg-violet-300 px-3 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-50">CEO sign</button>}
               {row.signature&&<button disabled={!!busy} onClick={()=>void action(`/corporate/documents/${row.id}/verify`,`document-verify-${row.id}`,"GET")} className="rounded border border-emerald-300/50 px-3 py-1.5 text-xs text-emerald-200 disabled:opacity-50">Verify signature</button>}
+              {row.signature&&<button onClick={()=>void downloadSignedFile(`/corporate/documents/${row.id}/download`,`onecore-document-${row.id}.pdf`)} className="rounded border border-white/20 px-3 py-1.5 text-xs text-slate-200">Download signed file</button>}
               {row.signature&&<button onClick={()=>void downloadDocument(row.id,row.name??String(row.id))} className="rounded border border-white/20 px-3 py-1.5 text-xs">Download verified file</button>}
             </div>
           </article>)}
