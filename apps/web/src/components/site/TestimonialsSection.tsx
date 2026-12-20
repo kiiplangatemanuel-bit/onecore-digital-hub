@@ -108,6 +108,7 @@ function parseCmsTestimonial(item: PublicContentItem): TestimonialEntry {
           year: "numeric",
           month: "short",
           day: "numeric",
+          timeZone: "UTC",
         })
     : "Published";
 
