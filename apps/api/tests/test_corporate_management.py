@@ -337,3 +337,411 @@ def test_client_invitation_activation_enforces_minimum_password_length():
 
     valid = ClientInvitationActivateIn(token="t" * 48, password="clientPassword123")
     assert valid.password == "clientPassword123"
+
+
+def test_client_project_access_requires_two_distinct_active_user_accounts():
+    from types import SimpleNamespace
+    from app.api.corporate_management import _client_project_access
+
+    class Query:
+        def __init__(self, db):
+            self.db = db
+            self.filters = {}
+        def filter_by(self, **kwargs):
+            self.filters.update(kwargs)
+            return self
+        def scalar(self):
+            return self.db.distinct_active_users
+        def first(self):
+            return self.db.contact if self.filters.get("user_id") == 42 else None
+
+    class Db:
+        def __init__(self, distinct_active_users):
+            self.distinct_active_users = distinct_active_users
+            self.contact = SimpleNamespace(id=7, user_id=42)
+        def query(self, *args):
+            return Query(self)
+
+    user = SimpleNamespace(id=42)
+    assert _client_project_access(Db(1), user, 9) is None
+    assert _client_project_access(Db(2), user, 9).id == 7
+
+
+def test_client_project_listing_deduplicates_projects_and_counts_distinct_users():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "corporate_management.py").read_text(encoding="utf-8")
+    assert "func.count(func.distinct(CorporateProjectClientContact.user_id))" in source
+    assert "seen_project_ids = set()" in source
+
+
+def test_client_invitation_activation_and_second_representative_acceptance_unlock_shared_progress(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    import hashlib
+    import pytest
+    from fastapi import HTTPException
+    from app.core.models import User
+    from app.core.corporate_management_models import (
+        CorporateProjectClientContact, CorporateProjectMilestone, CorporateProjectProgressUpdate,
+    )
+    from app.api.corporate_management import (
+        ClientInvitationActivateIn, ClientInvitationAcceptIn,
+        activate_project_client_invitation, accept_project_client_invitation,
+        _client_project_access, list_client_projects, get_client_project_progress,
+    )
+
+    now = datetime.now(timezone.utc)
+    first_token = "first-representative-invitation-token-0001"
+    second_token = "second-representative-invitation-token-0002"
+    first = SimpleNamespace(
+        id=1, project_id=71, full_name="First Representative", email="first@example.test",
+        phone="", user_id=101, status="invited",
+        invitation_token_hash=hashlib.sha256(first_token.encode()).hexdigest(),
+        invitation_expires_at=now + timedelta(days=2),
+    )
+    second = SimpleNamespace(
+        id=2, project_id=71, full_name="Second Representative", email="second@example.test",
+        phone="", user_id=102, status="invited",
+        invitation_token_hash=hashlib.sha256(second_token.encode()).hexdigest(),
+        invitation_expires_at=now + timedelta(days=2),
+    )
+    first_account = SimpleNamespace(
+        id=101, email=first.email, platform_role="client_pending", is_active=False,
+        password_hash="random-placeholder", auth_version=0,
+    )
+    second_account = SimpleNamespace(
+        id=102, email=second.email, platform_role="customer", is_active=True,
+    )
+    project = SimpleNamespace(
+        id=71, name="Shared client project", status="in_progress",
+        start_date=None, due_date=None,
+    )
+    milestone = SimpleNamespace(
+        id=5, title="Build", description="Approved scope", status="in_progress",
+        progress_percent=50, starts_at=None, due_at=None, completed_at=None, sort_order=1,
+    )
+    approved_update = SimpleNamespace(
+        id=8, title="Sprint update", message="Halfway complete", progress_percent=50,
+        published_at=now,
+    )
+    internal_update = SimpleNamespace(
+        id=9, title="Internal note", message="Not for clients", progress_percent=55,
+        published_at=None,
+    )
+
+    class Query:
+        def __init__(self, db, model):
+            self.db, self.model, self.filters = db, model, {}
+        def filter_by(self, **kwargs):
+            self.filters.update(kwargs)
+            return self
+        def filter(self, *_args):
+            return self
+        def with_for_update(self):
+            return self
+        def first(self):
+            if self.model is CorporateProjectClientContact:
+                row = next((item for item in self.db.contacts
+                    if all(getattr(item, key, None) == value for key, value in self.filters.items())), None)
+                if row is not None:
+                    self.db.current_contact = row
+                return row
+            if self.model is User:
+                return next((item for item in self.db.accounts
+                    if item.email == self.db.current_contact.email), None)
+            return None
+        def order_by(self, *_args):
+            return self
+        def limit(self, *_args):
+            return self
+        def all(self):
+            if self.model is CorporateProjectMilestone:
+                return self.db.milestones
+            if self.model is CorporateProjectProgressUpdate:
+                return [item for item in self.db.updates
+                    if all(getattr(item, key, None) == value for key, value in self.filters.items())]
+            return [item for item in self.db.contacts
+                if all(getattr(item, key, None) == value for key, value in self.filters.items())]
+        def scalar(self):
+            return len({item.user_id for item in self.db.contacts
+                if item.project_id == self.filters.get("project_id")
+                and item.status == self.filters.get("status")})
+    class Db:
+        def __init__(self):
+            self.contacts = [first, second]
+            self.accounts = [first_account, second_account]
+            self.milestones = [milestone]
+            self.updates = [approved_update, internal_update]
+            self.current_contact = None
+        def query(self, model):
+            return Query(self, model)
+        def add(self, _row):
+            pass
+        def commit(self):
+            pass
+        def get(self, model, identity):
+            return project if identity == 71 else None
+
+    db = Db()
+    monkeypatch.setattr("app.core.security.hash_password", lambda value: "hashed:" + value)
+
+    # The first invitee creates their individual account; the invitation is one-use.
+    activated = activate_project_client_invitation(
+        ClientInvitationActivateIn(token=first_token, password="FirstSecurePass123"),
+        db=db,
+    )
+    assert activated["activated"] is True
+    assert first.status == "active"
+    assert first_account.is_active is True
+    assert first_account.platform_role == "customer"
+    assert first.invitation_token_hash is None
+    assert _client_project_access(db, first_account, 71) is None
+
+    with pytest.raises(HTTPException) as reused:
+        activate_project_client_invitation(
+            ClientInvitationActivateIn(token=first_token, password="FirstSecurePass123"),
+            db=db,
+        )
+    assert reused.value.status_code == 410
+
+    # The second, already-authenticated representative accepts their own email-bound token.
+    accepted = accept_project_client_invitation(
+        ClientInvitationAcceptIn(token=second_token),
+        user=second_account,
+        db=db,
+    )
+    assert accepted["accepted"] is True
+    assert second.status == "active"
+    assert second.invitation_token_hash is None
+
+    # Both distinct identities now see the same project; neither can see an unrelated project.
+    assert _client_project_access(db, first_account, 71) is first
+    assert _client_project_access(db, second_account, 71) is second
+    first_projects = list_client_projects(user=first_account, db=db)
+    second_projects = list_client_projects(user=second_account, db=db)
+    assert [item["id"] for item in first_projects] == [71]
+    assert [item["id"] for item in second_projects] == [71]
+    first_progress = get_client_project_progress(71, user=first_account, db=db)
+    second_progress = get_client_project_progress(71, user=second_account, db=db)
+    assert first_progress == second_progress
+    assert [item["id"] for item in first_progress["milestones"]] == [5]
+    assert [item["id"] for item in first_progress["updates"]] == [8]
+    assert first_progress["project"]["progress_percent"] == 50
+
+
+def test_second_representative_cannot_accept_an_invitation_sent_to_another_email():
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    import hashlib
+    import pytest
+    from fastapi import HTTPException
+    from app.api.corporate_management import ClientInvitationAcceptIn, accept_project_client_invitation
+    from app.core.corporate_management_models import CorporateProjectClientContact
+
+    token = "email-bound-client-invitation-token-0001"
+    contact = SimpleNamespace(
+        id=9, project_id=71, email="intended@example.test", status="invited",
+        invitation_token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        invitation_expires_at=datetime.now(timezone.utc) + timedelta(days=1),
+    )
+    class Query:
+        def filter_by(self, **_kwargs): return self
+        def with_for_update(self): return self
+        def first(self): return contact
+    class Db:
+        def query(self, _model): return Query()
+    with pytest.raises(HTTPException) as denied:
+        accept_project_client_invitation(
+            ClientInvitationAcceptIn(token=token),
+            user=SimpleNamespace(id=404, email="attacker@example.test", is_active=True),
+            db=Db(),
+        )
+    assert denied.value.status_code == 403
+    assert contact.status == "invited"
+
+
+def test_ceo_contract_and_document_approvals_enforce_maker_checker_separation():
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
+    from app.api.corporate_management import approve_corporate_contract, approve_corporate_document
+    from app.core.corporate_management_models import CorporateContract, CorporateDocument
+
+    class Query:
+        def __init__(self, row): self.row = row
+        def filter_by(self, **_kwargs): return self
+        def with_for_update(self): return self
+        def first(self): return self.row
+    class Db:
+        def __init__(self, row): self.row = row
+        def query(self, _model): return Query(self.row)
+        def add(self, _event): pass
+        def commit(self): pass
+        def refresh(self, _row): pass
+
+    ceo = SimpleNamespace(id=900, platform_role="ceo")
+    contract = SimpleNamespace(
+        id=31, status="draft", created_by=900, approved_by_user_id=None,
+        approved_at=None, branding_snapshot={"schema_version": 1},
+    )
+    with pytest.raises(HTTPException) as self_contract:
+        approve_corporate_contract(31, reason="Independent review", user=ceo, db=Db(contract))
+    assert self_contract.value.status_code == 403
+    contract.created_by = 700
+    contract_result = approve_corporate_contract(
+        31, reason="Independent review", user=ceo, db=Db(contract),
+    )
+    assert contract_result["status"] == "approved"
+    assert contract_result["approved_by_user_id"] == ceo.id
+
+    document = SimpleNamespace(
+        id=41, status="draft", uploaded_by=900, content_sha256="a" * 64,
+        approved_by_user_id=None, approved_at=None, version=2,
+        branding_snapshot={"schema_version": 1},
+    )
+    with pytest.raises(HTTPException) as self_document:
+        approve_corporate_document(41, reason="Independent review", user=ceo, db=Db(document))
+    assert self_document.value.status_code == 403
+    document.uploaded_by = 700
+    document_result = approve_corporate_document(
+        41, reason="Independent review", user=ceo, db=Db(document),
+    )
+    assert document_result["status"] == "approved"
+    assert document_result["approved_by_user_id"] == ceo.id
+
+
+def test_ceo_report_export_is_role_gated_before_data_access():
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
+    from app.api.corporate_management import export_ceo_report
+
+    with pytest.raises(HTTPException) as denied:
+        export_ceo_report(format="csv", months=3,
+            user=SimpleNamespace(id=22, platform_role="product_developer"), db=None)
+    assert denied.value.status_code == 403
+
+
+def test_ceo_report_export_renders_csv_xlsx_and_pdf(monkeypatch):
+    import asyncio
+    from io import BytesIO
+    from types import SimpleNamespace
+    from openpyxl import load_workbook
+    from app.api.corporate_management import export_ceo_report
+
+    class Query:
+        def filter(self, *_args): return self
+        def filter_by(self, **_kwargs): return self
+        def group_by(self, *_args): return self
+        def all(self): return []
+        def scalar(self): return 0
+    class Db:
+        def query(self, *_args): return Query()
+        def add(self, _event): pass
+        def commit(self): pass
+
+    user = SimpleNamespace(id=900, platform_role="ceo")
+
+    async def body_bytes(response):
+        chunks = []
+        async for chunk in response.body_iterator:
+            chunks.append(chunk.encode("utf-8") if isinstance(chunk, str) else chunk)
+        return b"".join(chunks)
+
+    csv_response = export_ceo_report(format="csv", months=3, user=user, db=Db())
+    csv_bytes = asyncio.run(body_bytes(csv_response))
+    csv_text = csv_bytes.decode("utf-8")
+    assert "OneCore Executive Report" in csv_text
+    assert "Executive summary" in csv_text
+    assert "Monthly time series" in csv_text
+    assert "Currency breakdown (amounts are not converted)" in csv_text
+    assert csv_response.headers["cache-control"] == "private, no-store"
+
+    xlsx_response = export_ceo_report(format="xlsx", months=3, user=user, db=Db())
+    xlsx_bytes = asyncio.run(body_bytes(xlsx_response))
+    workbook = load_workbook(BytesIO(xlsx_bytes), read_only=True)
+    assert workbook.sheetnames == ["Executive Summary", "Monthly Trends", "Currency Breakdown"]
+    assert workbook["Monthly Trends"].max_row == 4
+    workbook.close()
+
+    pdf_response = export_ceo_report(format="pdf", months=3, user=user, db=Db())
+    pdf_bytes = asyncio.run(body_bytes(pdf_response))
+    assert pdf_bytes.startswith(b"%PDF-")
+    assert pdf_response.headers["cache-control"] == "private, no-store"
+
+
+def test_ceo_lead_stage_decision_is_audited_and_closed_leads_cannot_reopen():
+    from datetime import datetime, timezone
+    from decimal import Decimal
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
+    from app.api.corporate_management import update_lead
+
+    row = SimpleNamespace(
+        id=55, company_name="Decision Test Ltd", contact_name="Client Contact",
+        email="contact@example.test", phone="", service_interest="ICT",
+        source="manual", stage="qualified", estimated_value=Decimal("125000"),
+        currency="KES", assigned_to=None, next_follow_up_at=None, notes="",
+        created_at=datetime.now(timezone.utc),
+    )
+    class Db:
+        def __init__(self): self.events = []
+        def get(self, _model, identity): return row if identity == 55 else None
+        def add(self, event): self.events.append(event)
+        def commit(self): pass
+        def refresh(self, _row): pass
+
+    db = Db()
+    result = update_lead(
+        55, payload=SimpleNamespace(stage="won", notes="Board-approved"),
+        user=SimpleNamespace(id=900), db=db,
+    )
+    assert result["stage"] == "won"
+    assert row.notes == "Board-approved"
+    assert any(
+        event.action == "corporate.lead.stage_changed"
+        and "from=qualified;to=won" in event.detail
+        for event in db.events
+    )
+
+    with pytest.raises(HTTPException) as reopened:
+        update_lead(
+            55, payload=SimpleNamespace(stage="qualified", notes=None),
+            user=SimpleNamespace(id=900), db=db,
+        )
+    assert reopened.value.status_code == 409
+
+
+def test_project_delivery_portal_rejects_unassigned_staff_and_non_delivery_roles():
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
+    from app.api.corporate_management import _require_project_delivery_editor, list_staff_delivery_projects
+    from app.core.corporate_management_models import CorporateProjectAssignment
+
+    class Query:
+        def __init__(self, assigned): self.assigned = assigned
+        def filter_by(self, **_kwargs): return self
+        def first(self): return self.assigned
+    class Db:
+        def __init__(self, assigned): self.assigned = assigned
+        def query(self, _model): return Query(self.assigned)
+
+    developer = SimpleNamespace(id=77, platform_role="product_developer")
+    with pytest.raises(HTTPException) as unassigned:
+        _require_project_delivery_editor(developer, Db(None), 71)
+    assert unassigned.value.status_code == 403
+
+    _require_project_delivery_editor(
+        developer, Db(SimpleNamespace(project_id=71, staff_user_id=77, status="active")), 71,
+    )
+    _require_project_delivery_editor(
+        SimpleNamespace(id=900, platform_role="client_delivery_manager"), Db(None), 71,
+    )
+
+    with pytest.raises(HTTPException) as denied:
+        list_staff_delivery_projects(
+            user=SimpleNamespace(id=88, platform_role="customer"), db=None,
+        )
+    assert denied.value.status_code == 403
