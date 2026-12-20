@@ -11,7 +11,9 @@ type Progress = {
   updates:Array<{id:number;title:string;message:string;progress_percent:number;published_at:string|null}>;
 };
 
-export const humanLabel = (value: unknown) => String(value ?? "—").replace(/[._-]+/g," ").replace(/\s+/g," ").trim().replace(/\b\w/g, x => x.toUpperCase()) || "—";\n\nconst Route = createFileRoute("/client/portal")({
+export const humanLabel = (value: unknown) => String(value ?? "—").replace(/[._-]+/g," ").replace(/\s+/g," ").trim().replace(/\b\w/g, x => x.toUpperCase()) || "—";
+
+const Route = createFileRoute("/client/portal")({
   head:()=>pageHead({title:"Client Project Progress",description:"Secure client project progress workspace.",path:"/client/portal",noindex:true}),
   component:ClientProjectPortal,
 });
