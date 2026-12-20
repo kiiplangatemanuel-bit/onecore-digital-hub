@@ -72,6 +72,8 @@ def test_trusted_redirect_accepts_only_this_onecore_vercel_preview_family(monkey
     assert _trusted_redirect(preview) == preview
     branch_preview = "https://onecore-digital-hub-git-qa-homepage-carousel-emanuel-kiplangat-s-projects.vercel.app/callback"
     assert _trusted_redirect(branch_preview) == branch_preview
+    bos_origin = "https://onecorebos.vercel.app/auth/callback"
+    assert _trusted_redirect(bos_origin) == bos_origin
     with pytest.raises(HTTPException) as denied:
         _trusted_redirect("https://another-project-57gc17cfn-emanuel-kiplangat-s-projects.vercel.app/callback")
     assert denied.value.status_code == 400
@@ -108,6 +110,7 @@ def test_cors_allows_only_this_onecore_vercel_preview_domain_family():
     pattern = cors.kwargs["allow_origin_regex"]
     assert re.fullmatch(pattern, "https://onecore-digital-57gc17cfn-emanuel-kiplangat-s-projects.vercel.app")
     assert re.fullmatch(pattern, "https://onecore-digital-hub-git-main-emanuel-kiplangat-s-projects.vercel.app")
+    assert re.fullmatch(pattern, "https://onecorebos.vercel.app")
     assert not re.fullmatch(pattern, "https://other-project-57gc17cfn-emanuel-kiplangat-s-projects.vercel.app")
 
 
