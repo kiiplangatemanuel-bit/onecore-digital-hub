@@ -536,17 +536,19 @@ export function SiteHeader() {
           {authenticated && (
             <div className="hidden items-center gap-2 sm:flex">
               {isPlatformAdmin ? (
-                <>
-                  <Button variant="outline" asChild>
-                    <Link to="/admin">Administration</Link>
-                  </Button>
-                  <Button variant="ghost" asChild>
-                    <Link to="/account/security">
-                      <ShieldCheck className="mr-2 size-4" />
-                      Security
-                    </Link>
-                  </Button>
-                </>
+                isPrivateAdminArea ? (
+                  <>
+                    <Button variant="outline" asChild>
+                      <Link to={adminBase}>Administration</Link>
+                    </Button>
+                    <Button variant="ghost" asChild>
+                      <Link to="/account/security">
+                        <ShieldCheck className="mr-2 size-4" />
+                        Security
+                      </Link>
+                    </Button>
+                  </>
+                ) : null
               ) : (
                 <Button variant="ghost" asChild>
                   <Link to="/account/security">
