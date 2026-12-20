@@ -199,6 +199,16 @@ def test_client_invitation_resend_rejects_non_ceo_roles_before_database_access()
     assert error.value.status_code == 403
 
 
+def test_client_invitation_delivery_migration_is_private_and_additive():
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0192_client_invitation_delivery_tracking.py"
+    source = migration.read_text(encoding="utf-8")
+    assert 'down_revision = "0191_merge_onecore_security_and_corporate_heads"' in source
+    assert "invitation_email_delivery_id" in source
+    assert "identity_email_client_invitation_admin_select" in source
+    assert "identity_email_client_invitation_admin_cancel" in source
+    assert "client_project_invitation" in source
+
+
 def test_client_portal_admin_gate_rejects_non_ceo_roles():
     from types import SimpleNamespace
     import pytest
