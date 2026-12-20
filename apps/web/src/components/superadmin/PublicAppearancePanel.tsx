@@ -69,6 +69,7 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
     onSuccess: async () => {
       toast.success("Public website branding published");
       setLogoFile(null);
+      setStampFile(null);
       setAuthBackgroundFile(null);
       setFiles({});
       await qc.invalidateQueries({ queryKey: ["public-site-appearance-admin"] });
@@ -109,6 +110,13 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
             </div>
             {(previewLogo || imageUrl(appearance.data?.logo_url)) && <img src={previewLogo || imageUrl(appearance.data?.logo_url) || ""} alt="OneCore logo preview" className="max-h-20 max-w-64 rounded bg-muted p-2 object-contain" />}
             {canManage && <input aria-label="Upload OneCore public logo" type="file" accept="image/png,image/webp,image/jpeg" onChange={(event) => setLogoFile(event.target.files?.[0] ?? null)} className="block w-full text-sm" />}
+          </div>
+          <div className="space-y-3 rounded-lg border p-4">
+            <div><h3 className="font-medium">Official company stamp</h3><p className="text-xs text-muted-foreground">Upload the approved transparent PNG or WebP stamp used on official company documents. It remains private and is available only to authorised administrators and document workflows.</p></div>
+            {appearance.data.stamp_preview_url && <img src={mediaBase + appearance.data.stamp_preview_url} alt="Current official company stamp" className="max-h-32 max-w-64 rounded border bg-white p-2 object-contain" />}
+            {stampFile && <img src={URL.createObjectURL(stampFile)} alt="New official company stamp preview" className="max-h-32 max-w-64 rounded border bg-white p-2 object-contain" />}
+            {canManage && <input aria-label="Upload official company stamp" type="file" accept="image/png,image/webp" onChange={(event) => setStampFile(event.target.files?.[0] ?? null)} className="block w-full text-sm" />}
+            <p className="text-xs text-muted-foreground">Saving creates a new appearance version and audit record. The stamp is not published through the public media URL.</p>
           </div>
           <div className="space-y-3 rounded-lg border p-4">
             <h3 className="font-medium">Sign-in page background</h3>
