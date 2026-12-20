@@ -16,7 +16,6 @@ const exploreLinks = [
 const companyLinks = [
   { label: "About OneCore", to: "/about" },
   { label: "Insights", to: "/insights" },
-  { label: "Careers", to: "/careers" },
   { label: "Trust & Security", to: "/trust" },
 ];
 
