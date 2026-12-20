@@ -32,7 +32,7 @@ import { CatalogControls } from "@/components/superadmin/CatalogControls";
 import { StaffInvitationsPanel } from "@/components/superadmin/StaffInvitationsPanel";
 import { SolutionGroupsPanel } from "@/components/superadmin/SolutionGroupsPanel";
 import { IntegrationRegistryPanel } from "@/components/integrations/IntegrationRegistryPanels";
-import { PlatformSubscriptionsPanel, PlatformMaintenancePanel, PlatformIncidentsPanel } from "@/components/superadmin/PlatformOperationsPanels";
+import { PlatformSubscriptionsPanel, PlatformMaintenancePanel, PlatformIncidentsPanel, PlatformReleasePanel } from "@/components/superadmin/PlatformOperationsPanels";
 
 type PermissionSnapshot = { platform_role: string; permissions: string[]; root: boolean };
 type MfaSnapshot = {
@@ -488,9 +488,9 @@ export function SuperadminWorkspace() {
         ) : activeTab === "integrations" ? (
           <IntegrationRegistryPanel canManage={canManagePlatformArea(permissions.permissions, "integrations.manage")} />
         ) : activeTab === "productReleases" ? (
-          <CatalogControls tab="products" can={(permission) => canManagePlatformArea(permissions.permissions, permission)} isRoot={permissions.root} />
+          <PlatformReleasePanel kind="product" canRequest={canManagePlatformArea(permissions.permissions, "products.publish")} canApprove={canManagePlatformArea(permissions.permissions, "products.approve")} currentUserId={user.id} />
         ) : activeTab === "moduleReleases" ? (
-          <CatalogControls tab="modules" can={(permission) => canManagePlatformArea(permissions.permissions, permission)} isRoot={permissions.root} />
+          <PlatformReleasePanel kind="module" canRequest={canManagePlatformArea(permissions.permissions, "modules.publish")} canApprove={canManagePlatformArea(permissions.permissions, "modules.approve")} currentUserId={user.id} />
         ) : activeTab === "maintenance" ? (
           <PlatformMaintenancePanel canManage={canManagePlatformArea(permissions.permissions, "maintenance.manage")} />
         ) : activeTab === "operations" ? (
