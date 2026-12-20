@@ -187,6 +187,18 @@ def test_client_project_portal_models_and_routes_are_registered():
     assert "/api/v1/corporate/projects/{project_id}/progress-updates" in paths
 
 
+def test_client_invitation_resend_rejects_non_ceo_roles_before_database_access():
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
+    from app.api.corporate_management import resend_project_client_representative_invitation
+    with pytest.raises(HTTPException) as error:
+        resend_project_client_representative_invitation(
+            1, 1, user=SimpleNamespace(platform_role="product_developer"), db=None
+        )
+    assert error.value.status_code == 403
+
+
 def test_client_portal_admin_gate_rejects_non_ceo_roles():
     from types import SimpleNamespace
     import pytest
