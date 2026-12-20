@@ -148,7 +148,6 @@ def resolve_website_host(
             "primary_color": str(settings.get("primary_color") or "#173b67"),
             "accent_color": str(settings.get("accent_color") or "#e6a23c"),
         },
-        "footer_attribution": "Powered by OneCore Solutions Ltd",
     }
 
 
@@ -242,7 +241,6 @@ def get_public_website(
     public_pages = [_page_payload(row) for row in pages if isinstance(row.data, dict) and row.data.get("published") is True]
     public_pages.sort(key=lambda page: (page["sort_order"], page["title"].lower()))
     # Strict public allow-list: no tenant IDs, internal records, staff or subscription data.
-    # Customer-owned domains retain the contractual OneCore footer attribution.
     return {
         "brand": {
             "name": str(settings.get("site_name") or org.name)[:160],
@@ -311,7 +309,6 @@ def get_website_admin(membership=Depends(active_membership), db: Session = Depen
             "verification_txt_value": f"onecore-verification={row.verification_token}",
             "created_at": row.created_at.isoformat() if row.created_at else None,
         } for row in domains],
-        "powered_by": "Powered by OneCore Solutions Ltd",
         "features": {
             "white_label_branding": bool(_feature_state(db, membership.organization_id, "white-label-branding").get("enabled")),
             "custom_domain": bool(_feature_state(db, membership.organization_id, "custom-domain").get("enabled")),
