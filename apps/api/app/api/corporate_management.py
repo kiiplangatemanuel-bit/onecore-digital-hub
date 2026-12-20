@@ -1526,8 +1526,8 @@ def resend_project_client_representative_invitation(project_id: int, contact_id:
     if row.status != "invited":
         raise HTTPException(409, "Only a pending project invitation can be resent")
     account = db.get(User, row.user_id) if row.user_id else None
-    if not account or not account.is_active is False:
-        raise HTTPException(409, "The invited account is no longer eligible for activation")
+    if not account or (account.email or "").strip().lower() != row.email:
+        raise HTTPException(409, "The invited account is no longer available")
 
     previous = db.get(IdentityEmailDelivery, row.invitation_email_delivery_id) if row.invitation_email_delivery_id else None
     if previous and previous.status in {"pending", "sending"}:
