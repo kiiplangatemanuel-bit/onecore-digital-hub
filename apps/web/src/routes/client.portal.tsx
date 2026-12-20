@@ -13,7 +13,7 @@ type Progress = {
 
 export const humanLabel = (value: unknown) => String(value ?? "—").replace(/[._-]+/g," ").replace(/\s+/g," ").trim().replace(/\b\w/g, x => x.toUpperCase()) || "—";
 
-const Route = createFileRoute("/client/portal")({
+export const Route = createFileRoute("/client/portal")({
   head:()=>pageHead({title:"Client Project Progress",description:"Secure client project progress workspace.",path:"/client/portal",noindex:true}),
   component:ClientProjectPortal,
 });
