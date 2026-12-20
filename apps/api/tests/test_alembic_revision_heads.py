@@ -16,7 +16,10 @@ def test_alembic_migrations_have_one_merged_head():
     assert len(bases) == 1
     heads = script.get_heads()
     assert len(heads) == 1
-    assert heads == ["0191_merge_onecore_security_and_corporate_heads"]
+    assert heads == ["0192_client_invitation_delivery_tracking"]
+
+    invitation_delivery = script.get_revision("0192_client_invitation_delivery_tracking")
+    assert invitation_delivery.down_revision == "0191_merge_onecore_security_and_corporate_heads"
 
     release_merge = script.get_revision("0191_merge_onecore_security_and_corporate_heads")
     assert set(release_merge.down_revision) == {
