@@ -46,5 +46,3 @@ CRM/e-commerce/custom: reusable customer, sales, catalogue, order, payment and b
 A product is ready for customer deployment only when the released frontend and backend work together, documented APIs and migrations are available, security and tenant-isolation tests pass, required integrations are verified, deployment is reproducible, backups/monitoring/support exist and manuals are approved.
 
 
----
-Powered by OneCore · https://onecore.co.ke
