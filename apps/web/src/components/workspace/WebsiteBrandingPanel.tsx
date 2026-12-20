@@ -46,7 +46,6 @@ type WebsiteAdmin = {
   settings: Partial<WebsiteSettings>;
   pages: WebsitePage[];
   domains: Domain[];
-  powered_by: string;
   features: { white_label_branding: boolean; custom_domain: boolean };
 };
 const emptyPage = {
@@ -639,11 +638,6 @@ export function WebsiteBrandingPanel() {
                 </p>
               )}
             </div>
-          </div>
-          <div className="flex items-center gap-2 border-t pt-4 text-xs text-muted-foreground">
-            <ShieldCheck className="size-4" />
-            {admin.data.powered_by || "Powered by OneCore Solutions Ltd"} — this attribution remains visible on
-            public and authenticated pages.
           </div>
         </>
       )}
