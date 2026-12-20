@@ -24,6 +24,8 @@ type LegalDocument = {
   slug: string;
   summary: string;
   body: string;
+  content_font?: string;
+  content_font_size?: number;
   version: number;
   status: "draft" | "approved" | "published" | "superseded" | "unpublished" | string;
   effective_at?: string | null;

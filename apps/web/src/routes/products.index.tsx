@@ -1,70 +1,63 @@
 import { useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowRight, Search } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
+import { PublicCatalogueState } from "@/components/site/PublicCatalogueState";
 import { CtaBand, PageHero, Section } from "@/components/site/blocks";
-import { offerings, pageHead } from "@/lib/site";
+import { isApiConfigured, publicApiRequest, type PublicProduct } from "@/lib/api";
+import { pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/products/")({
   head: () =>
     pageHead({
       title: "Enterprise software products",
       description:
-        "Explore OneCore integrated products for universities, healthcare, SACCOs, enterprises, finance, workforce, supply chain, customer operations, cloud, security, mobile and analytics.",
+        "Explore OneCore products explicitly approved for public listing in the live platform catalogue.",
       path: "/products",
     }),
   component: Products,
 });
 
-const catalogueGroups = [
-  {
-    title: "Industry solutions",
-    intro: "Purpose-built operating workflows for institutions and sector-specific teams.",
-    slugs: ["education-management", "healthcare-management", "financial-institutions", "hospitality-property", "corporate-management", "library-management", "agriculture-dairy", "manufacturing-management"],
-  },
-  {
-    title: "Business operations",
-    intro: "Connected systems for the processes every growing organisation runs.",
-    slugs: ["finance-accounting", "people-workforce", "inventory-supply-chain", "sales-customer-operations", "fintech", "fleet-management", "document-management"],
-  },
-  {
-    title: "Digital platforms & technology foundations",
-    intro: "The shared platforms, engineering and intelligence that support secure digital operations.",
-    slugs: ["infrastructure", "security", "mobile", "data", "platform-intelligence"],
-  },
-];
-
 function Products() {
   const [search, setSearch] = useState("");
+  const configured = isApiConfigured();
+  const products = useQuery({
+    queryKey: ["public-products"],
+    queryFn: () => publicApiRequest<PublicProduct[]>("/catalog/products"),
+    enabled: configured,
+    retry: false,
+    staleTime: 30_000,
+  });
   const query = search.trim().toLowerCase();
-  const matches = useMemo(
+  const visibleProducts = useMemo(
     () =>
-      offerings.filter((offering) =>
-        [offering.name, offering.short, offering.summary, ...offering.capabilities]
+      (products.data ?? []).filter((product) =>
+        [product.name, product.description, product.category, ...product.features]
           .join(" ")
           .toLowerCase()
           .includes(query),
       ),
-    [query],
+    [products.data, query],
   );
 
   return (
     <SiteLayout>
       <PageHero
-        eyebrow="OneCore products & platforms"
+        eyebrow="Published product catalogue"
         title="Enterprise software built around your operations."
-        intro="Explore management systems and business applications for education, finance, healthcare, government, agriculture, manufacturing and growing enterprises. Each product can be configured to your workflows and integrated with your existing systems. Scope, integrations and delivery readiness are confirmed during discovery before a proposal is issued."
+        intro="Browse the products that OneCore has explicitly approved for public listing. Product names, descriptions, capabilities, versions and destinations are loaded from the authoritative platform catalogue."
       >
         <div className="mt-7 flex max-w-2xl flex-col gap-3 sm:flex-row">
           <label className="flex min-h-12 flex-1 items-center gap-3 rounded-lg border bg-card px-4">
             <Search className="size-4 shrink-0 text-muted-foreground" />
-            <span className="sr-only">Search products and capabilities</span>
+            <span className="sr-only">Search published products</span>
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search products, sectors or capabilities…"
+              placeholder="Search published products and capabilities…"
               className="h-11 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
           </label>
@@ -74,20 +67,19 @@ function Products() {
         </div>
       </PageHero>
 
-      {query ? (
-        <Section eyebrow="Catalogue search" title={matches.length ? `${matches.length} matching solutions` : "No matching solutions"}>
-          {matches.length ? <OfferingGrid items={matches} /> : <p className="text-sm text-muted-foreground">Try another industry, product name or capability.</p>}
-        </Section>
-      ) : (
-        catalogueGroups.map((group) => {
-          const items = offerings.filter((offering) => group.slugs.includes(offering.slug));
-          return (
-            <Section key={group.title} eyebrow="OneCore portfolio" title={group.title} intro={group.intro}>
-              <OfferingGrid items={items} />
-            </Section>
-          );
-        })
-      )}
+      <Section
+        eyebrow="Authoritative catalogue"
+        title="Available OneCore products"
+        intro="Only active products explicitly approved for public publication appear here."
+      >
+        <PublicCatalogueState
+          configured={configured}
+          loading={products.isPending && configured}
+          error={products.isError ? products.error : null}
+          products={visibleProducts}
+          onRetry={() => void products.refetch()}
+        />
+      </Section>
 
       <PublicSiteContentSlot sections={["products", "services"]} />
       <CtaBand
@@ -95,28 +87,5 @@ function Products() {
         body="Tell us your sector, teams and workflows. We will map the requirements, agree the rollout and provision the modules and domain settings your organisation needs."
       />
     </SiteLayout>
-  );
-}
-
-function OfferingGrid({ items }: { items: typeof offerings }) {
-  return (
-    <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-      {items.map((offering) => (
-        <article key={offering.slug} className="flex flex-col rounded-xl border bg-card p-6 shadow-elevated">
-          <offering.icon className="size-7 text-primary" />
-          <h3 className="mt-4 text-xl font-semibold">{offering.name}</h3>
-          <p className="mt-2 text-sm text-muted-foreground">{offering.short}</p>
-          <p className="mt-4 flex-1 text-sm leading-6">{offering.summary}</p>
-          <ul className="mt-5 space-y-2 border-t pt-4">
-            {offering.capabilities.slice(0, 4).map((capability) => (
-              <li key={capability} className="text-xs text-muted-foreground">• {capability}</li>
-            ))}
-          </ul>
-          <Button variant="outline" className="mt-6 w-full" asChild>
-            <Link to="/products/$slug" params={{ slug: offering.slug }}>View solution <ArrowRight /></Link>
-          </Button>
-        </article>
-      ))}
-    </div>
   );
 }

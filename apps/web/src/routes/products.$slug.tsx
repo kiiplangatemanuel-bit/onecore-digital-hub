@@ -1,32 +1,45 @@
 import { useState, type FormEvent } from "react";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { useMutation } from "@tanstack/react-query";
-import { ArrowRight, Check } from "lucide-react";
+import { ArrowUpRight, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
-import { CtaBand, PageHero, Section } from "@/components/site/blocks";
-import { getOffering, pageHead, solutions } from "@/lib/site";
-import { api, describeApiError } from "@/lib/api";
+import { EmptyNotice, PageHero, Section } from "@/components/site/blocks";
+import { api, describeApiError, publicApiRequest, type PublicProduct } from "@/lib/api";
+import { pageHead } from "@/lib/site";
+
+function safeDestination(value?: string) {
+  if (!value) return "";
+  if (value.startsWith("/") && !value.startsWith("//")) return value;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" ? url.toString() : "";
+  } catch {
+    return "";
+  }
+}
 
 export const Route = createFileRoute("/products/$slug")({
-  loader: ({ params }) => {
-    const offering = getOffering(params.slug);
-    if (!offering) throw notFound();
-    return { slug: offering.slug };
+  loader: async ({ params }) => {
+    const products = await publicApiRequest<PublicProduct[]>("/catalog/products");
+    const product = products.find((item) => item.slug === params.slug);
+    if (!product) throw notFound();
+    return { product };
   },
   head: ({ params, loaderData }) => {
-    const o = loaderData ? getOffering(loaderData.slug) : undefined;
-    if (!o)
+    const product = loaderData?.product;
+    if (!product) {
       return {
         meta: [
-          { title: "Service not found — OneCore Technologies" },
+          { title: "Product not found — OneCore Solutions Ltd" },
           { name: "robots", content: "noindex" },
         ],
       };
+    }
     return pageHead({
-      title: o.name,
-      description: `${o.short}. ${o.summary}`,
+      title: product.name,
+      description: product.description,
       path: `/products/${params.slug}`,
     });
   },
@@ -34,81 +47,57 @@ export const Route = createFileRoute("/products/$slug")({
 });
 
 function Product() {
-  const { slug } = Route.useLoaderData();
-  const o = getOffering(slug)!;
-  const related = solutions.filter((s) => s.uses.includes(o.slug));
+  const { product } = Route.useLoaderData();
+  const destination = safeDestination(product.url);
+  const features = product.features ?? [];
+
   return (
     <SiteLayout>
-      <PageHero eyebrow={o.short} title={o.name} intro={o.summary}>
+      <PageHero
+        eyebrow={`${product.category || "OneCore product"} · Version ${product.version || "current"}`}
+        title={product.name}
+        intro={product.description}
+      >
         <div className="flex flex-wrap gap-3">
-          <Button variant="hero" size="lg" asChild>
-            <Link to="/support">Request a consultation</Link>
-          </Button>
-          <Button variant="ink" size="lg" asChild>
-            <a href="#product-enquiry">Request a quote</a>
-          </Button>
+          {destination && (
+            <Button variant="hero" size="lg" asChild>
+              <a
+                href={destination}
+                target={destination.startsWith("https://") ? "_blank" : undefined}
+                rel={destination.startsWith("https://") ? "noreferrer" : undefined}
+              >
+                Open product <ArrowUpRight className="ml-2 size-4" />
+              </a>
+            </Button>
+          )}
           <Button variant="outline" size="lg" asChild>
-            <Link to="/support">Support</Link>
+            <Link to="/request-quotation">Request a quotation</Link>
           </Button>
         </div>
       </PageHero>
-      <Section eyebrow="Capabilities" title="What's included">
-        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {o.capabilities.map((c) => (
-            <li key={c} className="flex items-start gap-3 rounded-lg border bg-card p-5">
-              <Check className="mt-0.5 size-4 shrink-0 text-primary" />
-              <span>{c}</span>
-            </li>
-          ))}
-        </ul>
-      </Section>
-      <section className="border-y bg-secondary/50">
-        <div className="container-page grid gap-6 py-14 md:grid-cols-3">
-          {o.outcomes.map((x) => (
-            <div key={x}>
-              <p className="eyebrow text-primary">Outcome</p>
-              <p className="mt-2 font-display text-xl font-semibold">{x}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-      <Section eyebrow="Implementation" title="Configured for your organisation, not forced into a template." intro="The exact modules, workflows, integrations and deployment model are confirmed during discovery. OneCore agrees the scope and acceptance criteria with your team before implementation begins.">
-        <div className="grid gap-4 md:grid-cols-3">
-          {[
-            ["Discover & design", "Map your users, processes, data, existing systems, controls and success measures."],
-            ["Configure & integrate", "Agree the required capabilities, branding, data migration, interfaces and rollout plan."],
-            ["Launch & support", "Test the agreed workflows, prepare users, hand over documentation and define ongoing support."],
-          ].map(([title, detail]) => (
-            <article key={title} className="rounded-xl border bg-card p-5">
-              <h3 className="font-semibold">{title}</h3>
-              <p className="mt-2 text-sm leading-6 text-muted-foreground">{detail}</p>
-            </article>
-          ))}
-        </div>
-      </Section>
-      {related.length > 0 && (
-        <Section eyebrow="Used in" title="Related solutions">
-          <div className="grid gap-4 md:grid-cols-2">
-            {related.map((s) => (
-              <div key={s.title} className="rounded-xl border bg-card p-6">
-                <h3 className="text-lg font-semibold">{s.title}</h3>
-                <p className="mt-2 text-sm text-muted-foreground">{s.body}</p>
-              </div>
+
+      {features.length > 0 ? (
+        <Section eyebrow="Published capabilities" title="Included capabilities">
+          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {features.map((feature) => (
+              <li key={feature} className="flex items-start gap-3 rounded-lg border bg-card p-5">
+                <Check className="mt-0.5 size-4 shrink-0 text-primary" />
+                <span>{feature}</span>
+              </li>
             ))}
-          </div>
-          <Button variant="link" className="mt-4 px-0" asChild>
-            <Link to="/solutions">
-              All solutions <ArrowRight />
-            </Link>
-          </Button>
+          </ul>
+        </Section>
+      ) : (
+        <Section eyebrow="Product information" title="Product details">
+          <EmptyNotice
+            title="Additional capabilities are being prepared"
+            description="Contact OneCore to confirm the currently available modules, integrations and deployment options for this published product."
+          />
         </Section>
       )}
-      <ProductEnquiry productName={o.name} />
-      <PublicSiteContentSlot sections={["products"]} slug={slug} />
-      <CtaBand
-        title={`Talk to us about ${o.name.toLowerCase()}.`}
-        body="Share your requirements and we'll respond with a scoped proposal."
-      />
+
+      <PublicSiteContentSlot sections={["products"]} slug={product.slug} />
+      <ProductEnquiry productName={product.name} />
     </SiteLayout>
   );
 }
@@ -138,7 +127,7 @@ function ProductEnquiry({ productName }: { productName: string }) {
     <Section
       className="max-w-3xl"
       eyebrow="Product enquiry"
-      title="Request a product consultation or quotation"
+      title={`Request a consultation about ${productName}`}
     >
       <form
         id="product-enquiry"

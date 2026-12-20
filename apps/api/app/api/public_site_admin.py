@@ -22,7 +22,7 @@ from app.core.security import require_platform_permission
 
 router = APIRouter(tags=["public website governance"])
 SECTIONS = {"pages", "homepage", "products", "solutions", "testimonials", "awards", "news", "faqs", "community", "events", "careers", "docs",
-            "partners", "trust", "maintenance", "homepage-carousel"}
+            "partners", "trust", "maintenance", "homepage-carousel", "navigation"}
 PUBLIC_CONTACT_CONFIG_KEY = "onecore_public_contact"
 
 
@@ -80,7 +80,7 @@ class ContentIn(BaseModel):
     media_id: str | None = Field(default=None, max_length=64)
     sort_order: int = Field(default=100, ge=0, le=10000)
     link_label: str = Field(default="", max_length=60)
-    link_url: str = Field(default="", max_length=1000, pattern=r"^(?:https://[^\s]+|/(?!/)[^\s]*)?$")
+    link_url: str = Field(default="", max_length=1000, pattern=r"^(?:https://[^\s]+|/(?:[^/\s][^\s]*)?)?$")
 
 class ContentPatch(BaseModel):
     title: str | None = Field(default=None, min_length=2, max_length=200)
@@ -96,7 +96,7 @@ class ContentPatch(BaseModel):
     media_id: str | None = Field(default=None, max_length=64)
     sort_order: int | None = Field(default=None, ge=0, le=10000)
     link_label: str | None = Field(default=None, max_length=60)
-    link_url: str | None = Field(default=None, max_length=1000, pattern=r"^(?:https://[^\s]+|/(?!/)[^\s]*)?$")
+    link_url: str | None = Field(default=None, max_length=1000, pattern=r"^(?:https://[^\s]+|/(?:[^/\s][^\s]*)?)?$")
 
 def _out(row):
     payload = row.payload or {}
@@ -121,7 +121,7 @@ def _ensure_media_exists(db: Session, media_id: str | None) -> None:
 
 
 def _requires_second_approver(row: PortalWorkflowRecord) -> bool:
-    return (row.payload or {}).get("section") in {"homepage", "homepage-carousel", "maintenance"}
+    return (row.payload or {}).get("section") in {"homepage", "homepage-carousel", "maintenance", "navigation"}
 
 
 def _audit(db, user, row, action, reason=""):
@@ -687,7 +687,7 @@ def publish_due_scheduled_content() -> int:
 
 
 @router.get("/api/v1/public-site/{section}")
-def public_content(section: str, db: Session = Depends(get_db), slug: str | None = Query(default=None, max_length=180)):
+def public_content(section: str, db: Session = Depends(get_db), slug: str | None = None):
     if section not in SECTIONS:
         raise HTTPException(404, "Public section not found")
     now = datetime.now(timezone.utc)

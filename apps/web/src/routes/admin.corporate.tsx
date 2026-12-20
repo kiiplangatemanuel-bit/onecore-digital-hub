@@ -702,16 +702,16 @@ function CorporateManagement() {
                       )}
                       {tab === "contracts" && (
                         <td className="px-3 py-3"><div className="flex flex-wrap gap-1">
-                          {row.status === "draft" && <button onClick={()=>void governanceAction(`/corporate/contracts/${row.id}/approve?reason=Independent%20contract%20review`,"review")} className="rounded border px-2 py-1 text-xs">Approve</button>}
-                          {row.status === "approved" && !row.signature && <button onClick={()=>void governanceAction(`/corporate/contracts/${row.id}/sign?reason=CEO%20authorised%20contract%20signature`,"sign")} className="rounded bg-rose-700 px-2 py-1 text-xs text-white">CEO sign</button>}
+                          {row.status === "draft" && <button onClick={()=>void governanceAction(`/corporate/contracts/${row.id}/approve?reason=Independent%20contract%20review`)} className="rounded border px-2 py-1 text-xs">Approve</button>}
+                          {row.status === "approved" && !row.signature && <button onClick={()=>void governanceAction(`/corporate/contracts/${row.id}/sign?reason=CEO%20authorised%20contract%20signature`)} className="rounded bg-rose-700 px-2 py-1 text-xs text-white">CEO sign</button>}
                           {row.status === "approved" && !!row.signature && <button onClick={()=>void contractSend(row.id)} className="rounded bg-emerald-700 px-2 py-1 text-xs text-white">Mark sent</button>}
                           {!!row.signature && <button onClick={()=>void verifyRecord(`/corporate/contracts/${row.id}/verify`)} className="rounded border px-2 py-1 text-xs">Verify</button>}
                         </div></td>
                       )}
                       {tab === "documents" && (
                         <td className="px-3 py-3"><div className="flex flex-wrap gap-1">
-                          {row.status === "draft" && <button onClick={()=>void governanceAction(`/corporate/documents/${row.id}/approve?reason=Independent%20document%20review`,"approve")} className="rounded border px-2 py-1 text-xs">Approve</button>}
-                          {row.status === "approved" && !row.signature && <button onClick={()=>void governanceAction(`/corporate/documents/${row.id}/sign?reason=CEO%20authorised%20document%20signature`,"sign")} className="rounded bg-rose-700 px-2 py-1 text-xs text-white">CEO sign</button>}
+                          {row.status === "draft" && <button onClick={()=>void governanceAction(`/corporate/documents/${row.id}/approve?reason=Independent%20document%20review`)} className="rounded border px-2 py-1 text-xs">Approve</button>}
+                          {row.status === "approved" && !row.signature && <button onClick={()=>void governanceAction(`/corporate/documents/${row.id}/sign?reason=CEO%20authorised%20document%20signature`)} className="rounded bg-rose-700 px-2 py-1 text-xs text-white">CEO sign</button>}
                           {!!row.signature && <button onClick={()=>void verifyRecord(`/corporate/documents/${row.id}/verify`)} className="rounded border px-2 py-1 text-xs">Verify</button>}
                         </div></td>
                       )}

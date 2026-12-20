@@ -20,7 +20,7 @@ export function PublicContactDetails({ compact = false }: { compact?: boolean })
   if (query.isLoading) return <p className="text-sm text-muted-foreground">Loading contact details…</p>;
   if (query.error) return <p role="alert" className="text-sm text-destructive">Contact details are unavailable: {describeApiError(query.error)}</p>;
   const profile = query.data ?? { phone: "", email: null, offices: [] };
-  const phones = [profile.phone, profile.alternate_phone].filter(Boolean);
+  const phones = [profile.phone, profile.alternate_phone].filter((phone): phone is string => Boolean(phone));
   const socials = [
     { label: "WhatsApp", href: profile.whatsapp_url || (profile.whatsapp ? "https://wa.me/" + profile.whatsapp.replace(/\\D/g, "") : ""), Icon: MessageCircle },
     { label: "Facebook", href: profile.facebook_url || "", Icon: Facebook },

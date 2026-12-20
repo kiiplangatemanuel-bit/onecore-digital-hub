@@ -64,6 +64,7 @@ const emptyDraft: Draft = {
 const sections = [
   "homepage",
   "homepage-carousel",
+  "navigation",
   "products",
   "solutions",
   "testimonials",
