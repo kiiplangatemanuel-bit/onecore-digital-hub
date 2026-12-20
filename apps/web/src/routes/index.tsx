@@ -250,7 +250,9 @@ function Home() {
     }>("/public-site/appearance"),
     enabled: platformHost && isApiConfigured(),
     retry: false,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 0,
+    refetchInterval: 3000,
+    refetchOnWindowFocus: true,
   });
   const managedHeroPath = publicAppearance.data?.section_backgrounds?.hero;
   const homepageBackground = managedHeroPath && getApiBaseUrl()
