@@ -3,7 +3,7 @@
 **Document owner:** OneCore Digital Hub  
 **Audience:** OneCore leadership, product engineering, implementation, operations and authorized client stakeholders  
 **Status:** Company master plan / controlled reference  
-**Branding standard:** Client identity first; client portals carry “Powered by OneCore” linking to https://onecore.co.ke.
+**Branding standard:** Client identity first; customer portals display the client organisation identity without platform attribution.
 
 ## 1. Executive direction
 
