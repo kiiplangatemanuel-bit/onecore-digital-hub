@@ -736,6 +736,36 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
             story.append(Paragraph(_pdf_escape(line), body_style))
             story.append(Spacer(1, 1.5 * mm))
     signature_bytes = None
+    logo_bytes = None
+    corporate_stamp_bytes = None
+    if row.status == "published":
+        from app.api.platform_commerce import _s3
+        from app.core.config import settings
+
+        def read_snapshot_image(asset: dict | None, label: str) -> bytes | None:
+            if not isinstance(asset, dict) or not asset.get("object_key"):
+                return None
+            try:
+                remote = _s3().get_object(Bucket=settings.s3_bucket, Key=asset["object_key"])
+                raw = remote["Body"].read(2 * 1024 * 1024 + 1)
+            except Exception as exc:
+                raise HTTPException(503, f"The approved company {label} is temporarily unavailable") from exc
+            if not raw or len(raw) > 2 * 1024 * 1024:
+                raise HTTPException(502, f"The approved company {label} failed size validation")
+            expected = asset.get("sha256")
+            if expected and hashlib.sha256(raw).hexdigest() != expected:
+                raise HTTPException(502, f"The approved company {label} failed integrity validation")
+            content_type = asset.get("content_type")
+            valid = ((content_type == "image/png" and raw.startswith(PNG_SIGNATURE))
+                     or (content_type == "image/jpeg" and raw.startswith(b"\\xff\\xd8\\xff"))
+                     or (content_type == "image/webp" and len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"))
+            if not valid:
+                raise HTTPException(502, f"The approved company {label} has an invalid image format")
+            return raw
+
+        logo_bytes = read_snapshot_image(stamp.get("logo"), "logo")
+        corporate_stamp_bytes = read_snapshot_image(stamp.get("corporate_stamp"), "stamp")
+
     if row.status == "published" and stamp.get("signature_object_key"):
         from app.api.platform_commerce import _s3
         from app.core.config import settings
@@ -751,7 +781,17 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
     # Keep a compact official stamp in the lower-right corner on every page.
     # The document body remains clear and never flows underneath the stamp.
     def draw_page(pdf_canvas, page_document):
-        draw_platform_pdf_header(pdf_canvas, page_document)
+        if logo_bytes:
+            from reportlab.lib.utils import ImageReader
+            pdf_canvas.saveState()
+            pdf_canvas.drawImage(ImageReader(BytesIO(logo_bytes)), 18 * mm, page_document.pagesize[1] - 21 * mm,
+                                 width=15 * mm, height=15 * mm, preserveAspectRatio=True, anchor="c", mask="auto")
+            pdf_canvas.setFillColorRGB(0.09, 0.17, 0.30)
+            pdf_canvas.setFont("Helvetica-Bold", 10)
+            pdf_canvas.drawString(36 * mm, page_document.pagesize[1] - 16 * mm, "OneCore Solutions Ltd")
+            pdf_canvas.restoreState()
+        else:
+            draw_platform_pdf_header(pdf_canvas, page_document)
         from reportlab.lib import colors
         page_width, _ = page_document.pagesize
         pdf_canvas.saveState()
@@ -804,6 +844,10 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
         pdf_canvas.drawImage(ImageReader(BytesIO(signature_bytes)),
                              x + 3 * mm, y + 2 * mm, width=17 * mm, height=8 * mm,
                              preserveAspectRatio=True, anchor="c", mask="auto")
+        if corporate_stamp_bytes:
+            pdf_canvas.drawImage(ImageReader(BytesIO(corporate_stamp_bytes)),
+                                 x + 39 * mm, y + 2 * mm, width=18 * mm, height=13 * mm,
+                                 preserveAspectRatio=True, anchor="c", mask="auto")
         pdf_canvas.setFont("Helvetica-Bold", 5.5)
         pdf_canvas.drawString(x + 22 * mm, y + 7 * mm,
                               _pdf_escape(stamp.get("signer_name", ""))[:55])
