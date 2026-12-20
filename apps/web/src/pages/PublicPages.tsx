@@ -58,6 +58,9 @@ export function HomePage() {
       ),
     enabled: configured,
     retry: false,
+    staleTime: 0,
+    refetchInterval: 3000,
+    refetchOnWindowFocus: true,
   });
 
   const heroSrc =
@@ -157,6 +160,9 @@ export function ProductsPage() {
     queryFn: () => publicApiRequest<PublicProduct[]>("/catalog/products"),
     enabled: configured,
     retry: false,
+    staleTime: 0,
+    refetchInterval: 3000,
+    refetchOnWindowFocus: true,
   });
 
   return (
