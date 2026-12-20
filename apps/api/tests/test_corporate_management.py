@@ -286,3 +286,10 @@ def test_corporate_contract_pdf_is_downloadable_only_after_cryptographic_verific
     assert "/api/v1/corporate/contracts/{contract_id}/verify" in paths
     source = (Path(__file__).resolve().parents[1] / "app" / "api" / "corporate_management.py").read_text(encoding="utf-8")
     assert "Signed contract PDF or its immutable contract manifest failed cryptographic integrity verification" in source
+
+
+def test_ceo_report_xlsx_writer_dependency_is_available():
+    import openpyxl
+    from app.api.corporate_management import export_ceo_report
+    assert openpyxl.Workbook is not None
+    assert callable(export_ceo_report)
