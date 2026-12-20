@@ -17,6 +17,7 @@
 ## Database tables
 - `identity_email_deliveries`
 - `platform_permission_overrides`
+- `platform_staff_invitations`
 - `portal_authorization_assurance`
 - `user_sessions`
 
@@ -41,6 +42,7 @@
 - `0155_identity_email_provider_receipts`
 - `0185_portal_workflow_runtime_grants`
 - `0186_restore_identity_and_client_workflow_rls`
+- `0191_merge_onecore_security_and_corporate_heads`
 
 ## Permission references
 - `has_effective_permission(db, _membership("unknown"), "crm", "read")`
@@ -88,6 +90,7 @@
 - `test_identity_email_queue_fails_closed_without_valid_encryption_key`
 - `test_identity_email_worker_cancels_expired_messages_without_sending`
 - `test_identity_email_worker_delivers_and_marks_outbox_row`
+- `test_identity_email_worker_exhausts_retries_and_exposes_failure_to_project_admin`
 - `test_identity_email_worker_retries_transient_smtp_failures`
 - `test_industry_role_matrix_is_explicit_and_least_privilege`
 - `test_industry_roles_do_not_receive_unrelated_module_access`
@@ -126,6 +129,7 @@
 - `test_production_identity_email_worker_requires_dedicated_role_url`
 - `test_production_like_requires_origin_or_referer_on_cookie_endpoints`
 - `test_production_readiness_assumes_onecore_api_runtime_role`
+- `test_production_readiness_rejects_branch_owned_tables_without_restrictive_scope_policy`
 - `test_production_readiness_rejects_each_missing_critical_tenant_rls_table`
 - `test_production_readiness_rejects_missing_audit_immutability_trigger`
 - `test_production_readiness_rejects_missing_audit_insert_policy`
@@ -136,6 +140,7 @@
 - `test_production_scheduler_keeps_the_same_restricted_role_requirement`
 - `test_production_settings_require_secure_values`
 - `test_production_validates_both_shared_pooler_urls`
+- `test_project_client_invitation_uses_encrypted_outbox_and_correct_link`
 - `test_provider_request_caps_response_body`
 - `test_provider_request_pins_public_ip_and_preserves_host_and_sni`
 - `test_provider_request_rejects_mixed_public_and_private_dns`
@@ -227,6 +232,7 @@
 - `apps/api/migrations/versions/0122_support_worker_permissions.py`
 - `apps/api/migrations/versions/0155_identity_email_provider_receipts.py`
 - `apps/api/migrations/versions/0186_restore_identity_and_client_workflow_rls.py`
+- `apps/api/migrations/versions/0191_merge_onecore_security_and_corporate_heads.py`
 - `apps/api/tests/test_auth_session_persistence.py`
 - `apps/api/tests/test_authorization.py`
 - `apps/api/tests/test_database_security.py`
@@ -264,6 +270,7 @@
 - `MembershipOverrideIn`
 - `PermissionEntry`
 - `PlatformPermissionOverride`
+- `PlatformStaffInvitation`
 - `PortalAuthorizationAssurance`
 - `PortalCodeExchange`
 - `PortalCodeRequest`
@@ -349,6 +356,7 @@
 - `module:Assign:12`
 - `module:Assign:13`
 - `module:Assign:14`
+- `module:Assign:15`
 - `module:Assign:157`
 - `module:Assign:173`
 - `module:Assign:18`
@@ -360,8 +368,8 @@
 - `module:Assign:25`
 - `module:Assign:26`
 - `module:Assign:3`
-- `module:Assign:345`
-- `module:Assign:380`
+- `module:Assign:348`
+- `module:Assign:391`
 - `module:Assign:5`
 - `module:Assign:6`
 - `module:Assign:7`
@@ -471,6 +479,7 @@
 - `test_production_database_boundary_rejects_privileged_roles`
 - `test_production_database_boundary_rejects_tables_without_forced_rls`
 - `test_production_like_requires_origin_or_referer_on_cookie_endpoints`
+- `test_production_readiness_rejects_branch_owned_tables_without_restrictive_scope_policy`
 - `test_production_readiness_rejects_each_missing_critical_tenant_rls_table`
 - `test_production_readiness_rejects_missing_audit_immutability_trigger`
 - `test_production_readiness_rejects_missing_audit_insert_policy`
