@@ -191,7 +191,6 @@ const coreServices = [
 ];
 
 type PublicTenantWebsite = {
-  footer_attribution: string;
   brand: {
     name: string;
     tagline: string;
@@ -413,7 +412,7 @@ function Home() {
             </div>
           </div>
           <div className="border-t px-5 py-4 text-center text-xs text-slate-500">
-            © {new Date().getFullYear()} {brand.name}. All rights reserved. · Powered by OneCore Solutions Ltd
+            © {new Date().getFullYear()} {brand.name}. All rights reserved.
           </div>
         </footer>
       </main>
