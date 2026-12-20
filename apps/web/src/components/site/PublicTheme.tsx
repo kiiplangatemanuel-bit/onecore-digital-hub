@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api";
+import { isPlatformHostname } from "@/lib/tenant-branding";
 
 type PublicThemeSettings = {
   font_family?: string;
@@ -40,11 +41,13 @@ export function PublicTheme() {
   const appearance = useQuery({
     queryKey: ["public-site-appearance"],
     queryFn: () => apiRequest<{ theme?: PublicThemeSettings }>("/public-site/appearance"),
+    enabled: typeof window === "undefined" || isPlatformHostname(window.location.hostname),
     retry: false,
     staleTime: 60_000,
   });
 
   useEffect(() => {
+    if (!isPlatformHostname(window.location.hostname)) return;
     const root = document.documentElement;
     const previous = new Map<string, string>();
     const theme = appearance.data?.theme;
