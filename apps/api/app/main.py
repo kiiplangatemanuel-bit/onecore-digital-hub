@@ -365,7 +365,7 @@ app.state.api_router_registration_context = _fastapi_api_router_registration_ind
 trusted_hosts = [x.strip() for x in settings.trusted_hosts.split(",") if x.strip()]
 if trusted_hosts and "*" not in trusted_hosts:
     app.add_middleware(HealthProbeTrustedHostMiddleware, allowed_hosts=trusted_hosts)
-VERCEL_PREVIEW_ORIGIN_REGEX = r"^https://(?:onecore-digital-[a-z0-9]+|onecore-digital-hub-git-[a-z0-9-]+)-emanuel-kiplangat-s-projects\\.vercel\\.app$"
+VERCEL_PREVIEW_ORIGIN_REGEX = r"^https://(?:onecore-digital-[a-z0-9]+|onecore-digital-hub-git-[a-z0-9-]+)-emanuel-kiplangat-s-projects\.vercel\.app$"
 app.add_middleware(CORSMiddleware,
                    allow_origins=[o for o in dict.fromkeys([x.strip() for x in settings.cors_origins.split(",") if x.strip()] + ["https://onecore-digital-hub.vercel.app"]) if o != "*"],
                    allow_origin_regex=VERCEL_PREVIEW_ORIGIN_REGEX,
