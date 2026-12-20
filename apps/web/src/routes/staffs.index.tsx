@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { apiRequest, getAccessToken, getActiveOrganizationId } from "@/lib/api";
+import { ApiError, api, apiRequest, getAccessToken, getActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
@@ -16,6 +16,16 @@ export const Route=createFileRoute("/staffs/")({
 });
 function StaffWorkspace(){
   const token=getAccessToken(),org=getActiveOrganizationId(),qc=useQueryClient();
+  useEffect(()=>{
+    if(!token){
+      window.location.replace("/staffs/login?next=%2Fstaffs");
+      return;
+    }
+    if(profile.error instanceof ApiError && [401,403].includes(profile.error.status)){
+      api.logout();
+      window.location.replace("/staffs/login?next=%2Fstaffs");
+    }
+  },[token,profile.error]);
   const dashboard=useQuery({queryKey:["staff-home",org],queryFn:()=>apiRequest<Employee>("/departments/my-dashboard"),enabled:!!token&&!!org,retry:false});
   const tasks=useQuery({queryKey:["staff-home-tasks",org],queryFn:()=>apiRequest<Task[]>("/department-tasks?assigned_to_me=true"),enabled:!!token&&!!org,retry:false});
   const profile=useQuery({queryKey:["staff-self-profile"],queryFn:()=>apiRequest<Profile>("/corporate/staffs/me/profile"),enabled:!!token,retry:false});
@@ -29,6 +39,9 @@ function StaffWorkspace(){
   const submitTask=useMutation({mutationFn:(input:{id:number;submission:string;evidence_urls:string[]})=>apiRequest("/department-tasks/"+input.id+"/submission",{method:"POST",body:{submission:input.submission,evidence_urls:input.evidence_urls}}),onSuccess:async(_data,input)=>{toast.success("Task submitted for review");setSubmissionDrafts(current=>({...current,[input.id]:""}));setEvidenceDrafts(current=>({...current,[input.id]:""}));await Promise.all([qc.invalidateQueries({queryKey:["staff-home-tasks",org]}),qc.invalidateQueries({queryKey:["staff-home",org]})]);},onError:e=>toast.error(e instanceof Error?e.message:"Task submission failed")});
   const updateCalendar=useMutation({mutationFn:(input:{id:number;body:Record<string,unknown>})=>apiRequest<CalendarItem>("/corporate/staffs/me/calendar/"+input.id,{method:"PATCH",body:input.body}),onSuccess:async()=>{toast.success("Calendar item updated");setEditingSchedule(null);await qc.invalidateQueries({queryKey:["staff-self-calendar"]});},onError:e=>toast.error(e instanceof Error?e.message:"Calendar update failed")});
   const summary=dashboard.data?.summary??{},list=tasks.data??dashboard.data?.recent_tasks??[];
+  if(!token || profile.isPending || (profile.error instanceof ApiError && [401,403].includes(profile.error.status))){
+    return <main className="grid min-h-screen place-items-center p-8 text-sm text-slate-600">Checking staff access…</main>;
+  }
   return <main className="min-h-screen bg-slate-50 px-4 py-7 text-slate-900 md:px-8"><div className="mx-auto max-w-6xl space-y-6">
     <header className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-slate-950 p-6 text-white"><div><p className="text-xs font-bold uppercase tracking-[.22em] text-cyan-300">OneCore · Employee portal</p><h1 className="mt-2 text-3xl font-bold">My Workspace</h1><p className="mt-1 text-sm text-slate-300">Your assignments, progress and team communication.</p></div><nav className="flex gap-2"><Link to="/staffs/messages" className="rounded-lg border border-white/30 px-4 py-2 text-sm">Messages</Link><Link to="/app/workflows" className="rounded-lg bg-cyan-300 px-4 py-2 text-sm font-semibold text-slate-950">Workflows</Link></nav></header>
     {!org&&<div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">Choose your organization workspace to load your assigned work.</div>}
