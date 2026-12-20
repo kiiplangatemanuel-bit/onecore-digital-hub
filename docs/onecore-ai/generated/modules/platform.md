@@ -315,7 +315,10 @@
 - `0179_product_client_provisioning`
 - `0183_healthcare_product_profile_types`
 - `0184_client_implementation_workflow`
+- `0185_onecore_internal_workflow_rls`
 - `0185_portal_workflow_runtime_grants`
+- `0186_restore_identity_and_client_workflow_rls`
+- `0187_alembic_version_outside_rls`
 
 ## Permission references
 - `has_effective_permission(db, membership, "finance", "read"):`
@@ -371,6 +374,7 @@
 - `test_any_approval_mode_advances_on_first_approval_but_waits_after_one_rejection`
 - `test_api_entitlement_guard_rejects_disabled_modules_even_when_plan_includes_them`
 - `test_applicant_can_apply_to_public_vacancy_once_and_application_is_private`
+- `test_applicant_cannot_edit_interview_metadata`
 - `test_applicant_registration_creates_standalone_account_and_verification`
 - `test_applicant_registration_route_is_public_and_registered`
 - `test_archive_content_removes_item_from_public_delivery`
@@ -411,6 +415,10 @@
 - `test_calendar_period_bounds_month_quarter_year`
 - `test_campaign_delivery_routes_and_models`
 - `test_category_price_covers_every_capability_even_without_capability_level_price`
+- `test_ceo_can_manage_recruitment_records`
+- `test_ceo_dashboard_allows_ceo_identity_to_pass_role_gate`
+- `test_ceo_dashboard_rejects_non_ceo_roles_before_querying_data`
+- `test_ceo_role_is_executive_not_platform_security_authority`
 - `test_challenge_locks_after_five_invalid_attempts`
 - `test_clamav_configuration_requires_a_private_scanner_host`
 - `test_clamav_instream_scan_and_fail_closed_controls`
@@ -458,11 +466,14 @@
 - `test_dashboard_workflow_query_applies_branch_scope_before_limit`
 - `test_dead_letter_operations_are_management_actions_and_tenant_scoped`
 - `test_deleted_or_completed_maintenance_windows_disappear_from_public_feed`
+- `test_delivery_cannot_be_marked_ready_without_release_evidence`
 - `test_delivery_receipt_monitor_is_registered_and_requires_manage_permission`
+- `test_delivery_scope_and_product_repository_snapshots_are_immutable`
 - `test_department_contract_requires_real_manager_and_member_ids`
 - `test_department_manager_is_scoped_to_assigned_department`
 - `test_department_workflow_routes_are_registered`
 - `test_dependency_engine_blocks_missing_dependencies_and_mandatory_removal`
+- `test_deployed_delivery_requires_independent_deployment_url`
 - `test_developer_login_accepts_verified_non_privileged_account`
 - `test_developer_rollout_is_stable_for_all_users_in_the_same_developer_account`
 - `test_disable_requires_password_and_second_factor_and_revokes_access`
@@ -548,9 +559,14 @@
 - `test_integration_config_rejects_unapproved_secret_reference_schemes`
 - `test_integration_credentials_migration_is_additive_and_preserves_existing_rows`
 - `test_integration_registry_migration_is_additive_and_chained_to_current_head`
+- `test_internal_client_permissions_are_separate_from_tenant_permissions`
+- `test_internal_delivery_storage_key_fits_existing_schema`
 - `test_internal_note_migration_is_chained_after_current_head`
 - `test_internal_support_note_endpoint_is_registered`
 - `test_internal_support_notes_are_visible_only_to_platform_support`
+- `test_internal_workflow_has_client_product_quote_and_delivery_records`
+- `test_internal_workflow_rls_migration_is_linked_and_role_restricted`
+- `test_internal_workflow_routes_are_registered`
 - `test_invalid_configuration_does_not_echo_secret_values`
 - `test_invalid_or_non_finite_source_amount_is_rejected`
 - `test_invalid_or_non_public_domains_are_rejected`
@@ -587,6 +603,7 @@
 - `test_mpesa_daraja_oauth_and_callback_security`
 - `test_mpesa_execution_uses_resolved_tenant_credentials_not_platform_environment`
 - `test_multichannel_migration_adds_forced_rls_and_worker_column_grants`
+- `test_nested_secrets_are_rejected_from_internal_records`
 - `test_non_admin_cannot_change_module_activation`
 - `test_non_due_contract_does_not_generate_reminders`
 - `test_non_success_provider_responses_are_not_marked_accepted`
@@ -595,6 +612,7 @@
 - `test_onecore_ai_and_platform_administration_are_not_tenant_module_entitlements`
 - `test_onecore_domains_are_reserved`
 - `test_only_designated_security_reviewers_can_access_confidential_reports`
+- `test_only_submitted_quotation_can_be_accepted`
 - `test_only_successful_provider_responses_are_accepted`
 - `test_operational_api_paths_resolve_to_entitlement_modules`
 - `test_operator_configured_shared_host_is_not_a_tenant`
@@ -609,8 +627,8 @@
 - `test_organization_mfa_policy_requires_enrollment_and_then_challenge`
 - `test_organization_module_activation_routes_are_registered`
 - `test_organization_module_activation_supports_multiple_entitlements_without_two_module_cap`
-- `test_organization_pdf_footer_is_exact_and_drawn_on_each_callback`
-- `test_organization_pdf_page_uses_the_organization_identity_and_footer`
+- `test_organization_pdf_footer_has_no_platform_attribution`
+- `test_organization_pdf_page_uses_the_organization_identity_without_attribution`
 - `test_organization_registration_rejects_duplicate_email_and_slug_without_writes`
 - `test_organization_support_ticket_sets_verified_tenant_and_branch_rls_context`
 - `test_oscu_response_normalization_uses_actual_kra_receipt_evidence`
@@ -664,6 +682,7 @@
 - `test_privileged_role_rejects_legacy_access_token_without_mfa`
 - `test_product_catalog_priority_and_honest_module_statuses`
 - `test_product_contract_override_grants_all_modules_in_that_product`
+- `test_product_developer_can_only_access_assigned_delivery_work`
 - `test_product_level_plan_entitlement_licenses_its_modules`
 - `test_production_object_storage_requires_automated_attachment_scanning`
 - `test_production_readiness_covers_every_loaded_tenant_owned_model_table`
@@ -706,6 +725,7 @@
 - `test_public_footer_and_home`
 - `test_public_homepage_image_and_superadmin_management_routes_are_registered`
 - `test_public_maintenance_feed_shows_published_notices_immediately_until_expiry`
+- `test_public_navigation_is_versioned_ordered_visible_and_blocks_private_paths`
 - `test_public_portal_content_returns_only_published_public_global_records`
 - `test_public_reply_persists_when_notification_enqueue_fails`
 - `test_public_site_content_requires_separate_review_before_publication`
@@ -722,8 +742,11 @@
 - `test_public_support_scoped_writers_keep_rls_and_validate_exact_ticket`
 - `test_public_ticket_persists_hashed_guest_token_and_rejects_wrong_token`
 - `test_public_ticket_sets_exact_ticket_context_before_audit_insert`
+- `test_public_website_configuration_and_content_responses_are_never_browser_cached`
 - `test_public_workflow_rate_limit_blocks_excess_requests`
 - `test_published_company_template_renders_tenant_brand_and_variables`
+- `test_published_homepage_hero_slide_exposes_managed_ctas_and_revision_fields`
+- `test_publishing_snapshots_current_logo_and_stamp_for_immutable_pdf_branding`
 - `test_qa_cleanup_fails_closed_on_unreviewed_direct_organization_child`
 - `test_qa_cleanup_fails_closed_on_unreviewed_unscoped_child_table`
 - `test_qa_cleanup_orders_tenant_children_before_parents_and_tracks_external_dependents`
@@ -740,6 +763,8 @@
 - `test_reconciliation_fails_closed_for_ledger_evidence_mismatches`
 - `test_recovery_code_is_single_use`
 - `test_recruitment_admin_can_review_only_careers_applications`
+- `test_recruitment_admin_cannot_edit_applicant_submitted_content`
+- `test_recruitment_interview_outcome_is_validated`
 - `test_redis_rate_limiter_window_hashing_and_fail_closed`
 - `test_registration_and_verification_routes_are_registered`
 - `test_registration_identity_and_order_constraints_prevent_duplicate_provisioning`
@@ -777,6 +802,7 @@
 - `test_revoking_organization_invitation_persists_audit_atomically`
 - `test_role_module_grants_are_narrower_than_subscription_entitlements`
 - `test_root_only_audit_deletion_route_is_registered`
+- `test_root_only_signature_custody_and_approval_before_publication`
 - `test_runtime_role_is_applied_transaction_locally`
 - `test_runtime_role_is_not_applied_outside_production`
 - `test_runtime_role_rejects_missing_or_unsafe_identifiers`
@@ -837,6 +863,7 @@
 - `test_status_alert_worker_delivers_pending_message_once`
 - `test_status_alert_worker_retries_failures_with_bounded_backoff`
 - `test_structured_plan_module_and_product_entitlements_honor_enabled_flags`
+- `test_submitted_quotation_requires_commercial_details_before_acceptance`
 - `test_superadmin_can_create_approve_publish_and_unpublish_document`
 - `test_superadmin_category_settings_control_custom_and_enterprise_composition`
 - `test_superadmin_legal_pdf_route_is_mounted`
@@ -907,6 +934,7 @@
 - `test_unscoped_notice_remains_visible_to_every_branch_scope`
 - `test_unsubscribe_url_requires_public_https`
 - `test_user_rollout_is_individual_even_inside_the_same_tenant`
+- `test_vacancies_cannot_bypass_dedicated_draft_and_publish_lifecycle`
 - `test_valid_category_price_covers_all_active_capabilities_for_publication_readiness`
 - `test_verified_branch_scope_allows_explicit_all_branch_membership`
 - `test_verified_branch_scope_is_saved_for_transaction_replay`
@@ -959,6 +987,7 @@
 - `test_workflow_notification_worker_recovers_stale_sending_delivery_after_restart`
 - `test_workflow_notification_worker_retries_transient_provider_failure`
 - `test_workflow_sms_adapter_uses_authenticated_contract`
+- `test_workflow_transitions_require_quote_acceptance_before_delivery`
 - `test_workflow_version_update_and_migration_routes_are_registered`
 - `test_workflow_whatsapp_adapter_uses_meta_cloud_api_receipt_token`
 - `test_workspace_access_route_is_registered`
@@ -990,6 +1019,7 @@
 - `apps/api/app/api/document_center_exports.py`
 - `apps/api/app/api/industry_workflows.py`
 - `apps/api/app/api/integration_registry.py`
+- `apps/api/app/api/internal_delivery.py`
 - `apps/api/app/api/legal_documents.py`
 - `apps/api/app/api/portal_workflows.py`
 - `apps/api/app/api/product_centre.py`
@@ -1285,7 +1315,9 @@
 - `apps/api/migrations/versions/0178_website_reviews.py`
 - `apps/api/migrations/versions/0179_product_client_provisioning.py`
 - `apps/api/migrations/versions/0184_client_implementation_workflow.py`
+- `apps/api/migrations/versions/0185_onecore_internal_workflow_rls.py`
 - `apps/api/migrations/versions/0185_portal_workflow_runtime_grants.py`
+- `apps/api/migrations/versions/0187_alembic_version_outside_rls.py`
 - `apps/api/onecore.manifest.json`
 - `apps/api/requirements.txt`
 - `apps/api/scripts/__init__.py`
@@ -1317,6 +1349,7 @@
 - `apps/api/tests/test_industry_workflows.py`
 - `apps/api/tests/test_integration_registry.py`
 - `apps/api/tests/test_integrations_registry.py`
+- `apps/api/tests/test_internal_delivery_workflow.py`
 - `apps/api/tests/test_legal_documents.py`
 - `apps/api/tests/test_mfa.py`
 - `apps/api/tests/test_migration_integrity.py`
@@ -1398,6 +1431,7 @@
 - `apps/web/src/components/site/ThemeToggle.tsx`
 - `apps/web/src/components/site/WebsiteReviewsSection.tsx`
 - `apps/web/src/components/site/blocks.tsx`
+- `apps/web/src/components/staff/StaffMessagesWorkspace.tsx`
 - `apps/web/src/components/ui/accordion.tsx`
 - `apps/web/src/components/ui/alert-dialog.tsx`
 - `apps/web/src/components/ui/alert.tsx`
@@ -1486,6 +1520,7 @@
 - `apps/web/src/routes/app.tsx`
 - `apps/web/src/routes/app.workflows.tsx`
 - `apps/web/src/routes/careers.tsx`
+- `apps/web/src/routes/ceo.tsx`
 - `apps/web/src/routes/community.tsx`
 - `apps/web/src/routes/complete-registration.tsx`
 - `apps/web/src/routes/docs.tsx`
@@ -1512,7 +1547,9 @@
 - `apps/web/src/routes/reset-password.tsx`
 - `apps/web/src/routes/search.tsx`
 - `apps/web/src/routes/solutions.tsx`
+- `apps/web/src/routes/staffs.index.tsx`
 - `apps/web/src/routes/staffs.login.tsx`
+- `apps/web/src/routes/staffs.messages.tsx`
 - `apps/web/src/routes/status.tsx`
 - `apps/web/src/routes/support.track.tsx`
 - `apps/web/src/routes/support.tsx`
@@ -1542,6 +1579,7 @@
 - `apps/web/src/test/setup.ts`
 - `apps/web/src/test/site-navigation.test.ts`
 - `apps/web/src/test/solution-workspace-routes.test.ts`
+- `apps/web/src/test/staff-messages.test.tsx`
 - `apps/web/src/test/tenant-branding.test.ts`
 - `apps/web/src/test/tenant-request-context.test.ts`
 - `apps/web/src/test/university-exam-actions.test.ts`
@@ -1709,6 +1747,8 @@
 - `CRMSalesOrderLine`
 - `CRMSalesTarget`
 - `CRMWorkerHeartbeat`
+- `CareerVacancyCreate`
+- `CareerVacancyPatch`
 - `ClientImplementationTask`
 - `CompanyIdentityIn`
 - `ContactOfficeIn`
@@ -1791,6 +1831,7 @@
 - `ModuleValidationResult`
 - `MpesaPaymentIntent`
 - `MpesaRefundIntent`
+- `NavigationItemIn`
 - `NoticeDismissal`
 - `OneCoreAIAgentJob`
 - `Organization`
@@ -1868,6 +1909,7 @@
 - `ProviderGovernanceIn`
 - `PublicAppearanceIn`
 - `PublicContactProfileIn`
+- `PublicNavigationIn`
 - `PublicSupportResendIn`
 - `PublicSupportVerificationIn`
 - `PurchaseOrderIn`
@@ -1879,6 +1921,7 @@
 - `Record`
 - `RecordIn`
 - `RecordOut`
+- `RecordPatch`
 - `RecordingCanvas`
 - `RequisitionConvertIn`
 - `ReviewIn`
@@ -1999,6 +2042,7 @@
 - `_asset_branch_ok`
 - `_asset_manage_scope`
 - `_assigned_document`
+- `_assigned_out`
 - `_assignee`
 - `_assume_runtime_database_role`
 - `_audit`
@@ -2055,6 +2099,7 @@
 - `_field_clause`
 - `_flag`
 - `_get`
+- `_get_user`
 - `_grant_sequence`
 - `_hash`
 - `_healthcare_dependency_closure`
@@ -2063,6 +2108,7 @@
 - `_identity_email_delivery_loop`
 - `_image_config`
 - `_in_rollout`
+- `_integer`
 - `_invalidate_approved_assessment_moderation`
 - `_is_department_manager`
 - `_is_notification_recipient`
@@ -2101,6 +2147,7 @@
 - `_provision_partner_organization`
 - `_public_contact_profile`
 - `_public_contact_snapshot`
+- `_public_navigation_value`
 - `_public_review_out`
 - `_public_site_publication_loop`
 - `_query`
@@ -2124,6 +2171,7 @@
 - `_require_document_access`
 - `_require_document_manager`
 - `_require_org_admin`
+- `_required`
 - `_requires_second_approver`
 - `_resolve_step_assignees`
 - `_retry_delay`
@@ -2173,11 +2221,18 @@
 - `_validate_base_url`
 - `_validate_branch`
 - `_validate_category`
+- `_validate_cta_url`
+- `_validate_delivery_scope_immutable`
 - `_validate_department_managers`
+- `_validate_developer_assignment`
 - `_validate_initial_linked_relationship`
 - `_validate_members`
 - `_validate_payload`
+- `_validate_public_navigation`
+- `_validate_recruitment_application_patch`
 - `_validate_related_records`
+- `_validate_staff_assignment`
+- `_validate_status_readiness`
 - `_validate_template`
 - `_validate_unique_bank_statement_references`
 - `_validated_branch_id`
@@ -2213,6 +2268,7 @@
 - `admin_moderate_website_review`
 - `admin_overview`
 - `admin_public_site_appearance`
+- `admin_public_site_navigation`
 - `admit_school_learner`
 - `advanced_forecast`
 - `allowed_transitions`
@@ -2251,6 +2307,8 @@
 - `cancel_accounting_invoice`
 - `cancel_purchase_order`
 - `cancel_schedule`
+- `ceo_executive_dashboard`
+- `ceo_executive_trends`
 - `change_school_learner_placement`
 - `change_student_temporary_password`
 - `close_accounting_period`
@@ -2274,6 +2332,7 @@
 - `create_accounting_fixed_asset`
 - `create_accounting_invoice`
 - `create_accounting_period`
+- `create_admin_career_vacancy`
 - `create_attribution`
 - `create_branch`
 - `create_content`
@@ -2293,6 +2352,7 @@
 - `create_goods_receipt`
 - `create_industry_record`
 - `create_integration_provider`
+- `create_internal_delivery`
 - `create_inventory_movement`
 - `create_inventory_product`
 - `create_lead`
@@ -2434,8 +2494,12 @@
 - `list_accounting_invoices`
 - `list_accounting_journals`
 - `list_accounting_periods`
+- `list_admin_career_vacancies`
+- `list_assigned_internal_deliveries`
 - `list_bos_solution_categories`
 - `list_branches`
+- `list_career_applications`
+- `list_career_interviewers`
 - `list_content`
 - `list_content_revisions`
 - `list_contract_recipients`
@@ -2456,6 +2520,8 @@
 - `list_goods_receipts`
 - `list_implementation_tasks`
 - `list_industry_records`
+- `list_internal_delivery`
+- `list_internal_delivery_staff`
 - `list_leads`
 - `list_legal_documents`
 - `list_my_document_assignments`
@@ -2475,6 +2541,7 @@
 - `list_procurement_suppliers`
 - `list_public_portal_content`
 - `list_public_products`
+- `list_public_site_appearance_versions`
 - `list_public_site_media`
 - `list_public_website_reviews`
 - `list_purchase_orders`
@@ -2542,8 +2609,8 @@
 - `module:Assign:12`
 - `module:Assign:13`
 - `module:Assign:14`
-- `module:Assign:147`
 - `module:Assign:15`
+- `module:Assign:150`
 - `module:Assign:16`
 - `module:Assign:17`
 - `module:Assign:18`
@@ -2566,30 +2633,24 @@
 - `module:Assign:32`
 - `module:Assign:33`
 - `module:Assign:34`
-- `module:Assign:349`
 - `module:Assign:35`
-- `module:Assign:350`
+- `module:Assign:352`
+- `module:Assign:353`
 - `module:Assign:36`
-- `module:Assign:360`
-- `module:Assign:361`
-- `module:Assign:362`
+- `module:Assign:364`
+- `module:Assign:365`
 - `module:Assign:37`
-- `module:Assign:370`
 - `module:Assign:3769`
 - `module:Assign:38`
-- `module:Assign:381`
-- `module:Assign:386`
+- `module:Assign:384`
 - `module:Assign:389`
 - `module:Assign:39`
+- `module:Assign:392`
 - `module:Assign:4`
 - `module:Assign:40`
 - `module:Assign:41`
 - `module:Assign:42`
 - `module:Assign:44`
-- `module:Assign:440`
-- `module:Assign:441`
-- `module:Assign:442`
-- `module:Assign:448`
 - `module:Assign:46`
 - `module:Assign:47`
 - `module:Assign:48`
@@ -2602,32 +2663,9 @@
 - `module:Assign:511`
 - `module:Assign:512`
 - `module:Assign:513`
+- `module:Assign:524`
+- `module:Assign:54`
 - `module:Assign:55`
 - `module:Assign:59`
-- `module:Assign:6`
-- `module:Assign:615`
-- `module:Assign:616`
-- `module:Assign:63`
-- `module:Assign:64`
-- `module:Assign:67`
-- `module:Assign:7`
-- `module:Assign:73`
-- `module:Assign:74`
-- `module:Assign:75`
-- `module:Assign:79`
-- `module:Assign:8`
-- `module:Assign:82`
-- `module:Assign:83`
-- `module:Assign:88`
-- `module:Assign:9`
-- `module:Expr:1`
-- `module:Expr:12`
-- `module:Expr:2`
-- `module:Expr:365`
-- `module:Expr:393`
-- `module:Expr:394`
-- `module:Expr:395`
-- `module:Expr:396`
-- `module:Expr:397`
 
 Discovered symbols are not proof of complete or deployed workflows; verify handlers, policies, migrations, tests and staging evidence.
