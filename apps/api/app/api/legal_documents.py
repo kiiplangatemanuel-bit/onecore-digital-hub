@@ -757,7 +757,7 @@ def _build_legal_pdf(row: PortalWorkflowRecord, db: Session) -> BytesIO:
                 raise HTTPException(502, f"The approved company {label} failed integrity validation")
             content_type = asset.get("content_type")
             valid = ((content_type == "image/png" and raw.startswith(PNG_SIGNATURE))
-                     or (content_type == "image/jpeg" and raw.startswith(b"\\xff\\xd8\\xff"))
+                     or (content_type == "image/jpeg" and raw.startswith(b"\xff\xd8\xff"))
                      or (content_type == "image/webp" and len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"))
             if not valid:
                 raise HTTPException(502, f"The approved company {label} has an invalid image format")
