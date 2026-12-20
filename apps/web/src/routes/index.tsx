@@ -20,6 +20,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
+import { HomepageCarousel } from "@/components/site/HomepageCarousel";
 import { TestimonialsSection } from "@/components/site/TestimonialsSection";
 import { WebsiteReviewsSection } from "@/components/site/WebsiteReviewsSection";
 import { CtaBand, Section } from "@/components/site/blocks";
@@ -363,6 +364,7 @@ function Home() {
 
   return (
     <SiteLayout>
+      <HomepageCarousel />
       <section className="home-hero surface-ink relative isolate flex min-h-[38rem] items-center justify-center overflow-hidden text-center md:min-h-[44rem]">
         <img
           src={homepageBackground}
