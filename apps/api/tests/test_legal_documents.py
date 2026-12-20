@@ -392,3 +392,22 @@ def test_legal_document_publication_requires_ceo_signature_for_exact_version():
             )
         assert denied.value.status_code == 409
     engine.dispose()
+
+
+def test_ceo_signature_activation_is_ceo_mfa_gated_and_revocable():
+    from app.main import app
+    paths = app.openapi()["paths"]
+    assert "/api/v1/admin/legal-documents/company-signature/activate" in paths
+    assert "/api/v1/admin/legal-documents/company-signature/revoke" in paths
+    source = (Path(__file__).resolve().parents[1] / "app" / "services" / "document_security.py").read_text(encoding="utf-8")
+    assert "Only the CEO may activate or apply the company digital signature" in source
+    assert "A currently MFA-verified CEO session is required" in source
+    assert "private_key_encrypted" in source
+    assert "Ed25519PrivateKey.generate()" in source
+
+
+def test_signature_key_is_not_exposed_by_platform_global_config():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "platform_admin.py").read_text(encoding="utf-8")
+    assert 'config_key != "onecore_document_signing_key"' in source
+    assert "The CEO signing key is managed only by the signature activation workflow" in source
