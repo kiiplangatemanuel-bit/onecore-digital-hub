@@ -39,6 +39,18 @@ function CeoDashboard() {
   const [reportFormat, setReportFormat] = useState<"csv"|"pdf"|"xlsx">("xlsx");
   const [reportMonths, setReportMonths] = useState(12);
   const [exportingReport, setExportingReport] = useState(false);
+  const [signatureReason, setSignatureReason] = useState("CEO confirms authority under the recorded board or company authorisation");
+  const [signatureConfirmed, setSignatureConfirmed] = useState(false);
+  const [signatureBusy, setSignatureBusy] = useState(false);
+  const signature = useQuery({
+    queryKey:["ceo-company-signature"],
+    queryFn:()=>apiRequest<{
+      version:number; signer_name:string; signer_title:string; authorization_reference:string;
+      sha256:string; active:boolean; activated_at:string|null; deactivated_at:string|null;
+      activation_key_id:string|null;
+    }|null>("/api/v1/admin/legal-documents/company-signature"),
+    enabled:!!token, retry:false,
+  });
   const dashboard = useQuery({
     queryKey:["ceo-executive-dashboard"],
     queryFn:()=>apiRequest<Dashboard>("/corporate/ceo/dashboard"),
@@ -81,6 +93,38 @@ function CeoDashboard() {
       setExportingReport(false);
     }
   };
+  async function activateCompanySignature() {
+    if (!signatureConfirmed || signatureReason.trim().length < 8) {
+      toast.error("Confirm the written authority and provide an activation reason.");
+      return;
+    }
+    setSignatureBusy(true);
+    try {
+      await apiRequest("/api/v1/admin/legal-documents/company-signature/activate", {
+        method:"POST", body:{reason:signatureReason.trim(),confirm_authority:true},
+      });
+      toast.success("CEO signature activated. Ed25519 signing is now enabled.");
+      setSignatureConfirmed(false);
+      await qc.invalidateQueries({queryKey:["ceo-company-signature"]});
+    } catch(error) {
+      toast.error(error instanceof Error?error.message:"CEO signature activation failed");
+    } finally { setSignatureBusy(false); }
+  }
+
+  async function revokeCompanySignature() {
+    if (!window.confirm("Revoke the active CEO signature? New document signing will stop immediately.")) return;
+    setSignatureBusy(true);
+    try {
+      await apiRequest("/api/v1/admin/legal-documents/company-signature/revoke", {
+        method:"POST", body:{reason:"CEO revoked active company signature"},
+      });
+      toast.success("CEO signature revoked. New document signing is blocked.");
+      await qc.invalidateQueries({queryKey:["ceo-company-signature"]});
+    } catch(error) {
+      toast.error(error instanceof Error?error.message:"CEO signature revocation failed");
+    } finally { setSignatureBusy(false); }
+  }
+
   const kpis=dashboard.data?.kpis ?? {};
   const monthly=trends.data?.months ?? [];
   const maxTrend=Math.max(1,...monthly.flatMap(m=>[m.leads,m.contracts,m.projects]));
@@ -114,6 +158,34 @@ function CeoDashboard() {
           <label className="text-xs text-slate-300">Format<select value={reportFormat} onChange={e=>setReportFormat(e.target.value as "csv"|"pdf"|"xlsx")} className="ml-2 h-10 rounded-md border border-white/15 bg-slate-950 px-2 text-sm"><option value="xlsx">Excel workbook</option><option value="pdf">PDF report</option><option value="csv">CSV data</option></select></label>
           <button disabled={exportingReport} onClick={exportReport} className="rounded-lg bg-cyan-300 px-4 py-2.5 text-sm font-semibold text-slate-950 disabled:opacity-50">{exportingReport?"Preparing…":"Export report"}</button>
         </div>
+      </section>
+      <section className="rounded-2xl border border-amber-300/25 bg-amber-300/[.04] p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div><h2 className="font-semibold">Official CEO signature activation</h2><p className="mt-1 max-w-3xl text-xs text-slate-400">Activation is restricted to the CEO in an MFA-verified session. It creates a versioned Ed25519 keypair; the private key is encrypted at rest. The uploaded signature image is visual artwork, not the cryptographic signature.</p></div>
+          {signature.data?.active ? <span className="rounded-full bg-emerald-300/15 px-3 py-1 text-xs text-emerald-200">Active</span> : <span className="rounded-full bg-amber-300/15 px-3 py-1 text-xs text-amber-200">Not active</span>}
+        </div>
+        {signature.isLoading ? <p className="mt-4 text-sm text-slate-400">Checking CEO signature configuration…</p> :
+          signature.error ? <p role="alert" className="mt-4 text-sm text-amber-200">{signature.error instanceof Error?signature.error.message:"Signature configuration unavailable"}</p> :
+          !signature.data ? <p className="mt-4 text-sm text-slate-300">No CEO signature artwork has been uploaded. Ask Root Superadmin to upload the authorised PNG and record its written authority before activation.</p> :
+          <div className="mt-4 space-y-3">
+            <div className="rounded-xl border border-white/10 bg-slate-950/50 p-3 text-xs">
+              <p className="font-semibold text-slate-100">{signature.data.signer_name} · {signature.data.signer_title}</p>
+              <p className="mt-1 text-slate-400">Authority: {signature.data.authorization_reference}</p>
+              <p className="mt-1 break-all font-mono text-slate-500">Artwork SHA-256: {signature.data.sha256}</p>
+              {signature.data.activated_at&&<p className="mt-1 text-emerald-200">Activated {new Date(signature.data.activated_at).toLocaleString()} · Key {signature.data.activation_key_id}</p>}
+              {signature.data.deactivated_at&&<p className="mt-1 text-rose-200">Revoked {new Date(signature.data.deactivated_at).toLocaleString()}</p>}
+            </div>
+            {!signature.data.active ? <div className="space-y-3">
+              <label className="grid gap-1 text-xs text-slate-300">Activation reason
+                <input value={signatureReason} onChange={e=>setSignatureReason(e.target.value)} minLength={8} maxLength={500} className="h-10 rounded-lg border border-white/15 bg-slate-950 px-3 text-sm text-white"/>
+              </label>
+              <label className="flex items-start gap-2 text-xs text-slate-300">
+                <input type="checkbox" checked={signatureConfirmed} onChange={e=>setSignatureConfirmed(e.target.checked)} className="mt-0.5 size-4"/>
+                <span>I am the CEO, I reviewed this signature artwork and confirm the recorded written authority to activate cryptographic signing.</span>
+              </label>
+              <button disabled={signatureBusy||!signatureConfirmed||signatureReason.trim().length<8} onClick={()=>void activateCompanySignature()} className="rounded-lg bg-amber-300 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50">{signatureBusy?"Processing…":"Activate CEO signature"}</button>
+            </div> : <button disabled={signatureBusy} onClick={()=>void revokeCompanySignature()} className="rounded-lg border border-rose-300/50 px-4 py-2 text-sm font-semibold text-rose-200 disabled:opacity-50">Revoke CEO signature</button>}
+          </div>}
       </section>
       <section className="grid gap-5 lg:grid-cols-[1.5fr_1fr]">
         <article className="rounded-2xl border border-white/10 bg-white/[.06] p-5">
