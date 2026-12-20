@@ -236,8 +236,8 @@ def test_every_branch_owned_table_has_restrictive_scope_predicates_for_reads_and
                    c.relforcerowsecurity AS rls_forced,
                    p.polpermissive,
                    EXISTS (
-                       SELECT 1 FROM unnest(p.polroles) AS policy_role
-                       JOIN pg_roles r ON r.oid = policy_role
+                       SELECT 1 FROM unnest(p.polroles) AS roles(role_oid)
+                       JOIN pg_roles r ON r.oid = roles.role_oid
                        WHERE r.rolname = 'onecore_api'
                    ) AS targets_api_role,
                    pg_get_expr(p.polqual, p.polrelid) AS using_expression,
