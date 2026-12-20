@@ -44,7 +44,7 @@ def test_platform_pdf_branding_is_onecore_only_and_has_no_powered_by_footer():
 
     visible_text = [call[-1] for call in canvas.calls if call[0] in {"drawString", "drawCentredString"}]
     assert visible_text == [PLATFORM_PDF_BRAND]
-    assert ORGANIZATION_PDF_FOOTER not in visible_text
+    assert not any("Powered by" in str(value) for value in visible_text)
     assert not any(call[0] == "drawCentredString" for call in canvas.calls)
 
 
