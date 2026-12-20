@@ -169,9 +169,11 @@ def test_client_project_portal_models_and_routes_are_registered():
     assert CorporateProjectClientContact.__tablename__ == "corporate_project_client_contacts"
     assert CorporateProjectMilestone.__tablename__ == "corporate_project_milestones"
     assert CorporateProjectProgressUpdate.__tablename__ == "corporate_project_progress_updates"
+    assert hasattr(CorporateProjectClientContact, "invitation_email_delivery_id")
     paths = set(app.openapi()["paths"])
     assert "/api/v1/corporate/projects/{project_id}/client-representatives" in paths
     assert "/api/v1/corporate/projects/{project_id}/client-representatives/{contact_id}" in paths
+    assert "/api/v1/corporate/projects/{project_id}/client-representatives/{contact_id}/resend" in paths
     assert "/api/v1/corporate/client/invitations/accept" in paths
     assert "/api/v1/corporate/client/invitations/activate" in paths
     assert "/api/v1/corporate/projects/client-portal" in paths
@@ -183,6 +185,31 @@ def test_client_project_portal_models_and_routes_are_registered():
     assert "/api/v1/corporate/client/projects/{project_id}/progress" in paths
     assert "/api/v1/corporate/projects/{project_id}/milestones" in paths
     assert "/api/v1/corporate/projects/{project_id}/progress-updates" in paths
+
+
+def test_client_invitation_resend_rejects_non_ceo_roles_before_database_access():
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
+    from app.api.corporate_management import resend_project_client_representative_invitation
+    with pytest.raises(HTTPException) as error:
+        resend_project_client_representative_invitation(
+            1, 1, user=SimpleNamespace(platform_role="product_developer"), db=None
+        )
+    assert error.value.status_code == 403
+
+
+def test_client_invitation_delivery_migration_is_private_and_additive():
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0192_client_invitation_delivery_tracking.py"
+    source = migration.read_text(encoding="utf-8")
+    assert 'down_revision = "0191_merge_onecore_security_and_corporate_heads"' in source
+    assert "invitation_email_delivery_id" in source
+    assert "identity_email_client_invitation_admin_select" in source
+    assert "identity_email_client_invitation_admin_cancel" in source
+    assert "identity_email_provider_callback_select" in source
+    assert "identity_email_provider_callback_update" in source
+    assert "GRANT UPDATE (provider_delivery_status, delivered_at)" in source
+    assert "client_project_invitation" in source
 
 
 def test_client_portal_admin_gate_rejects_non_ceo_roles():
@@ -256,7 +283,7 @@ def test_project_invitation_email_uses_encrypted_outbox_and_fragment_token(monke
         project_name="Client Product", token="one-time-secret", token_hash="a" * 64,
         expires_at=expires,
     )
-    assert result["purpose"] == "workflow_assignment"
+    assert result["purpose"] == "client_project_invitation"
     assert result["user_id"] == 77
     assert "client@example.co.ke" not in result["body"]
     assert "/client/accept-invitation#token=one-time-secret" in result["body"]

@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import and_, or_, func
+from sqlalchemy import and_, or_, func, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -3103,9 +3103,11 @@ async def resend_payslip_delivery_webhook(request: Request, db: Session = Depend
     outcome = outcomes.get(event_type)
     if not outcome or not provider_id:
         raise HTTPException(422, "Unsupported Resend event or missing provider email ID")
+    if db.bind.dialect.name == "postgresql":
+        db.execute(text("SELECT set_config('app.identity_email_provider_callback_verified', 'true', true)"))
     delivery = db.query(IdentityEmailDelivery).filter(
         IdentityEmailDelivery.provider_message_id == provider_id,
-        IdentityEmailDelivery.purpose.in_(("payroll_payslip", "workflow_assignment", "workflow_escalation", "document_lifecycle_reminder")),
+        IdentityEmailDelivery.purpose.in_(("payroll_payslip", "workflow_assignment", "workflow_escalation", "document_lifecycle_reminder", "client_project_invitation")),
     ).with_for_update().first()
     if not delivery:
         raise HTTPException(404, "Transactional email delivery not found")

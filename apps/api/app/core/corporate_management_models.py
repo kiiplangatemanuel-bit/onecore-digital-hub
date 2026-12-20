@@ -203,6 +203,7 @@ class CorporateProjectClientContact(Base):
     status: Mapped[str] = mapped_column(String(20), default="invited", index=True)
     invitation_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
     invitation_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    invitation_email_delivery_id: Mapped[int | None] = mapped_column(ForeignKey("identity_email_deliveries.id", ondelete="SET NULL"), nullable=True, index=True)
     invited_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)

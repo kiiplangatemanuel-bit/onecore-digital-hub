@@ -12,6 +12,7 @@ from app.core.database import get_db
 from app.core.models import User, SupportTicket, AuditEvent
 from app.core.security import current_user, require_platform_admin, MFA_REQUIRED_PLATFORM_ROLES
 from app.core.platform_catalog_models import PlatformDocumentSignature
+from app.core.identity_models import IdentityEmailDelivery
 from app.services.document_security import (
     capture_branding_snapshot, require_ceo_mfa, require_active_signing_key, sign_document_bytes,
     verify_document_bytes, signature_summary,
@@ -1418,10 +1419,22 @@ def _require_project_delivery_editor(user, db, project_id):
             return
     raise HTTPException(403, 'You must be assigned to this project to manage delivery progress')
 
-def _representative_dict(row):
+def _representative_dict(row, delivery=None):
+    delivery_summary = None
+    if delivery is not None:
+        delivery_summary = {
+            "status": delivery.status,
+            "attempts": int(delivery.attempts or 0),
+            "provider_status": delivery.provider_delivery_status,
+            "last_error": delivery.last_error or "",
+            "next_attempt_at": delivery.next_attempt_at.isoformat() if delivery.next_attempt_at else None,
+            "delivered_at": delivery.delivered_at.isoformat() if delivery.delivered_at else None,
+        }
     return {"id": row.id, "project_id": row.project_id, "full_name": row.full_name,
             "email": row.email, "phone": row.phone, "status": row.status,
-            "user_id": row.user_id, "created_at": row.created_at.isoformat()}
+            "user_id": row.user_id, "created_at": row.created_at.isoformat(),
+            "invitation_expires_at": row.invitation_expires_at.isoformat() if row.invitation_expires_at else None,
+            "email_delivery": delivery_summary}
 
 @router.get("/projects/client-portal")
 def list_client_portal_projects(user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -1447,7 +1460,12 @@ def list_project_client_representatives(project_id: int, user: User = Depends(cu
         raise HTTPException(404, "Project not found")
     rows = db.query(CorporateProjectClientContact).filter_by(project_id=project_id).order_by(
         CorporateProjectClientContact.created_at.asc()).all()
-    return [_representative_dict(row) for row in rows]
+    delivery_ids = [row.invitation_email_delivery_id for row in rows if row.invitation_email_delivery_id]
+    deliveries = db.query(IdentityEmailDelivery).filter(
+        IdentityEmailDelivery.id.in_(delivery_ids)
+    ).all() if delivery_ids else []
+    delivery_by_id = {item.id: item for item in deliveries}
+    return [_representative_dict(row, delivery_by_id.get(row.invitation_email_delivery_id)) for row in rows]
 
 @router.post("/projects/{project_id}/client-representatives", status_code=201)
 def invite_project_client_representative(project_id: int, payload: ClientRepresentativeIn,
@@ -1481,16 +1499,61 @@ def invite_project_client_representative(project_id: int, payload: ClientReprese
     db.add(row); db.flush()
     from app.services.identity_email import queue_project_client_invitation_email
     try:
-        queue_project_client_invitation_email(db, user_id=account.id, email=email,
+        delivery = queue_project_client_invitation_email(db, user_id=account.id, email=email,
             full_name=payload.full_name.strip(), project_name=project.name,
             token=token, token_hash=token_hash, expires_at=expires_at)
+        db.flush()
+        row.invitation_email_delivery_id = delivery.id
     except Exception as exc:
         db.rollback()
         raise HTTPException(503, "Invitation email could not be queued. Check transactional email configuration and retry.") from exc
     _audit(db, user, "corporate.project.client_contact_invited", "corporate_project_client_contact", row.id)
     db.commit(); db.refresh(row)
-    return {**_representative_dict(row), "expires_at": expires_at.isoformat(),
+    return {**_representative_dict(row, delivery), "expires_at": expires_at.isoformat(),
             "delivery_status": "queued"}
+
+@router.post("/projects/{project_id}/client-representatives/{contact_id}/resend")
+def resend_project_client_representative_invitation(project_id: int, contact_id: int,
+        user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _require_project_admin(user)
+    project = db.get(CorporateProject, project_id)
+    if not project:
+        raise HTTPException(404, "Project not found")
+    row = db.query(CorporateProjectClientContact).filter_by(
+        id=contact_id, project_id=project_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Project representative not found")
+    if row.status != "invited":
+        raise HTTPException(409, "Only a pending project invitation can be resent")
+    account = db.get(User, row.user_id) if row.user_id else None
+    if not account or (account.email or "").strip().lower() != row.email:
+        raise HTTPException(409, "The invited account is no longer available")
+
+    previous = db.get(IdentityEmailDelivery, row.invitation_email_delivery_id) if row.invitation_email_delivery_id else None
+    if previous and previous.status in {"pending", "sending"}:
+        previous.status = "cancelled"
+        previous.last_error = "superseded_by_resend"
+        previous.updated_at = datetime.now(timezone.utc)
+
+    token = _secrets.token_urlsafe(36)
+    token_hash = _hashlib.sha256(token.encode()).hexdigest()
+    expires_at = datetime.now(timezone.utc) + _timedelta(days=7)
+    from app.services.identity_email import queue_project_client_invitation_email
+    try:
+        delivery = queue_project_client_invitation_email(db, user_id=account.id, email=row.email,
+            full_name=row.full_name, project_name=project.name,
+            token=token, token_hash=token_hash, expires_at=expires_at)
+        db.flush()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(503, "Invitation email could not be queued. Check transactional email configuration and retry.") from exc
+
+    row.invitation_token_hash = token_hash
+    row.invitation_expires_at = expires_at
+    row.invitation_email_delivery_id = delivery.id
+    _audit(db, user, "corporate.project.client_invitation_resent", "corporate_project_client_contact", row.id)
+    db.commit(); db.refresh(row)
+    return {**_representative_dict(row, delivery), "delivery_status": "queued"}
 
 @router.patch("/projects/{project_id}/client-representatives/{contact_id}")
 def update_project_client_representative(project_id: int, contact_id: int,
