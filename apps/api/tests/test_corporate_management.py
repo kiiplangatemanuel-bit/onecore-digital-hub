@@ -169,9 +169,11 @@ def test_client_project_portal_models_and_routes_are_registered():
     assert CorporateProjectClientContact.__tablename__ == "corporate_project_client_contacts"
     assert CorporateProjectMilestone.__tablename__ == "corporate_project_milestones"
     assert CorporateProjectProgressUpdate.__tablename__ == "corporate_project_progress_updates"
+    assert hasattr(CorporateProjectClientContact, "invitation_email_delivery_id")
     paths = set(app.openapi()["paths"])
     assert "/api/v1/corporate/projects/{project_id}/client-representatives" in paths
     assert "/api/v1/corporate/projects/{project_id}/client-representatives/{contact_id}" in paths
+    assert "/api/v1/corporate/projects/{project_id}/client-representatives/{contact_id}/resend" in paths
     assert "/api/v1/corporate/client/invitations/accept" in paths
     assert "/api/v1/corporate/client/invitations/activate" in paths
     assert "/api/v1/corporate/projects/client-portal" in paths
@@ -256,7 +258,7 @@ def test_project_invitation_email_uses_encrypted_outbox_and_fragment_token(monke
         project_name="Client Product", token="one-time-secret", token_hash="a" * 64,
         expires_at=expires,
     )
-    assert result["purpose"] == "workflow_assignment"
+    assert result["purpose"] == "client_project_invitation"
     assert result["user_id"] == 77
     assert "client@example.co.ke" not in result["body"]
     assert "/client/accept-invitation#token=one-time-secret" in result["body"]
