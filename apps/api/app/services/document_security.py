@@ -53,22 +53,37 @@ def capture_branding_snapshot(db: Session) -> dict:
         }
 
     offices = contact.get("offices") if isinstance(contact.get("offices"), list) else []
+    logo = asset(appearance_value.get("logo_media_id"))
+    company_stamp = asset(appearance_value.get("stamp_media_id"))
+    safe_offices = [
+        {key: str(office.get(key) or "")[:500] for key in ("name", "address", "city", "country")}
+        for office in offices[:10] if isinstance(office, dict)
+    ]
+    address = str(contact.get("address") or "").strip()
+    if not address:
+        for office in safe_offices:
+            address = ", ".join(office.get(key, "") for key in ("address", "city", "country") if office.get(key))
+            if address:
+                break
+    phone = str(contact.get("phone") or "").strip()
+    email = str(contact.get("email") or "").strip()
+    if logo is None or company_stamp is None:
+        raise HTTPException(409, "Publish the company logo and official stamp before creating corporate documents")
+    if not phone or not email or not address:
+        raise HTTPException(409, "Configure the official company phone, email and postal address before creating corporate documents")
     return {
         "schema_version": 1,
         "company_name": "OneCore Solutions Ltd",
         "captured_at": datetime.now(timezone.utc).isoformat(),
         "appearance_version": appearance.version if appearance else None,
-        "logo": asset(appearance_value.get("logo_media_id")),
-        "company_stamp": asset(appearance_value.get("stamp_media_id")),
+        "logo": logo,
+        "company_stamp": company_stamp,
         "contact": {
-            "phone": str(contact.get("phone") or "")[:40],
-            "email": str(contact.get("email") or "")[:254],
-            "address": str(contact.get("address") or "")[:500],
+            "phone": phone[:40],
+            "email": email[:254],
+            "address": address[:500],
             "website": str(contact.get("website") or "")[:180],
-            "offices": [
-                {key: str(office.get(key) or "")[:500] for key in ("name", "address", "city", "country")}
-                for office in offices[:10] if isinstance(office, dict)
-            ],
+            "offices": safe_offices,
             "version": contact_row.version if contact_row else None,
         },
     }
