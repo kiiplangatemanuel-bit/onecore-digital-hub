@@ -2,7 +2,7 @@ from datetime import datetime, timezone, timedelta
 from io import BytesIO
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.testclient import TestClient
 from starlette.datastructures import Headers, UploadFile
 from sqlalchemy import create_engine
@@ -590,3 +590,22 @@ def test_public_appearance_is_global_versioned_and_does_not_modify_site_content(
             client.close()
     engine.dispose()
 
+
+
+def test_public_website_configuration_and_content_responses_are_never_browser_cached():
+    engine = _db()
+    with Session(engine) as db:
+        profile_response = Response()
+        cms.public_contact_profile(db, response=profile_response)
+        assert profile_response.headers["cache-control"] == "no-store, max-age=0"
+        assert profile_response.headers["pragma"] == "no-cache"
+
+        appearance_response = Response()
+        cms.public_site_appearance(db, response=appearance_response)
+        assert appearance_response.headers["cache-control"] == "no-store, max-age=0"
+
+        content_response = Response()
+        cms.public_content("homepage", db, response=content_response)
+        assert content_response.headers["cache-control"] == "no-store, max-age=0"
+        assert content_response.headers["pragma"] == "no-cache"
+    engine.dispose()
