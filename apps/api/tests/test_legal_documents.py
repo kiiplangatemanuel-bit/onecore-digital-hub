@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import Base
 from app.core.models import AuditEvent, Organization, PortalWorkflowRecord, User
+from app.core.platform_catalog_models import PlatformGlobalConfig
 from app.api.legal_documents import (
     LegalDocumentAction, LegalDocumentIn, LegalDocumentPatch,
     create_legal_document, edit_legal_document, approve_legal_document,
@@ -17,7 +18,7 @@ def _db():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(
         engine,
-        tables=[User.__table__, Organization.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__],
+        tables=[User.__table__, Organization.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__, PlatformGlobalConfig.__table__],
     )
     return engine
 
@@ -141,3 +142,73 @@ def test_superadmin_legal_pdf_route_is_mounted():
     path = "/api/v1/admin/legal-documents/{document_id}/pdf"
     assert path in app.openapi()["paths"]
     assert "get" in app.openapi()["paths"][path]
+
+
+
+def test_publishing_snapshots_current_logo_and_stamp_for_immutable_pdf_branding():
+    engine = _db()
+    with Session(engine) as db:
+        admin = _admin(db)
+        signature = PlatformGlobalConfig(
+            config_key="legal_company_ceo_signature",
+            version=3,
+            value={
+                "object_key": "platform/legal/company-signatures/sig-v3",
+                "sha256": "signature-hash",
+                "signer_name": "Authorised CEO",
+                "signer_title": "Chief Executive Officer",
+                "authorization_reference": "BOARD-RESOLUTION-2026-01",
+            },
+            reason="Authorised signature",
+            is_current=True,
+            created_by_user_id=admin.id,
+        )
+        logo_id, stamp_id = "11" * 16, "22" * 16
+        db.add_all([
+            signature,
+            PlatformGlobalConfig(
+                config_key="public_site_media:" + logo_id, version=1,
+                value={"object_key": "platform/public-site/media/" + logo_id,
+                       "content_type": "image/png", "sha256": "logo-hash"},
+                reason="Logo asset", is_current=True, created_by_user_id=admin.id,
+            ),
+            PlatformGlobalConfig(
+                config_key="public_site_media:" + stamp_id, version=1,
+                value={"object_key": "platform/public-site/media/" + stamp_id,
+                       "content_type": "image/png", "sha256": "stamp-hash"},
+                reason="Stamp asset", is_current=True, created_by_user_id=admin.id,
+            ),
+            PlatformGlobalConfig(
+                config_key="onecore_public_site_appearance", version=7,
+                value={"logo_media_id": logo_id, "stamp_media_id": stamp_id},
+                reason="Approved brand release", is_current=True, created_by_user_id=admin.id,
+            ),
+        ])
+        db.commit()
+
+        draft = create_legal_document(_terms(), admin, db)
+        approve_legal_document(draft["id"], LegalDocumentAction(reason="Reviewed"), admin, db)
+        published = publish_legal_document(draft["id"], LegalDocumentAction(reason="Publish"), admin, db)
+        row = db.query(PortalWorkflowRecord).filter_by(id=draft["id"]).one()
+        snapshot = row.payload["corporate_stamp"]
+        assert published["status"] == "published"
+        assert snapshot["logo"]["media_id"] == logo_id
+        assert snapshot["logo"]["sha256"] == "logo-hash"
+        assert snapshot["corporate_stamp"]["media_id"] == stamp_id
+        assert snapshot["corporate_stamp"]["sha256"] == "stamp-hash"
+        assert snapshot["appearance_version"] == 7
+
+        # A later brand replacement cannot rewrite the published document snapshot.
+        appearance = db.query(PlatformGlobalConfig).filter_by(
+            config_key="onecore_public_site_appearance", is_current=True,
+        ).one()
+        appearance.is_current = False
+        db.add(PlatformGlobalConfig(
+            config_key="onecore_public_site_appearance", version=8,
+            value={"logo_media_id": None, "stamp_media_id": None},
+            reason="Brand replacement", is_current=True, created_by_user_id=admin.id,
+        ))
+        db.commit()
+        assert row.payload["corporate_stamp"]["logo"]["media_id"] == logo_id
+        assert row.payload["corporate_stamp"]["corporate_stamp"]["media_id"] == stamp_id
+    engine.dispose()
