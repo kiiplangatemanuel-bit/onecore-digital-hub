@@ -31,6 +31,8 @@ import { AssignedDeliveriesPanel } from "@/components/superadmin/AssignedDeliver
 import { CatalogControls } from "@/components/superadmin/CatalogControls";
 import { StaffInvitationsPanel } from "@/components/superadmin/StaffInvitationsPanel";
 import { SolutionGroupsPanel } from "@/components/superadmin/SolutionGroupsPanel";
+import { IntegrationRegistryPanel } from "@/components/integrations/IntegrationRegistryPanels";
+import { PlatformSubscriptionsPanel, PlatformMaintenancePanel, PlatformIncidentsPanel } from "@/components/superadmin/PlatformOperationsPanels";
 
 type PermissionSnapshot = { platform_role: string; permissions: string[]; root: boolean };
 type MfaSnapshot = {
@@ -64,6 +66,11 @@ export const SUPERADMIN_TABS: Tab[] = [
   { id: "website", label: "Public website", permission: "notices.read", endpoint: "/admin/public-site/content" },
   { id: "users", label: "Staff accounts", permission: "identity.users.read", endpoint: "/admin/platform/users" },
   { id: "roles", label: "Roles & permissions", permission: "identity.roles.read", endpoint: "/admin/platform/roles" },
+  { id: "subscriptions", label: "Subscriptions", permission: "subscriptions.read", endpoint: "/admin/platform/subscriptions" },
+  { id: "integrations", label: "Integrations", permission: "integrations.read", endpoint: "/admin/platform/integrations/catalog" },
+  { id: "productReleases", label: "Product releases", permission: "products.read", endpoint: "/admin/platform/products" },
+  { id: "moduleReleases", label: "Module releases", permission: "modules.read", endpoint: "/admin/platform/modules" },
+  { id: "maintenance", label: "Maintenance windows", permission: "maintenance.read", endpoint: "/admin/platform/maintenance-windows" },
   { id: "security", label: "Security & MFA", permission: "security.read", endpoint: "/admin/platform/security/overview" },
   { id: "support", label: "Support queue", permission: "support.read", endpoint: "/support/admin/tickets" },
   { id: "audit", label: "Audit trail", permission: "audit.read", endpoint: "/admin/platform/audit" },
@@ -116,7 +123,7 @@ export function preferredSuperadminTab(role: string, allowedTabs: Tab[]): string
     developer_api_admin: "integrations",
     maintenance_admin: "maintenance",
     incident_commander: "operations",
-    release_manager: "products",
+    release_manager: "moduleReleases",
     analytics_admin: "overview",
   };
   const preferred = roleLandingTabs[normalizedRole] ?? "overview";
@@ -217,7 +224,7 @@ function Metric({
 }
 
 function humanize(value: string): string {
-  return value.split(/[\\s._-]+/).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+  return value.split(/[\\s._-]+/).filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
 }
 function displayValue(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
@@ -227,7 +234,8 @@ function displayValue(value: unknown): string {
     const parsed = Date.parse(value);
     if (/^\\d{4}-\\d{2}-\\d{2}T/.test(value) && !Number.isNaN(parsed))
       return new Date(parsed).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-    return value.replaceAll("_", " ");
+    if (/^https?:\\/\\//i.test(value) || /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(value)) return value;
+    return /[._-]/.test(value) ? humanize(value) : value;
   }
   if (Array.isArray(value)) return value.length ? `${value.length} items` : "None";
   if (typeof value === "object") return "Details available";
@@ -474,6 +482,18 @@ export function SuperadminWorkspace() {
           </div>
         ) : activeTab === "roles" ? (
           <RolesPanel />
+        ) : activeTab === "subscriptions" ? (
+          <PlatformSubscriptionsPanel canManage={canManagePlatformArea(permissions.permissions, "subscriptions.manage")} />
+        ) : activeTab === "integrations" ? (
+          <IntegrationRegistryPanel canManage={canManagePlatformArea(permissions.permissions, "integrations.manage")} />
+        ) : activeTab === "productReleases" ? (
+          <CatalogControls tab="products" can={(permission) => canManagePlatformArea(permissions.permissions, permission)} isRoot={permissions.root} />
+        ) : activeTab === "moduleReleases" ? (
+          <CatalogControls tab="modules" can={(permission) => canManagePlatformArea(permissions.permissions, permission)} isRoot={permissions.root} />
+        ) : activeTab === "maintenance" ? (
+          <PlatformMaintenancePanel canManage={canManagePlatformArea(permissions.permissions, "maintenance.manage")} />
+        ) : activeTab === "operations" ? (
+          <PlatformIncidentsPanel canManage={canManagePlatformArea(permissions.permissions, "incidents.manage")} />
         ) : activeTab === "audit" ? (
           <AuditPanel />
         ) : activeTab === "support" ? (
