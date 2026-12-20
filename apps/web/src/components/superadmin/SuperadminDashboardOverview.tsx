@@ -59,8 +59,20 @@ const dateTime = (value?: string) => {
     ? "Time unavailable"
     : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 };
-const label = (value?: string) =>
-  (value ?? "unknown").replaceAll(".", " ").replaceAll("_", " ");
+const label = (value?: string) => {
+  const action = value ?? "unknown";
+  const known: Record<string, string> = {
+    "auth.session.refreshed": "User session refreshed",
+    "auth.session.created": "User signed in",
+    "auth.session.logged_out": "User signed out",
+    "account.mfa.challenge_succeeded": "Multi-factor authentication verified",
+    "account.mfa.challenge_issued": "Multi-factor authentication challenge issued",
+    "account.mfa.challenge_failed": "Multi-factor authentication failed",
+  };
+  if (known[action]) return known[action];
+  return action.replace(/[._-]+/g, " ").replace(/\\s+/g, " ").trim()
+    .replace(/\\b\\w/g, (letter) => letter.toUpperCase()) || "Unspecified activity";
+};
 
 function StatCard({
   title,
