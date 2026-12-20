@@ -2,7 +2,7 @@
 
 Tenant documents load only tenant-owned, malware-scanned logo objects from private
 storage. Platform/Superadmin documents use the OneCore identity and never render
-a tenant logo or the tenant attribution footer.
+a tenant logo or platform attribution.
 """
 from io import BytesIO
 
@@ -137,7 +137,7 @@ def draw_platform_pdf_header(pdf_canvas, document) -> None:
 
 
 def draw_organization_pdf_footer(pdf_canvas, document) -> None:
-    """Compatibility callback for tenant PDFs without an organisation context."""
+    """Draw a neutral separator for tenant PDFs without an organisation context."""
     pdf_canvas.saveState()
     page_width, _ = getattr(document, 'pagesize', A4) if document is not None else A4
     pdf_canvas.setStrokeColor(colors.HexColor("#D7DEE8"))
