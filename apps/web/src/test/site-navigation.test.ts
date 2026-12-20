@@ -17,4 +17,12 @@ describe("site navigation boundaries", () => {
     expect(robots).toContain("Disallow: /admin/");
     expect(robots).toContain("Disallow: /superadmin/");
   });
+
+  it("keeps the CEO dashboard out of retired workspace routes and avoids duplicate document actions", () => {
+    const ceoDashboard = fs.readFileSync(path.resolve(__dirname, "../routes/ceo.tsx"), "utf-8");
+    expect(ceoDashboard).not.toContain('to="/app/workflows"');
+    expect(ceoDashboard.match(/>Download signed PDF<\/button>/g)).toHaveLength(1);
+    expect(ceoDashboard.match(/>Download signed file<\/button>/g)).toHaveLength(1);
+    expect(ceoDashboard).toContain("replace(/\\b\\w/g");
+  });
 });
