@@ -549,6 +549,24 @@ def test_public_appearance_is_global_versioned_and_does_not_modify_site_content(
             assert versions.json()[0]["stamp_media_id"] == media_ids[2]
             assert versions.json()[0]["is_current"] is True
 
+            changed = client.put("/api/v1/admin/public-site/appearance", json={
+                "logo_media_id": media_ids[1],
+                "stamp_media_id": None,
+                "reason": "Temporarily replace company identity",
+            })
+            assert changed.status_code == 200
+            restored = client.post(
+                "/api/v1/admin/public-site/appearance/restore/1",
+                params={"reason": "Restore approved original company identity"},
+            )
+            assert restored.status_code == 200
+            assert restored.json()["version"] == 3
+            assert restored.json()["logo_media_id"] is None or restored.json()["logo_url"] == "/api/v1/public-site/media/" + media_ids[0]
+            history_after_restore = client.get("/api/v1/admin/public-site/appearance/versions").json()
+            assert [item["version"] for item in history_after_restore[:3]] == [3, 2, 1]
+            assert history_after_restore[0]["is_current"] is True
+            assert db.query(AuditEvent).filter_by(action="public_site.appearance.restored").count() == 1
+
             invalid = client.put("/api/v1/admin/public-site/appearance", json={
                 "section_backgrounds": {"unknown-section": media_ids[1]},
                 "reason": "Reject unknown section slot",
