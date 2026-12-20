@@ -378,6 +378,7 @@ def test_client_invitation_activation_and_second_representative_acceptance_unloc
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
     import hashlib
+    import pytest
     from fastapi import HTTPException
     from app.core.models import User
     from app.core.corporate_management_models import CorporateProjectClientContact
