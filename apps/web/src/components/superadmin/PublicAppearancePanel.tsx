@@ -25,6 +25,7 @@ type Positioning = { position: string; fit: "cover" | "contain" | "fill"; overla
 const defaultPositioning: Positioning = { position: "center", fit: "cover", overlay: 0, scale: 100 };
 type Appearance = { stamp_media_id?: string | null; stamp_preview_url?: string | null; auth_background_settings?: Positioning; section_background_settings?: Record<string, Positioning>; theme: Theme; logo_media_id: string | null; logo_url: string | null; auth_background_media_id?: string | null; auth_background_url?: string | null; auth_background_content_type?: string | null; section_backgrounds: Record<string, string>; version: number };
 type Uploaded = { media_id: string; filename: string; content_type: string };
+type AppearanceVersion = { version: number; created_at: string; created_by_user_id: number | null; is_current: boolean; logo_media_id: string | null; stamp_media_id: string | null; auth_background_media_id: string | null; background_slots: string[]; reason: string };
 
 export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
   const qc = useQueryClient();
@@ -38,6 +39,12 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
   const appearance = useQuery({
     queryKey: ["public-site-appearance-admin"],
     queryFn: () => apiRequest<Appearance>("/admin/public-site/appearance"),
+    retry: false,
+  });
+  const versions = useQuery({
+    queryKey: ["public-site-appearance-versions"],
+    queryFn: () => apiRequest<AppearanceVersion[]>("/admin/public-site/appearance/versions"),
+    enabled: canManage,
     retry: false,
   });
   const mediaBase = getApiBaseUrl();
@@ -73,6 +80,7 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
       setAuthBackgroundFile(null);
       setFiles({});
       await qc.invalidateQueries({ queryKey: ["public-site-appearance-admin"] });
+      await qc.invalidateQueries({ queryKey: ["public-site-appearance-versions"] });
       await qc.invalidateQueries({ queryKey: ["public-site-appearance"] });
     },
     onError: (error) => toast.error(describeApiError(error)),
@@ -170,6 +178,10 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
             <Button variant="outline" onClick={() => void appearance.refetch()} disabled={appearance.isFetching}><RefreshCw className="mr-2 size-4" />Refresh</Button>
             <span className="text-xs text-muted-foreground">Version {appearance.data.version}. Images are scanned and stored in managed object storage.</span>
           </div> : <p className="text-sm text-muted-foreground">Read-only. Global configuration management permission is required to publish branding.</p>}
+          {canManage && <div className="space-y-2 border-t pt-4">
+            <div><h3 className="font-semibold">Branding version history</h3><p className="text-xs text-muted-foreground">Previous approved appearance configurations are retained for audit and historical reference. Published legal documents keep their own immutable logo and stamp snapshots.</p></div>
+            {versions.isPending ? <p className="text-sm text-muted-foreground">Loading version history…</p> : versions.isError ? <p className="text-sm text-destructive">{describeApiError(versions.error)}</p> : <div className="space-y-2">{(versions.data ?? []).map((version) => <article key={version.version} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm"><div><p className="font-medium">Version {version.version} {version.is_current ? "· Current" : ""}</p><p className="text-xs text-muted-foreground">{new Date(version.created_at).toLocaleString()} · {version.background_slots.length} background slots · Logo {version.logo_media_id ? "set" : "not set"} · Stamp {version.stamp_media_id ? "set" : "not set"}</p><p className="text-xs text-muted-foreground">{version.reason}</p></div></article>)}{!versions.data?.length && <p className="text-sm text-muted-foreground">No previous branding versions.</p>}</div>}
+          </div>}
         </>
       )}
     </section>
