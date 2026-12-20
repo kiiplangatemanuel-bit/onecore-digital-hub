@@ -13,7 +13,7 @@ type Profile = {
   whatsapp_url: string; facebook_url: string; x_url: string; tiktok_url: string;
   website_url: string; map_url: string; postal_address: string;
   copyright_text: string; copyright_year_mode: "automatic" | "fixed";
-  copyright_year: number | null; powered_by_text: string; offices: Office[];
+  copyright_year: number | null; offices: Office[];
 };
 type ProfileResponse = { profile: Partial<Profile>; version: number; updated_at: string | null };
 const emptyProfile: Profile = {
@@ -21,7 +21,7 @@ const emptyProfile: Profile = {
   facebook_url: "", x_url: "", tiktok_url: "", website_url: "", map_url: "",
   postal_address: "", copyright_text: "All rights reserved.",
   copyright_year_mode: "automatic", copyright_year: null,
-  powered_by_text: "Powered by OneCore", offices: [],
+  offices: [],
 };
 const urlFields = [
   ["whatsapp_url", "WhatsApp click-to-chat URL"],
@@ -141,13 +141,11 @@ export function PlatformContactProfilePanel({ canRead, canManage }: { canRead: b
           <h4 className="font-semibold">Copyright & footer settings</h4>
           <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-1.5"><Label htmlFor="copyright-text">Copyright statement</Label><Input id="copyright-text" maxLength={240} value={profile.copyright_text} disabled={!canManage} onChange={event => update("copyright_text", event.target.value)} /></div>
-            <div className="space-y-1.5"><Label htmlFor="powered-by">Footer attribution</Label><Input id="powered-by" maxLength={120} value={profile.powered_by_text} disabled={!canManage} onChange={event => update("powered_by_text", event.target.value)} /></div>
             <div className="space-y-1.5"><Label htmlFor="copyright-mode">Copyright year</Label><select id="copyright-mode" className="h-10 w-full rounded-md border bg-background px-3" value={profile.copyright_year_mode} disabled={!canManage} onChange={event => update("copyright_year_mode", event.target.value)}><option value="automatic">Automatic current year</option><option value="fixed">Fixed year</option></select></div>
             {profile.copyright_year_mode === "fixed" && <div className="space-y-1.5"><Label htmlFor="copyright-year">Fixed year (2000–2100)</Label><Input id="copyright-year" type="number" min={2000} max={2100} value={profile.copyright_year ?? ""} disabled={!canManage} onChange={event => update("copyright_year", event.target.value ? Number(event.target.value) : null)} /></div>}
           </div>
           <div className="rounded-lg border bg-slate-950 px-5 py-4 text-center text-sm text-white">
             <p>© {copyrightYear} OneCore Digital Hub. {profile.copyright_text}</p>
-            <p className="mt-1 text-xs text-slate-300">{profile.powered_by_text}</p>
           </div>
         </section>
         <section className="space-y-2 border-t pt-5">
