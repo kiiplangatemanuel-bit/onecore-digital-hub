@@ -508,6 +508,60 @@ SITE_IMAGES = {
 SITE_VIDEOS = {"video/mp4": (b"ftyp",), "video/webm": (b"\x1a\x45\xdf\xa3",)}
 
 
+@router.post("/api/v1/admin/public-site/appearance/restore/{version}")
+def restore_public_site_appearance_version(
+    version: int,
+    reason: str = Query(min_length=5, max_length=500),
+    user: User = Depends(require_platform_permission("global_config.manage")),
+    db: Session = Depends(get_db),
+):
+    source = db.query(PlatformGlobalConfig).filter_by(
+        config_key=PUBLIC_APPEARANCE_KEY, version=version
+    ).first()
+    if source is None or not isinstance(source.value, dict):
+        raise HTTPException(404, "Branding version not found")
+    value = source.value
+    media_ids = [value.get("logo_media_id"), value.get("stamp_media_id"),
+                 value.get("auth_background_media_id")]
+    media_ids.extend((value.get("section_backgrounds") or {}).values())
+    for media_id in media_ids:
+        if media_id:
+            _ensure_media_exists(db, media_id)
+    latest = db.query(PlatformGlobalConfig).filter_by(
+        config_key=PUBLIC_APPEARANCE_KEY
+    ).order_by(PlatformGlobalConfig.version.desc()).with_for_update().first()
+    next_version = (latest.version if latest else 0) + 1
+    db.query(PlatformGlobalConfig).filter_by(
+        config_key=PUBLIC_APPEARANCE_KEY, is_current=True
+    ).update({"is_current": False})
+    restored = PlatformGlobalConfig(
+        config_key=PUBLIC_APPEARANCE_KEY,
+        version=next_version,
+        value={
+            "logo_media_id": value.get("logo_media_id"),
+            "stamp_media_id": value.get("stamp_media_id"),
+            "auth_background_media_id": value.get("auth_background_media_id"),
+            "section_backgrounds": value.get("section_backgrounds") or {},
+            "auth_background_settings": value.get("auth_background_settings") or {},
+            "section_background_settings": value.get("section_background_settings") or {},
+            "theme": _safe_theme(value.get("theme")),
+        },
+        reason=f"Restored version {version}: {reason.strip()}",
+        is_current=True,
+        created_by_user_id=user.id,
+    )
+    db.add(restored)
+    db.add(AuditEvent(
+        organization_id=None, actor_user_id=user.id,
+        action="public_site.appearance.restored",
+        resource_type="global_config", resource_id=PUBLIC_APPEARANCE_KEY,
+        detail=f"source_version={version};new_version={next_version};reason={reason.strip()}",
+    ))
+    db.commit()
+    db.refresh(restored)
+    return _appearance_value(db)
+
+
 @router.get("/api/v1/admin/public-site/media")
 def list_public_site_media(
     user: User = Depends(require_platform_permission("notices.read")),
