@@ -1379,7 +1379,7 @@ def invite_project_client_representative(project_id: int, payload: ClientReprese
         raise HTTPException(404, "Project not found")
     email = payload.email.strip().lower()
     import re
-    if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise HTTPException(422, "Enter a valid representative email address")
     if db.query(CorporateProjectClientContact).filter_by(project_id=project_id, email=email).first():
         raise HTTPException(409, "This email is already registered for the project")
@@ -1439,8 +1439,8 @@ def update_project_client_representative(project_id: int, contact_id: int,
 def activate_project_client_invitation(payload: ClientInvitationActivateIn,
         db: Session = Depends(get_db)):
     import re
-    if not re.search(r"[A-Za-z]", payload.password) or not re.search(r"\d", payload.password):
-        raise HTTPException(422, "Password must contain at least one letter and one number")
+    if len(payload.password) < 12 or not re.search(r"[A-Za-z]", payload.password) or not re.search(r"\d", payload.password):
+        raise HTTPException(422, "Password must contain at least 12 characters, including a letter and a number")
     digest = _hashlib.sha256(payload.token.encode()).hexdigest()
     row = db.query(CorporateProjectClientContact).filter_by(
         invitation_token_hash=digest, status="invited").with_for_update().first()
