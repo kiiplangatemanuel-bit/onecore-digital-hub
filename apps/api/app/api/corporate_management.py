@@ -19,14 +19,15 @@ from app.services.document_security import (
 from app.core.corporate_management_models import (
     CorporateStaff, CorporateLead, CorporateCustomer, CorporateContract,
     CorporateProject, CorporateProjectAssignment, CorporateFollowUp, CorporateDocument, CorporateQuotation, CorporateStaffSchedule,
+    CorporateProjectMilestone, CorporateProjectProgressUpdate,
 )
 
 router = APIRouter(prefix="/api/v1/corporate", tags=["OneCore corporate management"])
 STAGES = {"new", "qualified", "proposal", "negotiation", "won", "lost"}
 
-def _audit(db, user, action, kind, record_id):
+def _audit(db, user, action, kind, record_id, detail=""):
     db.add(AuditEvent(actor_user_id=user.id, organization_id=None, action=action,
-                      resource_type=kind, resource_id=str(record_id)))
+                      resource_type=kind, resource_id=str(record_id), detail=str(detail or "")[:500]))
 
 def _staff_user(db, user_id):
     row = db.query(CorporateStaff).filter_by(user_id=user_id, is_active=True).first()
@@ -249,9 +250,11 @@ def update_lead(lead_id: int, payload: StageIn, user: User = Depends(require_pla
     row=db.get(CorporateLead,lead_id)
     if not row: raise HTTPException(404,"Lead not found")
     if row.stage in {"won","lost"} and payload.stage != row.stage: raise HTTPException(409,"Closed leads cannot be reopened through this endpoint")
+    previous_stage = row.stage
     row.stage=payload.stage
     if payload.notes is not None: row.notes=payload.notes
-    _audit(db,user,"corporate.lead.stage_changed","corporate_lead",row.id); db.commit(); db.refresh(row)
+    _audit(db,user,"corporate.lead.stage_changed","corporate_lead",row.id,
+           f"from={previous_stage};to={payload.stage}"); db.commit(); db.refresh(row)
     return _lead_dict(row)
 
 @router.get("/staff")
@@ -1086,9 +1089,11 @@ def export_ceo_report(
         month_keys.append(f"{index // 12:04d}-{index % 12 + 1:02d}")
 
     trends = {key: {
-        "leads": 0, "won_leads": 0, "lead_value_kes": Decimal("0"),
-        "contracts": 0, "contract_value_kes": Decimal("0"),
-        "projects": 0, "quotations": 0,
+        "leads": 0, "lead_wins": 0, "lead_losses": 0,
+        "customers": 0, "contracts": 0, "contract_value_kes": Decimal("0"),
+        "projects": 0, "project_budget_kes": Decimal("0"), "quotations": 0,
+        "milestones_completed": 0, "client_updates_published": 0,
+        "followups_completed": 0,
     } for key in month_keys}
 
     def key_for(value):
@@ -1098,31 +1103,59 @@ def export_ceo_report(
             value = value.replace(tzinfo=timezone.utc)
         return value.strftime("%Y-%m")
 
-    lead_rows = db.query(CorporateLead.created_at, CorporateLead.stage, CorporateLead.estimated_value).filter(
-        CorporateLead.created_at >= first_month
-    ).all()
-    for created_at, stage, amount in lead_rows:
-        key = key_for(created_at)
-        if key in trends:
-            trends[key]["leads"] += 1
-            trends[key]["won_leads"] += int(stage == "won")
-            trends[key]["lead_value_kes"] += Decimal(str(amount or 0))
+    def count_monthly(query, field, metric):
+        for value, in query.filter(field >= first_month).all():
+            key = key_for(value)
+            if key in trends:
+                trends[key][metric] += 1
 
-    contract_rows = db.query(CorporateContract.created_at, CorporateContract.value).filter(
+    count_monthly(db.query(CorporateLead.created_at), CorporateLead.created_at, "leads")
+    count_monthly(db.query(CorporateCustomer.created_at), CorporateCustomer.created_at, "customers")
+    count_monthly(db.query(CorporateProject.created_at), CorporateProject.created_at, "projects")
+    count_monthly(db.query(CorporateQuotation.created_at), CorporateQuotation.created_at, "quotations")
+    count_monthly(db.query(CorporateProjectMilestone.completed_at).filter(
+        CorporateProjectMilestone.status == "completed",
+        CorporateProjectMilestone.completed_at.isnot(None)),
+        CorporateProjectMilestone.completed_at, "milestones_completed")
+    count_monthly(db.query(CorporateProjectProgressUpdate.published_at).filter(
+        CorporateProjectProgressUpdate.visibility == "approved",
+        CorporateProjectProgressUpdate.published_at.isnot(None)),
+        CorporateProjectProgressUpdate.published_at, "client_updates_published")
+    count_monthly(db.query(CorporateFollowUp.completed_at).filter(
+        CorporateFollowUp.status == "completed", CorporateFollowUp.completed_at.isnot(None)),
+        CorporateFollowUp.completed_at, "followups_completed")
+
+    for created_at, amount in db.query(CorporateContract.created_at, CorporateContract.value).filter(
         CorporateContract.created_at >= first_month
-    ).all()
-    for created_at, amount in contract_rows:
+    ).all():
         key = key_for(created_at)
         if key in trends:
             trends[key]["contracts"] += 1
             trends[key]["contract_value_kes"] += Decimal(str(amount or 0))
 
-    for created_at, in db.query(CorporateProject.created_at).filter(CorporateProject.created_at >= first_month).all():
+    for created_at, amount in db.query(CorporateProject.created_at, CorporateProject.budget).filter(
+        CorporateProject.created_at >= first_month
+    ).all():
         key = key_for(created_at)
-        if key in trends: trends[key]["projects"] += 1
-    for created_at, in db.query(CorporateQuotation.created_at).filter(CorporateQuotation.created_at >= first_month).all():
-        key = key_for(created_at)
-        if key in trends: trends[key]["quotations"] += 1
+        if key in trends:
+            trends[key]["project_budget_kes"] += Decimal(str(amount or 0))
+
+    # Stage changes are event-dated. Older audit rows without from/to detail are
+    # intentionally not guessed from today's lead stage.
+    stage_events = db.query(AuditEvent.created_at, AuditEvent.detail).filter(
+        AuditEvent.action == "corporate.lead.stage_changed",
+        AuditEvent.resource_type == "corporate_lead",
+        AuditEvent.created_at >= first_month,
+    ).all()
+    for changed_at, detail in stage_events:
+        key = key_for(changed_at)
+        if key not in trends or not detail:
+            continue
+        transition = dict(part.split("=", 1) for part in detail.split(";") if "=" in part)
+        if transition.get("to") == "won":
+            trends[key]["lead_wins"] += 1
+        elif transition.get("to") == "lost":
+            trends[key]["lead_losses"] += 1
 
     stage_counts = {
         stage: int(db.query(func.count(CorporateLead.id)).filter_by(stage=stage).scalar() or 0)
@@ -1146,11 +1179,14 @@ def export_ceo_report(
         ("Won pipeline value (KES)", str(won_pipeline)),
     ]
     summary.extend((f"Leads — {stage}", str(count)) for stage, count in stage_counts.items())
-    headers = ("Month", "New leads", "Won leads", "Lead value (KES)", "Contracts created",
-               "Contract value (KES)", "Projects created", "Quotation requests")
+    headers = ("Month", "New leads", "Lead wins", "Lead losses", "New customers",
+               "Contracts created", "Contract value (KES)", "Projects created", "Project budget (KES)",
+               "Quotation requests", "Milestones completed", "Client updates published", "Follow-ups completed")
     monthly_rows = [headers] + [
-        (key, item["leads"], item["won_leads"], str(item["lead_value_kes"]),
-         item["contracts"], str(item["contract_value_kes"]), item["projects"], item["quotations"])
+        (key, item["leads"], item["lead_wins"], item["lead_losses"], item["customers"],
+         item["contracts"], str(item["contract_value_kes"]), item["projects"],
+         str(item["project_budget_kes"]), item["quotations"], item["milestones_completed"],
+         item["client_updates_published"], item["followups_completed"])
         for key, item in trends.items()
     ]
 
@@ -1215,7 +1251,9 @@ def export_ceo_report(
                             topMargin=14*mm, bottomMargin=14*mm)
     styles = getSampleStyleSheet()
     summary_table = [["Metric", "Value"]] + [list(row) for row in summary]
-    trend_table = [list(row) for row in monthly_rows]
+    trend_table = [list(monthly_rows[0])] + [
+        [str(value) for value in row] for row in monthly_rows[1:]
+    ]
     style = TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#14243A")),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -1227,7 +1265,7 @@ def export_ceo_report(
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0757D8")),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
         ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#CBD5E1")),
-        ("FONTSIZE", (0, 0), (-1, -1), 6), ("PADDING", (0, 0), (-1, -1), 4),
+        ("FONTSIZE", (0, 0), (-1, -1), 5), ("PADDING", (0, 0), (-1, -1), 3),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
     ])
     story = [Paragraph("OneCore Executive Report", styles["Title"]),
@@ -1235,7 +1273,7 @@ def export_ceo_report(
              Spacer(1, 5*mm), Paragraph("Executive Summary", styles["Heading2"]),
              Table(summary_table, colWidths=[75*mm, 65*mm], style=style),
              Spacer(1, 7*mm), Paragraph("Monthly Activity and Value", styles["Heading2"]),
-             Table(trend_table, repeatRows=1, style=trend_style)]
+             Table(trend_table, colWidths=[18*mm] + [21*mm]*12, repeatRows=1, style=trend_style)]
     doc.build(story)
     output.seek(0)
     return StreamingResponse(output, media_type="application/pdf",
