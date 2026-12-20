@@ -9,7 +9,6 @@ export type TenantBrand = {
 export type TenantHostBrandResponse = {
   custom_domain: boolean;
   brand?: TenantBrand;
-  footer_attribution?: string;
 };
 
 const PLATFORM_HOSTNAMES = new Set([
