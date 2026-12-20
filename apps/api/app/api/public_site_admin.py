@@ -120,7 +120,7 @@ def _public_navigation_value(db: Session, include_hidden=False):
 
 
 @router.get("/api/v1/public-site/navigation")
-def public_site_navigation(db: Session = Depends(get_db), response: Response | None = None):
+def public_site_navigation(db: Session = Depends(get_db), response: Response = None):
     if response is not None:
         response.headers["Cache-Control"] = "no-store, max-age=0"
         response.headers["Pragma"] = "no-cache"
@@ -575,7 +575,7 @@ def _appearance_value(db: Session) -> dict:
     }
 
 @router.get("/api/v1/public-site/appearance")
-def public_site_appearance(db: Session = Depends(get_db), response: Response | None = None):
+def public_site_appearance(db: Session = Depends(get_db), response: Response = None):
     if response is not None:
         response.headers["Cache-Control"] = "no-store, max-age=0"
         response.headers["Pragma"] = "no-cache"
@@ -900,12 +900,14 @@ def publish_due_scheduled_content() -> int:
 
 
 @router.get("/api/v1/public-site/{section}")
-def public_content(section: str, db: Session = Depends(get_db), slug: str | None = Query(default=None, max_length=180), response: Response | None = None):
+def public_content(section: str, db: Session = Depends(get_db), slug: str | None = None, response: Response = None):
     if response is not None:
         response.headers["Cache-Control"] = "no-store, max-age=0"
         response.headers["Pragma"] = "no-cache"
     if section not in SECTIONS:
         raise HTTPException(404, "Public section not found")
+    if slug is not None and len(slug) > 180:
+        raise HTTPException(422, "Public content slug is too long")
     now = datetime.now(timezone.utc)
     rows = db.query(PortalWorkflowRecord).filter_by(
         portal_key="website", record_type="content", organization_id=None,

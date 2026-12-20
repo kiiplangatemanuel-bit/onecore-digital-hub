@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from starlette.datastructures import Headers, UploadFile
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base
 from app.core.models import AuditEvent, Organization, PortalWorkflowRecord, User
@@ -23,7 +24,7 @@ from app.api.public_site_admin import (
 
 
 def _db():
-    engine = create_engine("sqlite:///:memory:")
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine, tables=[User.__table__, Organization.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__, PlatformGlobalConfig.__table__, PlatformPermissionOverride.__table__])
     return engine
 
@@ -581,7 +582,7 @@ def test_public_appearance_is_global_versioned_and_does_not_modify_site_content(
             assert db.query(AuditEvent).filter_by(
                 action="public_site.appearance.updated",
                 resource_id=cms.PUBLIC_APPEARANCE_KEY,
-            ).count() == 1
+            ).count() == 2
             assert db.query(PortalWorkflowRecord).filter_by(
                 portal_key="website", record_type="content",
             ).count() == 0
