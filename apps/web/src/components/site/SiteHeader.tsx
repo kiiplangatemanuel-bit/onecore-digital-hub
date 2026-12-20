@@ -614,24 +614,16 @@ export function SiteHeader() {
                   </Link>
                 ) : (
                   <>
-                    <Link to="/" onClick={() => setOpen(false)} className="flex min-h-12 w-full items-center justify-center px-3 py-3 text-center text-xl font-semibold text-slate-800 hover:text-primary">Home</Link>
-                    {([
-                      { label: "About", to: "/about" as const, children: [{ label: "About OneCore", to: "/about" as const }, { label: "Careers", to: "/careers" as const }, { label: "Trust & Security", to: "/trust" as const }] },
-                      { label: "Solutions", to: "/solutions" as const, children: [{ label: "Industry solutions", to: "/solutions" as const }, { label: "Technology services", to: "/services" as const }] },
-                      { label: "Products", to: "/products" as const, children: [{ label: "All products & platforms", to: "/products" as const }, ...offerings.slice(0, 8).map((item) => ({ label: item.name, to: ("/products/" + item.slug) as any }))] },
-                    ]).map((group) => (
-                      <div key={group.label} className="border-b border-border/60">
-                        <div className="relative flex min-h-12 w-full items-center justify-center gap-2">
-                          <Link to={group.to} onClick={() => setOpen(false)} className="flex flex-1 items-center justify-center px-12 py-3 text-center text-xl font-semibold text-slate-800 hover:text-primary">{group.label}</Link>
-                          <button type="button" aria-label={"Toggle " + group.label + " links"} aria-expanded={expandedMenu === group.label} onClick={() => setExpandedMenu(expandedMenu === group.label ? null : group.label)} className="absolute right-1 inline-flex size-10 items-center justify-center rounded-md bg-rose-100 text-slate-800">
-                            <ChevronDown className={"size-5 transition-transform " + (expandedMenu === group.label ? "rotate-180" : "")} />
-                          </button>
-                        </div>
-                        {expandedMenu === group.label && <div className="grid justify-items-center gap-1 pb-3 text-center">{group.children.map((child) => <Link key={child.label} to={child.to} onClick={() => setOpen(false)} className="w-full rounded-md px-3 py-2.5 text-center text-sm text-muted-foreground hover:bg-muted hover:text-foreground">{child.label}</Link>)}</div>}
-                      </div>
+                    {navigationItems.map((item) => (
+                      <a
+                        key={item.href + item.label}
+                        href={item.href}
+                        onClick={() => setOpen(false)}
+                        className="flex min-h-12 w-full items-center justify-center border-b border-border/60 px-3 py-3 text-center text-lg font-semibold text-foreground hover:text-primary"
+                      >
+                        {item.label}
+                      </a>
                     ))}
-                    <Link to="/news" onClick={() => setOpen(false)} className="flex min-h-12 w-full items-center justify-center px-3 py-3 text-center text-xl font-semibold text-slate-800 hover:text-primary">Blog</Link>
-                    <Link to="/support" onClick={() => setOpen(false)} className="flex min-h-12 w-full items-center justify-center px-3 py-3 text-center text-xl font-semibold text-slate-800 hover:text-primary">Let's Talk</Link>
                     <Button className="mt-7 min-h-16 w-full rounded-xl bg-orange-600 text-base font-bold text-white hover:bg-orange-700" variant="hero" asChild>
                       <Link to="/support" onClick={() => setOpen(false)} className="flex w-full items-center justify-center gap-3 text-center">Request a Quote <span aria-hidden="true">→</span></Link>
                     </Button>
