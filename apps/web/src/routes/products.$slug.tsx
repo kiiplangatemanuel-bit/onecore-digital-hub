@@ -4,7 +4,6 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowRight, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
-import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
 import { CtaBand, PageHero, Section } from "@/components/site/blocks";
 import { getOffering, pageHead, solutions } from "@/lib/site";
 import { api, describeApiError, getApiBaseUrl, publicApiRequest, isApiConfigured } from "@/lib/api";
@@ -72,6 +71,17 @@ function Product() {
           </Button>
         </div>
       </PageHero>
+      {managed?.image_url ? (
+        <div className="container-page py-6">
+          <img src={managed.image_url.startsWith("/api/v1/") && getApiBaseUrl() ? getApiBaseUrl() + managed.image_url : managed.image_url}
+            alt={displayName} loading="lazy" className="max-h-[28rem] w-full rounded-2xl border object-cover" />
+        </div>
+      ) : null}
+      {managed?.body ? (
+        <Section eyebrow="Product overview" title={displayName}>
+          <p className="max-w-4xl whitespace-pre-wrap text-sm leading-7 text-muted-foreground">{managed.body}</p>
+        </Section>
+      ) : null}
       <Section eyebrow="Capabilities" title="What's included">
         <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {o.capabilities.map((c) => (
