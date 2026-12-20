@@ -63,7 +63,7 @@ export function OneCoreDesignStudio({ canManage }: { canManage: boolean }) {
       const current = await apiRequest<Appearance>("/admin/public-site/appearance");
       const sectionBackgrounds: Record<string, string> = {};
       for (const [slot, url] of Object.entries(current.section_backgrounds ?? {})) {
-        const match = url.match(/\\/media\\/([a-f0-9]+)$/i);
+        const match = url.match(/\/media\/([a-f0-9]+)$/i);
         if (match) sectionBackgrounds[slot] = match[1];
       }
       await apiRequest("/admin/public-site/appearance", {
