@@ -282,13 +282,6 @@ export function SiteHeader() {
   const applicantLinks = (
     <>
       <Link
-        to="/careers/portal"
-        onClick={() => setOpen(false)}
-        className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"
-      >
-        <LayoutDashboard className="size-4" /> My applications
-      </Link>
-      <Link
         to="/careers"
         onClick={() => setOpen(false)}
         className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"
