@@ -241,9 +241,27 @@ function Home() {
     retry: false,
     staleTime: 5 * 60 * 1000,
   });
-  const homepageBackground = homepageImage.data?.url && getApiBaseUrl()
-    ? getApiBaseUrl() + homepageImage.data.url
-    : hero;
+  const publicAppearance = useQuery({
+    queryKey: ["public-site-appearance"],
+    queryFn: () => publicApiRequest<{
+      section_backgrounds?: Record<string, string>;
+      section_background_settings?: Record<string, { position?: string; fit?: "cover" | "contain" | "fill"; overlay?: number; scale?: number }>;
+    }>("/public-site/appearance"),
+    enabled: platformHost && isApiConfigured(),
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+  const managedHeroPath = publicAppearance.data?.section_backgrounds?.hero;
+  const homepageBackground = managedHeroPath && getApiBaseUrl()
+    ? getApiBaseUrl() + managedHeroPath
+    : homepageImage.data?.url && getApiBaseUrl()
+      ? getApiBaseUrl() + homepageImage.data.url
+      : hero;
+  const heroAppearance = publicAppearance.data?.section_background_settings?.hero ?? {};
+  const heroPosition = heroAppearance.position ?? currentHero.imagePosition;
+  const heroFit = heroAppearance.fit ?? "cover";
+  const heroScale = Math.min(200, Math.max(50, heroAppearance.scale ?? 100));
+  const heroOverlay = Math.min(90, Math.max(0, heroAppearance.overlay ?? 0));
   const tenantWebsite = useQuery({
     queryKey: ["public-tenant-website", hostname],
     queryFn: () =>
@@ -435,7 +453,7 @@ function Home() {
           <div className="relative min-w-0">
             <div className="absolute -inset-5 rounded-[2rem] bg-sky-400/15 blur-2xl" />
             <div className="relative overflow-hidden rounded-[1.75rem] border border-white/20 bg-white/10 p-2 shadow-2xl backdrop-blur-sm">
-              <img src={homepageBackground} alt="OneCore technology and digital services" width={1600} height={1104} className="aspect-[5/4] w-full rounded-[1.25rem] object-cover md:aspect-[4/3]" style={{objectPosition:currentHero.imagePosition}} />
+              <img src={homepageBackground} alt="OneCore technology and digital services" width={1600} height={1104} className="aspect-[5/4] w-full rounded-[1.25rem] object-cover md:aspect-[4/3]" style={{objectPosition:heroPosition,objectFit:heroFit,transform:`scale(${heroScale/100})`}} />
               <div className="absolute inset-x-2 bottom-2 rounded-b-[1.2rem] bg-gradient-to-t from-[#061d3d]/95 via-[#061d3d]/65 to-transparent px-5 pb-5 pt-16 md:px-7 md:pb-7">
                 <p className="text-xs font-semibold uppercase tracking-[.18em] text-sky-300">OneCore ecosystem</p>
                 <p className="mt-2 text-xl font-semibold text-white md:text-2xl">One connected organisation.</p>
