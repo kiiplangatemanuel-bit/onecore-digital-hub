@@ -28,7 +28,9 @@ function NewsPage() {
     queryKey: ["public-site-news"],
     queryFn: () => publicApiRequest<Article[]>("/public-site/news"),
     enabled: isApiConfigured(),
-    staleTime: 30_000,
+    staleTime: 0,
+    refetchInterval: 3000,
+    refetchOnWindowFocus: true,
     retry: 1,
   });
   return (
