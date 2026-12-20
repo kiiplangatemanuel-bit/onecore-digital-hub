@@ -601,7 +601,7 @@ export function SiteHeader() {
                   <>
                     <Link to="/" onClick={() => setOpen(false)} className="flex min-h-12 w-full items-center justify-center px-3 py-3 text-center text-xl font-semibold text-slate-800 hover:text-primary">Home</Link>
                     {([
-                      { label: "About", to: "/about" as const, children: [{ label: "About OneCore", to: "/about" as const }, { label: "Careers", to: "/careers" as const }, { label: "Trust & Security", to: "/trust" as const }] },
+                      { label: "About", to: "/about" as const, children: [{ label: "About OneCore", to: "/about" as const }, { label: "Trust & Security", to: "/trust" as const }] },
                       { label: "Solutions", to: "/solutions" as const, children: [{ label: "Industry solutions", to: "/solutions" as const }, { label: "Technology services", to: "/services" as const }] },
                       { label: "Products", to: "/products" as const, children: [{ label: "All products & platforms", to: "/products" as const }, ...offerings.slice(0, 8).map((item) => ({ label: item.name, to: ("/products/" + item.slug) as any }))] },
                     ]).map((group) => (
