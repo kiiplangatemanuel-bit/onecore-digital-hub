@@ -1068,6 +1068,8 @@ def update_staff_calendar_item(schedule_id: int, payload: StaffScheduleUpdate,
         raise HTTPException(422, "Invalid calendar item status")
     starts_at = changes.get("starts_at", row.starts_at)
     ends_at = changes.get("ends_at", row.ends_at)
+    if starts_at is None:
+        raise HTTPException(422, "Start time is required")
     if ends_at is not None and ends_at <= starts_at:
         raise HTTPException(422, "End time must be later than start time")
     for field, value in changes.items():
