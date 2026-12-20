@@ -86,5 +86,3 @@ DELETE on these tables to the runtime role. The MFA assurance copied to a
 portal handoff is stored separately and checked during exchange; the signed
 token's MFA claim must match its durable session record on every authenticated
 request.
-
-Powered by OneCore
