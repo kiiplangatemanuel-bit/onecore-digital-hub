@@ -49,11 +49,6 @@ export const primaryNav: NavLink[] = [
 
 export const companyNav: NavLink[] = [
   {
-    label: "Careers",
-    to: "/careers",
-    description: "Explore opportunities to work with OneCore",
-  },
-  {
     label: "Trust & Security",
     to: "/trust",
     description: "Our approach to protecting systems and data",
@@ -594,12 +589,6 @@ export const searchIndex: SearchEntry[] = [
     to: "/partners",
     description: "Partner with OneCore",
     keywords: "partners resellers alliances",
-  },
-  {
-    title: "Careers",
-    to: "/careers",
-    description: "Work at OneCore",
-    keywords: "jobs careers hiring vacancies",
   },
   {
     title: "Community",
