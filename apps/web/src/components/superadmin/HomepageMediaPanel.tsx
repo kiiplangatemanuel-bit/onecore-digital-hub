@@ -67,6 +67,7 @@ export function HomepageMediaPanel({ canManage }: { canManage: boolean }) {
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["superadmin-homepage-image"] }),
         qc.invalidateQueries({ queryKey: ["superadmin-homepage-image-history"] }),
+        qc.invalidateQueries({ queryKey: ["public-homepage-image-meta"] }),
       ]);
     },
     onError: (error) => toast.error(describeApiError(error)),
