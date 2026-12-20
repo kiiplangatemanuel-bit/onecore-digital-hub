@@ -58,6 +58,7 @@ def test_corporate_management_routes_are_registered():
     assert "/api/v1/corporate/ceo/reports/export" in paths
     assert "/api/v1/corporate/staffs/me/profile" in paths
     assert "/api/v1/corporate/staffs/me/calendar" in paths
+    assert "/api/v1/corporate/staffs/me/calendar/{schedule_id}" in paths
 
 
 def test_corporate_management_migration_is_additive_and_platform_restricted():

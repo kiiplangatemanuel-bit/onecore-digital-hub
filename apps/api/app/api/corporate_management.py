@@ -1011,6 +1011,16 @@ class StaffScheduleIn(BaseModel):
     ends_at: datetime | None = None
     location: str = Field(default="", max_length=240)
 
+class StaffScheduleUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=2, max_length=180)
+    description: str | None = Field(default=None, max_length=3000)
+    schedule_type: str | None = Field(default=None, max_length=24)
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    location: str | None = Field(default=None, max_length=240)
+    status: str | None = Field(default=None, max_length=20)
+
+
 def _require_corporate_staff(db, user):
     role = str(user.platform_role or "").strip().lower()
     if role in {"ceo", "root_superadmin", "platform_admin"}:
@@ -1037,6 +1047,45 @@ def update_staff_profile(payload: StaffProfileUpdate, user: User = Depends(curre
         resource_id=str(user.id), detail="Staff self-service profile fields updated"))
     db.commit()
     return {"user_id": user.id, "full_name": user.full_name, "email": user.email, "phone": user.phone}
+
+@router.patch("/staffs/me/calendar/{schedule_id}")
+def update_staff_calendar_item(schedule_id: int, payload: StaffScheduleUpdate,
+                               user: User = Depends(current_user),
+                               db: Session = Depends(get_db)):
+    """Update or complete/cancel only the signed-in staff member's own calendar item."""
+    _require_corporate_staff(db, user)
+    row = db.query(CorporateStaffSchedule).filter_by(
+        id=schedule_id, assigned_to=user.id
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Calendar item not found")
+    changes = payload.model_dump(exclude_unset=True)
+    if "schedule_type" in changes and changes["schedule_type"] not in {
+        "task", "meeting", "milestone", "leave", "reminder"
+    }:
+        raise HTTPException(422, "Invalid calendar item type")
+    if "status" in changes and changes["status"] not in {"scheduled", "completed", "cancelled"}:
+        raise HTTPException(422, "Invalid calendar item status")
+    starts_at = changes.get("starts_at", row.starts_at)
+    ends_at = changes.get("ends_at", row.ends_at)
+    if starts_at is None:
+        raise HTTPException(422, "Start time is required")
+    if ends_at is not None and ends_at <= starts_at:
+        raise HTTPException(422, "End time must be later than start time")
+    for field, value in changes.items():
+        if field in {"title", "description", "location"} and isinstance(value, str):
+            value = value.strip()
+        setattr(row, field, value)
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=None,
+        action="corporate.staff.calendar_updated", resource_type="corporate_staff_schedule",
+        resource_id=str(row.id), detail=f"status={row.status}"))
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "title": row.title, "description": row.description,
+        "schedule_type": row.schedule_type, "starts_at": row.starts_at.isoformat(),
+        "ends_at": row.ends_at.isoformat() if row.ends_at else None,
+        "location": row.location, "status": row.status}
+
 
 @router.get("/staffs/me/calendar")
 def get_staff_calendar(start: datetime | None = None, end: datetime | None = None,
