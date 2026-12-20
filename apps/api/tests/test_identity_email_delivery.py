@@ -96,7 +96,9 @@ def test_identity_email_worker_delivers_and_marks_outbox_row(monkeypatch, tmp_pa
         row = db.query(IdentityEmailDelivery).one()
         assert row.status == "delivered"
         assert row.attempts == 1
-        assert row.delivered_at is not None
+        # Provider acceptance means Resend accepted the request, not that the
+        # recipient mailbox received it. Only the signed webhook sets delivered_at.
+        assert row.delivered_at is None
         assert row.provider_message_id == "resend-message-123"
         assert row.provider_delivery_status == "accepted"
         assert row.last_error == ""
@@ -193,4 +195,47 @@ def test_project_client_invitation_uses_encrypted_outbox_and_correct_link(monkey
         assert "at least two authorised representatives" in payload["body"]
         assert "\\n" not in payload["body"]
         assert payload["sender_name"] == "OneCore Solutions Ltd"
+    engine.dispose()
+
+
+
+def test_identity_email_worker_exhausts_retries_and_exposes_failure_to_project_admin(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from app.api.corporate_management import _representative_dict
+
+    _configure(monkeypatch)
+    database = tmp_path / "worker-exhausted.db"
+    engine = _engine(database)
+    with Session(engine) as db:
+        row = _queue(db)
+        row.attempts = worker.MAX_ATTEMPTS - 1
+        row.next_attempt_at = datetime.now(timezone.utc) - timedelta(seconds=2)
+        db.commit()
+    engine.dispose()
+
+    monkeypatch.setattr(settings, "identity_email_worker_database_url", f"sqlite:///{database}")
+    monkeypatch.setattr(
+        worker, "_send_email",
+        lambda *_args: (_ for _ in ()).throw(TimeoutError("provider unavailable")),
+    )
+    assert worker.run_identity_email_worker() == 1
+
+    engine = _engine(database)
+    with Session(engine) as db:
+        delivery = db.query(IdentityEmailDelivery).one()
+        assert delivery.status == "failed"
+        assert delivery.attempts == worker.MAX_ATTEMPTS
+        assert delivery.last_error == "TimeoutError"
+        assert delivery.provider_delivery_status == "pending"
+        contact = SimpleNamespace(
+            id=44, project_id=12, full_name="Client Representative",
+            email="representative@example.test", phone="", status="invited",
+            user_id=91, created_at=datetime.now(timezone.utc),
+            invitation_expires_at=datetime.now(timezone.utc) + timedelta(days=1),
+        )
+        result = _representative_dict(contact, delivery)
+        assert result["email_delivery"]["status"] == "failed"
+        assert result["email_delivery"]["attempts"] == worker.MAX_ATTEMPTS
+        assert result["email_delivery"]["last_error"] == "TimeoutError"
+        assert result["email_delivery"]["provider_status"] == "pending"
     engine.dispose()
