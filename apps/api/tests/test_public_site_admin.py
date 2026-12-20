@@ -507,7 +507,7 @@ def test_public_appearance_is_global_versioned_and_does_not_modify_site_content(
             assert before.json()["logo_url"] is None
             assert before.json()["section_backgrounds"] == {}
 
-            media_ids = ["a1" * 16, "b2" * 16]
+            media_ids = ["a1" * 16, "b2" * 16, "c3" * 16]
             for media_id in media_ids:
                 db.add(PlatformGlobalConfig(
                     config_key="public_site_media:" + media_id,
@@ -526,6 +526,7 @@ def test_public_appearance_is_global_versioned_and_does_not_modify_site_content(
 
             published = client.put("/api/v1/admin/public-site/appearance", json={
                 "logo_media_id": media_ids[0],
+                "stamp_media_id": media_ids[2],
                 "section_backgrounds": {"hero": media_ids[1], "trust": media_ids[1]},
                 "reason": "Publish company brand assets",
             })
@@ -536,6 +537,17 @@ def test_public_appearance_is_global_versioned_and_does_not_modify_site_content(
 
             public_after = client.get("/api/v1/public-site/appearance")
             assert public_after.json() == published.json()
+            admin_appearance = client.get("/api/v1/admin/public-site/appearance")
+            assert admin_appearance.status_code == 200
+            assert admin_appearance.json()["stamp_media_id"] == media_ids[2]
+            assert admin_appearance.json()["stamp_preview_url"].endswith("/" + media_ids[2] + "/preview")
+            assert "stamp_media_id" not in public_after.json()
+
+            versions = client.get("/api/v1/admin/public-site/appearance/versions")
+            assert versions.status_code == 200
+            assert versions.json()[0]["version"] == 1
+            assert versions.json()[0]["stamp_media_id"] == media_ids[2]
+            assert versions.json()[0]["is_current"] is True
 
             invalid = client.put("/api/v1/admin/public-site/appearance", json={
                 "section_backgrounds": {"unknown-section": media_ids[1]},
