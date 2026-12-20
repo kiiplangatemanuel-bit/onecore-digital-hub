@@ -17,6 +17,7 @@
 ## Database tables
 - `identity_email_deliveries`
 - `platform_permission_overrides`
+- `platform_staff_invitations`
 - `portal_authorization_assurance`
 - `user_sessions`
 
@@ -41,6 +42,7 @@
 - `0155_identity_email_provider_receipts`
 - `0185_portal_workflow_runtime_grants`
 - `0186_restore_identity_and_client_workflow_rls`
+- `0191_merge_onecore_security_and_corporate_heads`
 
 ## Permission references
 - `has_effective_permission(db, _membership("unknown"), "crm", "read")`
@@ -66,6 +68,7 @@
 - `test_api_process_still_requires_a_valid_mfa_encryption_key`
 - `test_bootstrap_credentials_must_be_explicit_and_strong`
 - `test_branch_access_is_intersection_of_membership_and_selected_context`
+- `test_branch_rls_readiness_checks_using_and_with_check_scope_predicates`
 - `test_branch_scope_validation_normalizes_verified_ids`
 - `test_branch_scope_validation_rejects_duplicate_and_malformed_ids`
 - `test_branch_selection_narrows_wildcard_membership_to_selected_branch`
@@ -73,6 +76,7 @@
 - `test_catalogue_permissions_are_split_by_action_and_maker_checker_role`
 - `test_catalogue_publication_routes_require_independent_approval_and_rejection`
 - `test_configured_bootstrap_repairs_existing_root_account_and_invalidates_sessions`
+- `test_cors_allows_only_this_onecore_vercel_preview_domain_family`
 - `test_cors_rejects_arbitrary_external_origins`
 - `test_database_url_is_the_application_orm_url_and_supabase_is_legacy_fallback`
 - `test_database_url_requires_tls_for_render_and_supabase`
@@ -88,6 +92,7 @@
 - `test_identity_email_queue_fails_closed_without_valid_encryption_key`
 - `test_identity_email_worker_cancels_expired_messages_without_sending`
 - `test_identity_email_worker_delivers_and_marks_outbox_row`
+- `test_identity_email_worker_exhausts_retries_and_exposes_failure_to_project_admin`
 - `test_identity_email_worker_retries_transient_smtp_failures`
 - `test_industry_role_matrix_is_explicit_and_least_privilege`
 - `test_industry_roles_do_not_receive_unrelated_module_access`
@@ -126,6 +131,7 @@
 - `test_production_identity_email_worker_requires_dedicated_role_url`
 - `test_production_like_requires_origin_or_referer_on_cookie_endpoints`
 - `test_production_readiness_assumes_onecore_api_runtime_role`
+- `test_production_readiness_rejects_branch_owned_tables_without_restrictive_scope_policy`
 - `test_production_readiness_rejects_each_missing_critical_tenant_rls_table`
 - `test_production_readiness_rejects_missing_audit_immutability_trigger`
 - `test_production_readiness_rejects_missing_audit_insert_policy`
@@ -136,6 +142,7 @@
 - `test_production_scheduler_keeps_the_same_restricted_role_requirement`
 - `test_production_settings_require_secure_values`
 - `test_production_validates_both_shared_pooler_urls`
+- `test_project_client_invitation_uses_encrypted_outbox_and_correct_link`
 - `test_provider_request_caps_response_body`
 - `test_provider_request_pins_public_ip_and_preserves_host_and_sni`
 - `test_provider_request_rejects_mixed_public_and_private_dns`
@@ -177,6 +184,7 @@
 - `test_supabase_database_url_takes_precedence_over_local_database_url`
 - `test_supabase_enrolled_mfa_factor_requires_aal2`
 - `test_supabase_transaction_pooler_url_is_normalized`
+- `test_trusted_redirect_accepts_only_this_onecore_vercel_preview_family`
 - `test_unauthorized_and_unauthenticated_refresh_fail_cleanly`
 - `test_unauthorized_selected_branch_denies_branch_and_organization_wide_records`
 - `test_unknown_or_public_auth_paths_are_not_misclassified_as_tenant_modules`
@@ -227,6 +235,7 @@
 - `apps/api/migrations/versions/0122_support_worker_permissions.py`
 - `apps/api/migrations/versions/0155_identity_email_provider_receipts.py`
 - `apps/api/migrations/versions/0186_restore_identity_and_client_workflow_rls.py`
+- `apps/api/migrations/versions/0191_merge_onecore_security_and_corporate_heads.py`
 - `apps/api/tests/test_auth_session_persistence.py`
 - `apps/api/tests/test_authorization.py`
 - `apps/api/tests/test_database_security.py`
@@ -264,6 +273,7 @@
 - `MembershipOverrideIn`
 - `PermissionEntry`
 - `PlatformPermissionOverride`
+- `PlatformStaffInvitation`
 - `PortalAuthorizationAssurance`
 - `PortalCodeExchange`
 - `PortalCodeRequest`
@@ -349,6 +359,7 @@
 - `module:Assign:12`
 - `module:Assign:13`
 - `module:Assign:14`
+- `module:Assign:15`
 - `module:Assign:157`
 - `module:Assign:173`
 - `module:Assign:18`
@@ -360,8 +371,8 @@
 - `module:Assign:25`
 - `module:Assign:26`
 - `module:Assign:3`
-- `module:Assign:345`
-- `module:Assign:380`
+- `module:Assign:348`
+- `module:Assign:391`
 - `module:Assign:5`
 - `module:Assign:6`
 - `module:Assign:7`
@@ -432,10 +443,12 @@
 - `test_active_web_uploads_blocked_and_presigned_downloads_force_attachment`
 - `test_all_mapped_tenant_api_routes_require_verified_membership_context`
 - `test_branch_access_is_intersection_of_membership_and_selected_context`
+- `test_branch_rls_readiness_checks_using_and_with_check_scope_predicates`
 - `test_branch_scope_validation_normalizes_verified_ids`
 - `test_branch_scope_validation_rejects_duplicate_and_malformed_ids`
 - `test_branch_selection_narrows_wildcard_membership_to_selected_branch`
 - `test_business_api_route_families_are_mapped_to_entitlements`
+- `test_cors_allows_only_this_onecore_vercel_preview_domain_family`
 - `test_cors_rejects_arbitrary_external_origins`
 - `test_database_url_requires_tls_for_render_and_supabase`
 - `test_development_scheduler_does_not_require_hosted_runtime_role`
@@ -471,6 +484,7 @@
 - `test_production_database_boundary_rejects_privileged_roles`
 - `test_production_database_boundary_rejects_tables_without_forced_rls`
 - `test_production_like_requires_origin_or_referer_on_cookie_endpoints`
+- `test_production_readiness_rejects_branch_owned_tables_without_restrictive_scope_policy`
 - `test_production_readiness_rejects_each_missing_critical_tenant_rls_table`
 - `test_production_readiness_rejects_missing_audit_immutability_trigger`
 - `test_production_readiness_rejects_missing_audit_insert_policy`
@@ -504,6 +518,7 @@
 - `test_supabase_auth_rejects_unverified_or_anonymous_identity`
 - `test_supabase_auth_session_provisions_onecore_identity_and_issues_api_token`
 - `test_supabase_enrolled_mfa_factor_requires_aal2`
+- `test_trusted_redirect_accepts_only_this_onecore_vercel_preview_family`
 - `test_unauthorized_and_unauthenticated_refresh_fail_cleanly`
 - `test_unauthorized_selected_branch_denies_branch_and_organization_wide_records`
 - `test_unknown_or_public_auth_paths_are_not_misclassified_as_tenant_modules`
