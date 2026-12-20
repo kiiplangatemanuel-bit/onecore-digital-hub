@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest, apiUpload, apiDownloadAsset, describeApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
+import { PublicNavigationPanel } from "./PublicNavigationPanel";
 
 type Content = {
   id: number;
@@ -18,6 +19,13 @@ type Content = {
   seo_description?: string;
   media_id?: string | null;
   image_url?: string | null;
+  content_type?: "section" | "hero_slide" | "product";
+  eyebrow?: string;
+  accent_text?: string;
+  primary_cta_label?: string;
+  primary_cta_url?: string;
+  secondary_cta_label?: string;
+  secondary_cta_url?: string;
 };
 type Media = {
   media_id: string;
@@ -43,6 +51,13 @@ type Draft = {
   seo_description: string;
   media_id: string;
   sort_order: string;
+  content_type: "section" | "hero_slide" | "product";
+  eyebrow: string;
+  accent_text: string;
+  primary_cta_label: string;
+  primary_cta_url: string;
+  secondary_cta_label: string;
+  secondary_cta_url: string;
 };
 const emptyDraft: Draft = {
   section: "news",
@@ -54,6 +69,13 @@ const emptyDraft: Draft = {
   seo_description: "",
   media_id: "",
   sort_order: "100",
+  content_type: "section",
+  eyebrow: "",
+  accent_text: "",
+  primary_cta_label: "",
+  primary_cta_url: "",
+  secondary_cta_label: "",
+  secondary_cta_url: "",
 };
 const sections = [
   "homepage",
@@ -155,6 +177,13 @@ export function PublicWebsitePanel() {
       seo_description: item.seo_description ?? "",
       media_id: item.media_id ?? "",
       sort_order: String(item.sort_order ?? 100),
+      content_type: item.content_type ?? "section",
+      eyebrow: item.eyebrow ?? "",
+      accent_text: item.accent_text ?? "",
+      primary_cta_label: item.primary_cta_label ?? "",
+      primary_cta_url: item.primary_cta_url ?? "",
+      secondary_cta_label: item.secondary_cta_label ?? "",
+      secondary_cta_url: item.secondary_cta_url ?? "",
     });
     setImageFile(null);
     setShowPreview(false);
@@ -267,6 +296,7 @@ export function PublicWebsitePanel() {
           maintenance changes require a second approver.
         </p>
       </div>
+      <PublicNavigationPanel />
       <form onSubmit={save} className="space-y-4 rounded-xl border bg-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-semibold">
@@ -296,6 +326,16 @@ export function PublicWebsitePanel() {
                       {s}
                     </option>
                   ))}
+                </select>
+              </label>
+              <label className="text-xs font-medium">
+                Content type
+                <select value={form.content_type}
+                  onChange={(e) => setForm({ ...form, content_type: e.target.value as Draft["content_type"] })}
+                  className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm">
+                  <option value="section">Homepage / page section</option>
+                  <option value="hero_slide">Homepage carousel slide</option>
+                  <option value="product">Managed product content</option>
                 </select>
               </label>
               <label className="text-xs font-medium">
@@ -363,6 +403,32 @@ export function PublicWebsitePanel() {
                 className="mt-1 w-full rounded-md border bg-background p-3 text-sm"
               />
             </label>
+            <div className="grid gap-3 rounded-lg border p-3 sm:grid-cols-2">
+              <label className="text-xs font-medium">Eyebrow
+                <input value={form.eyebrow} onChange={(e) => setForm({ ...form, eyebrow: e.target.value })}
+                  maxLength={120} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm" />
+              </label>
+              <label className="text-xs font-medium">Highlighted title text
+                <input value={form.accent_text} onChange={(e) => setForm({ ...form, accent_text: e.target.value })}
+                  maxLength={120} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm" />
+              </label>
+              <label className="text-xs font-medium">Primary CTA label
+                <input value={form.primary_cta_label} onChange={(e) => setForm({ ...form, primary_cta_label: e.target.value })}
+                  maxLength={80} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm" />
+              </label>
+              <label className="text-xs font-medium">Primary CTA destination
+                <input value={form.primary_cta_url} onChange={(e) => setForm({ ...form, primary_cta_url: e.target.value })}
+                  placeholder="/products or https://…" maxLength={500} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm" />
+              </label>
+              <label className="text-xs font-medium">Secondary CTA label
+                <input value={form.secondary_cta_label} onChange={(e) => setForm({ ...form, secondary_cta_label: e.target.value })}
+                  maxLength={80} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm" />
+              </label>
+              <label className="text-xs font-medium">Secondary CTA destination
+                <input value={form.secondary_cta_url} onChange={(e) => setForm({ ...form, secondary_cta_url: e.target.value })}
+                  placeholder="/support or https://…" maxLength={500} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm" />
+              </label>
+            </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="text-xs font-medium">
                 SEO title
@@ -501,7 +567,7 @@ export function PublicWebsitePanel() {
               <div>
                 <p className="font-semibold">{item.title}</p>
                 <p className="text-xs text-muted-foreground">
-                  {item.section} · order {item.sort_order ?? 100} · /{item.slug} · #{item.id}
+                  {item.section} · {item.content_type ?? "section"} · order {item.sort_order ?? 100} · /{item.slug} · #{item.id}
                 </p>
               </div>
               <span className="rounded-full border px-2 py-1 text-xs capitalize">
