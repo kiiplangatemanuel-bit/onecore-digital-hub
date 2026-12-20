@@ -381,11 +381,13 @@ def test_client_invitation_activation_and_second_representative_acceptance_unloc
     import pytest
     from fastapi import HTTPException
     from app.core.models import User
-    from app.core.corporate_management_models import CorporateProjectClientContact
+    from app.core.corporate_management_models import (
+        CorporateProjectClientContact, CorporateProjectMilestone, CorporateProjectProgressUpdate,
+    )
     from app.api.corporate_management import (
         ClientInvitationActivateIn, ClientInvitationAcceptIn,
         activate_project_client_invitation, accept_project_client_invitation,
-        _client_project_access, list_client_projects,
+        _client_project_access, list_client_projects, get_client_project_progress,
     )
 
     now = datetime.now(timezone.utc)
@@ -414,6 +416,18 @@ def test_client_invitation_activation_and_second_representative_acceptance_unloc
         id=71, name="Shared client project", status="in_progress",
         start_date=None, due_date=None,
     )
+    milestone = SimpleNamespace(
+        id=5, title="Build", description="Approved scope", status="in_progress",
+        progress_percent=50, starts_at=None, due_at=None, completed_at=None, sort_order=1,
+    )
+    approved_update = SimpleNamespace(
+        id=8, title="Sprint update", message="Halfway complete", progress_percent=50,
+        published_at=now,
+    )
+    internal_update = SimpleNamespace(
+        id=9, title="Internal note", message="Not for clients", progress_percent=55,
+        published_at=None,
+    )
 
     class Query:
         def __init__(self, db, model):
@@ -436,7 +450,16 @@ def test_client_invitation_activation_and_second_representative_acceptance_unloc
                 return next((item for item in self.db.accounts
                     if item.email == self.db.current_contact.email), None)
             return None
+        def order_by(self, *_args):
+            return self
+        def limit(self, *_args):
+            return self
         def all(self):
+            if self.model is CorporateProjectMilestone:
+                return self.db.milestones
+            if self.model is CorporateProjectProgressUpdate:
+                return [item for item in self.db.updates
+                    if all(getattr(item, key, None) == value for key, value in self.filters.items())]
             return [item for item in self.db.contacts
                 if all(getattr(item, key, None) == value for key, value in self.filters.items())]
         def scalar(self):
@@ -447,6 +470,8 @@ def test_client_invitation_activation_and_second_representative_acceptance_unloc
         def __init__(self):
             self.contacts = [first, second]
             self.accounts = [first_account, second_account]
+            self.milestones = [milestone]
+            self.updates = [approved_update, internal_update]
             self.current_contact = None
         def query(self, model):
             return Query(self, model)
@@ -496,6 +521,12 @@ def test_client_invitation_activation_and_second_representative_acceptance_unloc
     second_projects = list_client_projects(user=second_account, db=db)
     assert [item["id"] for item in first_projects] == [71]
     assert [item["id"] for item in second_projects] == [71]
+    first_progress = get_client_project_progress(71, user=first_account, db=db)
+    second_progress = get_client_project_progress(71, user=second_account, db=db)
+    assert first_progress == second_progress
+    assert [item["id"] for item in first_progress["milestones"]] == [5]
+    assert [item["id"] for item in first_progress["updates"]] == [8]
+    assert first_progress["project"]["progress_percent"] == 50
 
 
 def test_second_representative_cannot_accept_an_invitation_sent_to_another_email():
