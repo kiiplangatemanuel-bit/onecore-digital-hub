@@ -11,6 +11,7 @@ from app.core.identity_models import IdentityEmailDelivery
 from app.services.identity_email import (
     decrypt_identity_email_payload,
     queue_password_reset_email,
+    queue_project_client_invitation_email,
     queue_verification_email,
 )
 from app.workers import identity_email_delivery as worker
@@ -163,3 +164,29 @@ def test_production_identity_email_worker_requires_dedicated_role_url(monkeypatc
     monkeypatch.setattr(__import__("os"), "getenv", lambda *_args: "onecore_identity_email_worker")
     with pytest.raises(RuntimeError, match="IDENTITY_EMAIL_WORKER_DATABASE_URL"):
         worker._worker_engine()
+
+
+
+def test_project_client_invitation_uses_encrypted_outbox_and_correct_link(monkeypatch, tmp_path):
+    _configure(monkeypatch)
+    engine = _engine(tmp_path / "client-project-invitation.db")
+    with Session(engine) as db:
+        row = queue_project_client_invitation_email(
+            db,
+            user_id=19,
+            email="representative@example.test",
+            full_name="Project Representative",
+            project_name="Client Portal Project",
+            token="secure-client-invitation-token",
+            token_hash="b" * 64,
+            expires_at=datetime.now(timezone.utc) + timedelta(days=7),
+        )
+        db.commit()
+        payload = decrypt_identity_email_payload(row)
+        assert row.purpose == "project_client_invitation"
+        assert payload["recipient_email"] == "representative@example.test"
+        assert "https://onecore.example.test/client/accept-invitation#token=secure-client-invitation-token" in payload["body"]
+        assert "at least two authorised representatives" in payload["body"]
+        assert "\\n" not in payload["body"]
+        assert payload["sender_name"] == "OneCore Solutions Ltd"
+    engine.dispose()
