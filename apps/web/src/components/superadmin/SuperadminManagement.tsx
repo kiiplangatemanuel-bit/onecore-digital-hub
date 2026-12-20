@@ -35,9 +35,9 @@ const auditDetailLabel = (value: unknown) => {
   if (!raw) return "No additional details";
   return raw.split(";").map((part) => {
     const index = part.indexOf("=");
-    if (index < 0) return part.replace(/[._-]+/g, " ").replace(/\\b\\w/g, x => x.toUpperCase());
-    const key = part.slice(0,index).replace(/[._-]+/g, " ").replace(/\\b\\w/g, x => x.toUpperCase());
-    const item = part.slice(index+1).replace(/[._-]+/g, " ").replace(/\\b\\w/g, x => x.toUpperCase());
+    if (index < 0) return part.replace(/[._-]+/g, " ").replace(/\b\w/g, x => x.toUpperCase());
+    const key = part.slice(0,index).replace(/[._-]+/g, " ").replace(/\b\w/g, x => x.toUpperCase());
+    const item = part.slice(index+1).replace(/[._-]+/g, " ").replace(/\b\w/g, x => x.toUpperCase());
     return key + ": " + item;
   }).join(" · ");
 };
