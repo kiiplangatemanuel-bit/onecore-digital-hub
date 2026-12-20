@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Layers3 } from "lucide-react";
-import { SiteLayout } from "@/components/site/SiteLayout";
+import { SiteLayout } from "@/components/site/SiteLayout";\nimport { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
 import { CtaBand, PageHero, Section } from "@/components/site/blocks";
 import { offerings, pageHead } from "@/lib/site";
 
@@ -67,7 +67,7 @@ function About() {
           ))}
         </div>
       </Section>
-      <CtaBand title="Bring us your technology challenge." body="Tell us about your organisation, the systems you need and the outcomes you want to achieve. We will help define a practical next step." />
+      <PublicSiteContentSlot sections={["pages"]} slug="about" />\n      <CtaBand title="Bring us your technology challenge." body="Tell us about your organisation, the systems you need and the outcomes you want to achieve. We will help define a practical next step." />
     </SiteLayout>
   );
 }
