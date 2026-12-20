@@ -269,7 +269,7 @@ def test_ceo_report_series_uses_event_dates_and_operational_delivery_metrics():
     for metric in (
         "lead_wins", "lead_losses", "customers", "contract_value_kes",
         "project_budget_kes", "milestones_completed", "client_updates_published",
-        "followups_completed",
+        "followups_completed", "non_kes_contracts", "non_kes_projects",
     ):
         assert f'"{metric}"' in source
     assert 'f"from={previous_stage};to={payload.stage}"' in source
@@ -277,7 +277,10 @@ def test_ceo_report_series_uses_event_dates_and_operational_delivery_metrics():
     assert '"corporate.lead.notes_updated"' in source
     assert "AuditEvent.action == \"corporate.lead.stage_changed\"" in source
     assert "Older audit rows without from/to detail are" in source
-    assert "colWidths=[18*mm] + [21*mm]*12" in source
+    assert "colWidths=[18*mm] + [18*mm]*14" in source
+    assert 'workbook.create_sheet("Currency Breakdown")' in source
+    assert "amounts are not converted" in source
+    assert 'func.upper(CorporateContract.currency) == "KES"' in source
 
 
 def test_corporate_contract_pdf_is_downloadable_only_after_cryptographic_verification():
