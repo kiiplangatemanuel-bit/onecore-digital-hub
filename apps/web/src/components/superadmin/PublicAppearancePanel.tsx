@@ -78,6 +78,7 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
     onError: (error) => toast.error(describeApiError(error)),
   });
   const [previewLogo, setPreviewLogo] = useState<string | null>(null);
+  const [previewStamp, setPreviewStamp] = useState<string | null>(null);
   const [previewImages, setPreviewImages] = useState<Record<string, string>>({});
   useEffect(() => {
     if (!logoFile) { setPreviewLogo(null); return; }
@@ -85,6 +86,12 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
     setPreviewLogo(url);
     return () => URL.revokeObjectURL(url);
   }, [logoFile]);
+  useEffect(() => {
+    if (!stampFile) { setPreviewStamp(null); return; }
+    const url = URL.createObjectURL(stampFile);
+    setPreviewStamp(url);
+    return () => URL.revokeObjectURL(url);
+  }, [stampFile]);
   useEffect(() => {
     const urls = Object.fromEntries(Object.entries(files).map(([key, file]) => [key, URL.createObjectURL(file)]));
     setPreviewImages(urls);
@@ -106,15 +113,15 @@ export function PublicAppearancePanel({ canManage }: { canManage: boolean }) {
           <div className="space-y-3 rounded-lg border p-4">
             <div>
               <h3 className="font-medium">OneCore logo · upper-right header position</h3>
-              <p className="text-xs text-muted-foreground">Upload a transparent PNG or WebP logo for the public company website.</p>
+              <p className="text-xs text-muted-foreground">Upload a transparent PNG or WebP logo for the public company website. Check the preview against the site header before publishing.</p>
             </div>
             {(previewLogo || imageUrl(appearance.data?.logo_url)) && <img src={previewLogo || imageUrl(appearance.data?.logo_url) || ""} alt="OneCore logo preview" className="max-h-20 max-w-64 rounded bg-muted p-2 object-contain" />}
             {canManage && <input aria-label="Upload OneCore public logo" type="file" accept="image/png,image/webp,image/jpeg" onChange={(event) => setLogoFile(event.target.files?.[0] ?? null)} className="block w-full text-sm" />}
           </div>
           <div className="space-y-3 rounded-lg border p-4">
-            <div><h3 className="font-medium">Official company stamp</h3><p className="text-xs text-muted-foreground">Upload the approved transparent PNG or WebP stamp used on official company documents. It remains private and is available only to authorised administrators and document workflows.</p></div>
+            <div><h3 className="font-medium">Official company stamp</h3><p className="text-xs text-muted-foreground">Upload the approved transparent PNG or WebP stamp used on official company documents. The file is scanned, privately stored and versioned; use the preview to check transparency and legibility before publishing. It remains private and is available only to authorised administrators and document workflows.</p></div>
             {appearance.data.stamp_preview_url && <img src={mediaBase + appearance.data.stamp_preview_url} alt="Current official company stamp" className="max-h-32 max-w-64 rounded border bg-white p-2 object-contain" />}
-            {stampFile && <img src={URL.createObjectURL(stampFile)} alt="New official company stamp preview" className="max-h-32 max-w-64 rounded border bg-white p-2 object-contain" />}
+            {previewStamp && <img src={previewStamp} alt="New official company stamp preview" className="max-h-32 max-w-64 rounded border bg-white p-2 object-contain" />}
             {canManage && <input aria-label="Upload official company stamp" type="file" accept="image/png,image/webp" onChange={(event) => setStampFile(event.target.files?.[0] ?? null)} className="block w-full text-sm" />}
             <p className="text-xs text-muted-foreground">Saving creates a new appearance version and audit record. The stamp is not published through the public media URL.</p>
           </div>
