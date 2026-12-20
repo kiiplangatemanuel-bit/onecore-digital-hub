@@ -589,3 +589,51 @@ def test_ceo_report_export_is_role_gated_before_data_access():
         export_ceo_report(format="csv", months=3,
             user=SimpleNamespace(id=22, platform_role="product_developer"), db=None)
     assert denied.value.status_code == 403
+
+
+def test_ceo_report_export_renders_csv_xlsx_and_pdf(monkeypatch):
+    import asyncio
+    from io import BytesIO
+    from types import SimpleNamespace
+    from openpyxl import load_workbook
+    from app.api.corporate_management import export_ceo_report
+
+    class Query:
+        def filter(self, *_args): return self
+        def filter_by(self, **_kwargs): return self
+        def group_by(self, *_args): return self
+        def all(self): return []
+        def scalar(self): return 0
+    class Db:
+        def query(self, *_args): return Query()
+        def add(self, _event): pass
+        def commit(self): pass
+
+    user = SimpleNamespace(id=900, platform_role="ceo")
+
+    async def body_bytes(response):
+        chunks = []
+        async for chunk in response.body_iterator:
+            chunks.append(chunk.encode("utf-8") if isinstance(chunk, str) else chunk)
+        return b"".join(chunks)
+
+    csv_response = export_ceo_report(format="csv", months=3, user=user, db=Db())
+    csv_bytes = asyncio.run(body_bytes(csv_response))
+    csv_text = csv_bytes.decode("utf-8")
+    assert "OneCore Executive Report" in csv_text
+    assert "Executive summary" in csv_text
+    assert "Monthly time series" in csv_text
+    assert "Currency breakdown (amounts are not converted)" in csv_text
+    assert csv_response.headers["cache-control"] == "private, no-store"
+
+    xlsx_response = export_ceo_report(format="xlsx", months=3, user=user, db=Db())
+    xlsx_bytes = asyncio.run(body_bytes(xlsx_response))
+    workbook = load_workbook(BytesIO(xlsx_bytes), read_only=True)
+    assert workbook.sheetnames == ["Executive Summary", "Monthly Trends", "Currency Breakdown"]
+    assert workbook["Monthly Trends"].max_row == 4
+    workbook.close()
+
+    pdf_response = export_ceo_report(format="pdf", months=3, user=user, db=Db())
+    pdf_bytes = asyncio.run(body_bytes(pdf_response))
+    assert pdf_bytes.startswith(b"%PDF-")
+    assert pdf_response.headers["cache-control"] == "private, no-store"
