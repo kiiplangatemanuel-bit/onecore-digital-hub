@@ -755,6 +755,12 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
                 AND p.polname = 'onecore_branch_scope_restrictive'
                 AND NOT p.polpermissive
                 AND (SELECT oid FROM pg_roles WHERE rolname = 'onecore_api') = ANY(p.polroles)
+                AND p.polqual IS NOT NULL
+                AND p.polwithcheck IS NOT NULL
+                AND pg_get_expr(p.polqual, p.polrelid) LIKE '%branch_id%'
+                AND pg_get_expr(p.polqual, p.polrelid) LIKE '%app.branch_scope%'
+                AND pg_get_expr(p.polwithcheck, p.polrelid) LIKE '%branch_id%'
+                AND pg_get_expr(p.polwithcheck, p.polrelid) LIKE '%app.branch_scope%'
           )
         ORDER BY c.relname
     """)).all()]
