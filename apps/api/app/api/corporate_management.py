@@ -1302,6 +1302,10 @@ class ClientRepresentativePatch(BaseModel):
 class ClientInvitationAcceptIn(BaseModel):
     token: str = Field(min_length=32, max_length=128)
 
+class ClientInvitationActivateIn(BaseModel):
+    token: str = Field(min_length=32, max_length=128)
+    password: str = Field(min_length=12, max_length=256)
+
 class ProjectMilestoneIn(BaseModel):
     title: str = Field(min_length=2, max_length=180)
     description: str = Field(default="", max_length=4000)
