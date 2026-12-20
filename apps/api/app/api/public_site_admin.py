@@ -125,7 +125,7 @@ def _audit(db, user, row, action, reason=""):
 
 
 @router.get("/api/v1/public-site/profile")
-def public_contact_profile(db: Session = Depends(get_db), response: Response | None = None):
+def public_contact_profile(db: Session = Depends(get_db), response: Response = None):
     if response is not None:
         response.headers["Cache-Control"] = "no-store, max-age=0"
         response.headers["Pragma"] = "no-cache"
