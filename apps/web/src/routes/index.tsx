@@ -461,7 +461,8 @@ function Home() {
 
   return (
     <SiteLayout>
-      <div className="border-b border-white/10 bg-[#08274b] text-white">
+      <div data-onecore-public-homepage="true">
+      <div className="border-b border-white/10 bg-[var(--header-background)] text-white">
         <div className="container-page flex min-h-10 flex-wrap items-center justify-between gap-2 py-2 text-xs">
           <span className="font-semibold tracking-wide text-white/90">OneCore Solutions Ltd <span className="font-normal text-white/60">· Enterprise software and ICT services</span></span>
           <div className="flex items-center gap-4"><Link to="/trust" className="text-white/70 transition hover:text-white">Trust & Security</Link><Link to="/support" className="font-semibold text-orange-300 transition hover:text-white">Talk to our team <ArrowUpRight className="inline size-3.5" /></Link></div>
@@ -499,7 +500,7 @@ function Home() {
                 <p className="mt-1 max-w-md text-sm leading-6 text-white/80">{currentHero.body}</p>
               </div>
             </div>
-            <div className="absolute -bottom-5 -left-4 hidden items-center gap-3 rounded-2xl border border-white/15 bg-[#0b315b]/95 px-4 py-3 shadow-xl sm:flex">
+            <div className="absolute -bottom-5 -left-4 hidden items-center gap-3 rounded-2xl border border-white/15 bg-[var(--header-background)]/95 px-4 py-3 shadow-xl sm:flex">
               <span className="grid size-10 place-items-center rounded-xl bg-sky-300/15 text-sky-200"><ShieldCheck className="size-5"/></span>
               <span><span className="block text-sm font-semibold text-white">Built around your work</span><span className="block text-xs text-blue-100/70">Connected. Governed. Scalable.</span></span>
             </div>
@@ -517,7 +518,7 @@ function Home() {
         </div>
       </Section>
 
-      <section className="bg-[#08274b] py-8 text-white">
+      <section className="bg-[var(--header-background)] py-8 text-white">
         <div className="container-page grid gap-5 sm:grid-cols-2 lg:grid-cols-5">
           {[
             [Sparkles,"Innovation driven","Practical technology shaped around real work."],
@@ -587,6 +588,7 @@ function Home() {
       <WebsiteReviewsSection />
       <PublicSiteContentSlot sections={["homepage","awards"]}/>
       <CtaBand title="Let's build something that moves your organisation forward." body="Tell us what you want to achieve. Our team will help you explore the right solution, understand the next steps and request a tailored quotation."/>
+      </div>
     </SiteLayout>
   );
 }
