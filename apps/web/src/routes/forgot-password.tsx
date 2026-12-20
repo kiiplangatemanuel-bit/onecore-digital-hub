@@ -17,7 +17,7 @@ function ForgotPassword() {
   const [email, setEmail] = useState("");
   const mutation = useMutation({ mutationFn: api.requestPasswordReset });
   const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); mutation.mutate(email.trim().toLowerCase()); };
-  return <AuthShell title="Reset your password" subtitle="We'll send a secure reset link if an active account matches your email." footer={<Link to="/login" className="font-medium text-primary hover:underline">Back to sign in</Link>}>
+  return <AuthShell title="Reset your password" subtitle="For OneCore staff accounts. We'll send a secure reset link if an active staff account matches your email." footer={<Link to="/admin/login" className="font-medium text-primary hover:underline">Back to staff sign in</Link>}>
     {mutation.isSuccess ? <div role="status" className="rounded-xl border bg-card p-6 text-sm"><CheckCircle2 className="mb-3 size-7 text-success" />{mutation.data.message}</div> :
       <form onSubmit={submit} className="space-y-4">
         {!configured && <p className="rounded-lg border p-3 text-sm text-muted-foreground">Password reset is not connected until the API connection is configured.</p>}

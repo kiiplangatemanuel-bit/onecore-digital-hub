@@ -28,6 +28,9 @@ import { PlatformContactProfilePanel } from "@/components/superadmin/PlatformCon
 import { SuperadminDocumentsPanel } from "@/components/superadmin/SuperadminDocumentsPanel";
 import { RecruitmentPanel } from "@/components/superadmin/RecruitmentPanel";
 import { AssignedDeliveriesPanel } from "@/components/superadmin/AssignedDeliveriesPanel";
+import { CatalogControls } from "@/components/superadmin/CatalogControls";
+import { StaffInvitationsPanel } from "@/components/superadmin/StaffInvitationsPanel";
+import { SolutionGroupsPanel } from "@/components/superadmin/SolutionGroupsPanel";
 
 type PermissionSnapshot = { platform_role: string; permissions: string[]; root: boolean };
 type MfaSnapshot = {
@@ -52,109 +55,19 @@ type Overview = {
 };
 type Tab = { id: string; label: string; permission: string; endpoint: string };
 export const SUPERADMIN_TABS: Tab[] = [
-  {
-    id: "overview",
-    label: "Dashboard",
-    permission: "dashboard.read",
-    endpoint: "/admin/platform/overview",
-  },
-  {
-    id: "productCentre",
-    label: "Clients, Products, Quotations & Delivery",
-    permission: "internal_clients.read",
-    endpoint: "/admin/internal-delivery?kind=client",
-  },
-  {
-    id: "myDeliveries",
-    label: "My Assigned Deliveries",
-    permission: "internal_deliveries.assigned.read",
-    endpoint: "",
-  },
-  {
-    id: "recruitment",
-    label: "Recruitment & Vacancies",
-    permission: "careers.read",
-    endpoint: "",
-  },
-  {
-    id: "companyProfile",
-    label: "Company Profile & Contacts",
-    permission: "global_config.read",
-    endpoint: "/admin/platform/global-config",
-  },
-  {
-    id: "documents",
-    label: "Documents & Master Plans",
-    permission: "legal_documents.manage",
-    endpoint: "",
-  },
-  {
-    id: "users",
-    label: "Users",
-    permission: "identity.users.read",
-    endpoint: "/admin/platform/users",
-  },
-  {
-    id: "roles",
-    label: "Roles & Permissions",
-    permission: "identity.roles.read",
-    endpoint: "/admin/platform/roles",
-  },
-  {
-    id: "security",
-    label: "Security & MFA",
-    permission: "security.read",
-    endpoint: "/admin/platform/security/overview",
-  },
-  {
-    id: "subscriptions",
-    label: "Subscriptions",
-    permission: "subscriptions.read",
-    endpoint: "/admin/platform/subscriptions",
-  },
-  {
-    id: "integrations",
-    label: "Integrations",
-    permission: "integrations.read",
-    endpoint: "/admin/platform/integrations/overview",
-  },
-  {
-    id: "maintenance",
-    label: "Maintenance windows",
-    permission: "maintenance.read",
-    endpoint: "/admin/platform/maintenance-windows",
-  },
-  {
-    id: "products",
-    label: "Product releases",
-    permission: "products.read",
-    endpoint: "/admin/platform/products",
-  },
-  {
-    id: "modules",
-    label: "Module releases",
-    permission: "modules.read",
-    endpoint: "/admin/platform/modules",
-  },
-  { id: "audit", label: "Audit Logs", permission: "audit.read", endpoint: "/admin/platform/audit" },
-  {
-    id: "operations",
-    label: "Incidents & Operations",
-    permission: "incidents.read",
-    endpoint: "/admin/platform/incidents",
-  },
-  {
-    id: "support",
-    label: "Support Queue",
-    permission: "support.read",
-    endpoint: "/support/admin/tickets",
-  },
-  {
-    id: "website",
-    label: "Public Website CMS",
-    permission: "notices.read",
-    endpoint: "/admin/public-site/content",
-  },
+  { id: "overview", label: "Overview", permission: "dashboard.read", endpoint: "/admin/platform/overview" },
+  { id: "productCentre", label: "Solutions & products", permission: "internal_clients.read", endpoint: "/admin/internal-delivery?kind=client" },
+  { id: "myDeliveries", label: "Assigned deliveries", permission: "internal_deliveries.assigned.read", endpoint: "" },
+  { id: "companyProfile", label: "Company profile", permission: "global_config.read", endpoint: "/admin/platform/global-config" },
+  { id: "documents", label: "Official documents", permission: "legal_documents.manage", endpoint: "" },
+  { id: "recruitment", label: "Recruitment & vacancies", permission: "careers.read", endpoint: "" },
+  { id: "website", label: "Public website", permission: "notices.read", endpoint: "/admin/public-site/content" },
+  { id: "users", label: "Staff accounts", permission: "identity.users.read", endpoint: "/admin/platform/users" },
+  { id: "roles", label: "Roles & permissions", permission: "identity.roles.read", endpoint: "/admin/platform/roles" },
+  { id: "security", label: "Security & MFA", permission: "security.read", endpoint: "/admin/platform/security/overview" },
+  { id: "support", label: "Support queue", permission: "support.read", endpoint: "/support/admin/tickets" },
+  { id: "audit", label: "Audit trail", permission: "audit.read", endpoint: "/admin/platform/audit" },
+  { id: "operations", label: "Incidents & operations", permission: "incidents.read", endpoint: "/admin/platform/incidents" },
 ];
 
 const PLATFORM_ROLES = new Set([
@@ -303,31 +216,43 @@ function Metric({
   );
 }
 
-function DataView({ value }: { value: unknown }) {
-  if (Array.isArray(value)) {
-    if (!value.length)
-      return (
-        <p className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
-          No records were returned.
-        </p>
-      );
-    return (
-      <div className="space-y-3">
-        {value.map((item, index) => (
-          <article key={index} className="rounded-lg border p-3">
-            <pre className="overflow-x-auto whitespace-pre-wrap break-words text-xs leading-relaxed">
-              {JSON.stringify(item, null, 2)}
-            </pre>
-          </article>
-        ))}
-      </div>
-    );
+function humanize(value: string): string {
+  return value.split(/[\\s._-]+/).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+}
+function displayValue(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "number") return value.toLocaleString();
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    if (/^\\d{4}-\\d{2}-\\d{2}T/.test(value) && !Number.isNaN(parsed))
+      return new Date(parsed).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+    return value.replaceAll("_", " ");
   }
-  return (
-    <pre className="overflow-x-auto rounded-lg border bg-muted/30 p-4 text-xs leading-relaxed">
-      {JSON.stringify(value, null, 2)}
-    </pre>
-  );
+  if (Array.isArray(value)) return value.length ? `${value.length} items` : "None";
+  if (typeof value === "object") return "Details available";
+  return String(value);
+}
+function DataView({ value }: { value: unknown }) {
+  const records = Array.isArray(value) ? value : value && typeof value === "object" ? [value] : [];
+  if (!records.length) return <p className="rounded-xl border border-dashed bg-white p-6 text-sm text-slate-500">No records are available in this section yet.</p>;
+  return <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+    {records.map((record, index) => {
+      const fields = record && typeof record === "object" ? Object.entries(record as Record<string, unknown>) : [["Details", record]];
+      const titleField = fields.find(([key]) => /name|title|label|email|service|product/i.test(key));
+      const title = titleField ? displayValue(titleField[1]) : `Record ${index + 1}`;
+      return <article key={index} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <h3 className="break-words text-sm font-bold text-slate-900">{title}</h3>
+        <dl className="mt-3 grid grid-cols-1 gap-2">
+          {fields.filter(([key]) => !titleField || key !== titleField[0]).map(([key, item]) =>
+            <div key={key} className="flex min-w-0 items-start justify-between gap-3 border-t border-slate-100 pt-2">
+              <dt className="shrink-0 text-[11px] font-medium text-slate-500">{humanize(key)}</dt>
+              <dd className="min-w-0 break-words text-right text-xs font-semibold text-slate-800">{displayValue(item)}</dd>
+            </div>)}
+        </dl>
+      </article>;
+    })}
+  </div>;
 }
 
 export function SuperadminWorkspace() {
@@ -467,14 +392,17 @@ export function SuperadminWorkspace() {
               Signed in as {user.full_name} · {user.platform_role.replaceAll("_", " ")}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={dataLoading}
-            className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium disabled:opacity-50"
-          >
-            <RefreshCw className={dataLoading ? "size-4 animate-spin" : "size-4"} /> Refresh
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <Link to="/admin/project-delivery" className="inline-flex items-center rounded-lg border px-3 py-2 text-sm font-medium">Client projects</Link>
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={dataLoading}
+              className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium disabled:opacity-50"
+            >
+              <RefreshCw className={dataLoading ? "size-4 animate-spin" : "size-4"} /> Refresh
+            </button>
+          </div>
         </div>
         {mfa && (
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3 text-xs text-emerald-950">
@@ -503,13 +431,31 @@ export function SuperadminWorkspace() {
           <SuperadminDocumentsPanel
             canManageDocuments={canManagePlatformArea(permissions.permissions, "legal_documents.manage")}
             canManageSignature={permissions.root}
+            canViewSignature={permissions.root || permissions.platform_role === "ceo"}
+            canActivateSignature={permissions.platform_role === "ceo"}
+            canSignDocuments={permissions.platform_role === "ceo"}
           />
         ) : activeTab === "myDeliveries" ? (
           <AssignedDeliveriesPanel />
         ) : activeTab === "productCentre" ? (
-          <ProductClientCentrePanel
-            canManage={canManagePlatformArea(permissions.permissions, "internal_clients.manage")}
-          />
+          <div className="space-y-6">
+            {permissions.root && <SolutionGroupsPanel isRoot={permissions.root} />}
+            {canManagePlatformArea(permissions.permissions, "products.read") && <>
+              <CatalogControls
+                tab="products"
+                can={(permission) => canManagePlatformArea(permissions.permissions, permission)}
+                isRoot={permissions.root}
+              />
+              <CatalogControls
+                tab="modules"
+                can={(permission) => canManagePlatformArea(permissions.permissions, permission)}
+                isRoot={permissions.root}
+              />
+            </>}
+            <ProductClientCentrePanel
+              canManage={canManagePlatformArea(permissions.permissions, "internal_clients.manage")}
+            />
+          </div>
         ) : activeTab === "recruitment" ? (
           <RecruitmentPanel canManage={canManagePlatformArea(permissions.permissions, "careers.manage")} />
         ) : activeTab === "companyProfile" ? (
@@ -518,11 +464,14 @@ export function SuperadminWorkspace() {
             canManage={canManagePlatformArea(permissions.permissions, "global_config.manage")}
           />
         ) : activeTab === "users" ? (
-          <UsersPanel
-            canManage={canManagePlatformArea(permissions.permissions, "identity.users.manage")}
-            isRoot={permissions.root}
-            currentUserId={user.id}
-          />
+          <div className="space-y-6">
+            {permissions.root && <StaffInvitationsPanel isRoot={permissions.root} />}
+            <UsersPanel
+              canManage={canManagePlatformArea(permissions.permissions, "identity.users.manage")}
+              isRoot={permissions.root}
+              currentUserId={user.id}
+            />
+          </div>
         ) : activeTab === "roles" ? (
           <RolesPanel />
         ) : activeTab === "audit" ? (
@@ -534,7 +483,7 @@ export function SuperadminWorkspace() {
         ) : activeTab === "website" ? (
           <div className="space-y-6">
             <PublicAppearancePanel canManage={canManagePlatformArea(permissions.permissions, "global_config.manage")} />
-            <OneCoreDesignStudio />
+            <OneCoreDesignStudio canManage={canManagePlatformArea(permissions.permissions, "global_config.manage")} />
             <HomepageMediaPanel
               canManage={canManagePlatformArea(permissions.permissions, "global_config.manage")}
             />

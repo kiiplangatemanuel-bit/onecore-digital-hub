@@ -148,3 +148,34 @@ def test_unpriced_active_capabilities_block_publication_when_no_category_price_e
         assert finance["missing_pricing_capabilities"] == ["billing", "finance"]
     finally:
         engine.dispose()
+
+def test_custom_solution_groups_are_included_in_public_catalogue():
+    engine = create_engine("sqlite://")
+    _create_catalog_tables(engine)
+    try:
+        with Session(engine) as db:
+            group = PlatformSolutionCategory(
+                category_key="digital-transformation", name="Digital Transformation",
+                description="Custom OneCore services", workflow="Assess → design → deliver",
+                status="active", is_custom=True, sort_order=100,
+            )
+            product = PlatformProduct(
+                product_key="onecore-digital-services", name="Digital Services",
+                category="digital-transformation", status="active",
+            )
+            db.add_all([group, product])
+            db.flush()
+            db.add(PlatformModule(
+                product_id=product.id, module_key="automation-studio",
+                name="Automation Studio", status="active",
+            ))
+            db.commit()
+            result = list_solution_categories(db)
+        custom = next(item for item in result if item["key"] == "digital-transformation")
+        assert custom["is_custom"] is True
+        assert custom["name"] == "Digital Transformation"
+        assert custom["availability"] == "configured"
+        assert [item["key"] for item in custom["configured_capabilities"]] == ["automation-studio"]
+    finally:
+        engine.dispose()
+

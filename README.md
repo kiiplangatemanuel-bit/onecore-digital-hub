@@ -26,10 +26,10 @@ OneCore is a unified, role-driven, multi-tenant business ecosystem operated thro
 | Products and services | `/products` |
 | Solutions | `/solutions` |
 | Pricing | `/pricing` |
-| Customer sign-in | `/login` |
-| Registration | `/register` |
-| Password recovery | `/forgot-password`, `/reset-password` |
-| Unified customer workspace | `/app` and `/app/*` |
+| Client enquiries and quotations | `/support`, `/request-quotation` |
+| OneCore staff sign-in | `/admin/login`, `/staffs/login` |
+| Staff password recovery | `/forgot-password`, `/reset-password` |
+| Legacy customer workspace | `/app` redirects to the public OneCore site |
 | Platform administrator sign-in | `/admin/login` |
 | Platform administration | `/admin` |
 | Support centre | `/support` and `/support/*` |

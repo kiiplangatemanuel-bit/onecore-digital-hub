@@ -184,22 +184,39 @@ def queue_organization_invitation_email(
     token: str,
     token_hash: str,
     expires_at: datetime,
+    accept_path: str = "/accept-invitation",
 ) -> IdentityEmailDelivery:
-    """Queue an encrypted, single-use organization invitation email."""
+    """Queue an encrypted, single-use invitation email."""
+    if not accept_path.startswith("/") or "://" in accept_path:
+        raise ValueError("Invitation acceptance path must be a local application path")
     invite_url = (
         settings.public_site_url.rstrip("/")
-        + "/accept-invitation?token="
+        + accept_path
+        + ("&" if "?" in accept_path or "#" in accept_path else "?")
+        + "token="
         + quote(token, safe="")
     )
-    body = (
-        f"Hello {full_name or 'there'},\n\n"
-        f"You have been invited to join {organization_name} on OneCore. "
-        "The invitation expires in seven days. Open the secure link below, "
-        "If you are new to OneCore, create your account on that page using this invited email address and verify it. "
-        "If you already have an account, sign in with this email address to accept your role:\n\n"
-        f"{invite_url}\n\n"
-        "If you were not expecting this invitation, you can ignore this email."
-    )
+    if accept_path.startswith("/accept-invitation#kind=platform"):
+        body = (
+            f"Hello {full_name or 'there'},\n\n"
+            "You have been invited to join OneCore as platform staff. "
+            "This single-use link expires in seven days and verifies control of this email address. "
+            "If you are new to OneCore, create your account on the secure page. "
+            "If you already have an account, sign in using this email address and accept the invitation. "
+            "Privileged platform access requires multi-factor authentication.\n\n"
+            f"{invite_url}\n\n"
+            "If you were not expecting this invitation, ignore this email."
+        )
+    else:
+        body = (
+            f"Hello {full_name or 'there'},\n\n"
+            f"You have been invited to join {organization_name} on OneCore. "
+            "The invitation expires in seven days. Open the secure link below, "
+            "If you are new to OneCore, create your account on that page using this invited email address and verify it. "
+            "If you already have an account, sign in with this email address to accept your role:\n\n"
+            f"{invite_url}\n\n"
+            "If you were not expecting this invitation, you can ignore this email."
+        )
     # Reuse the existing encrypted transactional outbox delivery class and worker.
     # The event key is tied to the invitation token digest for idempotency.
     return _enqueue(
@@ -279,7 +296,7 @@ def decrypt_identity_email_payload(row: IdentityEmailDelivery) -> dict:
     except (InvalidToken, UnicodeError, ValueError, TypeError) as exc:
         raise RuntimeError("Identity email payload cannot be decrypted") from exc
     required = {"recipient_email", "subject", "body"}
-    if not isinstance(payload, dict) or not required.issubset(payload) or set(payload) - required - {"attachments"}:
+    if not isinstance(payload, dict) or not required.issubset(payload) or set(payload) - required - {"attachments", "sender_name"}:
         raise RuntimeError("Identity email payload has an invalid shape")
     if not all(isinstance(payload[key], str) for key in required):
         raise RuntimeError("Identity email payload fields must be text")
@@ -409,4 +426,32 @@ def queue_document_lifecycle_reminder(
         db, user_id=user_id, purpose="document_lifecycle_reminder",
         token_hash=token_hash, recipient_email=email, subject=subject,
         body=body, expires_at=datetime.now(timezone.utc) + timedelta(days=30),
+    )
+
+
+def queue_project_client_invitation_email(
+    db, *, user_id: int, email: str, full_name: str, project_name: str,
+    token: str, token_hash: str, expires_at: datetime,
+) -> IdentityEmailDelivery:
+    """Queue a project-scoped client invitation through the encrypted identity outbox."""
+    invite_url = (
+        settings.public_site_url.rstrip("/")
+        + "/client/accept-invitation#token="
+        + quote(token, safe="")
+    )
+    body = (
+        f"Hello {full_name or 'there'},\n\n"
+        f"You have been invited to view approved progress for the OneCore project "
+        f"\"{str(project_name)[:180]}\". Your access is limited to this project.\n\n"
+        "If you are new to OneCore, use the secure invitation page to create your password. "
+        "If you already have a OneCore account, sign in with this exact email address and accept the invitation. "
+        "The invitation expires in seven days and can be used only once.\n\n"
+        f"{invite_url}\n\n"
+        "Project progress becomes visible after at least two authorised representatives have accepted. "
+        "If you were not expecting this invitation, contact OneCore and ignore this message."
+    )
+    return _enqueue(
+        db, user_id=user_id, purpose="workflow_assignment", token_hash=token_hash,
+        recipient_email=email, subject=f"OneCore project access invitation — {str(project_name)[:120]}",
+        body=body, expires_at=expires_at, sender_name="OneCore Solutions Ltd",
     )
