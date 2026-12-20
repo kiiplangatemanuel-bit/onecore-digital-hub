@@ -469,3 +469,38 @@ main#main section:not(.surface-ink) select,
     animation-duration: .01ms !important;
   }
 }
+
+
+/* Public-site theme overrides for the formerly hard-coded homepage palette. */
+:root[data-onecore-public-theme="true"] [data-onecore-public-homepage] .home-hero {
+  background-color: var(--primary) !important;
+  color: #fff !important;
+}
+:root[data-onecore-public-theme="true"] [data-onecore-public-homepage] .home-hero-overlay {
+  background: linear-gradient(112deg,
+    color-mix(in srgb, var(--primary) 96%, #000 4%),
+    color-mix(in srgb, var(--primary) 78%, var(--accent) 22%)) !important;
+}
+:root[data-onecore-public-theme="true"] [data-onecore-public-homepage] .bg-\\[var\\(--header-background\\)\\] {
+  background-color: var(--header-background) !important;
+}
+:root[data-onecore-public-theme="true"] [data-onecore-public-homepage] .text-sky-300,
+:root[data-onecore-public-theme="true"] [data-onecore-public-homepage] .text-orange-300,
+:root[data-onecore-public-theme="true"] [data-onecore-public-homepage] .text-orange-400 {
+  color: var(--accent) !important;
+}
+:root[data-onecore-public-theme="true"] body:has(.home-hero) .home-hero h1,
+:root[data-onecore-public-theme="true"] body:has(.home-hero) main#main [data-onecore-public-homepage] h1,
+:root[data-onecore-public-theme="true"] body:has(.home-hero) main#main [data-onecore-public-homepage] h2,
+:root[data-onecore-public-theme="true"] body:has(.home-hero) main#main [data-onecore-public-homepage] h3 {
+  font-family: var(--public-heading-font), sans-serif !important;
+}
+:root[data-onecore-public-theme="true"] body:has(.home-hero) [data-onecore-public-homepage] h1 {
+  font-size: calc(2.25rem * var(--public-heading-scale)) !important;
+}
+:root[data-onecore-public-theme="true"] body:has(.home-hero) [data-onecore-public-homepage] section:not(.home-hero) {
+  font-family: var(--public-font), sans-serif;
+}
+:root[data-onecore-public-theme="true"] body:has(.home-hero) [data-onecore-public-homepage] .bg-\\[var\\(--header-background\\)\\] {
+  background-color: var(--header-background) !important;
+}
