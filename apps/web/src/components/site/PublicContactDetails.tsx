@@ -14,7 +14,7 @@ export function PublicContactDetails({ compact = false }: { compact?: boolean })
   const query = useQuery({
     queryKey: ["onecore-public-contact"],
     queryFn: () => publicApiRequest<Profile>("/public-site/profile"),
-    enabled: configured, retry: false, staleTime: 5 * 60 * 1000,
+    enabled: configured, retry: false, staleTime: 0, refetchInterval: 3000, refetchOnWindowFocus: true,
   });
   if (!configured) return compact ? null : <p className="text-sm text-muted-foreground">Configure the OneCore API to load current contact details.</p>;
   if (query.isLoading) return <p className="text-sm text-muted-foreground">Loading contact details…</p>;
