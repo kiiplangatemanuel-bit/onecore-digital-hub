@@ -169,6 +169,8 @@ def test_production_identity_email_worker_requires_dedicated_role_url(monkeypatc
 
 def test_project_client_invitation_uses_encrypted_outbox_and_correct_link(monkeypatch, tmp_path):
     _configure(monkeypatch)
+    from app.services import identity_email
+    monkeypatch.setattr(identity_email, "_validate_delivery_configuration", lambda _db=None: None)
     engine = _engine(tmp_path / "client-project-invitation.db")
     with Session(engine) as db:
         row = queue_project_client_invitation_email(
