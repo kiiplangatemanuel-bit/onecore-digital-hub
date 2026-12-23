@@ -259,11 +259,11 @@ def register_partner(payload: PartnerRegistrationIn, db: Session = Depends(get_d
 
 @router.post("/register-organization", status_code=202)
 def register_organization(payload: OrganizationRegistrationIn, db: Session = Depends(get_db)):
-    """Retired public self-service signup; OneCore provisions customer organisations."""
-    raise HTTPException(
-        status_code=403,
-        detail="Customer organisations are provisioned by OneCore after consultation and quotation. Contact OneCore to begin onboarding.",
-    )
+    """Create a pending customer organisation registration for email verification, payment and review.
+
+    This public entry point never grants platform privileges or activates an organisation.
+    Activation is gated by verified payment, verified email and company verification approval.
+    """
     email = str(payload.email).strip().lower()
     if db.query(User).filter(func.lower(User.email) == email).first():
         raise HTTPException(409, "An account with this email already exists. Sign in or contact support.")

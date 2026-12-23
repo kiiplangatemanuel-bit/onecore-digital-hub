@@ -2,14 +2,19 @@
 
 This release adds two database-backed workflows to the shared OneCore API.
 
-## Organization registration and email verification
+## Organisation registration and activation policy
 
-1. The public frontend submits organization details and the first administrator's account to `POST /api/v1/auth/register-organization`.
-2. The API validates the request, enforces unique account email and organization slug, creates an inactive user, organization and `org_admin` membership in the same database transaction, and creates a single-use email-verification token hash.
-3. The API sends the verification URL using the configured SMTP service. It does not return the raw verification token to the browser.
-4. The user opens the verification URL. The frontend posts its token to `POST /api/v1/auth/verify-email`.
-5. The API validates the token hash and 24-hour expiry, consumes the token once, activates the account and records an audit event. The user can then sign in.
-6. The first user receives organization-admin membership only. The registration path always assigns `platform_role=customer`; it cannot create a platform superadmin.
+OneCore uses one public registration flow backed by the existing organisation, identity, catalogue, subscription, payment and audit services. Registration is not retired and does not create an immediately active tenant.
+
+1. The public frontend submits the organisation, authorised representative, contact details, selected Starter/Custom/Enterprise package and solution categories to `POST /api/v1/auth/register-organization`.
+2. The API validates the live catalogue, package entitlements, module dependencies, pricing, unique email and organisation slug. It creates the customer user, inactive organisation, owner membership, company-verification record, pending subscription, registration order and single-use email/payment token hashes in one transaction.
+3. The customer receives email verification and a time-limited payment link. Raw verification and payment tokens are not persisted as plaintext or returned in API response bodies.
+4. The payment page reads `GET /api/v1/organization-registration/{token}`; the customer can request an STK push through `POST /api/v1/organization-registration/{token}/stk-push`. Provider callbacks are authenticated by the opaque callback token and reconcile the payment against the pending order.
+5. Payment success alone does not activate the organisation. Email verification consumes its one-time token, and a separately authorised company-verification reviewer must approve the submitted registration evidence.
+6. The organisation and user become active only after payment is verified, email is verified and company review is approved. Rejected, expired or unpaid registrations remain inactive and are handled through the existing review/recovery workflow.
+7. The first user receives only `org_admin` membership for that customer organisation and `platform_role=customer`. Public registration cannot create platform staff or Superadmin accounts.
+
+This is the governing policy for public signup. Consultation and quotation remain available for Enterprise or assisted onboarding, but must not block the standard registration endpoint with a blanket 403. Package selection and prices come from the server-side catalogue; the browser cannot set prices or grant entitlements.
 
 Required backend environment:
 - `INTEGRATION_EMAIL_ENABLED=true`
