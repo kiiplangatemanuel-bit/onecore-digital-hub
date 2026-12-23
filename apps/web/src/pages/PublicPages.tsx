@@ -609,16 +609,24 @@ export function SupportPage() {
     setError(null);
     setBusy(true);
     try {
-      await publicApiRequest("/support/public-inquiries", {
+      const result = await publicApiRequest<{
+        ticket_number: string;
+        status: string;
+        verification_required: boolean;
+        verification_delivery_status: string;
+      }>("/support/public/tickets", {
         method: "POST",
         body: {
-          name: name.trim(),
-          email: email.trim(),
+          contact_name: name.trim(),
+          contact_email: email.trim().toLowerCase(),
           subject: subject.trim(),
           message: message.trim(),
+          category: "general",
         },
       });
-      setNotice("Your inquiry has been submitted to the OneCore support queue.");
+      setNotice(
+        `Support ticket ${result.ticket_number} was created. Check your email for the verification link before tracking or replying to the ticket.`,
+      );
       setSubject("");
       setMessage("");
     } catch (err) {
