@@ -254,7 +254,7 @@ export function LoginForm({
     : staffMode
       ? privileged && role !== "root_superadmin"
       : privileged;
-  const adminDestination = role === "root_superadmin" ? "/superadmin" : "/admin";
+  const adminDestination = "/admin";
   const developerOrganizations = useQuery({
     queryKey: ["developer-login-organizations"],
     queryFn: api.organizations,
@@ -277,7 +277,7 @@ export function LoginForm({
   useEffect(() => {
     if (!signedIn || profile.isPending || profile.isError || !profile.data) return;
     if (superadminMode) {
-      if (role === "root_superadmin") void navigate({ to: "/superadmin" });
+      if (role === "root_superadmin") window.location.replace("/admin");
       else {
         api.logout();
         setAccessMessage("This account is not the authorized OneCore root Superadmin account.");
