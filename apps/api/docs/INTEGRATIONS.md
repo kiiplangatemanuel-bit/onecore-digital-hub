@@ -16,7 +16,19 @@ Implement a class conforming to `IntegrationAdapter` for each provider. Keep req
 
 ## Support attachment malware scanning
 
-Support attachments use private S3-compatible object storage and are quarantined after upload. When automated scanning is enabled, the API streams each object to a private ClamAV `clamd` service using `INSTREAM`. Configure `SUPPORT_ATTACHMENT_SCANNING_ENABLED=true`, `CLAMAV_HOST`, `CLAMAV_PORT` (default `3310`) and `CLAMAV_TIMEOUT_SECONDS` (default `30`). A clean verdict is required before a download URL can be issued; infected files are rejected. Scanner timeouts, connection errors and malformed responses fail closed and leave files quarantined. Keep the scanner reachable only from the API network, never expose TCP 3310 publicly, and keep virus signatures updated. Production startup validation rejects object-storage enablement unless automated scanning is enabled and a scanner host is configured.
+Support attachments use private S3-compatible object storage and are quarantined after upload. The API streams each object to a private ClamAV `clamd` service using `INSTREAM`. Configure `SUPPORT_ATTACHMENT_SCANNING_ENABLED=true`, `CLAMAV_HOST`, `CLAMAV_PORT` (default `3310`) and `CLAMAV_TIMEOUT_SECONDS` (default `30`). A clean verdict is required before a download URL can be issued; infected files are rejected. Scanner timeouts, connection errors and malformed responses fail closed and leave files quarantined.
+
+### Docker Compose
+
+The API's Compose stack starts ClamAV by default. Run `docker compose up --build` from `apps/api/`; no optional scanner profile is needed. Compose sets `CLAMAV_HOST=clamav`, enables scanning by default, and waits for the ClamAV health check before starting the API. The daemon is reachable only on the Compose private network; do not publish TCP port 3310. The first start can take several minutes while ClamAV initializes and downloads signatures.
+
+You can override the scanner host, port, timeout and scanning flag through the Compose environment. Do not set scanning to false in production when object storage is enabled. The API deliberately rejects files when the scanner is unavailable, times out, returns an invalid response, or reports malware.
+
+### Separate production deployments
+
+When the API and scanner are deployed separately (for example, on Render), deploy ClamAV as a continuously running private service on a network reachable from the API, then set `CLAMAV_HOST` to its private hostname and `CLAMAV_PORT=3310` on the API. Do not expose the daemon to the public internet. A sleeping/free web service is not a reliable ClamAV worker; use an always-on scanner host with sufficient memory and CPU. Confirm network reachability and a successful clean/infected test before enabling object-storage uploads. The repository configuration does not provision this external service automatically.
+
+Production startup validation rejects object-storage enablement unless automated scanning is enabled and a scanner host is configured. Keep virus signatures updated and monitor scanner health.
 
 
 ## Safaricom Daraja environments and go-live controls

@@ -57,6 +57,7 @@
 - `test_card_terminal_provider_normalisation_and_signature`
 - `test_card_terminal_provider_rejects_host_not_in_allowlist`
 - `test_card_terminal_refund_adapter_uses_provider_configured_signed_contract`
+- `test_compose_starts_private_clamav_before_api`
 - `test_concurrent_admissions_cannot_overbook_last_school_place`
 - `test_connection_args_requires_postgresql_and_uses_password_environment`
 - `test_device_polling_sets_tenant_and_branch_rls_context`
@@ -160,6 +161,7 @@
 - `apps/api/migrations/versions/0164_document_lifecycle_email_purpose.py`
 - `apps/api/migrations/versions/0180_transcript_composite_index.py`
 - `apps/api/scripts/postgres_backup.py`
+- `apps/api/tests/test_clamav_compose.py`
 - `apps/api/tests/test_pos.py`
 - `apps/api/tests/test_pos_completion.py`
 - `apps/api/tests/test_pos_tax_discounts.py`
@@ -367,6 +369,7 @@
 - `test_card_terminal_provider_normalisation_and_signature`
 - `test_card_terminal_provider_rejects_host_not_in_allowlist`
 - `test_card_terminal_refund_adapter_uses_provider_configured_signed_contract`
+- `test_compose_starts_private_clamav_before_api`
 - `test_concurrent_admissions_cannot_overbook_last_school_place`
 - `test_connection_args_requires_postgresql_and_uses_password_environment`
 - `test_device_polling_sets_tenant_and_branch_rls_context`
