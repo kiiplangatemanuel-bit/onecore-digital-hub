@@ -6,10 +6,17 @@ services:
     environment:
       DATABASE_URL: ${ONECORE_DATABASE_URL:-${SUPABASE_DB_URL:-sqlite:////app/data/onecore.db}}
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
+      SUPPORT_ATTACHMENT_SCANNING_ENABLED: ${SUPPORT_ATTACHMENT_SCANNING_ENABLED:-true}
+      CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
+      CLAMAV_PORT: ${CLAMAV_PORT:-3310}
+      CLAMAV_TIMEOUT_SECONDS: ${CLAMAV_TIMEOUT_SECONDS:-30}
     ports:
       - "127.0.0.1:${PORT:-8000}:8000"
     volumes:
       - onecore_data:/app/data
+    depends_on:
+      clamav:
+        condition: service_healthy
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -93,14 +100,14 @@ services:
       retries: 5
   clamav:
     image: clamav/clamav:1.4
-    profiles: ["scanner"]
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
     healthcheck:
       test: ["CMD", "/usr/local/bin/clamdcheck.sh"]
-      interval: 60s
+      interval: 30s
       timeout: 10s
-      retries: 5
+      retries: 10
+      start_period: 180s
 volumes:
   onecore_data:
